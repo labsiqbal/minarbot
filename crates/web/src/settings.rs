@@ -339,6 +339,7 @@ fn connections(section: SettingsRoute) -> crate::lazy_view::ChunkView {
         SettingsRoute::Providers => crate::provider_instances::panel().into_any(),
         SettingsRoute::Vault => crate::vault::panel().into_any(),
         SettingsRoute::Email => crate::email::panel().into_any(),
+        SettingsRoute::Decisions => crate::decision_model::panel().into_any(),
         SettingsRoute::Hub => crate::hub_connection::panel().into_any(),
         SettingsRoute::ConnectedApps => crate::connected_apps::panel().into_any(),
         SettingsRoute::Mcp => crate::mcp_connections::panel().into_any(),

@@ -30,6 +30,8 @@ fn call_row(call: Call) -> impl IntoView {
     let purpose = match (call.phase.as_str(), call.purpose.as_str()) {
         ("image", _) => "Image generation",
         ("compaction", _) => "History summary",
+        ("decision_memory", _) => "Decision: memory learning",
+        ("decision_routing", _) => "Decision: room routing",
         (_, "routing") => "Channel recipient selection",
         _ => "Agent or workflow reply",
     };
@@ -49,6 +51,8 @@ fn call_row(call: Call) -> impl IntoView {
             "openai-images" => "OpenAI Images-compatible",
             "gemini" => "Gemini GenerateContent",
             "anthropic" => "Anthropic Messages",
+            "typesafe" => "TypeSafe decision model",
+            "openrouter" => "OpenRouter decision model",
             _ => "OpenAI-compatible",
         }
         .into()

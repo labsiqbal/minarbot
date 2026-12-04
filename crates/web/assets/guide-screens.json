@@ -5,6 +5,7 @@
   "settings.general": {"title": "General settings", "path": "/settings/general"},
   "settings.appearance": {"title": "Appearance", "path": "/settings/appearance"},
   "settings.skills": {"title": "Skills", "path": "/settings/skills"},
+  "settings.decisions": {"title": "Decision model", "path": "/settings/decisions"},
   "settings.machines": {"title": "Machines", "path": "/settings/machines"},
   "settings.devices": {"title": "Devices", "path": "/settings/devices"},
   "settings.computer": {"title": "Computer", "path": "/settings/computer"},
