@@ -1,0 +1,440 @@
+use super::*;
+
+impl Chat {
+    pub(super) fn new(config: ConversationConfig) -> Self {
+        let key = |name| format!("minarbot:{name}:{}", config.scope);
+        let raw = saved(&key("pending"));
+        let pending = raw.and_then(|raw| {
+            Some(Pending {
+                command: protocol::restore(&raw, config.channel)?,
+                raw,
+            })
+        });
+        let blocked = pending.is_none() && saved(&key("pending")).is_some();
+        let focus_key = key("focus");
+        let focus = web_sys::UrlSearchParams::new_with_str(
+            &window().location().search().unwrap_or_default(),
+        )
+        .ok()
+        .and_then(|params| params.get("focus"))
+        .filter(|id| protocol::id(id))
+        .or_else(|| saved(&focus_key))
+        .filter(|id| protocol::id(id))
+        .unwrap_or_default();
+        let _ = remove(&focus_key);
+        let card_key = key("focus-card");
+        let focus_card = saved(&card_key).unwrap_or_default();
+        let _ = remove(&card_key);
+        let files = saved(&key("attachments"))
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .filter(|files| files.len() <= MAX_FILES && files.iter().all(|id| protocol::id(id)))
+            .unwrap_or_default();
+        let result = if use_context::<EmbeddedStep>().is_some() {
+            None
+        } else {
+            results::current().ok().flatten()
+        };
+        let stored_tab = window()
+            .local_storage()
+            .ok()
+            .flatten()
+            .and_then(|storage| storage.get_item(&key("right-panel")).ok().flatten())
+            .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
+        let tab = match stored_tab.as_deref() {
+            Some("files") => "files",
+            Some("diff") => "diff",
+            Some("preview") => "preview",
+            Some("computer" | "browser") => "computer",
+            _ => "chats",
+        };
+        Self {
+            draft: RwSignal::new(saved(&key("draft")).unwrap_or_default()),
+            files: RwSignal::new(files),
+            context: RwSignal::new(
+                pending
+                    .as_ref()
+                    .and_then(|pending| pending.command.html_context.clone()),
+            ),
+            pending: RwSignal::new(pending),
+            blocked: RwSignal::new(blocked),
+            busy: RwSignal::new(false),
+            error: RwSignal::new(String::new()),
+            read_error: RwSignal::new(String::new()),
+            turns: RwSignal::new(None),
+            latest: RwSignal::new(Vec::new()),
+            optimistic: RwSignal::new(Vec::new()),
+            active: RwSignal::new(Vec::new()),
+            addressed: RwSignal::new(String::new()),
+            focus: RwSignal::new(focus.clone()),
+            focus_card: StoredValue::new(focus_card),
+            refresh: RwSignal::new(0),
+            query: RwSignal::new(String::new()),
+            finding: RwSignal::new(false),
+            history: RwSignal::new(Vec::new()),
+            searched: RwSignal::new(false),
+            move_focus: RwSignal::new(!focus.is_empty()),
+            tab: RwSignal::new(tab),
+            details: RwSignal::new(result.is_some() || restore_details()),
+            result: RwSignal::new(result),
+            panel_upload: RwSignal::new(false),
+            workspace: RwSignal::new(false),
+            run: RwSignal::new(String::new()),
+            new_thread: RwSignal::new(false),
+            guide_connection: RwSignal::new(false),
+            guide_ready: RwSignal::new(None),
+            config: StoredValue::new(config),
+        }
+    }
+
+    pub(super) fn key(self, name: &str) -> String {
+        self.config
+            .with_value(|config| format!("minarbot:{name}:{}", config.scope))
+    }
+
+    pub(super) fn base(self) -> String {
+        self.config.with_value(|config| config.base.clone())
+    }
+
+    pub(super) fn locked(self) -> bool {
+        self.blocked.get()
+            || self.panel_upload.get()
+            || self.busy.get()
+            || self.pending.get().is_some()
+            || self.config.with_value(|config| config.archived)
+    }
+
+    pub(super) fn target(self) -> Option<Dispatch> {
+        let channel = self.config.with_value(|config| config.channel);
+        self.active.with(|active| {
+            active
+                .iter()
+                .find(|run| !channel || self.addressed.with(|id| *id == run.id))
+                .cloned()
+        })
+    }
+
+    pub(super) fn can_send(self) -> bool {
+        if let Some(ready) = self.guide_ready.get() {
+            return ready;
+        }
+        self.config.with_value(|config| {
+            if config.channel {
+                if let Some(target) = self.target() {
+                    return config
+                        .members
+                        .iter()
+                        .any(|agent| agent.id == target.agent && agent.runnable);
+                }
+            }
+            config.can_send
+        })
+    }
+
+    pub(super) fn queued(self, turn: &Turn) -> bool {
+        !self.config.with_value(|config| config.channel)
+            && self
+                .active
+                .with(|active| active.iter().any(|active| active.id != turn.id))
+            && turn.status == "queued"
+            && turn.paused == 0
+            && !turn.needs_you()
+            && turn.parent.is_none()
+            && turn.waiting_for.is_none()
+            && turn.routine_report.is_none()
+            && turn.workflow_run.is_none()
+            && turn.activity.calls.is_empty()
+            && turn.exchanges.is_empty()
+            && !turn.events.iter().any(|event| event["status"] == "waiting")
+    }
+
+    pub(super) fn draft(self, text: String) {
+        if !save(&self.key("draft"), &text) {
+            self.error
+                .set("Draft was not saved. Copy your message before leaving.".into());
+        }
+        self.draft.set(text);
+    }
+
+    pub(super) fn attach(self, files: Vec<String>) {
+        if files.len() > MAX_FILES {
+            self.error.set("Attach up to four files.".into());
+            return;
+        }
+        if serde_json::to_string(&files).is_ok_and(|raw| save(&self.key("attachments"), &raw)) {
+            self.files.set(files);
+        } else {
+            self.error
+                .set("Attachment selection could not be saved.".into());
+        }
+    }
+
+    pub(super) fn finish(self) {
+        // Clear the draft first. If removal fails, the same pending ID stays safe to retry.
+        for key in ["draft", "attachments", "pending"] {
+            if !remove(&self.key(key)) {
+                self.error
+                    .set("Message received. Browser recovery data could not be cleared.".into());
+                return;
+            }
+        }
+        self.pending.set(None);
+        self.draft.set(String::new());
+        self.files.set(Vec::new());
+        self.context.set(None);
+        self.addressed.set(String::new());
+        self.error.set(String::new());
+    }
+
+    pub(super) fn send(self, steer: bool) {
+        if self.busy.get_untracked() || self.blocked.get_untracked() {
+            return;
+        }
+        let config = self.config.get_value();
+        if config.archived {
+            return;
+        }
+        let pending = if let Some(pending) = self.pending.get_untracked() {
+            pending
+        } else {
+            if !self.can_send() {
+                return;
+            }
+            let Some(id) = uuid() else {
+                self.error.set("Could not create a message ID.".into());
+                return;
+            };
+            let files = self.files.get_untracked();
+            let target = self.target();
+            let context = self.context.get_untracked();
+            let steer = steer
+                && context.is_none()
+                && target.as_ref().is_some_and(|run| run.capabilities.steer);
+            let command = Command {
+                id,
+                text: self.draft.get_untracked().trim().into(),
+                files: (!files.is_empty()).then_some(files),
+                recipient: if config.channel {
+                    target.as_ref().map(|run| run.agent.clone())
+                } else {
+                    None
+                },
+                automatic: None,
+                dispatch_mode: steer.then(|| "steer".into()),
+                target_turn: if steer {
+                    target.map(|run| run.id)
+                } else {
+                    None
+                },
+                html_context: context,
+            };
+            if !command.valid(config.channel) {
+                self.error
+                    .set("Enter a valid message or attach a file.".into());
+                return;
+            }
+            let Ok(raw) = serde_json::to_string(&command) else {
+                return;
+            };
+            Pending { raw, command }
+        };
+        let key = self.key("pending");
+        if !save(&key, &pending.raw) {
+            self.error.set(
+                "Message status could not be saved. Enable browser storage before sending.".into(),
+            );
+            return;
+        }
+        self.busy.set(true);
+        self.error.set(String::new());
+        self.pending.set(Some(pending.clone()));
+        let queued = self.target().is_some();
+        let local = Turn {
+            id: pending.command.id.clone(),
+            text: pending.command.text.clone(),
+            status: if queued { "queued" } else { "running" }.into(),
+            created: js_sys::Date::new_0()
+                .to_iso_string()
+                .as_string()
+                .unwrap_or_default(),
+            agent: config
+                .agent
+                .as_ref()
+                .map_or_else(String::new, |agent| agent.id.clone()),
+            dispatch_mode: pending.command.dispatch_mode.clone(),
+            ..Turn::default()
+        };
+        self.optimistic.update(|rows| {
+            if !rows.iter().any(|row| row.id == local.id) {
+                rows.push(local);
+            }
+        });
+        self.query.set(String::new());
+        self.focus.set(String::new());
+        self.history.set(Vec::new());
+        self.finding.set(false);
+        let path = format!("{}/turns", config.base);
+        leptos::task::spawn_local(async move {
+            let result = post::<Value>(&path, &pending.raw).await;
+            if self.busy.is_disposed() {
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    self.finish();
+                    self.refresh();
+                }
+                Err(error) => {
+                    if error.definitive && remove(&key) {
+                        self.pending.set(None);
+                        self.optimistic
+                            .update(|rows| rows.retain(|row| row.id != pending.command.id));
+                    }
+                    self.error.set(error.message);
+                }
+            }
+            self.busy.set(false);
+        });
+    }
+
+    pub(super) fn set_details(self, open: bool) {
+        if !open {
+            results::clear(self);
+        }
+        if let Ok(Some(storage)) = window().local_storage() {
+            let _ = storage.set_item("minarbot:details-open", if open { "1" } else { "0" });
+        }
+        self.details.set(open);
+    }
+
+    pub(super) fn inspect(self, turn: String) {
+        self.run.set(turn);
+        self.select_tab("run");
+        self.set_details(true);
+    }
+
+    pub(super) fn select_tab(self, tab: &'static str) {
+        self.tab.set(tab);
+        results::clear(self);
+        if tab != "run" {
+            if let Ok(Some(storage)) = window().local_storage() {
+                let _ = storage.set_item(&self.key("right-panel"), &format!("\"{tab}\""));
+            }
+        }
+    }
+
+    pub(super) fn focus_turn(self, id: &str) {
+        if protocol::id(id) {
+            self.finding.set(false);
+            self.searched.set(false);
+            self.query.set(String::new());
+            self.history.set(Vec::new());
+            self.move_focus.set(true);
+            if self.focus.get_untracked() != id {
+                self.turns.set(None);
+                self.focus.set(id.into());
+            }
+        }
+    }
+
+    pub(super) fn refresh(self) {
+        self.refresh.update(|value| *value += 1);
+    }
+
+    pub(super) fn before(self) -> Option<u64> {
+        self.history.with(|pages| pages.last().copied())
+    }
+
+    pub(super) fn send_from_app(self, text: &str) {
+        if self.locked() || !self.can_send() {
+            return;
+        }
+        let Some(id) = uuid() else { return };
+        let key = self.key("mcp-app-send");
+        let mut command = Command {
+            id,
+            text: text.trim().into(),
+            files: None,
+            recipient: None,
+            automatic: None,
+            dispatch_mode: None,
+            target_turn: None,
+            html_context: self.context.get_untracked(),
+        };
+        let channel = self.config.with_value(|config| config.channel);
+        if !command.valid(channel) {
+            self.error.set("App message could not be sent.".into());
+            return;
+        }
+        let raw = if let Some(raw) = saved(&key) {
+            let Some(previous) = protocol::restore(&raw, channel) else {
+                self.error
+                    .set("App message recovery could not be read.".into());
+                return;
+            };
+            command.id.clone_from(&previous.id);
+            if previous != command {
+                self.error
+                    .set("Retry the previous app message to resolve its outcome.".into());
+                return;
+            }
+            raw
+        } else {
+            let Ok(raw) = serde_json::to_string(&command) else {
+                return;
+            };
+            raw
+        };
+        if !save(&key, &raw) {
+            self.error
+                .set("App message recovery could not be saved.".into());
+            return;
+        }
+        let path = format!("{}/turns", self.base());
+        self.busy.set(true);
+        leptos::task::spawn_local(async move {
+            let result = post::<Value>(&path, &raw).await;
+            if self.busy.is_disposed() {
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    let _ = remove(&key);
+                    if self
+                        .context
+                        .with_untracked(|context| *context == command.html_context)
+                    {
+                        self.context.set(None);
+                    }
+                }
+                Err(reason) => {
+                    if reason.definitive {
+                        let _ = remove(&key);
+                    }
+                    self.error.set(reason.message);
+                }
+            }
+            self.busy.set(false);
+        });
+    }
+}
+
+fn restore_details() -> bool {
+    let viewport = window()
+        .inner_width()
+        .ok()
+        .and_then(|width| width.as_f64())
+        .unwrap_or_default();
+    let storage = window().local_storage().ok().flatten();
+    let preference = |name| {
+        storage
+            .as_ref()
+            .and_then(|store| store.get_item(name).ok().flatten())
+    };
+    let sidebar = if preference("minarbot:sidebar-collapsed").as_deref() == Some("1") {
+        0.0
+    } else {
+        300.0
+    };
+    viewport - sidebar >= 920.0
+        && preference("minarbot:details-open").map_or(viewport >= 1280.0, |open| open == "1")
+}
