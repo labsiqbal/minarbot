@@ -25,12 +25,11 @@ pub(super) fn remote_rows(
                         if !format!("{} {}", agent.name, agent.role).to_lowercase().contains(&query) { return None; }
                         let path = format!("/machines/{}/agents/{}", machine.id, agent.id);
                         let current = route_path() == path;
-                        let initial = agent.name.chars().next().map(|initial| initial.to_uppercase().to_string());
                         Some(view! {
                             <a class="bot-row" class:is-selected=current href=path aria-current=current.then_some("page")
                                 aria-label=format!("{} on {}", agent.name, machine.name)>
                                 <span class="bot-row__avatar">
-                                    <span class="avatar bs-avatar" aria-hidden="true">{initial}</span>
+                                    <span class="avatar bs-avatar" aria-hidden="true">{crate::mascot::face(&agent.name)}</span>
                                     <span class=if online { "status-dot is-online" } else { "status-dot is-offline" } role="img" aria-label=status></span>
                                 </span>
                                 <span class="bot-row__text"><span class="bot-row__name">{agent.name.clone()}</span><span class="bot-row__preview">{agent.role.clone()}</span></span>
