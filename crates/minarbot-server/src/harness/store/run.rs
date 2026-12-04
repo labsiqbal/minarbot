@@ -1,0 +1,605 @@
+//! The entry point of a harness call: resolve the provider instance and the
+//! environment, record the call, lease an MCP session, then run the call under
+//! the turn's deadline.
+
+use super::execute::{execute, Launch, TurnContext};
+use super::home::home;
+use crate::config::WorkspaceConfig;
+use crate::data::{self, agents, error, exists, one, string};
+use crate::harness::{config, label, process, Result};
+use crate::hub::meter::Handle;
+use crate::{turns, web::Failure, AppState};
+use serde_json::{json, Value};
+use std::{collections::HashMap, fs::DirBuilder, os::unix::fs::DirBuilderExt, time::Duration};
+
+/// Whether a call runs in a private home. Claude on the device sign-in runs
+/// with the real HOME; see logins::device_environment.
+const ISOLATED_HOME: bool = false;
+
+/// The turn's MCP session. Dropping it revokes the session.
+struct Lease {
+    state: AppState,
+    id: String,
+    external: bool,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        crate::mcp::revoke_session(&self.state, &self.id);
+        let state = self.state.clone();
+        let id = self.id.clone();
+        let external = self.external;
+        if external {
+            let tasks = self.state.config.harness.revocations.clone();
+            let task = tokio::spawn(async move {
+                let _ = bridge(&state, "revoke", json!({"id":id})).await;
+            });
+            if let Ok(mut tasks) = tasks.lock() {
+                tasks.push(task);
+            };
+        }
+    }
+}
+async fn bridge(state: &AppState, operation: &str, args: Value) -> Result<Value> {
+    let bridge = state
+        .config
+        .harness
+        .test_harness_bridge
+        .as_ref()
+        .ok_or_else(Failure::storage)?;
+    let value: Value = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|_| Failure::storage())?
+        .post(&bridge.origin)
+        .bearer_auth(&bridge.token)
+        .json(&json!({"operation":operation,"args":args}))
+        .send()
+        .await
+        .map_err(|_| error(502, "Harness fixture bridge unavailable."))?
+        .json()
+        .await
+        .map_err(|_| Failure::storage())?;
+    if value.get("error").is_some() {
+        return Err(error(502, "Harness fixture bridge failed."));
+    }
+    Ok(value["value"].clone())
+}
+
+/// Runs one harness call for `turn_id` in `phase` and returns the reply.
+pub async fn run(
+    state: &AppState,
+    turn_id: &str,
+    model: &str,
+    messages: &[Value],
+    phase: &str,
+) -> Result<String> {
+    let memory = phase.starts_with("memory_");
+    let judging = phase == turns::goals::JUDGE || memory;
+    let judge_home = judging
+        .then(process::ProbeHome::new)
+        .transpose()
+        .map_err(|_| Failure::storage())?;
+    let (turn, profile, binding) = load(state, turn_id, phase, memory, judge_home.as_ref())?;
+    let instance_id = string(&profile, "provider_instance");
+    if data::provider_instances::instance(state, instance_id)?
+        .is_some_and(|row| row["enabled"] != 1)
+    {
+        return Err(error(503, "This provider instance is disabled."));
+    }
+    let instance = if instance_id.is_empty() {
+        None
+    } else {
+        data::provider_instances::launch_config(state, instance_id)?
+    };
+    let runtime = instance
+        .as_ref()
+        .map(|instance| instance.0.as_str())
+        .ok_or_else(|| error(503, "Choose a provider instance before starting this task."))?;
+    let executable = instance
+        .as_ref()
+        .and_then(|instance| instance.1.clone())
+        .or_else(|| crate::harness::executable(state, runtime));
+    let instance_args = instance
+        .as_ref()
+        .and_then(|instance| (!instance.2.is_empty()).then(|| instance.2.clone()));
+    let instance_environment = instance
+        .as_ref()
+        .map(|instance| instance.3.clone())
+        .unwrap_or_default();
+    let model_options =
+        serde_json::from_str(string(&profile, "model_options")).unwrap_or_else(|_| json!({}));
+    let mise = executable.as_deref().is_some_and(process::mise_shim);
+    let conversation = turn["channel"]
+        .as_str()
+        .or(turn["thread"].as_str())
+        .unwrap_or("direct");
+    let key = home_key(&turn, conversation, runtime, &binding, memory, judging);
+    let fingerprint = home_fingerprint(&instance, instance_id, model)?;
+    let mut env = environment(state, &turn, turn_id, judging, &instance_environment)?;
+    let test_gateway = state.config.harness.test_mode && instance_id == "codex-test-gateway";
+    let meter = crate::hub::meter::start(
+        state,
+        turn_id,
+        runtime,
+        &env,
+        instance_args.as_deref().unwrap_or_default(),
+        test_gateway,
+        json!({"model": model, "phase": phase}),
+    )?;
+    if let Some(meter) = &meter {
+        meter_environment(&mut env, meter, runtime, test_gateway);
+    }
+    tool_budget(state, &profile, turn_id, &mut env)?;
+    let same_home =
+        home_matches(state, &binding, runtime, model, &key, fingerprint, &mut env).await?;
+    let saved = {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        if judging
+            || exists(
+                &db.connection,
+                "SELECT 1 FROM dispatch_links WHERE target_turn=? AND mode='restart'",
+                [turn_id],
+            )?
+        {
+            None
+        } else if !ISOLATED_HOME || same_home {
+            one(&db.connection,"SELECT session FROM harness_sessions WHERE agent=? AND conversation=? AND runtime=? AND workspace=?",rusqlite::params![turn["agent"].as_str(),conversation,runtime,binding.directory.to_str()])?.map(|v|string(&v,"session").to_owned())
+        } else {
+            None
+        }
+    };
+    let call = start_call(state, &turn, turn_id, model, phase, runtime, memory)?;
+    let (mut lease, token) = mcp_session(state, &turn, turn_id, judging).await?;
+    session_environment(state, &mut env, runtime, &token, judging, mise, &key)?;
+    let secrets = turn_secrets(state, &token, meter.as_ref(), instance_id)?;
+    let operation = |clock| {
+        execute(
+            TurnContext {
+                state,
+                turn: &turn,
+                profile: &profile,
+                runtime,
+                model,
+                messages,
+                phase,
+                call,
+                token: &token,
+                binding: &binding,
+                saved,
+                secrets,
+                model_options: model_options.clone(),
+                meter: meter.as_ref(),
+                memory,
+                judging,
+            },
+            Launch {
+                executable: executable.as_deref(),
+                env,
+                args: instance_args.clone(),
+            },
+            clock,
+        )
+    };
+    // Dropping execute flushes partial output and schedules the ACP cancel. The turn worker
+    // awaits that cleanup before releasing its slot.
+    let result = if memory {
+        let ms = state.config.data.timeout.unwrap_or(90_000).min(90_000);
+        tokio::time::timeout(Duration::from_millis(ms), operation(None))
+            .await
+            .unwrap_or_else(|_| Err(error(502, "Memory engine timed out.")))
+    } else if let Some(ms) = state.config.data.timeout {
+        tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Coding harness timed out. Check workspace changes before retrying; this turn was not replayed."))?
+    } else {
+        let active = config::ActiveClock::new(state, turn_id)?;
+        tokio::select! {
+            biased;
+            failure = active.clock.expired() => return Err(failure),
+            result = operation(Some(active.clock.clone())) => result,
+        }
+    };
+    let result = metered(state, turn_id, meter.as_ref(), result)?;
+    drop(meter);
+    if memory && result.is_err() {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        db.connection.execute(
+            "UPDATE provider_calls SET status='failed',finished=? WHERE seq=? AND status='pending'",
+            rusqlite::params![data::iso(&db.connection, state.config.now())?, call],
+        )?;
+    }
+    if let Some(lease) = lease.as_mut().filter(|lease| lease.external) {
+        bridge(state, "revoke", json!({"id":lease.id})).await?;
+        lease.external = false;
+    }
+    result
+}
+
+/// Reads the turn, its agent and the folder the harness works in.
+fn load(
+    state: &AppState,
+    turn_id: &str,
+    phase: &str,
+    memory: bool,
+    judge_home: Option<&process::ProbeHome>,
+) -> Result<(Value, Value, WorkspaceConfig)> {
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    if memory {
+        turns::memory::completion_agent(db, turn_id, phase)?;
+    }
+    let turn = one(
+        db,
+        "SELECT * FROM turns WHERE id=? AND (? OR status IN('queued','running') AND paused=0)",
+        rusqlite::params![turn_id, memory],
+    )?
+    .ok_or_else(|| error(409, "Task has stopped."))?;
+    let profile = agents::read(db, string(&turn, "agent"))?;
+    let binding = if let Some(home) = judge_home {
+        crate::config::WorkspaceConfig {
+            agent: string(&turn, "agent").into(),
+            directory: home.0.clone(),
+            write: false,
+            managed: false,
+        }
+    } else {
+        turns::harness::workspace(state, db, &turn)?
+            .ok_or_else(|| error(403, "Coding harness requires a host workspace folder."))?
+    };
+    if string(&profile, "provider_instance").is_empty() {
+        return Err(error(
+            503,
+            "Choose a provider instance before starting this task.",
+        ));
+    }
+    Ok((turn, profile, binding))
+}
+
+/// The key of this agent's harness home for the conversation and runtime.
+fn home_key(
+    turn: &Value,
+    conversation: &str,
+    runtime: &str,
+    binding: &WorkspaceConfig,
+    memory: bool,
+    judging: bool,
+) -> String {
+    json!([
+        turn["agent"],
+        if memory {
+            "memory"
+        } else if judging {
+            "goal-judge"
+        } else {
+            conversation
+        },
+        runtime,
+        (!judging).then_some(&binding.directory)
+    ])
+    .to_string()
+}
+
+/// What a harness home was made from; a change makes a new home.
+fn home_fingerprint(
+    instance: &Option<data::provider_instances::LaunchConfig>,
+    instance_id: &str,
+    model: &str,
+) -> Result<String> {
+    let fingerprint = if let Some(instance) = instance {
+        json!([
+            "instance",
+            instance_id,
+            instance.0,
+            instance.1,
+            instance.2,
+            instance.3,
+            model
+        ])
+    } else {
+        return Err(error(
+            503,
+            "Choose a provider instance before starting this task.",
+        ));
+    }
+    .to_string();
+    Ok(fingerprint)
+}
+
+/// The harness environment before metering: the configured variables, the
+/// agent's environment values and the provider instance's environment.
+fn environment(
+    state: &AppState,
+    turn: &Value,
+    turn_id: &str,
+    judging: bool,
+    instance_environment: &HashMap<String, String>,
+) -> Result<HashMap<String, String>> {
+    let mut env = state.config.harness.environment.clone();
+    if !judging {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        env.extend(data::environment::values(
+            state,
+            &guard.connection,
+            turn_id,
+            string(turn, "agent"),
+        )?);
+    }
+    env.extend(instance_environment.clone());
+    Ok(env)
+}
+
+/// Points the provider client at the in-process meter.
+fn meter_environment(
+    env: &mut HashMap<String, String>,
+    meter: &Handle<'_>,
+    runtime: &str,
+    test_gateway: bool,
+) {
+    match runtime {
+        "claude" => env.insert("ANTHROPIC_BASE_URL".into(), meter.url.clone()),
+        "codex" if test_gateway => {
+            env.insert("MINARBOT_GATEWAY_BASE_URL".into(), meter.url.clone())
+        }
+        _ => None,
+    };
+    // Provider clients must reach the in-process meter directly.
+    env.insert("NO_PROXY".into(), "*".into());
+    env.insert("no_proxy".into(), "*".into());
+}
+
+/// Passes the agent's remaining tool budget to the harness.
+fn tool_budget(
+    state: &AppState,
+    profile: &Value,
+    turn_id: &str,
+    env: &mut HashMap<String, String>,
+) -> Result<()> {
+    if let Some(tool_budget) = profile["tool_budget"].as_i64() {
+        // A continuation (question answer, restart) keeps the attempt's
+        // budget; resume and reassign reset `tool_budget_used` first.
+        let used = {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            one(
+                &guard.connection,
+                "SELECT tool_budget_used FROM turns WHERE id=?",
+                [turn_id],
+            )?
+            .and_then(|row| row["tool_budget_used"].as_i64())
+            .unwrap_or(0)
+        };
+        env.insert(
+            "MINARBOT_TOOL_BUDGET".into(),
+            (tool_budget - used).max(0).to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether the harness home for `key` still matches `fingerprint`. With
+/// private homes, makes a new home when it does not.
+async fn home_matches(
+    state: &AppState,
+    binding: &WorkspaceConfig,
+    runtime: &str,
+    model: &str,
+    key: &str,
+    fingerprint: String,
+    env: &mut HashMap<String, String>,
+) -> Result<bool> {
+    let same_home;
+    {
+        let mut homes = state.config.harness.homes.lock().await;
+        same_home = homes.get(key).is_some_and(|h| h.fingerprint == fingerprint);
+        if ISOLATED_HOME {
+            if !same_home {
+                let root =
+                    config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
+                if std::iter::once(binding)
+                    .chain(&state.config.workspaces)
+                    .any(|workspace| {
+                        root.starts_with(&workspace.directory)
+                            || workspace.directory.starts_with(&root)
+                    })
+                {
+                    return Err(error(409, "Harness homes must be outside working folders."));
+                }
+                homes.remove(key);
+                homes.insert(
+                    key.to_owned(),
+                    home(&root, runtime, None, None, None, model, fingerprint)?,
+                );
+            }
+            env.extend(
+                homes
+                    .get(key)
+                    .ok_or_else(Failure::storage)?
+                    .environment
+                    .clone(),
+            );
+        }
+    }
+    Ok(same_home)
+}
+
+/// Marks the turn running and records the pending provider call. Returns
+/// the call's sequence number.
+fn start_call(
+    state: &AppState,
+    turn: &Value,
+    turn_id: &str,
+    model: &str,
+    phase: &str,
+    runtime: &str,
+    memory: bool,
+) -> Result<i64> {
+    let call = {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        if memory {
+            turns::memory::completion_agent(&db.connection, turn_id, phase)?;
+        } else if db.connection.execute("UPDATE turns SET status='running',started_at=coalesce(started_at,?) WHERE id=? AND status IN('queued','running') AND paused=0",rusqlite::params![data::iso(&db.connection,state.config.now())?,turn_id])? == 0 {
+            return Err(process::stopped());
+        }
+        db.connection.execute("INSERT INTO provider_calls(turn,agent,model,origin,purpose,phase,family,account,status,created) VALUES(?,?,?,'local-harness',?,? ,?,'','pending',?)",rusqlite::params![turn_id,turn["agent"].as_str(),if model.is_empty(){label(runtime)}else{model},if phase=="routing"{"routing"}else{"completion"},phase,runtime,data::iso(&db.connection,state.config.now())?])?;
+        if !memory {
+            state.events.turn(&db.connection, turn_id)?;
+        }
+        db.connection.last_insert_rowid()
+    };
+    if !memory {
+        state.turns.mark_started(turn_id);
+    }
+    Ok(call)
+}
+
+/// Mints the turn's MCP session. Returns its lease and token; private
+/// completions get neither.
+async fn mcp_session(
+    state: &AppState,
+    turn: &Value,
+    turn_id: &str,
+    judging: bool,
+) -> Result<(Option<Lease>, String)> {
+    let external = if !judging && state.config.harness.test_harness_bridge.is_some() {
+        bridge(
+            state,
+            "mint",
+            json!({"agent":turn["agent"],"turn":turn_id,"scopes":["orchestration"],"ttlMs":120000}),
+        )
+        .await?
+    } else {
+        Value::Null
+    };
+    let (id, token) = if judging {
+        (String::new(), String::new())
+    } else if external.is_null() {
+        crate::mcp::mint_session(state, string(turn, "agent"), turn_id)?
+    } else {
+        (
+            string(&external, "id").to_owned(),
+            string(&external, "token").to_owned(),
+        )
+    };
+    if !judging && !external.is_null() {
+        crate::mcp::register_external_session(state, &id, &token, string(turn, "agent"), turn_id)?;
+    }
+    if !judging && (id.is_empty() || token.is_empty() || token.len() > 4096) {
+        return Err(error(
+            502,
+            "Minarbot MCP issuer returned an invalid session.",
+        ));
+    }
+    let lease = (!judging).then(|| Lease {
+        state: state.clone(),
+        id,
+        external: !external.is_null(),
+    });
+    Ok((lease, token))
+}
+
+/// Adds the MCP session, runtime and mise variables to the environment.
+fn session_environment(
+    state: &AppState,
+    env: &mut HashMap<String, String>,
+    runtime: &str,
+    token: &str,
+    judging: bool,
+    mise: bool,
+    key: &str,
+) -> Result<()> {
+    if !judging {
+        if runtime == "claude" {
+            env.insert(
+                "MCP_TOOL_TIMEOUT".into(),
+                ((crate::files::components::FORM_WAIT_SECONDS + 10) * 1000).to_string(),
+            );
+        }
+        env.insert("MINARBOT_MCP_TOKEN".into(), token.to_owned());
+        env.insert("MINARBOT_MCP_URL".into(), crate::mcp::url(state));
+    }
+    if runtime == "hermes" {
+        env.extend(process::HERMES_ENV.map(|(key, value)| (key.into(), value.into())));
+    }
+    if mise {
+        // mise records trust in its state dir. A turn on the owner's HOME keeps
+        // that HOME, where device sign-ins such as Claude's live, and gets a
+        // private mise state dir per binding so the owner's state is untouched.
+        if !env.contains_key("HOME") {
+            use sha2::{Digest, Sha256};
+            let root =
+                config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
+            let digest = format!("{:x}", Sha256::digest(key.as_bytes()));
+            let mise_state = root
+                .join(format!("mise-{}", &digest[..16]))
+                .join(".local/state/mise");
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&mise_state)
+                .map_err(|_| Failure::storage())?;
+            env.insert(
+                "MISE_STATE_DIR".into(),
+                mise_state.to_string_lossy().into_owned(),
+            );
+        }
+        process::configure_mise(env);
+    }
+    Ok(())
+}
+
+/// Every value redacted from the harness output and logs.
+fn turn_secrets(
+    state: &AppState,
+    token: &str,
+    meter: Option<&Handle<'_>>,
+    instance_id: &str,
+) -> Result<Vec<String>> {
+    let instance_secrets = {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        data::provider_instances::secret_environment_values(state, &guard.connection, instance_id)?
+    };
+    let mut secrets = vec![token.to_owned()];
+    secrets.extend(meter.map(|meter| meter.secret().to_owned()));
+    secrets.extend(instance_secrets);
+    {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        secrets.extend(crate::mcp::secrets::project(
+            state,
+            &guard.connection,
+            None,
+        )?);
+        secrets.extend(crate::computer::vault::redactions(
+            state,
+            &guard.connection,
+        )?);
+    }
+    Ok(secrets)
+}
+
+/// The call result after metering: a meter failure wins, and a metered call
+/// that failed while its turn was queued again reports that the turn stopped.
+fn metered(
+    state: &AppState,
+    turn_id: &str,
+    meter: Option<&Handle<'_>>,
+    result: Result<String>,
+) -> Result<Result<String>> {
+    let result = if let Some(failure) = meter.and_then(|meter| meter.failure()) {
+        Err(failure)
+    } else if meter.is_some() && result.is_err() {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        // A tool can park the turn before the CLI's next POST. Preserve the
+        // queue even if a local decision already cleared the paused flag.
+        if exists(
+            &db.connection,
+            "SELECT 1 FROM turns WHERE id=? AND status='queued'",
+            [turn_id],
+        )? {
+            Err(error(409, "Turn stopped."))
+        } else {
+            result
+        }
+    } else {
+        result
+    };
+    Ok(result)
+}

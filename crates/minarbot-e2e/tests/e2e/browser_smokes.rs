@@ -532,6 +532,51 @@ async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()>
 }
 
 #[tokio::test]
+async fn pasted_image_shows_a_thumbnail_in_the_composer_and_removes() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    let bytes = minarbot_testkit::image::png(40, 30, [40, 120, 220, 255])?;
+    let bytes = bytes
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    browser::smoke("composer-thumbnail", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.find("textbox", "Message Smoke Agent").await?;
+        page.evaluate(&format!(
+            "(() => {{ const data = new DataTransfer(); \
+             data.items.add(new File([new Uint8Array([{bytes}])], 'pasted.png', {{ type: 'image/png' }})); \
+             const box = document.getElementById('message'); box.focus(); \
+             box.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); \
+             return true; }})()"
+        ))
+        .await?;
+        let group = page.find("group", "Composer attachments").await?;
+        page.find_in("image", "pasted.png", Some(group)).await?;
+        until("the thumbnail image to load", || async {
+            let loaded = page
+                .evaluate("document.querySelector('.composer-attachment__image')?.naturalWidth ?? 0")
+                .await?;
+            Ok((loaded.as_u64() == Some(40)).then_some(()))
+        })
+        .await?;
+        page.click("button", "Remove pasted.png").await?;
+        page.gone("image", "pasted.png").await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn new_agent_dialog_closes_and_lists_the_created_agent() -> Result<()> {
     let root = TestRoot::new()?;
     let model = catalog_model().await?;
