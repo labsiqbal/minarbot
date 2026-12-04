@@ -1,4 +1,5 @@
 mod changes;
+mod composer_files;
 mod controls;
 mod files;
 mod guide;
