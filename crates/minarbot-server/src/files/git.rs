@@ -5,6 +5,8 @@ use std::{
     process::Stdio,
 };
 use tokio::io::AsyncReadExt;
+#[path = "git_snapshot.rs"]
+mod snapshot;
 #[path = "git_writes.rs"]
 #[allow(dead_code)]
 pub(crate) mod writes;
