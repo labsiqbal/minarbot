@@ -1,0 +1,303 @@
+//! One harness call for a turn, in stages: prepare, launch, start the harness
+//! session, stream the reply, then persist it.
+
+use super::launch;
+use super::prepare::{self, Prepared};
+use super::sessions::save_session;
+use super::{acp, claude, codex, pi};
+use crate::data::{self, error, one, string};
+use crate::harness::{config, process::Process, snapshot::Snapshot, Result};
+use crate::{turns, web::Failure, AppState};
+use serde_json::{json, Value};
+use std::{collections::HashMap, path::Path, time::Duration};
+
+/// What every stage of one harness call reads.
+pub(super) struct TurnContext<'a> {
+    pub(super) state: &'a AppState,
+    pub(super) turn: &'a Value,
+    pub(super) profile: &'a Value,
+    pub(super) runtime: &'a str,
+    pub(super) model: &'a str,
+    pub(super) messages: &'a [Value],
+    pub(super) phase: &'a str,
+    /// The `provider_calls` row of this call.
+    pub(super) call: i64,
+    /// The turn's MCP session token; empty for private completions.
+    pub(super) token: &'a str,
+    pub(super) binding: &'a crate::config::WorkspaceConfig,
+    /// The harness session to resume.
+    pub(super) saved: Option<String>,
+    pub(super) secrets: Vec<String>,
+    pub(super) model_options: Value,
+    pub(super) meter: Option<&'a crate::hub::meter::Handle<'a>>,
+    /// A memory completion, which also runs on finished turns.
+    pub(super) memory: bool,
+    /// A private completion (goal judge or memory) that may use no tools.
+    pub(super) judging: bool,
+}
+
+/// How the harness process is launched.
+pub(super) struct Launch<'a> {
+    pub(super) executable: Option<&'a Path>,
+    pub(super) env: HashMap<String, String>,
+    pub(super) args: Option<Vec<String>>,
+}
+
+/// The state of the harness stream across prompts.
+pub(super) struct Stream {
+    /// The harness session or thread ID.
+    pub(super) session: String,
+    /// The last JSON-RPC request ID.
+    pub(super) seq: i64,
+    pub(super) snapshot: Snapshot,
+    /// Token usage reported for the current prompt.
+    pub(super) usage: [Option<i64>; 2],
+    pub(super) acp_segment: i64,
+    pub(super) claude_message: String,
+    /// Claude tool calls by ID: the tool name and, for Bash, its command.
+    pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
+}
+
+/// Whether the reply to the current prompt is complete.
+#[derive(PartialEq, Eq)]
+pub(super) enum Flow {
+    Next,
+    Done,
+}
+
+/// Runs one harness call and returns the reply, or an empty reply when the
+/// turn was paused meanwhile.
+///
+/// When the call fails or its future is dropped, locals drop in reverse order:
+/// the stream's snapshot saves the partial reply first, then `child` schedules
+/// the harness cancel, then Pi's extension folder and the CodeGraph server go.
+pub(super) async fn execute(
+    ctx: TurnContext<'_>,
+    launch: Launch<'_>,
+    clock: Option<config::TurnClock>,
+) -> Result<String> {
+    let executable = launch.executable.ok_or_else(|| {
+        error(
+            503,
+            "Coding runtime requires an installed executable on PATH.",
+        )
+    })?;
+    let prepared = prepare::prepare(&ctx).await?;
+    let mut session = ctx
+        .saved
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // Pi loads its extension from this folder, so it lives as long as the process.
+    let (args, _extension_home) = launch::args(&ctx, executable, &prepared, &session, launch.args)?;
+    let mut child = launch::spawn(&ctx, executable, &args, &launch.env)?;
+    let process = child.process.as_mut().ok_or_else(Failure::storage)?;
+    if !ctx.judging {
+        process.record_stderr(ctx.state, ctx.call, &ctx.secrets);
+    }
+    process.clock = clock;
+    let mut seq = 0;
+    match ctx.runtime {
+        "codex" => session = codex::start(&ctx, process, &mut seq, &prepared).await?,
+        "claude" => claude::start(&ctx, process).await?,
+        "pi" => pi::start(process, &prepared.native_model).await?,
+        _ => {
+            session =
+                acp::start(&ctx, process, &mut seq, &mut child.notification, &prepared).await?
+        }
+    }
+    if ctx.runtime != "pi" && !ctx.judging {
+        save_session(
+            ctx.state,
+            ctx.turn,
+            ctx.runtime,
+            &ctx.binding.directory,
+            &session,
+        )?;
+    }
+    let Prepared {
+        instructions,
+        prompt,
+        ..
+    } = prepared;
+    let estimated_input = (prompt.len() as i64 + 3) / 4;
+    let mut stream = Stream {
+        session,
+        seq,
+        snapshot: Snapshot::new(
+            ctx.state,
+            ctx.call,
+            string(ctx.turn, "id"),
+            ctx.secrets.clone(),
+        )
+        .private(ctx.judging),
+        usage: [None, None],
+        acp_segment: 0,
+        claude_message: String::new(),
+        claude_tools: HashMap::new(),
+    };
+    let usage = prompts(&ctx, process, &mut stream, &instructions, prompt).await?;
+    child.notification = None;
+    finish(&ctx, stream.snapshot, usage, estimated_input)
+}
+
+/// Sends the prompt and reads the reply, then once more with the done-check
+/// reminder if the agent stopped early. Returns the summed usage.
+async fn prompts(
+    ctx: &TurnContext<'_>,
+    process: &mut Process,
+    stream: &mut Stream,
+    instructions: &str,
+    mut prompt: String,
+) -> Result<[Option<i64>; 2]> {
+    let TurnContext {
+        state,
+        turn,
+        profile,
+        model,
+        phase,
+        meter,
+        ..
+    } = *ctx;
+    let turn_id = string(turn, "id");
+    let mut usage = [None, None];
+    for pass in 0..2 {
+        if meter.is_none() {
+            let effect = crate::computer::hub::before_effect(
+                state,
+                turn_id,
+                "provider",
+                json!({"model": model, "phase": phase}),
+            )
+            .await?;
+            crate::computer::hub::finish_effect(state, effect, "succeeded").await?;
+        }
+        let prompt_id = send_prompt(ctx, process, stream, pass, instructions, &prompt).await?;
+        stream.usage = [None, None];
+        read_reply(ctx, process, stream, &prompt_id).await?;
+        usage = if pass == 0 {
+            stream.usage
+        } else {
+            [
+                usage[0].zip(stream.usage[0]).map(|(a, b)| a + b),
+                usage[1].zip(stream.usage[1]).map(|(a, b)| a + b),
+            ]
+        };
+        if pass == 0 {
+            if let Some(reason) = reminder(state, turn, profile, phase)? {
+                prompt = reason;
+                continue;
+            }
+        }
+        break;
+    }
+    Ok(usage)
+}
+
+/// Sends one prompt. Returns the request ID that completes it, if any.
+async fn send_prompt(
+    ctx: &TurnContext<'_>,
+    process: &mut Process,
+    stream: &mut Stream,
+    pass: i32,
+    instructions: &str,
+    prompt: &str,
+) -> Result<Value> {
+    match ctx.runtime {
+        "codex" => {
+            codex::prompt(ctx, process, stream, instructions, prompt).await?;
+            Ok(Value::Null)
+        }
+        "claude" => {
+            process
+                .send(json!({"type":"user","message":{"role":"user","content":prompt}}))
+                .await?;
+            Ok(Value::Null)
+        }
+        "pi" => {
+            process
+                .send(json!({"id":2+pass,"type":"prompt","message":prompt}))
+                .await?;
+            Ok(json!(2 + pass))
+        }
+        _ => acp::prompt(process, stream, instructions, prompt).await,
+    }
+}
+
+/// Reads harness output until the reply to the current prompt is complete,
+/// saving the partial reply while the harness is quiet.
+async fn read_reply(
+    ctx: &TurnContext<'_>,
+    process: &mut Process,
+    stream: &mut Stream,
+    prompt_id: &Value,
+) -> Result<()> {
+    loop {
+        let value = tokio::select! {value=process.next()=>value?,_=tokio::time::sleep(Duration::from_millis(40))=>{stream.snapshot.flush()?;continue;}};
+        let flow = match ctx.runtime {
+            "codex" => codex::event(ctx, process, stream, &value).await?,
+            "claude" => claude::event(ctx, process, stream, &value).await?,
+            "pi" => pi::event(ctx, process, stream, &value).await?,
+            _ => acp::event(ctx, process, stream, prompt_id, &value).await?,
+        };
+        if flow == Flow::Done {
+            return Ok(());
+        }
+    }
+}
+
+/// Saves the reply and its usage, unless the turn was paused meanwhile.
+fn finish(
+    ctx: &TurnContext<'_>,
+    mut snapshot: Snapshot,
+    usage: [Option<i64>; 2],
+    estimated_input: i64,
+) -> Result<String> {
+    let TurnContext {
+        state,
+        turn,
+        call,
+        memory,
+        ..
+    } = *ctx;
+    // Coordination tools can pause turn while harness process reports its
+    // terminal event. Preserve stream receipt and let scheduler resume turn.
+    // Memory calls run on finished turns, so the turn state does not apply.
+    let paused = !memory && {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        one(
+            &guard.connection,
+            "SELECT status,paused FROM turns WHERE id=?",
+            [string(turn, "id")],
+        )?
+        .is_some_and(|row| row["status"] != "running" || row["paused"] == 1)
+    };
+    if paused {
+        snapshot.flush()?;
+        return Ok(String::new());
+    }
+    let reply = snapshot.finish()?;
+    let db = state.database.lock().map_err(|_| Failure::storage())?;
+    db.connection.execute("UPDATE provider_calls SET status='received',finished=?,input_tokens=?,output_tokens=?,total_tokens=? WHERE seq=? AND status='pending'",rusqlite::params![data::iso(&db.connection,state.config.now())?,usage[0],usage[1],usage[0].zip(usage[1]).map(|(a,b)|a+b),call])?;
+    if state.auth.is_none() && !memory {
+        turns::goals::account_unmetered(
+            &db.connection,
+            string(turn, "id"),
+            call,
+            estimated_input + (reply.len() as i64 + 3) / 4,
+        )?;
+    }
+    Ok(reply)
+}
+
+pub(super) fn reminder(
+    state: &AppState,
+    turn: &Value,
+    profile: &Value,
+    phase: &str,
+) -> Result<Option<String>> {
+    if phase != "answer" {
+        return Ok(None);
+    }
+    let db = state.database.lock().map_err(|_| Failure::storage())?;
+    turns::harness::reminder(&db.connection, turn, profile)
+}

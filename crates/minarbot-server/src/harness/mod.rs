@@ -9,7 +9,7 @@ mod snapshot;
 mod store;
 
 use crate::{
-    data::{self, all, error, one, string},
+    data::{self, error, one, string},
     web::Failure,
     AppState,
 };
