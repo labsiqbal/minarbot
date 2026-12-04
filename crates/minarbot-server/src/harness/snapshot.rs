@@ -237,6 +237,7 @@ impl Drop for Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::all;
 
     /// A database with one running turn and two pending provider calls.
     fn fixture() -> crate::db::Result<(process::ProbeHome, AppState)> {
