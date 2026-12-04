@@ -1,0 +1,10 @@
+# cargo-nextest settings. CI runs the workspace tests with the `ci` profile;
+# `cargo test` keeps working everywhere else.
+
+[profile.default]
+# Flag tests that run for over a minute; most finish in a few seconds.
+slow-timeout = { period = "60s" }
+
+[profile.ci]
+# Report every failure in a shard, not only the first.
+fail-fast = false

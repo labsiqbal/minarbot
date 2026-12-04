@@ -38,7 +38,7 @@ Background model work (titles, summaries, memory extraction) runs through a harn
 
 ## Rust
 
-CI runs `cargo build --workspace` and `cargo test --workspace` from the repository root.
+CI runs `cargo build --workspace` and the workspace tests with cargo-nextest from the repository root, splitting the e2e binary across four parallel jobs (see `docs/testing.md`).
 Check formatting with `cargo fmt --check`.
 Run `cargo clippy --workspace --all-targets -- -D warnings`.
 Keep each Rust file at or under 800 lines: when a change would pass it, split the file by responsibility into a module folder first. `cargo xtask file-size` checks this in CI; files listed in `crates/xtask/file-size-baseline.txt` may only shrink, and `cargo xtask file-size --update` lowers their counts.
