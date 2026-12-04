@@ -474,13 +474,18 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
             || name.as_str().starts_with("x-forwarded-")
             || name.as_str().starts_with("tailscale-user-")
     });
-    let local = trusted_loopback(
-        &state.origin,
-        origin,
-        peer,
-        forwarded,
-        state.config.test_remote_pairing,
-    );
+    // A paired machine's agent request, admitted by its agent access grant.
+    let local = request
+        .extensions()
+        .get::<crate::computer::Forwarded>()
+        .is_some()
+        || trusted_loopback(
+            &state.origin,
+            origin,
+            peer,
+            forwarded,
+            state.config.test_remote_pairing,
+        );
     let path = request.uri().path();
     let pairing_path = matches!(path, "/pair" | MANAGE | ISSUE | REVOKE);
     if pairing_path {

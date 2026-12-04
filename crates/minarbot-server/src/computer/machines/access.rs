@@ -1,0 +1,387 @@
+//! Agent access: the owner of a paired machine uses this machine's agents
+//! with the full interface. The owner of the agents grants it per machine,
+//! which adds a scope to the peer token issued to that machine. The other
+//! machine then forwards its browser's agent requests here with that token,
+//! and they run as the local owner's requests, limited to agent routes.
+
+use super::{
+    credentials::{authorize, crypt},
+    fields, hash, request_id,
+    requests::{connection, peer_client, RemoteRequest},
+    row, tx, visible, with_db,
+};
+use crate::computer::{error, Result};
+use crate::files::{one, text};
+use crate::web::Failure;
+use crate::AppState;
+use axum::{
+    body::Body,
+    extract::{Request, State},
+    http::{header, HeaderName, HeaderValue, Method},
+    middleware::Next,
+    response::Response,
+};
+use rusqlite::{params, Connection};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+/// The peer token scope that lets a paired machine use agents here.
+pub(super) const AGENT_ACCESS_SCOPE: &str = "agents:operate";
+/// Marks a request forwarded by a paired machine for agent access.
+const FORWARD_HEADER: &str = "x-minarbot-agent-access";
+/// Sent with roster reads by machines that understand `agentAccess` and
+/// `hidden`; older machines reject unknown roster fields.
+pub(super) const ROSTER_HEADER: &str = "x-minarbot-roster";
+pub(super) const ACCESS_OFF: &str =
+    "Agent access is off. Turn it on for this machine in Settings > Machines on the paired machine.";
+
+/// A forwarded request that the pairing gate treats as the local owner's.
+#[derive(Clone)]
+pub(crate) struct Forwarded;
+
+/// Whether a request may be forwarded: the agents, their conversations,
+/// files and approvals, and what the agent form reads. Settings, Vault,
+/// machines, updates and Computer stay with the machine's own owner.
+pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
+    if path.contains("..") || path.contains("//") || path.contains(['%', '\\']) {
+        return false;
+    }
+    let read = matches!(*method, Method::GET | Method::HEAD);
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match parts.as_slice() {
+        ["api", "agents"] => true,
+        ["api", "agents", id, rest @ ..] => !id.is_empty() && rest.first() != Some(&"computer"),
+        ["api", "threads", id, ..] | ["api", "turns", id, ..] | ["api", "turn-waits", id] => {
+            !id.is_empty()
+        }
+        ["api", "provider-instances"]
+        | ["api", "provider-instances", _, "models"]
+        | ["api", "projects"]
+        | ["api", "projects", _]
+        | ["api", "environment"] => read,
+        _ => false,
+    }
+}
+
+/// Whether the token issued to a paired machine carries agent access.
+pub(super) fn granted(db: &Connection, token_id: &str) -> Result<bool> {
+    Ok(one(
+        db,
+        "SELECT scopes FROM mcp_server_tokens WHERE id=?",
+        [token_id],
+    )?
+    .is_some_and(|row| {
+        serde_json::from_str::<Vec<String>>(text(&row, "scopes"))
+            .is_ok_and(|scopes| scopes.iter().any(|s| s == AGENT_ACCESS_SCOPE))
+    }))
+}
+
+/// Whether the paired machine lets this machine use its agents, as its last
+/// roster said.
+pub(super) fn offered(db: &Connection, token_id: &str) -> Result<bool> {
+    Ok(one(
+        db,
+        "SELECT allowed FROM computer_peer_access WHERE token_id=?",
+        [token_id],
+    )?
+    .is_some_and(|row| row["allowed"] == 1))
+}
+
+/// `POST /api/machines/agent-access`: grants or revokes agent access for a
+/// paired machine.
+pub(super) fn set_agent_access(s: &AppState, v: &Value) -> Result<Value> {
+    fields(v, &["id", "environmentId", "allowed"])?;
+    let id = request_id(&v["id"])?;
+    let machine = request_id(&v["environmentId"])?;
+    let allowed = v["allowed"]
+        .as_bool()
+        .ok_or_else(|| error(400, "Agent access setting is invalid."))?;
+    let fingerprint = hash(&json!({"agentAccess":machine,"allowed":allowed}));
+    tx(s, |db| {
+        let token = one(
+            db,
+            "SELECT t.id,t.scopes FROM paired_machines m
+            JOIN mcp_server_tokens t ON t.id=m.local_token_id
+            WHERE m.environment_id=? AND m.state='paired' AND t.kind='peer' AND t.revoked IS NULL",
+            [&machine],
+        )?
+        .ok_or_else(|| error(409, "Pair this machine again before enabling agent access."))?;
+        if let Some(old) = one(db, "SELECT request FROM machine_commands WHERE id=?", [&id])? {
+            if old["request"] != fingerprint {
+                return Err(error(409, "Request ID was already used."));
+            }
+            return Ok(());
+        }
+        let mut scopes: Vec<String> =
+            serde_json::from_str(text(&token, "scopes")).map_err(|_| Failure::storage())?;
+        scopes.retain(|scope| scope != AGENT_ACCESS_SCOPE);
+        if allowed {
+            scopes.push(AGENT_ACCESS_SCOPE.into());
+        }
+        scopes.sort();
+        db.execute(
+            "UPDATE mcp_server_tokens SET scopes=? WHERE id=?",
+            params![json!(scopes).to_string(), text(&token, "id")],
+        )?;
+        db.execute(
+            "INSERT INTO machine_commands VALUES(?,?,?,NULL)",
+            params![id, fingerprint, machine],
+        )?;
+        Ok(())
+    })?;
+    visible(s, &row(s, &machine)?)
+}
+
+/// The machine id and the `/api/...` path of a forwarding request
+/// (`/api/machines/{id}/forward/{path}`).
+pub(in crate::computer) fn forward_target(path: &str) -> Option<(&str, String)> {
+    let rest = path.strip_prefix("/api/machines/")?;
+    let (machine, rest) = rest.split_once("/forward/")?;
+    Some((machine, format!("/api/{rest}")))
+}
+
+/// Recently checked routes to paired machines, so each forwarded request does
+/// not repeat the identity check.
+type Routes = Mutex<HashMap<String, (String, reqwest::Client, Instant)>>;
+fn routes() -> &'static Routes {
+    static ROUTES: OnceLock<Routes> = OnceLock::new();
+    ROUTES.get_or_init(Default::default)
+}
+const ROUTE_TTL: Duration = Duration::from_secs(60);
+
+const REQUEST_HEADERS: [HeaderName; 4] = [
+    header::CONTENT_TYPE,
+    header::ACCEPT,
+    header::RANGE,
+    HeaderName::from_static("last-event-id"),
+];
+const RESPONSE_HEADERS: [HeaderName; 9] = [
+    header::CONTENT_TYPE,
+    header::CONTENT_LENGTH,
+    header::CONTENT_DISPOSITION,
+    header::CONTENT_ENCODING,
+    header::CONTENT_RANGE,
+    header::CACHE_CONTROL,
+    header::ETAG,
+    header::LAST_MODIFIED,
+    header::CONTENT_SECURITY_POLICY,
+];
+
+/// Forwards the local owner's agent request to a paired machine and streams
+/// its response back.
+pub(in crate::computer) async fn forward(
+    s: &AppState,
+    request: Request,
+    machine: &str,
+    path: &str,
+) -> Result<Response> {
+    let method = request.method().clone();
+    if request.headers().contains_key(header::AUTHORIZATION) {
+        return Err(error(
+            403,
+            "Agent access requires the local owner in Minarbot.",
+        ));
+    }
+    // The paired machine checks each body; changes must come from this
+    // Minarbot's own pages.
+    if !matches!(method, Method::GET | Method::HEAD)
+        && !crate::allowed(s, crate::text_header(request.headers(), "origin"))
+    {
+        return Err(error(403, "Request must originate from Minarbot."));
+    }
+    if !forwardable(&method, path) {
+        return Err(error(404, "Route not found."));
+    }
+    let machine = request_id(&json!(machine))?;
+    let paired = row(s, &machine)?;
+    if paired["state"] != "paired" {
+        return Err(error(409, "Pair this machine again to use its agents."));
+    }
+    if !with_db(s, |db| offered(db, text(&paired, "local_token_id")))? {
+        return Err(Failure::new(403, "agent_access_off", ACCESS_OFF));
+    }
+    let origin = text(&paired, "origin");
+    let token = crypt(s, text(&paired, "token"), origin, false)?;
+    let cached = routes()
+        .lock()
+        .ok()
+        .and_then(|routes| routes.get(&machine).cloned())
+        .filter(|(_, _, checked)| checked.elapsed() < ROUTE_TTL);
+    let (base, client) = match cached {
+        Some((base, client, _)) => (base, client),
+        None => {
+            let route = connection(
+                s,
+                origin,
+                &machine,
+                &peer_client()?,
+                RemoteRequest::Standard,
+            )
+            .await
+            .map_err(|_| error(503, "Paired machine is offline."))?;
+            if let Ok(mut routes) = routes().lock() {
+                routes.insert(
+                    machine.clone(),
+                    (route.origin.clone(), route.client.clone(), Instant::now()),
+                );
+            }
+            (route.origin, route.client)
+        }
+    };
+    let query = request
+        .uri()
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    let mut outbound = client
+        .request(method, format!("{base}{path}{query}"))
+        .bearer_auth(&token)
+        .header(FORWARD_HEADER, "1");
+    for name in REQUEST_HEADERS {
+        if let Some(value) = request.headers().get(&name) {
+            outbound = outbound.header(name, value.clone());
+        }
+    }
+    // Live streams stay open; other requests, uploads included, get a bound.
+    if !path.ends_with("/stream") {
+        outbound = outbound.timeout(Duration::from_secs(600));
+    }
+    let body = reqwest::Body::wrap_stream(request.into_body().into_data_stream());
+    let response = outbound.body(body).send().await.map_err(|_| {
+        if let Ok(mut routes) = routes().lock() {
+            routes.remove(&machine);
+        }
+        error(503, "Paired machine is offline.")
+    })?;
+    let mut builder = Response::builder().status(response.status().as_u16());
+    for name in RESPONSE_HEADERS {
+        if let Some(value) = response.headers().get(&name) {
+            builder = builder.header(name, value.clone());
+        }
+    }
+    builder
+        .body(Body::from_stream(response.bytes_stream()))
+        .map_err(|_| Failure::storage())
+}
+
+/// Admits a request a paired machine forwarded for agent access, so the rest
+/// of the router handles it as the local owner's.
+pub(crate) async fn gate(State(s): State<AppState>, mut request: Request, next: Next) -> Response {
+    if !request.headers().contains_key(FORWARD_HEADER) {
+        return next.run(request).await;
+    }
+    match admit(&s, &mut request).await {
+        Ok(()) => next.run(request).await,
+        Err(failure) => crate::json_response(
+            failure.status,
+            json!({"error": failure.message, "code": failure.code}),
+        ),
+    }
+}
+
+async fn admit(s: &AppState, request: &mut Request) -> Result<()> {
+    let headers = request.headers();
+    if s.auth.is_some()
+        || headers.contains_key(header::ORIGIN)
+        || headers.contains_key(header::COOKIE)
+    {
+        return Err(error(403, "Agent access is unavailable."));
+    }
+    let auth = authorize(s, crate::text_header(headers, "authorization")).await?;
+    let paired = with_db(s, |db| {
+        one(
+            db,
+            "SELECT 1 FROM paired_machines WHERE local_token_id=? AND state='paired'",
+            [text(&auth, "id")],
+        )
+    })?
+    .is_some();
+    let scoped = auth["scopes"]
+        .as_array()
+        .is_some_and(|scopes| scopes.contains(&json!(AGENT_ACCESS_SCOPE)));
+    if !paired || !scoped {
+        return Err(Failure::new(403, "agent_access_off", ACCESS_OFF));
+    }
+    if !forwardable(request.method(), request.uri().path()) {
+        return Err(error(404, "Route not found."));
+    }
+    let host = s
+        .origin
+        .split_once("://")
+        .map_or(s.origin.as_str(), |(_, host)| host);
+    let headers = request.headers_mut();
+    let forwarded: Vec<HeaderName> = headers
+        .keys()
+        .filter(|name| {
+            let name = name.as_str();
+            name == "forwarded"
+                || name.starts_with("x-forwarded-")
+                || name.starts_with("tailscale-user-")
+        })
+        .cloned()
+        .collect();
+    for name in forwarded {
+        headers.remove(name);
+    }
+    headers.remove(header::AUTHORIZATION);
+    headers.remove(FORWARD_HEADER);
+    let value = |text: &str| HeaderValue::from_str(text).map_err(|_| Failure::storage());
+    headers.insert(header::HOST, value(host)?);
+    headers.insert(header::ORIGIN, value(&s.origin)?);
+    headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+    request.extensions_mut().insert(Forwarded);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_agent_routes_are_forwarded() {
+        let get = Method::GET;
+        let post = Method::POST;
+        for path in [
+            "/api/agents",
+            "/api/agents/a1/turns",
+            "/api/agents/a1/turns/stream",
+            "/api/agents/a1/files/f1",
+            "/api/threads/t1/harness-approvals/h1",
+            "/api/turns/u1/inspect",
+            "/api/turn-waits/w1",
+        ] {
+            assert!(forwardable(&post, path), "{path}");
+        }
+        assert!(forwardable(&get, "/api/provider-instances/p1/models"));
+        assert!(forwardable(&get, "/api/environment"));
+        for (method, path) in [
+            (&post, "/api/provider-instances"),
+            (&post, "/api/environment"),
+            (&get, "/api/agents/a1/computer"),
+            (&get, "/api/agents/a1/computer/vnc"),
+            (&get, "/api/vault"),
+            (&get, "/api/machines"),
+            (&get, "/api/settings/decisions"),
+            (&get, "/api/updates"),
+            (&get, "/api/agents/../vault"),
+            (&get, "/api/agents/a1/%2e%2e/x"),
+            (&get, "/api/agents//x"),
+            (&get, "/api/threads/"),
+        ] {
+            assert!(!forwardable(method, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn forwarding_paths_name_the_machine_and_the_agent_route() {
+        assert_eq!(
+            forward_target("/api/machines/m1/forward/agents/a1/turns"),
+            Some(("m1", "/api/agents/a1/turns".to_owned()))
+        );
+        assert_eq!(forward_target("/api/machines/m1/agents"), None);
+    }
+}

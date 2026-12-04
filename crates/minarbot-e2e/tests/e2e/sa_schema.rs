@@ -174,6 +174,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE machine_agent_setup_policy( environment_id TEXT PRIMARY KEY REFERENCES paired_machines(environment_id) ON DELETE CASCADE, allowed INTEGER NOT NULL ) STRICT;",
     )?;
+    // Agent access a paired machine offers, as its last roster said.
+    db.execute_batch(
+        "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

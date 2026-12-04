@@ -328,7 +328,8 @@ async fn remote_with_client(
         if path == PEER_AGENTS {
             req = req
                 .header("X-Minarbot-Messaging-Policy", "1")
-                .header("X-Minarbot-Provider-Accounts", "1");
+                .header("X-Minarbot-Provider-Accounts", "1")
+                .header(super::access::ROSTER_HEADER, "2");
             if probe {
                 req = req.header(PEER_PROBE_HEADER, "1");
             }

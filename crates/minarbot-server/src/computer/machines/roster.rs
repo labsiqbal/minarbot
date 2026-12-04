@@ -14,13 +14,14 @@ pub(super) fn agents(value: &Value) -> Result<Value> {
         &[
             "agents",
             "messagingAllowed",
+            "agentAccess",
             "providerInstances",
             "agentProviderInstances",
         ],
     )?;
-    if value
-        .get("messagingAllowed")
-        .is_some_and(|v| !v.is_boolean())
+    if ["messagingAllowed", "agentAccess"]
+        .iter()
+        .any(|key| value.get(key).is_some_and(|v| !v.is_boolean()))
     {
         return Err(error(502, "Invalid remote messaging policy."));
     }
@@ -31,12 +32,21 @@ pub(super) fn agents(value: &Value) -> Result<Value> {
     let mut result = Vec::new();
     let mut ids = std::collections::HashSet::new();
     for a in list {
-        fields(a, &["id", "name", "role", "model", "status"])?;
+        fields(a, &["id", "name", "role", "model", "status", "hidden"])?;
+        if a.get("hidden").is_some_and(|v| !v.is_boolean()) {
+            return Err(error(502, "Invalid remote agent list."));
+        }
         let id = request_id(&a["id"])?;
         if !ids.insert(id.clone()) {
             return Err(error(502, "Invalid remote agent list."));
         }
         result.push(json!({"id":id,"name":crate::data::field(a,"name",200)?,"role":text(a,"role").chars().filter(|c|!c.is_control() && *c!='\u{2028}'&&*c!='\u{2029}').collect::<String>().trim().chars().take(60).collect::<String>(),"model":a["model"].as_str().filter(|s|s.encode_utf16().count()<=200).unwrap_or(""),"status":field(&a["status"],32)?}));
+        // Only hidden agents carry the flag, so cached rosters keep their shape.
+        if a["hidden"] == true {
+            if let Some(last) = result.last_mut() {
+                last["hidden"] = json!(true);
+            }
+        }
     }
     Ok(json!(result))
 }
@@ -134,6 +144,8 @@ pub(super) fn cache_roster(
             return Ok(false);
         }
         cache_provider_report(db, id, providers.as_ref())?;
+        let access = roster["agentAccess"].as_bool().unwrap_or(false) as i64;
+        db.execute("INSERT INTO computer_peer_access VALUES(?,?) ON CONFLICT(token_id) DO UPDATE SET allowed=excluded.allowed",params![token_id,access])?;
         if let Some(allowed) = roster["messagingAllowed"].as_bool() {
             db.execute("INSERT INTO computer_peer_messaging VALUES(?,?) ON CONFLICT(token_id) DO UPDATE SET allowed=excluded.allowed",params![token_id,allowed as i64])?;
         } else {

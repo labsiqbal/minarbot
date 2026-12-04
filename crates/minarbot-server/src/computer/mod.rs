@@ -14,6 +14,7 @@ pub mod hub;
 pub mod hub_config;
 #[allow(dead_code)]
 pub mod machines;
+pub(crate) use machines::{agent_access_gate, Forwarded};
 pub mod options;
 #[allow(dead_code)]
 pub mod remote;
@@ -114,6 +115,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/machines/agent-setup", any(entry))
         .route("/api/machines/agents", any(entry))
         .route("/api/machines/agent-models", any(entry))
+        .route("/api/machines/agent-access", any(entry))
+        .route("/api/machines/{id}/forward/{*path}", any(entry))
         .route("/api/pairing-codes", any(entry))
         .route("/api/pairing/redeem", any(entry))
         .route("/api/peer/agents", any(entry))
@@ -170,6 +173,9 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
             .is_some_and(|v| v.starts_with("Bearer bsi_"))
         {
             return Err(error(401, "Unauthorized request."));
+        }
+        if let Some((machine, target)) = machines::forward_target(&path) {
+            return machines::forward(&state, request, machine, &target).await;
         }
         if path.starts_with("/api/machines/ssh") {
             return ssh::handle(&state, request).await;
