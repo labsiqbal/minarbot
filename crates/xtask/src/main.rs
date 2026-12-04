@@ -7,6 +7,9 @@ mod desktop;
 pub const REPOSITORY: &str = "labsiqbal/minarbot";
 
 #[cfg(unix)]
+mod file_size;
+
+#[cfg(unix)]
 mod gates;
 
 #[cfg(unix)]

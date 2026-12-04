@@ -34,6 +34,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo xtask file-size
       - working-directory: app
         run: npm ci
       - name: Lint and type-check browser adapters

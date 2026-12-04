@@ -41,6 +41,7 @@ Background model work (titles, summaries, memory extraction) runs through a harn
 CI runs `cargo build --workspace` and `cargo test --workspace` from the repository root.
 Check formatting with `cargo fmt --check`.
 Run `cargo clippy --workspace --all-targets -- -D warnings`.
+Keep each Rust file at or under 800 lines: when a change would pass it, split the file by responsibility into a module folder first. `cargo xtask file-size` checks this in CI; files listed in `crates/xtask/file-size-baseline.txt` may only shrink, and `cargo xtask file-size --update` lowers their counts.
 Rust tests return `Result` and propagate errors with `?`. Avoid `unwrap` and `expect`.
 On shared hosts, run Cargo and heavy test commands through `~/.cache/minarbot-cargo-slot.sh`.
 
