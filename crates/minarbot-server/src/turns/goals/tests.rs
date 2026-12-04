@@ -292,3 +292,18 @@ fn allowance_stops_a_goal_before_provider_dispatch() -> TestResult {
     assert_eq!(status(&guard.connection)?, "token_limit");
     Ok(())
 }
+
+#[test]
+fn goal_budgets_count_cache_reads_at_a_tenth() -> TestResult {
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "CREATE TABLE goal_turns(goal TEXT,turn TEXT,estimated_tokens INTEGER);
+         CREATE TABLE provider_calls(turn TEXT,input_tokens INTEGER,output_tokens INTEGER,
+           total_tokens INTEGER,cache_read_tokens INTEGER);
+         INSERT INTO goal_turns VALUES('goal','turn',0);
+         INSERT INTO provider_calls VALUES('turn',1000,100,1100,800),('turn',50,5,55,NULL);",
+    )?;
+    // 800 cache reads count as 80; a call without cache counts are in full.
+    assert_eq!(checked(usage(&db, "goal"))?, 1100 - 720 + 55);
+    Ok(())
+}
