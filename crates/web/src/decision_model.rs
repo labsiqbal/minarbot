@@ -15,6 +15,7 @@ struct Settings {
     enabled: bool,
     memory: bool,
     routing: bool,
+    ui: bool,
     provider: String,
     model: String,
     revision: i64,
@@ -63,7 +64,7 @@ pub fn panel() -> impl IntoView {
         }
         let mut body = json!({
             "revision": data.revision, "enabled": data.enabled, "memory": data.memory,
-            "routing": data.routing, "provider": data.provider, "model": data.model,
+            "routing": data.routing, "ui": data.ui, "provider": data.provider, "model": data.model,
         });
         change(&mut body);
         busy.set(true);
@@ -131,6 +132,7 @@ pub fn panel() -> impl IntoView {
                 data.as_ref().is_some_and(|data| match name {
                     "enabled" => data.enabled,
                     "memory" => data.memory,
+                    "ui" => data.ui,
                     _ => data.routing,
                 })
             })
@@ -194,6 +196,12 @@ pub fn panel() -> impl IntoView {
                             trailing=Box::new(move || view! {
                                 <Switch label="Route room requests" checked=field("routing")
                                     disabled=Signal::derive(move || unavailable() || off()) change=switch("routing") />
+                            }.into_any()) />
+                        <Row title="Choose how to reply"
+                            meta=Box::new(|| "Suggests a written answer, a visual or a short form for each message.".into_any())
+                            trailing=Box::new(move || view! {
+                                <Switch label="Choose how to reply" checked=field("ui")
+                                    disabled=Signal::derive(move || unavailable() || off()) change=switch("ui") />
                             }.into_any()) />
                     </div>
                 </Section>
