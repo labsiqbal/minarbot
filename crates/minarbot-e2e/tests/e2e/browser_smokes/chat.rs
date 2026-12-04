@@ -88,3 +88,76 @@ async fn pasted_image_shows_a_thumbnail_in_the_composer_and_removes() -> Result<
     })
     .await
 }
+
+/// Distance in pixels from the transcript's scroll position to its end.
+const TRANSCRIPT_GAP: &str = "(() => { const node = document.querySelector('.transcript'); \
+    return node ? node.scrollHeight - node.clientHeight - node.scrollTop : -1; })()";
+
+#[tokio::test]
+async fn transcript_follows_each_new_message_to_the_end() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    model.respond(|request| {
+        let asked = request.last_user_text();
+        let mut deltas = (1..=40)
+            .map(|line| format!("Line {line} of a long answer.\n\n"))
+            .collect::<Vec<_>>();
+        deltas.push(format!("Answered: {}", asked.trim()));
+        Reply::deltas(deltas)
+    });
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    browser::smoke("transcript-follow", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let at_end = async |label: &str| {
+            until(label, || async {
+                let gap = page.evaluate(TRANSCRIPT_GAP).await?;
+                Ok(gap
+                    .as_f64()
+                    .filter(|gap| (0.0..2.0).contains(gap))
+                    .map(|_| ()))
+            })
+            .await
+        };
+        // Messages sent here, then one sent elsewhere that arrives live.
+        for round in 1..=3 {
+            let composer = page.find("textbox", "Message Smoke Agent").await?;
+            page.fill_element(composer, &format!("Question {round}"))
+                .await?;
+            page.key("Enter").await?;
+            page.wait_text(&format!("Answered: Question {round}"))
+                .await?;
+            at_end(&format!("transcript end after reply {round}")).await?;
+        }
+        app.post(
+            &format!("/api/agents/{agent}/turns"),
+            json!({"id": new_id(), "text": "Question from another device"}),
+        )
+        .await?;
+        page.wait_text("Answered: Question from another device")
+            .await?;
+        at_end("transcript end after a message from elsewhere").await?;
+        // Scrolling up to read stops the following until the end is back.
+        page.evaluate("document.querySelector('.transcript').scrollTop = 0")
+            .await?;
+        page.find("button", "Jump to latest").await?;
+        app.post(
+            &format!("/api/agents/{agent}/turns"),
+            json!({"id": new_id(), "text": "Question while reading"}),
+        )
+        .await?;
+        page.wait_text("Answered: Question while reading").await?;
+        let top = page
+            .evaluate("document.querySelector('.transcript').scrollTop")
+            .await?;
+        ensure!(top == 0, "the transcript moved while reading: {top}");
+        Ok(())
+    })
+    .await
+}
