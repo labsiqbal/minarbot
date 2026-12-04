@@ -1,4 +1,4 @@
-// Minimap geometry adapted from T3 (MIT). See app/t3/provenance.json.
+// Minimap geometry adapted from MIT-licensed code. See app/third-party/provenance.json.
 use super::*;
 
 #[wasm_bindgen]

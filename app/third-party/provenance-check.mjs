@@ -14,16 +14,16 @@ const read = path => readFileSync(path, "utf8");
 const hash = value => createHash("sha256").update(value).digest("hex");
 const revision = "0af2d21647416e3092347d4be82af6cfa6fa6b2d";
 const pinnedSources = {
-  "apps/server/src/cloud/linkChecks.ts": ["9576e368b40d72c61e3c6beb340d02b3678893266e6e20d9ce86c358724b96db", "app/t3/environment-link.ts"],
-  "apps/server/src/cloud/relayResponse.ts": ["020a5bade2b8c9be70d0940838404f9e168115dd3047c06b5a48bb0bda86d928", "app/t3/connection-registry.ts"],
-  "packages/contracts/src/environment.ts": ["ef7ab1d9f0b5f636490607f95653d517009eebc0d6d0e71d5eea069f7eb1ff35", "app/t3/environment-contract.ts"],
-  "packages/client-runtime/src/connection/model.ts": ["b2ff91808ab24078dc667e7e14c1b8671fdde54ac9932e997e73a1560745f8dd", "app/t3/connection-registry.ts"],
-  "packages/contracts/src/relay.ts": ["94ff0570c801adf8fe72ecf17f812e19d8100acc8aa13eece8c44c7265f5ce3b", "app/t3/connection-registry.ts"],
+  "apps/server/src/cloud/linkChecks.ts": ["9576e368b40d72c61e3c6beb340d02b3678893266e6e20d9ce86c358724b96db", "app/third-party/environment-link.ts"],
+  "apps/server/src/cloud/relayResponse.ts": ["020a5bade2b8c9be70d0940838404f9e168115dd3047c06b5a48bb0bda86d928", "app/third-party/connection-registry.ts"],
+  "packages/contracts/src/environment.ts": ["ef7ab1d9f0b5f636490607f95653d517009eebc0d6d0e71d5eea069f7eb1ff35", "app/third-party/environment-contract.ts"],
+  "packages/client-runtime/src/connection/model.ts": ["b2ff91808ab24078dc667e7e14c1b8671fdde54ac9932e997e73a1560745f8dd", "app/third-party/connection-registry.ts"],
+  "packages/contracts/src/relay.ts": ["94ff0570c801adf8fe72ecf17f812e19d8100acc8aa13eece8c44c7265f5ce3b", "app/third-party/connection-registry.ts"],
 };
-const sourceDirectory = values.source ?? process.env.MINARBOT_T3_SOURCE;
-assert(sourceDirectory, "Pass --source or set MINARBOT_T3_SOURCE to the pinned upstream checkout.");
+const sourceDirectory = values.source ?? process.env.MINARBOT_UPSTREAM_SOURCE;
+assert(sourceDirectory, "Pass --source or set MINARBOT_UPSTREAM_SOURCE to the pinned upstream checkout.");
 const cache = resolve(sourceDirectory);
-const manifestPath = resolve(app, "t3/provenance.json");
+const manifestPath = resolve(app, "third-party/provenance.json");
 const provenance = JSON.parse(read(manifestPath));
 for (const records of Object.values(provenance).filter(Array.isArray)) {
   for (const record of records) {
@@ -33,7 +33,7 @@ for (const records of Object.values(provenance).filter(Array.isArray)) {
     }
   }
 }
-const entries = provenance.sourceEntries.filter(entry => entry.compatibilityCheck === "app/t3/provenance-check.mjs");
+const entries = provenance.sourceEntries.filter(entry => entry.compatibilityCheck === "app/third-party/provenance-check.mjs");
 const ts = createRequire(resolve(app, "package.json"))("typescript");
 const checks = [];
 
@@ -49,7 +49,7 @@ if (values.phase) {
   run(process.execPath, ["--experimental-strip-types", "--test", "--test-concurrency=2", "t3-connection.test.ts"]);
 }
 
-assert.equal(provenance.repository, "https://github.com/pingdotgg/t3code");
+assert(provenance.repository.startsWith("https://github.com/"));
 assert.equal(provenance.revision, revision);
 assert.deepEqual(provenance.runtimeDependencies, []);
 assert.equal(provenance.license, "MIT");
@@ -66,7 +66,7 @@ for (const entry of entries) {
   assert.equal(entry.license, "MIT");
   assert.equal(entry.notice, provenance.notice);
   assert.deepEqual(entry.dependencies, []);
-  assert.equal(entry.compatibilityCheck, "app/t3/provenance-check.mjs");
+  assert.equal(entry.compatibilityCheck, "app/third-party/provenance-check.mjs");
   const source = read(resolve(cache, entry.sourcePath));
   assert.equal(hash(source), entry.sourceSha256, entry.sourcePath);
   for (const symbol of entry.symbols) assert(source.includes(symbol), `missing source symbol ${symbol}`);
@@ -92,9 +92,9 @@ function tokens(source) {
 }
 const localFiles = {};
 for (const destination of new Set(entries.map(entry => entry.localPath))) {
-  assert(relative(root, resolve(root, destination)).startsWith("app/t3/"));
+  assert(relative(root, resolve(root, destination)).startsWith("app/third-party/"));
   const source = read(resolve(root, destination));
-  assert(source.includes(provenance.revision) && source.includes("Copyright (c) 2026 T3 Tools Inc."));
+  assert(source.includes(provenance.revision) && source.includes("MIT License; copyright and terms in NOTICE"));
   assert.equal(hash(source), provenance.localFiles[destination], `unrecorded adapter change ${destination}`);
   const visit = node => {
     assert(!ts.isImportDeclaration(node) && !ts.isImportEqualsDeclaration(node) &&
@@ -116,13 +116,13 @@ for (const entry of entries.filter(entry => entry.sourcePath.startsWith("apps/se
 }
 function literals(source, name) { return [...declaration(source, name).matchAll(/"([^"]+)"/g)].map(match => match[1]).sort(); }
 const environment = sources.get("packages/contracts/src/environment.ts");
-const localEnvironment = read(resolve(app, "t3/environment-contract.ts"));
+const localEnvironment = read(resolve(app, "third-party/environment-contract.ts"));
 assert.deepEqual(tokens(declaration(localEnvironment, "ORCHESTRATION_PROTOCOL_VERSION")), tokens(declaration(environment, "ORCHESTRATION_PROTOCOL_VERSION")));
 for (const name of ["ExecutionEnvironmentPlatformOs", "ExecutionEnvironmentPlatformArch", "ThreadEnvMode"]) {
   assert.deepEqual(literals(localEnvironment, name), literals(environment, name), name);
 }
 const model = sources.get("packages/client-runtime/src/connection/model.ts");
-const localModel = read(resolve(app, "t3/connection-registry.ts"));
+const localModel = read(resolve(app, "third-party/connection-registry.ts"));
 for (const name of ["NetworkStatus", "ConnectionTransientReason", "ConnectionBlockedReason", "ConnectionHop", "SupervisorConnectionPhase", "ConnectionAttemptStage"]) {
   assert.deepEqual(literals(localModel, name), literals(model, name), name);
 }

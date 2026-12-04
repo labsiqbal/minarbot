@@ -1661,7 +1661,7 @@ Paths below are relative to `app/`. Browser journeys run as Rust CDP smokes in `
   `shared-data-http.test.ts`, `shared-data.test.ts`, `sidebar.test.ts`, `site-tools.test.ts`,
   `sites.test.ts`, `skill-directory.test.ts`, `skill-files.test.ts`, `skill-packs.test.ts`,
   `skill-tools.test.ts`, `skill-zip.test.ts`, `skills.test.ts`, `speech-preference.test.ts`,
-  `speech.test.ts`, `t3-connection.test.ts`, `threads.test.ts`, `tool-budget.test.ts`,
+  `speech.test.ts`, `connection.test.ts`, `threads.test.ts`, `tool-budget.test.ts`,
   `transcript.test.ts`, `turn-stream.test.ts`, `turn-waits.test.ts`, `usage.test.ts`,
   `webhooks.test.ts`, `workflow-files.test.ts`, `workflow-http.test.ts`,
   `workflow-parallel.test.ts`, `workflow-waits.test.ts`, `workspace-files.test.ts`.
@@ -2103,7 +2103,7 @@ other helper is in the new `rg_support.rs` and `rg_media.rs` modules.
 | mcp-server: cancel_message cannot cancel another peer or owner work | `rg_mcp_server::cancel_message_cannot_cancel_another_peer_or_owner_work` | 7 -> 6 | The two repeated cancels are one loop site. |
 | mcp-server: owner peer token routes are idempotent, reveal once, validate boundaries and never persist bearer canaries | `rg_mcp_server::owner_peer_token_routes_are_idempotent_reveal_once_validate_boundaries_and_never_persist_bearer_canaries` | 17 -> 19 | `verifyBearer` is an `initialize` call. The log check reads the server's stdout and stderr. The database check also reads the WAL file. |
 | mcp-server: agent session binds agent/turn, reuses conversation history rules, and revokes at run end | `rg_mcp_server::agent_session_binds_agent_turn_reuses_conversation_history_rules_and_revokes_at_run_end` | 9 -> 10 | Stale scope (see above). The two refused mints check the test facade's preconditions, as the Node facade did. |
-| mcp-server: session registry uses exact hash lookup, bounded expiry and explicit revocation | Kept in Node | 6 -> - | Tests `app/t3/mcp-session-registry.ts`. |
+| mcp-server: session registry uses exact hash lookup, bounded expiry and explicit revocation | Kept in Node | 6 -> - | Tests `app/third-party/mcp-session-registry.ts`. |
 | mcp-server: failed bearer authentication is rate-limited with uniform responses | `rg_mcp_server::failed_bearer_authentication_is_rate_limited_with_uniform_responses` | 3 -> 3 | Full. |
 | mcp-server: interrupted peer work keeps its original receipt across restart and never replays | `rg_mcp_server::interrupted_peer_work_keeps_its_original_receipt_across_restart_and_never_replays` | 5 -> 5 | Full. |
 | mcp-feature-tools: M4 real owner and session MCP HTTP clients read and write feature families | `rg_mcp_feature_tools::m4_real_owner_and_session_mcp_http_clients_read_and_write_feature_families` | 10 -> 10 | Stale `read_routine` arguments (see above). Composio and the external MCP server are one loopback stub. |
@@ -2183,7 +2183,7 @@ Baseline is pass/fail/skip.
 | `install.test.ts` | 6 | 41 | 6/0/0 | delete-low-value | Machine installer tokens/pairing and installer script; not provider/harness/turn. |
 | `mail.test.ts` | 1 | 13 | 1/0/0 | delete-low-value | Canonical mail delivery (messaging on hold). |
 | `markdown-stream-blocks.test.ts` | 2 | 4 | 2/0/0 | delete-low-value | Browser adapter `src/ui/markdownStreamBlocks.ts`. |
-| `mcp-server.test.ts` | 1 | 6 | 1/0/0 | delete-low-value | TS module `t3/mcp-session-registry.ts`, which the Rust server does not use; server MCP sessions are in `rg_mcp_server.rs`. |
+| `mcp-server.test.ts` | 1 | 6 | 1/0/0 | delete-low-value | TS module `third-party/mcp-session-registry.ts`, which the Rust server does not use; server MCP sessions are in `rg_mcp_server.rs`. |
 | `mcp-update.test.ts` | 1 | 23 | 1/0/0 | delete-low-value | Editing a saved external MCP connection (settings CRUD). Test/save/grant/redaction stay in `sa_mcp::mcp_tests_before_save_protects_credentials...`; the update/rotation path itself is not covered. |
 | `memory-selection.test.ts` | 1 | 5 | 1/0/0 | delete-low-value | Browser module `src/memory-command.ts`. |
 | `memory.test.ts` | 1 | 3 | 1/0/0 | delete-low-value | Browser module `src/memory-command.ts`. |
@@ -2221,7 +2221,7 @@ Baseline is pass/fail/skip.
 | `slack-workflows.test.ts` | 2 | 27 | 2/0/0 | delete-low-value | Slack connector (messaging on hold). |
 | `speech-preference.test.ts` | 4 | 35 | 4/0/0 | delete-low-value | TS modules `shared/speech*.ts`. |
 | `speech.test.ts` | 6 | 37 | 6/0/0 | delete-low-value | TS module `shared/speech.ts`. |
-| `t3-connection.test.ts` | 5 | 50 | 5/0/0 | delete-low-value | Copied T3 TS helpers (`t3/connection-registry.ts`, `environment-*.ts`) that nothing imports; the Rust server has no T3 connection to port to. |
+| `connection.test.ts` | 5 | 50 | 5/0/0 | delete-low-value | Copied TS helpers (`third-party/connection-registry.ts`, `environment-*.ts`) that nothing imports; the Rust server has no T3 connection to port to. |
 | `telegram-workflows.test.ts` | 3 | 41 | 3/0/0 | delete-low-value | Telegram connector (messaging on hold). |
 | `threads.test.ts` | 1 | 3 | 1/0/0 | delete-low-value | Browser module `src/thread-command.ts`. |
 | `timeline-minimap.test.ts` | 1 | 6 | 1/0/0 | delete-low-value | Browser adapter `src/ui/timelineMinimapItems.ts`. |

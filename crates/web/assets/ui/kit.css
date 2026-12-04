@@ -1,5 +1,5 @@
 :root, .bs-root { --surface-inset: 22px; }
-/* Minarbot component kit on Bot HQ tokens. Behavior comes from Radix; every visual value comes from tokens.css. */
+/* Minarbot component kit on the design tokens. Behavior comes from Radix; every visual value comes from tokens.css. */
 
 /* ---------- type ---------- */
 ::selection { background: var(--color-brand-soft); color: inherit; }

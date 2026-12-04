@@ -146,8 +146,8 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "package.json",
         "LICENSE",
         "novnc.LICENSE",
-        "t3/NOTICE",
-        "t3/provenance.json",
+        "third-party/NOTICE",
+        "third-party/provenance.json",
         "shared-data-worker.py",
     ] {
         let from = source.join(name);

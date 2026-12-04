@@ -1,4 +1,4 @@
-// CSP adapted from T3 Code (MIT, app/t3/NOTICE).
+// CSP adapted from MIT-licensed code (app/third-party/NOTICE).
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;

@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT, app/t3/NOTICE). See app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 mod headless;
 
 use super::*;

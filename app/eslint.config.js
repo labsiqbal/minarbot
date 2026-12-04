@@ -63,7 +63,7 @@ export const comments = {
         const headers = all.filter(comment => comment.range[1] <= firstToken);
         if (headers.some(comment => /(?:@generated\b|\bauto-generated\b|\bCode generated\b.*\bDO NOT EDIT\b)/i.test(comment.value))) return;
         for (const comment of all) {
-          const header = headers.includes(comment) && /\b(?:copyright|SPDX-License-Identifier|MIT|provenance|adapted from T3)\b/i.test(comment.value);
+          const header = headers.includes(comment) && /\b(?:copyright|SPDX-License-Identifier|MIT|provenance)\b/i.test(comment.value);
           if (!header && (comment.loc.start.line !== comment.loc.end.line || [...source.getText(comment)].length > 120))
             context.report({ node: comment, messageId: 'shape' });
           const text = comment.value.replace(/\bTODO\(#[1-9]\d*\)/g, '');

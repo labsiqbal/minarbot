@@ -1,6 +1,6 @@
-// Native adaptation of T3 contracts at revision
+// Native adaptation of MIT-licensed contracts at revision
 // 0af2d21647416e3092347d4be82af6cfa6fa6b2d.
-// Copyright (c) 2026 T3 Tools Inc. MIT License; see NOTICE and provenance.json.
+// MIT License; copyright and terms in NOTICE and provenance.json.
 
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
 

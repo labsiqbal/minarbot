@@ -1,5 +1,5 @@
-// Adapted from T3 os-jank.ts and shared/shell.ts at 0af2d21647416e3092347d4be82af6cfa6fa6b2d (MIT).
-// Copyright (c) 2026 T3 Tools Inc. See NOTICE and provenance.json.
+// Adapted from MIT-licensed os-jank.ts and shared/shell.ts at 0af2d21647416e3092347d4be82af6cfa6fa6b2d.
+// MIT License; copyright and terms in NOTICE and provenance.json.
 import { spawn } from 'node:child_process';
 import { userInfo } from 'node:os';
 import { basename, isAbsolute } from 'node:path';

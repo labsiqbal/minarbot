@@ -1,4 +1,4 @@
-// Adapted from T3 McpSessionRegistry.ts (MIT). See provenance.json and NOTICE.
+// Adapted from MIT-licensed McpSessionRegistry.ts. See provenance.json and NOTICE.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 

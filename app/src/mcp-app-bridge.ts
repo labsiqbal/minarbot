@@ -1,4 +1,4 @@
-// Adapted from T3 Code's McpAppFrame (MIT, app/t3/NOTICE).
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 import { readJson } from './http';
 import { createFrameQueue } from './hooks/frame-queue';
 import {

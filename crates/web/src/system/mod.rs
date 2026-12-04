@@ -187,7 +187,7 @@ fn valid_uuid(id: &str) -> bool {
         })
 }
 
-// Same native fallback as app/src/ui/clipboard.ts (T3 MIT provenance in app/t3/provenance.json).
+// Same native fallback as app/src/ui/clipboard.ts (MIT provenance in app/third-party/provenance.json).
 async fn copy(text: &str) -> Result<(), String> {
     let window = window();
     if window.top().ok().flatten().is_none_or(|top| top != window) {

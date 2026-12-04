@@ -1,4 +1,4 @@
-// Adapted from T3 Code's MCP App contracts, snapshot and requests (MIT, app/t3/NOTICE).
+// MCP App contracts, snapshot and requests adapted from MIT-licensed code (app/third-party/NOTICE).
 mod document;
 
 use super::*;
