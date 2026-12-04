@@ -38,7 +38,7 @@ pub(super) fn args(judging: bool, instructions: &str) -> Result<(Vec<String>, Op
         let extension = extension_home.0.join("minarbot-pi.mjs");
         std::fs::write(
             &extension,
-            include_str!("../../../../../app/t3/pi-harness-extension.mjs"),
+            include_str!("../../../../../app/third-party/pi-harness-extension.mjs"),
         )
         .map_err(|_| Failure::storage())?;
         args.extend([
