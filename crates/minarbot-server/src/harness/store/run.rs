@@ -76,7 +76,9 @@ pub async fn run(
     phase: &str,
 ) -> Result<String> {
     let memory = phase.starts_with("memory_");
-    let judging = phase == turns::goals::JUDGE || memory;
+    // Private calls run in a throwaway session with no tools, so a routing
+    // choice or a compaction transcript never lands in the agent's session.
+    let judging = memory || [turns::goals::JUDGE, "routing", "compaction"].contains(&phase);
     let judge_home = judging
         .then(process::ProbeHome::new)
         .transpose()

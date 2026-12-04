@@ -98,7 +98,7 @@ async fn usage_records_each_provider_call_including_tool_loops_missing_counts_an
         let mode = script.lock().map(|mode| mode.clone()).unwrap_or_default();
         if request
             .system()
-            .starts_with("Choose exactly one channel member")
+            .contains("Choose exactly one channel member")
         {
             let input: Value = serde_json::from_str(&request.last_user_text()).unwrap_or_default();
             return Answer::text(

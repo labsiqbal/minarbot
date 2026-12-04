@@ -68,12 +68,26 @@ fn instructions(ctx: &TurnContext<'_>, native_model: &str) -> Result<String> {
     let secrets = &ctx.secrets;
     let instructions = if memory {
         "Complete the memory request in JSON. Use no tools.".into()
-    } else if judging {
+    } else if ctx.phase == turns::goals::JUDGE {
         "Evaluate supplied evidence and return the requested JSON. Use no tools.".into()
+    } else if judging {
+        "Answer the request as its own instructions say. Use no tools.".into()
     } else {
+        // An answer's system message lists the tools the turn offers.
+        let offered = ctx
+            .messages
+            .first()
+            .and_then(|message| message["tools"].as_array())
+            .map_or(&[][..], Vec::as_slice);
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let instructions =
-            turns::harness::instructions(state, &guard.connection, turn, runtime, native_model)?;
+        let instructions = turns::harness::instructions(
+            state,
+            &guard.connection,
+            turn,
+            runtime,
+            native_model,
+            offered,
+        )?;
         redact(&instructions, secrets, false)
     };
     Ok(instructions)
@@ -124,14 +138,46 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
         ..
     } = *ctx;
     let (saved, secrets) = (&ctx.saved, &ctx.secrets);
-    // Codex receives attached images as `image` input items (below); keeping
-    // their data URLs in the text prompt as well sent each image twice and
-    // pushed turns with valid images over the 2 MiB context limit.
-    let prompt_messages: Vec<Value> = if runtime == "codex" {
-        messages.iter().map(without_image_data).collect()
-    } else {
-        messages.to_vec()
+    // A resumed session already holds the earlier turns it took part in, so
+    // only the keyed messages it has not seen go again.
+    let seen = match saved {
+        Some(session) => super::sessions::seen(state, session)?,
+        None => Default::default(),
     };
+    let prompt_messages: Vec<Value> = messages
+        .iter()
+        .filter(|message| {
+            message["key"]
+                .as_str()
+                .is_none_or(|key| !seen.contains(key))
+        })
+        .map(|message| {
+            let mut message = message.clone();
+            if let Some(fields) = message.as_object_mut() {
+                fields.remove("key");
+                fields.remove("tools");
+                // The harness receives the base instructions natively, except
+                // the Guide, whose native instructions are its own.
+                let leading = fields
+                    .remove("instructions_bytes")
+                    .and_then(|n| n.as_u64())
+                    .filter(|_| ctx.turn["agent"] != crate::mcp::guide::ID);
+                if let (Some(n), Some(content)) = (leading, fields["content"].as_str()) {
+                    if let Some(rest) = content.get(n as usize..) {
+                        fields["content"] = json!(rest.trim_start());
+                    }
+                }
+            }
+            // Codex receives attached images as `image` input items; keeping
+            // their data URLs in the text prompt as well sent each image twice
+            // and pushed turns with valid images over the 2 MiB context limit.
+            if runtime == "codex" {
+                without_image_data(&message)
+            } else {
+                message
+            }
+        })
+        .collect();
     let mut prompt = if state.config.harness.test_mode {
         prompt_messages
             .iter()
@@ -159,7 +205,7 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
         prompt = format!(
             "{}\n\n{prompt}",
             if saved.is_some() {
-                "Continuing the saved harness conversation. The Minarbot transcript below is reference context; follow its latest user request."
+                "Continuing the saved harness conversation. Below are only the Minarbot messages this session has not seen yet, as reference context; follow the latest user request."
             } else {
                 "Minarbot owns tasks and approvals. Use the minarbot MCP server for agent communication and delegation."
             }

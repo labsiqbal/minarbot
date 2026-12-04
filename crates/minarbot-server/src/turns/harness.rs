@@ -38,12 +38,16 @@ pub fn reminder(db: &Connection, turn: &Value, profile: &Value) -> Result<Option
 pub fn peer(db: &Connection, turn: &str) -> Result<bool> {
     exists(db,"WITH RECURSIVE a(id,parent,origin) AS(SELECT id,parent,origin FROM turns WHERE id=? UNION SELECT t.id,t.parent,t.origin FROM turns t JOIN a ON a.parent=t.id) SELECT 1 FROM a WHERE origin LIKE 'peer:%'",[turn])
 }
+/// The base instructions a harness receives natively. `offered` adds the
+/// tools the turn offers beyond the native specs (see `turns::execution`), so
+/// the guidance covers every tool the harness can reach.
 pub fn instructions(
     state: &AppState,
     db: &Connection,
     turn: &Value,
     runtime: &str,
     model: &str,
+    offered: &[Value],
 ) -> Result<String> {
     if turn["agent"] == crate::mcp::guide::ID {
         return Ok(crate::mcp::guide::instructions());
@@ -78,6 +82,11 @@ pub fn instructions(
         _ => "",
     };
     specs.push(json!({"function":{"name":shell}}));
+    for name in offered.iter().filter_map(Value::as_str) {
+        if !specs.iter().any(|t| t["function"]["name"] == name) {
+            specs.push(json!({"function":{"name":name}}));
+        }
+    }
     execution::base_instructions(runtime, model, string(turn, "agent"), &specs)
 }
 pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Value>> {

@@ -231,13 +231,13 @@ name) and, where listed, end to end by an e2e module.
 | G6 | MCP HTTP 4xx -> tool error to the model; 5xx -> turn error. | agent_create (`escape`) |
 | G7 | An "uncertain" MCP error fails the turn. | - |
 | G8 | `MINARBOT_TOOL_BUDGET`: then "Tools are now disabled"; tools after that fail the turn. | agent_create (`escape`) |
-| G9 | `<minarbot-message>` tags or `role: ` blocks rebuild the transcript; `.fake-gateway-<thread>.json` restores the session on resume. | agent_create (`hold`) |
+| G9 | `<minarbot-message>` tags or `role: ` blocks rebuild the transcript; `.fake-gateway-<thread>.json` restores the session on resume. `additionalContext` leads the system prompt, and a resumed thread keeps its earlier turns as a plain transcript (no tool steps or image bytes) ahead of the new messages, as Codex does. | agent_create (`hold`), `harness::context` |
 | G10 | Provider HTTP errors -> `error` notification. | - |
 | G11 | `turn/interrupt` aborts the turn with no further output. | threads |
 | G12 | `Initial name:` turns offer only `ask_user` and `edit_profile`. | agent_create |
 | G13 | `wait_task` timeouts are clamped to 1-30 s; `delegate_task {wait: true}` waits with `wait_task` unless Minarbot answered `status: waiting` (it then resumes the turn itself); `send_message` fans out to recipients. | - |
 | G14 | Image tool results are forwarded as an `image_url` user message. | - |
-| G15 | Without an MCP session (goal judges), no tools are offered. The Node fixture crashed here. | goals |
+| G15 | Without an MCP session (goal judges, routing, compaction), no tools are offered. The Node fixture crashed here. | goals |
 | G16 | `model/list` returns the provider's `GET /models` as one page. The Node fixture had none. | cli |
 | G17 | Provider requests carry `MINARBOT_PROVIDER_KEY` as a bearer token and the thread's model. | goals |
 | G18 | `fake-gateway-log.jsonl`: method, ID, thread and run stage (`tools`, `provider`, `error`). | - |

@@ -24,7 +24,7 @@ const KEY: &str = "fixture-anthropic";
 const ROUTER: &str = "Choose exactly one channel member";
 
 fn respond(mode: &str, recipient: &str, request: &ModelRequest) -> Answer {
-    if request.system().starts_with(ROUTER) {
+    if request.system().contains(ROUTER) {
         let input: Value = serde_json::from_str(&request.last_text()).unwrap_or(Value::Null);
         return Answer::text(
             json!({"action": "assign", "recipient": input["members"][0]["id"]}).to_string(),

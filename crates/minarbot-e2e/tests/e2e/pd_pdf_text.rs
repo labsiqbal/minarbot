@@ -23,7 +23,7 @@ fn route(plan: &Arc<Mutex<Plan>>, request: &ModelRequest) -> Route {
     if request.last_text() == "BLOCK_EDIT" {
         return Route::Park("block".into());
     }
-    if request.system().starts_with(ROUTING) {
+    if request.system().contains(ROUTING) {
         let data: Value = serde_json::from_str(&request.last_text()).unwrap_or(Value::Null);
         return Route::Now(Answer::text(
             json!({"action": "assign", "recipient": data["members"][0]["id"]}).to_string(),

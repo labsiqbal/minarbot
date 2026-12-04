@@ -420,7 +420,7 @@ async fn text_attachments_reach_only_selected_conversation_and_retain_retry_iden
     model.respond(move |request| {
         if request
             .system()
-            .starts_with("Choose exactly one channel member")
+            .contains("Choose exactly one channel member")
         {
             let recipient = routed_to.lock().map(|id| id.clone()).unwrap_or_default();
             Reply::text(json!({"action": "assign", "recipient": recipient}).to_string())

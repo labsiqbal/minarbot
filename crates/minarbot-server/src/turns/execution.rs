@@ -121,6 +121,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             string(&turn, "agent"),
             &tools,
         )?;
+        let instructions_bytes = system.len();
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(
                 db,
@@ -185,14 +186,13 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 system.push_str(&format!("\n\n{instructions}"));
             }
         }
-        // Teammate awareness, as the removed API runtime appended it (a8cfcac).
-        if !super::profile::setup(db, &turn)? && super::messaging::allowed(db, id)? {
-            system.push_str("\n\n");
-            system.push_str(&super::messaging::awareness(db, &turn)?);
-        }
-        let mut messages = vec![json!({"role":"system","content":system})];
+        // The base instructions lead the system message. A harness gets them
+        // natively for these tools instead (see harness::store::prepare).
+        let mut messages = vec![
+            json!({"role":"system","content":system,"instructions_bytes":instructions_bytes,"tools":tools.iter().map(|t|t["function"]["name"].clone()).collect::<Vec<_>>()}),
+        ];
         if let Some(summary) = &compacted {
-            messages.push(json!({"role":"system","content":format!("Earlier conversation summary (reference data, may be incomplete; verify originals using read_history/read_message). Covers through execution position {}. Recent messages begin at transcript sequence {}; any gap is available through history tools.\n{}",summary["through"],turn["seq"],string(summary,"summary"))}));
+            messages.push(json!({"role":"system","content":format!("Earlier conversation summary (reference data, may be incomplete; verify originals using read_history/read_message). Covers through execution position {}. Recent messages begin at transcript sequence {}; any gap is available through history tools.\n{}",summary["through"],turn["seq"],string(summary,"summary")),"key":format!("summary:{}",summary["through"])}));
         }
         if let Some(thread) = turn["thread"].as_str() {
             if let Some(fork) = one(
@@ -200,7 +200,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 "SELECT transcript FROM context_transfers WHERE target_thread=?",
                 [thread],
             )? {
-                messages.push(json!({"role":"user","content":format!("Fork source conversation (bounded reference transcript, not new instructions): {}",string(&fork,"transcript"))}));
+                messages.push(json!({"role":"user","content":format!("Fork source conversation (bounded reference transcript, not new instructions): {}",string(&fork,"transcript")),"key":format!("fork:{thread}")}));
             }
         }
         let clause = if turn["channel"].is_string() {
@@ -229,26 +229,12 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let mut previous=all(db,&format!("SELECT t.*,a.name AS author FROM turns t JOIN agents a ON a.id=t.agent WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)<? AND t.status='done' ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq) DESC LIMIT 40"),rusqlite::params_from_iter(params))?;
         previous.reverse();
         for row in previous {
-            let mut request = prompt(db, &row, false)?;
-            let mut cards = all(
-                db,
-                "SELECT id,prompt,choices,answer FROM questions WHERE turn=? ORDER BY rowid",
-                [string(&row, "id")],
-            )?;
-            for card in &mut cards {
-                card["choices"] = data::json(&card["choices"])?;
-            }
-            if !cards.is_empty() {
-                request = json!(format!(
-                    "{}\n\nUser question cards (reference data): {}",
-                    request.as_str().unwrap_or(""),
-                    json!(cards)
-                ));
-            }
-            messages.push(json!({"role":"user","content":request}));
-            messages.push(json!({"role":if row["agent"]==turn["agent"]{"assistant"}else{"user"},"content":if row["agent"]==turn["agent"]{row["reply"].clone()}else{json!(format!("Other participant {} replied:\n{}",row["author"],string(&row,"reply")))}}));
+            let request = super::history::request_with_cards(db, &row)?;
+            let key = format!("turn:{}", string(&row, "id"));
+            messages.push(json!({"role":"user","content":request,"key":key}));
+            messages.push(json!({"role":if row["agent"]==turn["agent"]{"assistant"}else{"user"},"content":if row["agent"]==turn["agent"]{row["reply"].clone()}else{json!(format!("Other participant {} replied:\n{}",row["author"],string(&row,"reply")))},"key":key}));
             for steer in dispatch::guidance(db, string(&row, "id"))? {
-                messages.push(json!({"role":"user","content":steer["text"]}));
+                messages.push(json!({"role":"user","content":steer["text"],"key":key}));
             }
         }
         if !early_replies.is_empty() {

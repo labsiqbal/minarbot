@@ -1502,12 +1502,11 @@ fn scenario(request: &ModelRequest, script: &mut Scenario) -> std::result::Resul
         system.contains("Only the user's own messages"),
         "user message guidance",
     )?;
-    check(
-        !system.contains("computer_screenshot") && !system.contains("start_workflow"),
-        "unavailable tools described",
-    )?;
     let user = request.last_user_text();
     let tools = request.tool_names();
+    let offered = |name: &&str| !system.contains(name) || tools.iter().any(|tool| tool == name);
+    let honest = ["computer_screenshot", "start_workflow"].map(|n| offered(&n));
+    check(!honest.contains(&false), "unavailable tools described")?;
     let result = request.tool_results().last().map(tool_json);
     if user == "plain" {
         check(
@@ -1528,7 +1527,8 @@ fn scenario(request: &ModelRequest, script: &mut Scenario) -> std::result::Resul
         tools.iter().any(|tool| tool == "run_shell"),
         "run_shell offered",
     )?;
-    check(system.contains("run_shell:"), "run_shell guidance")?;
+    let shell = |line: &str| line.starts_with("run_shell") && line.contains(": Run commands");
+    check(system.lines().any(shell), "run_shell guidance")?;
     if let Some(value) = result {
         check(value["error"].is_null(), &format!("tool error {value}"))?;
         if user == "run checks" {

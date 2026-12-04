@@ -15,7 +15,7 @@ use std::time::Duration;
 const ROUTER: &str = "Choose exactly one channel member";
 
 fn routing(request: &ModelRequest) -> bool {
-    request.system().starts_with(ROUTER)
+    request.system().contains(ROUTER)
 }
 
 fn respond(request: &ModelRequest) -> Answer {
