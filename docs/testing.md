@@ -23,6 +23,20 @@ too. On shared hosts, run everything through the slot script:
 ~/.cache/minarbot-cargo-slot.sh cargo test -p minarbot-testkit -p minarbot-e2e
 ```
 
+CI runs the tests with [cargo-nextest](https://nexte.st) (`.config/nextest.toml`,
+profile `ci`), one process per test. The e2e binary, most of the test time,
+runs in four parallel jobs with two tests at a time each; the main job runs
+everything else and the browser smokes. `cargo test` works the same locally.
+To repeat one CI shard:
+
+```sh
+cargo nextest run --workspace --profile ci --test-threads 2 --partition count:1/4 \
+  -E 'binary(e2e) and not test(/^browser_smokes::/)'
+```
+
+Under nextest each test is its own process, so `--test-threads` sets how many
+servers run at once.
+
 `MINARBOT_SERVER_BINARY` overrides the server path, `MINARBOT_LAUNCHER_BINARY`
 the launcher path, and `MINARBOT_FAKE_BIN_DIR` the fake peer directory. One test process runs at most half as many servers as the
 host has CPUs, from 2 to 8 (`MINARBOT_TEST_SERVERS` overrides this), so waits
