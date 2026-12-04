@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc --noEmit",
-    "test:phase-0": "node t3/provenance-check.mjs --phase --receipt t3/phase-0.json",
+    "test:phase-0": "node third-party/provenance-check.mjs --phase --receipt third-party/phase-0.json",
     "lint": "eslint . --max-warnings 0 && node lint/check.mjs && node lint/markdown-paths.mjs"
   },
   "dependencies": {

@@ -20,7 +20,7 @@
       "repository": "https://github.com/pingdotgg/t3code",
       "revision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "license": "MIT",
-      "notice": "app/t3/NOTICE"
+      "notice": "app/third-party/NOTICE"
     },
     {
       "repository": "https://github.com/NousResearch/hermes-agent",
@@ -55,7 +55,7 @@
       "sourceSha256": "f44227ab093c129d26d1a3898c583d74b3522bddc117af788cff9b8094323e88",
       "localPath": "crates/minarbot-server/src/files/git_writes.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/workspace-git.test.ts",
       "via": "app/workspace-git.ts"
@@ -72,7 +72,7 @@
       "sourceSha256": "2f14761316e748cf3e1059fe3969d57d899708b9edbba4f6aba7d648fd3d1b40",
       "localPath": "crates/minarbot-server/src/files/git.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/workspace-git.test.ts",
       "via": "app/workspace-git.ts"
@@ -89,7 +89,7 @@
       "sourceSha256": "a1b1a7f354011b329472d01b3b0d03c877a010e5eb7a27acb4e0f0eff406cf4a",
       "localPath": "crates/minarbot-server/src/files/git_writes.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/workspace-git.test.ts",
       "via": "app/workspace-git.ts"
