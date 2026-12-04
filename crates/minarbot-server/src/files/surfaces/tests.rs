@@ -46,7 +46,7 @@ fn updates_replace_components_and_upsert_data() {
         .as_array_mut()
         .unwrap_or_else(|| unreachable!());
     messages.push(json!({"version": "1.0", "updateComponents": {"surfaceId": "trip-form",
-        "components": [{"id": "title", "component": "Text", "text": "Where to?", "variant": "caption"}]}}));
+        "components": [{"id": "title", "component": "Text", "text": "Where to?", "variant": "h2"}]}}));
     messages.push(
         json!({"version": "1.0", "updateDataModel": {"surfaceId": "trip-form",
         "path": "/form/days", "value": 3}}),
@@ -95,6 +95,9 @@ fn invalid_surfaces_say_what_to_fix() {
     let mut extra = form();
     extra[1]["color"] = json!("red");
     assert!(refused(create(extra)).contains("check 'color'"));
+    let mut heading = form();
+    heading[1]["variant"] = json!("h6");
+    assert!(refused(create(heading)).contains("check 'variant'"));
     let mut missing = form();
     missing[3]["child"] = json!("nowhere");
     assert!(refused(create(missing)).contains("'nowhere'"));
