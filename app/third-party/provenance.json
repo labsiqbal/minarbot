@@ -2,7 +2,7 @@
   "repository": "https://github.com/pingdotgg/t3code",
   "revision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
   "license": "MIT",
-  "notice": "app/t3/NOTICE",
+  "notice": "app/third-party/NOTICE",
   "runtimeDependencies": [],
   "sourceEntries": [
     {
@@ -23,11 +23,11 @@
       "adaptation": "Native structural request/origin types; Minarbot local bootstrap subject; no T3 or Effect import.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "9576e368b40d72c61e3c6beb340d02b3678893266e6e20d9ce86c358724b96db",
-      "localPath": "app/t3/environment-link.ts",
+      "localPath": "app/third-party/environment-link.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/t3/provenance-check.mjs"
+      "compatibilityCheck": "app/third-party/provenance-check.mjs"
     },
     {
       "sourcePath": "apps/server/src/cloud/relayResponse.ts",
@@ -38,11 +38,11 @@
       "adaptation": "Native scalar parser; Effect relay errors excluded.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "020a5bade2b8c9be70d0940838404f9e168115dd3047c06b5a48bb0bda86d928",
-      "localPath": "app/t3/connection-registry.ts",
+      "localPath": "app/third-party/connection-registry.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/t3/provenance-check.mjs"
+      "compatibilityCheck": "app/third-party/provenance-check.mjs"
     },
     {
       "sourcePath": "packages/contracts/src/environment.ts",
@@ -56,11 +56,11 @@
       "adaptation": "Native structural types and literals; Effect schemas excluded.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "ef7ab1d9f0b5f636490607f95653d517009eebc0d6d0e71d5eea069f7eb1ff35",
-      "localPath": "app/t3/environment-contract.ts",
+      "localPath": "app/third-party/environment-contract.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/t3/provenance-check.mjs"
+      "compatibilityCheck": "app/third-party/provenance-check.mjs"
     },
     {
       "sourcePath": "packages/client-runtime/src/connection/model.ts",
@@ -80,11 +80,11 @@
       "adaptation": "Native string unions/records; tagged errors are plain records with message equal to detail.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "b2ff91808ab24078dc667e7e14c1b8671fdde54ac9932e997e73a1560745f8dd",
-      "localPath": "app/t3/connection-registry.ts",
+      "localPath": "app/third-party/connection-registry.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/t3/provenance-check.mjs"
+      "compatibilityCheck": "app/third-party/provenance-check.mjs"
     },
     {
       "sourcePath": "packages/contracts/src/relay.ts",
@@ -94,11 +94,11 @@
       "adaptation": "Eight endpoint-failure literals only; no module import.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "94ff0570c801adf8fe72ecf17f812e19d8100acc8aa13eece8c44c7265f5ce3b",
-      "localPath": "app/t3/connection-registry.ts",
+      "localPath": "app/third-party/connection-registry.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/t3/provenance-check.mjs"
+      "compatibilityCheck": "app/third-party/provenance-check.mjs"
     },
     {
       "sourcePath": "apps/web/src/hooks/useMediaQuery.ts",
@@ -111,7 +111,7 @@
         "app/src/ui/minarbot.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt the 768px breakpoint and useSyncExternalStore media-query subscription; use a Radix off-canvas sidebar with focus return below it.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -127,7 +127,7 @@
         "app/src/ui/minarbot.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt a separate prose link semantic color; measure AA contrast across every palette surface and always underline prose links.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -141,7 +141,7 @@
         "app/src/ui/quick-switcher.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt a ringless command input inside the focused dialog frame.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -156,10 +156,10 @@
         "hydratePosixHome"
       ],
       "localPaths": [
-        "app/t3/path.ts"
+        "app/third-party/path.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Plain TypeScript POSIX startup hydration; fixed capture allowlist, shared five-second budget, bounded output, process-group cleanup, one redacted failure warning and per-process cache. Windows excluded; harnessEnv unchanged.",
       "compatibilityCheck": "app/path-hydration.test.ts"
@@ -177,10 +177,10 @@
         "readPathFromLaunchctl"
       ],
       "localPaths": [
-        "app/t3/path.ts"
+        "app/third-party/path.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Plain TypeScript POSIX startup hydration; fixed capture allowlist, shared five-second budget, bounded output, process-group cleanup, one redacted failure warning and per-process cache. Windows excluded; harnessEnv unchanged.",
       "compatibilityCheck": "app/path-hydration.test.ts"
@@ -198,7 +198,7 @@
         "crates/minarbot-server/src/turns/verification.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust-native durable evidence stamps and artifact receipts preserve self-verification behavior.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
@@ -206,11 +206,11 @@
   ],
   "licenseSha256": "935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43",
   "localFiles": {
-    "app/t3/connection-registry.ts": "a7bfb8ae826cd788584b6ac66ebc66bd79ff46bb492abfd5983ec2944a9ab2cd",
-    "app/t3/environment-contract.ts": "9cf05fc15e5f8e66448e96abf312445f22761cc8d8b6d23ba23031510f9f9717",
-    "app/t3/environment-link.ts": "56b36e30a5b8eef00936b9649c0305eb9c0fddcde738927c7722f5eed30c99fc",
-    "app/t3/mcp-session-registry.ts": "6a16d9d250b10dd01556180e31dc2efb38f3580aad47cbfaa8eefb7ad3357967",
-    "app/t3/mcp-tool-access.ts": "b9b209f536312658cd9c962a99a874945ac7915a95f959fa092a671cf55c3c50",
+    "app/third-party/connection-registry.ts": "75e6c6da8b483c9177f82d8fd3828b653c052ae7e8c6437237ccfee7cb44e19a",
+    "app/third-party/environment-contract.ts": "84ea0e129b48316cf4f0a0918178a458034f90c349fe62b9e2bc385828cd1727",
+    "app/third-party/environment-link.ts": "64a89e3c4e4298bf46ae42cb6c8c7f00b6371f9325a9584ea6687257fa9b6350",
+    "app/third-party/mcp-session-registry.ts": "b06203751c48069ad3b28343f7cde91fe4a52e172e9eb2c7996ca21cdbe69a7d",
+    "app/third-party/mcp-tool-access.ts": "b9b209f536312658cd9c962a99a874945ac7915a95f959fa092a671cf55c3c50",
     "app/mcp-server.ts": "3c1155a6f508891353a9cc95f68a0a12243e83ef5249ec49686e360685b51585",
     "app/src/SourceControl.tsx": "e57ee243489ac4811838ee2a9ca8e85fa0aed73b34346d20fd49d7323b00f4b8",
     "app/src/ui/source-control.css": "8b85c9f079aec8cb46ec8136a154baeb43dfe89efe08735bb476bc1553936053",
@@ -224,9 +224,9 @@
     "app/src/ConversationAttachments.tsx": "5a6ad328876edf98c3b9182464c53ba03d1cbbdfd230d020026ed53c939af1d1",
     "app/src/ui/chat.css": "bc21abfc6b27a7538937300db7fcb71587442b42d130fe47c6e6ed7a2b142d8e",
     "app/harness.ts": "dc104f72a04e5dd6e29db98c01189150d23adbca1516b4a3e763b0cf2f869edb",
-    "app/t3/pi-harness-extension.mjs": "824ccffde84859f769048761599feee6de2b3b4fe0665342b124232d499246eb",
-    "app/t3/harness-mcp-bridge.mjs": "4075660689e41894b7d3a3198f77df0f7d081faad9271b52439e465963081ee3",
-    "app/t3/path.ts": "d4d073dfa6643312958fe9882927f27dba8c5e8f690aa67dba0efc00d72a4ea9"
+    "app/third-party/pi-harness-extension.mjs": "c0235498d40833a45c997104644be6af267cbe36bb6b1b0e06a93c9b7446a253",
+    "app/third-party/harness-mcp-bridge.mjs": "debb8b7b7418b04b862b53d21eb8e242b96474aa92223737435baa2fd78f97ab",
+    "app/third-party/path.ts": "66ade8c1e4d7c905d0d629831acf6c7b1136e20ef2f09670cee8226ded939d30"
   },
   "typeSubstitutions": {
     "HttpServerRequest.HttpServerRequest": "LinkRequest with originalUrl and lowercase scalar headers",
@@ -251,7 +251,7 @@
       "sourceSha256": "9866b29c13e1850eb7112e69ba2933dcefe04be9b79d2bddba8a0668ba463357",
       "localPath": "app/src/App.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/transcript.test.ts"
     },
@@ -265,7 +265,7 @@
       "sourceSha256": "5b00daeafabfee1ae64965b71dd553b41d253afbb64ac5fb3579ed40e07e0793",
       "localPath": "app/src/App.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/transcript.test.ts"
     },
@@ -278,7 +278,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "424113972c3053173506fc4d069e05b75e5f8ecde2c5bc283af2e4e154c902f4",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/transcript.test.ts",
       "localPaths": [
@@ -296,7 +296,7 @@
       "sourceSha256": "cf587ba8da847283d1aaf54d5a56d21090367f04ee02a971b06f8b4749d2e1a3",
       "localPath": "app/src/ui/transcript.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/transcript.test.ts"
     },
@@ -314,7 +314,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Compact queue stack with Edit, Steer, Remove and Restart overflow; Minarbot durable APIs and held editor retained.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs"
@@ -332,7 +332,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Primary Stop while running; queued Send with content and Stop fixed at right; Minarbot CSS and API retained.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs"
@@ -348,7 +348,7 @@
         "app/src/ui/RunControls.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Generation-scoped Stop targets captured Minarbot turn ID, with exact retry identity.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs"
@@ -366,7 +366,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Inline recording pill with elapsed timer and Stop/Cancel; existing native capture and upload to attachment chip retained.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs"
@@ -382,9 +382,9 @@
       "adaptation": "Copy pairing alphabet and length; retain case-insensitive code format.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "74dd4788634fe08096fdae921c0367b6d04ea7378a39b54ca4e13b528c5244ca",
-      "localPath": "app/t3/pairing.ts",
+      "localPath": "app/third-party/pairing.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [
         "node:crypto"
       ],
@@ -399,9 +399,9 @@
       "adaptation": "Translate Effect SecureRandom generator to node:crypto rejection sampling; retain unbiased 12-character codes and one-time TTL semantics.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "89f0e9dc63afe6d32369cb563eb54816a01504118aa10a398c84b975821825df",
-      "localPath": "app/t3/pairing.ts",
+      "localPath": "app/third-party/pairing.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [
         "node:crypto"
       ],
@@ -417,7 +417,7 @@
       "sourceSha256": "cb24cab1f180ce92450629c730619bb854fbd23684b20c765597c4d9a909363f",
       "localPath": "app/machines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_machines.rs"
     },
@@ -432,7 +432,7 @@
       "sourceSha256": "2646e1b1ed970ed3a8bcabe0d2f66771d6702bad7519994fc43ff2f2a6216cf6",
       "localPath": "app/machines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_machines.rs"
     },
@@ -447,7 +447,7 @@
       "sourceSha256": "bec8c2de9524a191fd555bf3032f1e0b8d824f128bb44a788528988d545c3cfc",
       "localPath": "app/machines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_machines.rs"
     },
@@ -461,7 +461,7 @@
       "sourceSha256": "8738f089abb8ae2d6e18624e39b0c95783a4c1f92d4e0f5d69428a73697d70d3",
       "localPath": "app/src/MachinesPanel.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_machines.rs"
     },
@@ -476,7 +476,7 @@
       "sourceSha256": "8783437ae080c0dcb05c10cf54eef4d78113740a567fbe68f7cfa5532e7860f1",
       "localPath": "app/src/MachinesPanel.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_machines.rs"
     }
@@ -496,9 +496,9 @@
       "adaptation": "Translated secure-random 32-byte bearer issuance, SHA-256 lookup, caller binding and session revocation to native node:crypto/node:sqlite. Minarbot adds peer credentials, absolute TTL, run-end revocation and startup invalidation; no Effect or T3 runtime dependency.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "324094b7befdfc2cf488d95a7393948ccec55ae63fafe8c281ccd27ee89c8345",
-      "localPath": "app/t3/mcp-session-registry.ts",
+      "localPath": "app/third-party/mcp-session-registry.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/mcp-server.test.ts"
     },
@@ -514,9 +514,9 @@
       "adaptation": "Translated mandatory access declaration and checked-handler boundary into a scoped registry with SDK JSON-schema validation and authenticated caller arguments. Minarbot scopes and receipt preflight replace Effect layers and runtime-mode ceilings.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "17a5a70ffa74153911e3092c4358a6e6d3dd3703d78512914434850df1250df1",
-      "localPath": "app/t3/mcp-tool-access.ts",
+      "localPath": "app/third-party/mcp-tool-access.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_mcp_server.rs"
     },
@@ -531,7 +531,7 @@
       "sourceSha256": "bf29b7cbc2cfadfcf8e419873959c39bd50b4c59737dfab63dcd85006072feaf",
       "localPath": "app/mcp-server.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_mcp_server.rs"
     },
@@ -546,7 +546,7 @@
       ],
       "localPath": "app/mcp-feature-tools.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt caller liveness and resource-boundary checks to Minarbot agents, current conversations and member projects; native Node/SQLite guards recheck access before writes and receipt replay.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_mcp_feature_tools.rs"
@@ -562,7 +562,7 @@
       ],
       "localPath": "app/mcp-feature-tools.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt caller-namespaced metadata commands and stable results to durable request digests/plans/receipts; reuse Minarbot UI routes for validation, revisions and side effects.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_mcp_feature_tools.rs"
@@ -583,7 +583,7 @@
       "sourceSha256": "f44227ab093c129d26d1a3898c583d74b3522bddc117af788cff9b8094323e88",
       "localPath": "crates/minarbot-server/src/files/git_writes.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/rust-workspace-git-http.test.ts"
     },
@@ -599,7 +599,7 @@
       "sourceSha256": "2f14761316e748cf3e1059fe3969d57d899708b9edbba4f6aba7d648fd3d1b40",
       "localPath": "crates/minarbot-server/src/files/git_writes.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/rust-workspace-git-http.test.ts"
     },
@@ -615,7 +615,7 @@
       "sourceSha256": "a1b1a7f354011b329472d01b3b0d03c877a010e5eb7a27acb4e0f0eff406cf4a",
       "localPath": "crates/minarbot-server/src/files/git_writes.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/rust-workspace-git-http.test.ts"
     },
@@ -630,7 +630,7 @@
       "sourceSha256": "5e92306220e2e921a00f52e61036bf0ddb3216bff21991b89363d09321f9a9dc",
       "localPath": "app/src/diff-lines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -645,7 +645,7 @@
       "sourceSha256": "bbc30bf2c91d0c59c15e35c4ab957dfe4e0bcfffdda2bfe992f393ae7dab3b5c",
       "localPath": "app/src/SourceControl.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -659,7 +659,7 @@
       "sourceSha256": "5acfc301203da0c3be04aaa4814f46bae9ccdbb4a8c6324f5bf84b3d5a824c3a",
       "localPath": "app/src/SourceControl.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -673,7 +673,7 @@
       "sourceSha256": "e707de894e7631a8500cfe134bfe40a99eb3f001b74d3ac3f36285d883bbbeb5",
       "localPath": "app/src/SourceControl.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     }
@@ -688,7 +688,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "dd1153e65d9da9335f2237a0d325ceaa0006cec08dc7f78a5ad4a6f769672fef",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": []
     },
     {
@@ -697,7 +697,7 @@
       "sourceSha256": "2bd0e4c346d7df41f05cfabdb3ee9d7c4d69ac9399b62586766545a3ee456ef1",
       "adaptation": "Inspected only. Provider/forge discovery, remote operations and pull-request integrations excluded from this local-only slice.",
       "license": "MIT",
-      "notice": "app/t3/NOTICE"
+      "notice": "app/third-party/NOTICE"
     },
     {
       "sourcePath": "packages/source-control-core/src/server/driver.ts",
@@ -705,7 +705,7 @@
       "sourceSha256": "20fe22951da081fe4b6159ee05bae759a6ce7c5d28a7b859141ba6397c3e9172",
       "adaptation": "Inspected only. Provider/forge discovery, remote operations and pull-request integrations excluded from this local-only slice.",
       "license": "MIT",
-      "notice": "app/t3/NOTICE"
+      "notice": "app/third-party/NOTICE"
     },
     {
       "sourcePath": "packages/source-control-definitions/src/registry.ts",
@@ -713,7 +713,7 @@
       "sourceSha256": "1c3a999bb7e385aefbe97f79a1652c09638408b55bf696e3dcb104f04b78d53b",
       "adaptation": "Inspected only. Provider/forge discovery, remote operations and pull-request integrations excluded from this local-only slice.",
       "license": "MIT",
-      "notice": "app/t3/NOTICE"
+      "notice": "app/third-party/NOTICE"
     }
   ],
   "harnessSourceEntries": [
@@ -729,7 +729,7 @@
       "sourceSha256": "076138e87a8a0accb4336366f03bf75ec1e5c19dd85ea87df28af045280d7a5f",
       "localPath": "app/harness.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/harness.rs"
     },
@@ -745,7 +745,7 @@
       "sourceSha256": "7a75263f6c86882c054bc3962274e525849ac89af26c2266aa7da9407070ebc8",
       "localPath": "app/harness.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/harness.rs"
     },
@@ -760,7 +760,7 @@
       "sourceSha256": "4f7f7861cd7100cf2a504ed313639da1d6a77185c9284bbd0601ef3c69ffe746",
       "localPath": "app/harness.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [
         "@anthropic-ai/claude-agent-sdk@0.3.321"
       ],
@@ -777,7 +777,7 @@
       "sourceSha256": "19f2415cc7ed54ae94481e70ae6fcb374c3d9770d47265ec960153d33a578ec4",
       "localPath": "app/harness.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/harness.rs"
     },
@@ -789,7 +789,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "ACP session setup, JSONL prompt streaming, model selection, one-use permission and cancellation through the Rust driver.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -802,7 +802,7 @@
         "crates/minarbot-server/src/harness/protocol.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "ACP model state and config options feed the Rust runtime probe.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -815,7 +815,7 @@
         "app/harness.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Host runtime catalog; no downloads or automatic installation. Missing/unsupported commands hidden by protocol probe.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -828,7 +828,7 @@
         "app/harness-store.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Native ACP session identity remains scoped by agent, conversation, runtime and workspace. Registry import UI and archive migration excluded.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -841,7 +841,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust runs the standalone Antigravity ACP CLI in supervised default mode.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -854,7 +854,7 @@
         "app/harness.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Distinguish standalone agy/antigravity ACP CLI from desktop launcher. Installation and updater excluded.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -867,7 +867,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Grok supervised ACP arguments and ctrl_c cancellation metadata in the Rust driver.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -880,7 +880,7 @@
         "crates/minarbot-server/src/harness/mod.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Resolve installed ACP executables without a shell or installation.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -893,7 +893,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Pi JSONL RPC requests and responses through the Rust driver.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -906,7 +906,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Pi text, tool events, model selection and scoped approvals with ephemeral sessions.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -919,7 +919,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Launch Pi offline with an explicit extension and scoped MCP credentials in the child environment.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -929,10 +929,10 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "82e6cf6f9f0efce76c87edea0829a5f035daade383a06970be131cd28bc53e67",
       "localPaths": [
-        "app/t3/pi-harness-extension.mjs"
+        "app/third-party/pi-harness-extension.mjs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Blocking Pi tool_call hook and session-scoped HTTP MCP bridge, using plain JSON Schema and native fetch; no installed extension or auth configuration changes.",
       "compatibilityCheck": "app/acp-harness.test.ts"
@@ -947,7 +947,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "56ba0de0010948a2ef57ca8b17ff963f23a5581acfbf0a96fa69f81d049ecf03",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_harness_default.rs",
       "localPaths": [
@@ -963,7 +963,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "8571ac55de8200ba950e50d5cedce055ebb62ff16f14220d88335ca02cdc1ccf",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_harness_default.rs",
       "localPaths": [
@@ -979,7 +979,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "4f7f7861cd7100cf2a504ed313639da1d6a77185c9284bbd0601ef3c69ffe746",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_harness_default.rs",
       "localPaths": [
@@ -998,7 +998,7 @@
       "sourceSha256": "1953abfb22164a93b918b3c4f55b71533416f0c9f5cfad81a7c837fea8fe4930",
       "localPath": "crates/minarbot-server/src/turns/messaging.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "adaptation": "Implemented durable completion wake and descendant cancellation in Rust and SQLite."
     },
     {
@@ -1012,7 +1012,7 @@
       "sourceSha256": "ce9941d24795e63718c13e7c33dce637ac7af8914490173ab78dd4e04b8ca70b",
       "localPath": "crates/minarbot-server/src/turns/messaging.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "adaptation": "Translated tool contracts to local function tools."
     },
     {
@@ -1026,7 +1026,7 @@
       "sourceSha256": "5995c55e43c05aa12edcf8afb313e772ca6aa6ac4fd7974b42be185d225ae01f",
       "localPath": "app/machines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [
         "@modelcontextprotocol/sdk"
       ],
@@ -1043,7 +1043,7 @@
       "sourceSha256": "716d81b9598bfeb4206bf834d93246c5830a6589e0b64e5a2f385016e56c7515",
       "localPath": "app/remote-agents.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_remote_agents.rs"
     },
@@ -1057,7 +1057,7 @@
       ],
       "localPath": "app/server.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Translate message dispatch admission, stable target selection, journal-before-effect ordering, late-steer queue fallback and restart links to SQLite/Node.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1071,7 +1071,7 @@
       ],
       "localPath": "app/dispatch.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Translate capability-driven active steering versus interrupt_restart policy into plain TypeScript; API tool-loop safe points and conservative fresh harness sessions.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1087,7 +1087,7 @@
       ],
       "localPath": "app/dispatch.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt same-agent fork lineage and ContextTransfer source cutoff to an immutable bounded portable transcript, native SQLite transaction and idempotent request receipt. Minarbot requires a completed text answer.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1101,7 +1101,7 @@
       ],
       "localPath": "app/src/App.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt response-level fork action and in-flight guard to Minarbot Radix Button, durable browser request identity and same-agent side-thread navigation.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1115,7 +1115,7 @@
       ],
       "localPath": "app/src/App.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt per-submission keyboard intent and capability-aware steer shortcut to existing textarea: Enter queues, Ctrl/Cmd+Enter steers when supported; button follows visible dispatch mode.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_dispatch.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1135,7 +1135,7 @@
       "sourceSha256": "44878720ffcc5141bbe8584a8cac96d4cfd673fea2f6ac0a01c785876a69ed54",
       "localPath": "scripts/minarbot-launcher.mjs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_updates.rs"
     },
@@ -1149,7 +1149,7 @@
       "sourceSha256": "66f2a045c5697a01016af0f57896b3268e9ce904b34248668d480ad9657f4cfd",
       "localPath": "app/updates.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_updates.rs"
     },
@@ -1164,7 +1164,7 @@
       "sourceSha256": "f5248da6ebc68ed769981f67355099511422deeefd926e8cb3a1b423cf560fcc",
       "localPath": "app/src/UpdatesPanel.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_updates.rs"
     },
@@ -1180,7 +1180,7 @@
       "sourceSha256": "2c8414697cd9eaa072ba94979eaf73ada255db3201a4a85f541229c7b06583be",
       "localPath": "app/update-backup.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/pr_updates.rs"
     }
@@ -1243,7 +1243,7 @@
       "sourceSha256": "de3aeb1ec4c7c10e5aefba9a7ca4a0514b10a3e41d11231359545ac683d2f0a3",
       "localPath": "app/src/RightPanel.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -1257,7 +1257,7 @@
       "sourceSha256": "67a33d3e35cce125ab4caee3b0cdb250cc7db4d4e0709fb110ea2571829e7d29",
       "localPath": "app/src/RightPanel.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -1271,7 +1271,7 @@
       "sourceSha256": "3a0a91c03f1c549fa9a45f97d0457fef1b614e60fde7a43fc5cdb30fcf4f6358",
       "localPath": "app/src/RightPanelDiff.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/conversation-panel.test.ts"
     },
@@ -1285,7 +1285,7 @@
       "sourceSha256": "a79e8c085fc3e37efb41eeaf233242dd15b5d9b6267558d9c05438f4f73bb866",
       "localPath": "app/src/right-panel.css",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -1299,7 +1299,7 @@
       "sourceSha256": "d54df2ef4ea19d539a4853b6ed616659ac316df69ddff9f20b7d687dbf34409c",
       "localPath": "app/src/RightPanelFiles.tsx",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -1313,7 +1313,7 @@
       "sourceSha256": "e707de894e7631a8500cfe134bfe40a99eb3f001b74d3ac3f36285d883bbbeb5",
       "localPath": "app/src/diff-lines.ts",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "app/diff-lines.test.ts"
     }
@@ -1332,7 +1332,7 @@
         "app/src/ui/clipboard.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Reduce text Clipboard API / textarea execCommand fallback to shared native helper; also fallback on denied writes. Restore selection and focus, keep fallback inside Radix dialog focus trap, and use existing CSP-safe sr-only class. Native read errors direct to manual Paste text. No rich/custom clipboard flavors or Effect/React hook dependency.",
       "compatibilityCheck": "app/clipboard.test.ts"
@@ -1351,7 +1351,7 @@
         "app/src/Markdown.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Copy conservative blank-line/fence splitter and preserve whole-document fallback; memoized completed blocks retain DOM through partial/final transitions.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1367,7 +1367,7 @@
         "app/markdown-stream-blocks.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt native every-prefix equivalence tests to Minarbot marked renderer; no upstream test framework dependency.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1383,7 +1383,7 @@
         "app/src/ui/MessageCopyButton.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt clipboard action, copied check feedback, accessible tooltip and failure state to native Clipboard API and Minarbot Radix kit.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1403,7 +1403,7 @@
         "app/src/SpeechPlayback.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt quiet icon actions revealed by message hover/focus, always visible on latest reply. Preserve restore journal and add fork/stop confirmation.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1421,7 +1421,7 @@
         "app/src/ui/transcript.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt live elapsed clock with tabular numerals to provider-ledger timing and one-line room-agent status.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1438,7 +1438,7 @@
         "app/src/ui/AgentConversation.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact work-log disclosure and terminal collapse to existing Radix Collapsible; room-agent logs use trailing chevron with streaming answer in place.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1456,7 +1456,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt quiet inline work summary and grouped steps to Minarbot tokens, existing tool ledger and accessible disclosures.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1473,7 +1473,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt following versus free-scroll and explicit jump-to-latest to native scroll container and ResizeObserver. R6 follows in the layout phase before paint. No virtual-list dependency.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1489,7 +1489,7 @@
         "app/src/ui/useTimelineFollow.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt follow/free-scroll separation and measured bottom position; native scrollTop updates stay within transcript and never scroll outer layout.",
       "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
@@ -1505,7 +1505,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "adaptation": "Adapt grouped icon-and-label navigation, filled active row, slash-to-search and keyboard result navigation to Minarbot in-memory settings IDs and semantic groups. Search filters existing destinations by all query words; no router or deep settings index copied.",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -1537,7 +1537,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt all-query-word, case-insensitive matching to section/group labels; retain existing destinations.",
       "compatibilityCheck": "app/presentation.test.ts; app/right-panel-state.test.ts"
@@ -1554,7 +1554,7 @@
         "app/src/right-panel-state.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Preferred stored widths, edge-aware drag and live bounds; ResizeObserver preserves 640px chat beside details. Sheet mode depends only on available layout width and never restores on narrow launch. Existing 360px sidebar constraint retained.",
       "compatibilityCheck": "app/presentation.test.ts; app/right-panel-state.test.ts"
@@ -1568,7 +1568,7 @@
         "app/src/ui/shell.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt generous sidebar maximum and bounded preferred width; reserve right-panel minimum when open. Keep Minarbot accessible keyboard resize and double-click reset.",
       "compatibilityCheck": "app/presentation.test.ts; app/right-panel-state.test.ts"
@@ -1586,7 +1586,7 @@
         "app/src/ui/density.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "adaptation": "Behavior reference for whole-row folder disclosure, aria-expanded, inset keyboard focus and independent row actions. Original Minarbot Radix Collapsible implementation uses open/closed Lucide folder icons without a leading or trailing chevron, adds Left/Right arrows, and retains Minarbot persistence, project settings menu and density tokens. No upstream application code copied.",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -1608,7 +1608,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1628,7 +1628,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1648,7 +1648,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1668,7 +1668,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1688,7 +1688,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1708,7 +1708,7 @@
         "app/image-attachment.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt rounded image tiles with hover/focus removal, compact typed file chips with size, wrapped attachment strips, sent/Library galleries and keyboard-accessible image expansion to Minarbot Radix kit and tokens. Adapt classification and boundary-test patterns; only existing PNG/JPEG/WebP image previews admitted. Existing byte detection supplies an additive image boolean on scoped metadata/receipts and sent-file references, including extensionless images. Original upload journal, scope URLs, provider checks and sandboxed HTML/text previews retained. No T3 upload store, asset URL service, runtime or new dependency copied.",
       "compatibilityCheck": "app/attachments.test.ts; app/image-attachment.test.ts"
@@ -1730,7 +1730,7 @@
         "app/src/ui/density.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "80% right-aligned user lane, 16px rounded bubble, 12px padding, hover/focus metadata; preserved Minarbot attachments and command controls.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1749,7 +1749,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Unboxed answers with 4px horizontal/2px vertical inset, 12px metadata, 24px icon actions and 200ms reveal. Minarbot room speaker headers retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1768,7 +1768,7 @@
         "app/src/ui/density.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "16px message-row spacing and quiet work-log disclosure; provider-ledger duration and existing Minarbot activity semantics retained. Borderless work summary retained from #28. R6 renders duration as plain text when no work entries exist.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1786,7 +1786,7 @@
         "app/src/ui/minarbot.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Unnumbered 24px tool rows with 24px icon lane, 6px label gap, 14px relaxed text and neutral color roles; existing ordered event data retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1800,7 +1800,7 @@
         "app/src/ui/TurnActivity.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Tool/commentary row visual hierarchy translated to Minarbot tool names and safe Markdown; original routing, approvals and task links retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1818,7 +1818,7 @@
         "app/src/attachments.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Separate 16px-inset prompt body and 8px-inset footer; attach plus, existing microphone and 32px send. Native textarea, paste/drop, mentions, exact retry and queue/steer retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1836,7 +1836,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "16px surface radius, 1px outline and small light-mode shadow; neutral Minarbot surfaces instead of upstream glass/theme runtime. R6 retains neutral focus border without an outer accent ring.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1850,7 +1850,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "14px relaxed prompt and two-line-plus-8px minimum, expressed with native textarea; no Tiptap dependency.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1864,7 +1864,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "32px round primary send control; existing native Minarbot button behavior retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1880,7 +1880,7 @@
         "app/src/Markdown.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Visual h1-h6 hierarchy with separate aria-level preserving conversation heading structure. Existing trust-boundary validation and literal raw HTML retained.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1897,7 +1897,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rounded code frame with small language/header copy row; existing plain safe code renderer retained without syntax-highlighting dependency.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1912,7 +1912,7 @@
         "app/src/ui/tokens.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "46rem default lane mapped to fixed 736px across text preferences; 14px relaxed prose (1.625), heading scale, .65rem block rhythm, inline code, quote and row-separated table metrics. Colors map to Minarbot semantic tokens; no Tailwind dependency.",
       "compatibilityCheck": "app/markdown.test.ts; app/test-support/chat-like-t3/capture.mjs"
@@ -1932,7 +1932,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "CSS replaces Tailwind; shared kit buttons retain previous/next tooltips. Preserve pointer fisheye, drag-selection pass-through, keyboard navigation and preview. Fine-pointer narrow gutters keep an 8px rail visible; small windows and coarse pointers hide the rail.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -1949,7 +1949,7 @@
         "app/src/ui/timelineMinimapItems.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Minarbot turns replace T3 message rows; one tick per human room root, final room reply or current partial, no peer/subtask/routine ticks. Reuse installed marked and entities from Minarbot Markdown rather than remark; raw HTML stays inert source text as in Minarbot.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -1970,7 +1970,7 @@
         "app/src/ui/TimelineMinimap.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Keep minimum two turns, 8px pitch, bounded proportional pointer mapping, viewport-capped height and gutter-bounded hit strip with 8px minimum. Navigation respects the floating header scroll padding.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -1990,7 +1990,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "DOM row intersection replaces virtual-list metrics. ResizeObserver plus one animation frame refresh viewport highlights during scroll, streaming and resize. Loaded-page items reset on paging/search changes.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2008,7 +2008,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Release Minarbot follow before minimap jump/wheel via existing nearBottom ref; preserve jump-to-latest and native scroll listener.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2024,7 +2024,7 @@
         "app/src/ui/timelineMinimapWheel.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Retain native wheel forwarding, line/page units, precise trackpad deltas, accumulated mouse-notch glide, reduced-motion path and click/key interruption.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2040,7 +2040,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Preserve preview surface/elevation role and overlay stacking with Minarbot theme tokens and existing popover shadow; no added glass theme or Tailwind dependency.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2057,7 +2057,7 @@
         "app/timeline-minimap.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Port attachment-only and preview normalization coverage to node:test using Minarbot empty attachment prompts and Markdown links; add room roots, streaming, peer/routine exclusions and rail geometry.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2072,7 +2072,7 @@
       "localPaths": [
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Port wheel assertions to existing Playwright smoke harness; cover pixels, line/page units, accumulated mouse glide and interruption, plus rendered highlight, hover, keyboard/click jumps, narrow width and paging.",
       "compatibilityCheck": "app/timeline-minimap.test.ts"
@@ -2092,7 +2092,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact find bar, native CSS Highlight ranges, match count, previous/next and Escape. Minarbot uses its existing history pages, Markdown DOM and kit controls; no T3 store or virtualizer.",
       "compatibilityCheck": "app/message-find.test.ts"
@@ -2110,7 +2110,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact find bar, native CSS Highlight ranges, match count, previous/next and Escape. Minarbot uses its existing history pages, Markdown DOM and kit controls; no T3 store or virtualizer.",
       "compatibilityCheck": "app/message-find.test.ts"
@@ -2130,7 +2130,7 @@
         "app/src/ui/quick-switcher.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Search-first modal palette, grouped destinations, arrow selection, Escape and focus return using existing Radix dialog and native input. Minarbot navigation and conversation fetching; no Zustand or cmdk dependency.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2149,7 +2149,7 @@
         "app/src/ui/quick-switcher.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Search-first modal palette, grouped destinations, arrow selection, Escape and focus return using existing Radix dialog and native input. Minarbot navigation and conversation fetching; no Zustand or cmdk dependency.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2169,7 +2169,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact ghost Send now, pencil and remove actions, tooltips, bounded queue expansion and inline editing; Minarbot uses expiring fenced edit leases and existing durable restart dispatch.",
       "compatibilityCheck": "app/optimistic-turns.test.ts; app/queue-edits.test.ts; app/audio-recording.test.ts"
@@ -2186,7 +2186,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt immediate local insertion and reconciliation by message id to Minarbot turn snapshots; retain pending turns across stale polls, preserve queue placement, and show Working immediately.",
       "compatibilityCheck": "app/optimistic-turns.test.ts; app/queue-edits.test.ts; app/audio-recording.test.ts"
@@ -2203,7 +2203,7 @@
         "app/src/ui/chat.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Retain inline recording pill and timer; add recording dot with reduced-motion support and readable voice-note attachment names.",
       "compatibilityCheck": "app/optimistic-turns.test.ts; app/queue-edits.test.ts; app/audio-recording.test.ts"
@@ -2224,7 +2224,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt fixed top offset and borderless search chrome to existing Radix palette; reuse Minarbot avatars, page icons and frame queue for navigation focus.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2241,7 +2241,7 @@
         "app/src/Projects.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Separate project-name navigation from chevron disclosure using existing project APIs and Radix Collapsible.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2258,7 +2258,7 @@
         "app/src/attachments.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Compact named file rows with size metadata; Minarbot keeps image thumbnails and filenames in the same chip in transcript and Files.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2277,7 +2277,7 @@
         "app/src/ui/AgentConversation.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Preserve interrupted assistant text under stopped activity headers; Minarbot keeps its own persisted partial snapshots and room lifecycle.",
       "compatibilityCheck": "app/transcript.test.ts; app/queue-edits.test.ts"
@@ -2294,7 +2294,7 @@
         "app/src/hooks/useQueueEditLease.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Retain inline editor with composer Enter, Shift+Enter and Escape bindings, blur save and exact-id reload recovery using Minarbot fenced edit leases.",
       "compatibilityCheck": "app/transcript.test.ts; app/queue-edits.test.ts"
@@ -2315,7 +2315,7 @@
         "app/src/hooks/useComposerFocus.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt final-focus handling: complete palette navigation after dialog teardown, then focus the composer; Escape restores the opener. Keep a local input focus ring.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2333,7 +2333,7 @@
         "app/src/right-panel.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact file-list density and shared panel insets; use a leading back icon with tooltip. Keep one saved width per conversation across all panel tabs.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2353,7 +2353,7 @@
         "app/server.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt identity-based conversation URLs and browser history with native History API; Minarbot validates its own agents, threads, projects and rooms. Settings routes preserve their return destination. No TanStack dependency or T3 state store.",
       "compatibilityCheck": "app/navigation.test.ts; app/csp.test.ts; app/dispatch.test.ts"
@@ -2369,7 +2369,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt one-click untitled conversation creation and composer focus; Minarbot creates a durable thread using existing retry-safe commands and names it from its first text.",
       "compatibilityCheck": "app/navigation.test.ts; app/csp.test.ts; app/dispatch.test.ts"
@@ -2387,7 +2387,7 @@
         "app/src/Conversations.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt inline rename, trim validation and Escape cancel through Minarbot conversation revisions and existing Radix-styled controls; no native validation bubbles.",
       "compatibilityCheck": "app/navigation.test.ts; app/csp.test.ts; app/dispatch.test.ts"
@@ -2407,7 +2407,7 @@
         "app/src/App.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt Ctrl/Cmd+Shift+O chat.new binding, tooltip and palette entry to Minarbot conversation creation; dialogs retain keyboard ownership.",
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
@@ -2427,7 +2427,7 @@
         "crates/minarbot-server/src/harness/store.rs"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact app guidance, active-tool filtering and ACP context blocks to Minarbot tools and trust boundaries; no T3 orchestration runtime.",
       "compatibilityCheck": "Rust base_guidance_names_only_enabled_tools and codex_context_chunks_preserve_multibyte_text; crates/minarbot-e2e/tests/e2e/harness.rs; app/acp-harness.test.ts"
@@ -2443,7 +2443,7 @@
         "crates/minarbot-server/src/turns/instructions.json"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt runtime identity and inline Markdown file links to Minarbot file URLs; Minarbot extends the app guidance with bounded verification, request review and work-log evidence.",
       "compatibilityCheck": "Rust base_guidance_names_only_enabled_tools and codex_context_chunks_preserve_multibyte_text; crates/minarbot-e2e/tests/e2e/harness.rs; app/acp-harness.test.ts; crates/minarbot-e2e/tests/e2e/rg_self_verification.rs; app/navigation.test.ts"
@@ -2462,7 +2462,7 @@
         "app/harness-store.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt numbered application-context entries capped at 4000 UTF-8 bytes; Claude native system append and ACP prompt context preserve harness prompts.",
       "compatibilityCheck": "Rust base_guidance_names_only_enabled_tools and codex_context_chunks_preserve_multibyte_text; crates/minarbot-e2e/tests/e2e/harness.rs; app/acp-harness.test.ts"
@@ -2478,7 +2478,7 @@
         "crates/minarbot-server/src/turns/instructions.json"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust-owned JSON instruction layer preserves runtime safety and tool guidance; no Node runtime import.",
       "compatibilityCheck": "app/base-instructions-scenario.test.ts; crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
@@ -2491,7 +2491,7 @@
       "sourceSha256": "7a75263f6c86882c054bc3962274e525849ac89af26c2266aa7da9407070ebc8",
       "localPath": "crates/minarbot-server/src/harness/store.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2502,7 +2502,7 @@
       "sourceSha256": "a040202b8828016c94416da76ab587009512376ba9e4e55ea54b70a71e1a10ca",
       "localPath": "crates/minarbot-server/src/harness/protocol.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2513,7 +2513,7 @@
       "sourceSha256": "6237f38007d2e49fea28d73485d6d4b9afa22646e911f360ad62b7c06faa7281",
       "localPath": "crates/minarbot-server/src/harness/process.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2524,7 +2524,7 @@
       "sourceSha256": "324094b7befdfc2cf488d95a7393948ccec55ae63fafe8c281ccd27ee89c8345",
       "localPath": "crates/minarbot-server/src/mcp/registry.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2535,7 +2535,7 @@
       "sourceSha256": "ab252a9aaed7035e17ef0d5ec52cf7a34b240ebafbc53085e9ab9b096553839a",
       "localPath": "crates/minarbot-server/src/mcp/features.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2545,7 +2545,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "82e6cf6f9f0efce76c87edea0829a5f035daade383a06970be131cd28bc53e67",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Embeds existing MIT-adapted Minarbot Pi permission and MCP extension in disposable runtime directory.",
       "compatibilityCheck": "app/acp-harness.test.ts",
@@ -2557,7 +2557,7 @@
       "sourceSha256": "7a75263f6c86882c054bc3962274e525849ac89af26c2266aa7da9407070ebc8",
       "localPath": "crates/minarbot-server/src/harness/protocol.rs",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Rust translation of the existing Minarbot Codex form-elicitation policy and protocol checks; one-time forms remain session-bound.",
       "compatibilityCheck": "app/rust-harness.test.ts"
@@ -2576,7 +2576,7 @@
         "app/src/ui/updates.css"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Render availability and run outcomes in the Minarbot sidebar using kit controls.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2593,7 +2593,7 @@
         "app/src/UpdateEverythingDialog.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Keep one machine row, running-work warning, release version and explicit confirmation with Minarbot Radix Dialog.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2609,7 +2609,7 @@
         "app/src/hooks/useUpdateEverything.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt update orchestration to Minarbot HTTP polling, submitting paired machines before restarting the connected server.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2628,7 +2628,7 @@
         "app/src/updateEverything.logic.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Retain target eligibility and skip reasons, one row per machine, progress counts and outcome resolution against launcher receipts.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2647,7 +2647,7 @@
         "app/updateEverything.logic.test.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Port eligible and skipped machine assertions, restarting-work counts, ordering and capsule outcome checks to Node test and Minarbot models.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2664,7 +2664,7 @@
         "app/src/updateEverythingRun.ts"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt saved run and receipt recovery to same-tab reloads and Minarbot idempotent command bodies.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2680,7 +2680,7 @@
         "app/src/SidebarUpdateReleaseNotes.tsx"
       ],
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Show target release notes in an optional disclosure using the Minarbot feed and kit.",
       "compatibilityCheck": "app/updateEverything.logic.test.ts"
@@ -2700,7 +2700,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "b62f0538e466ade54e525dc97c292780d6a417e56a6b37712041c244d9358e63",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2717,7 +2717,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "4568b08ddcf43b8ad0d125a06be86e5d3c198544dcf98e886ca655c48c426ad2",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2738,7 +2738,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "22f3ce39f764f15d0625055121313d2839db252e38a4064e81b1e6823ebb2455",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2754,7 +2754,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "0247640c83ee449c33e448719b44879085ca809df2645bcf428e6a713ba07829",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2770,7 +2770,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "26acece5f2f49e1fe5bd33911d8c8e98668185b56e1bbf592576333921a3f5a6",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2784,7 +2784,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "6452dd5982a3aa016d251d2b5ca3ca9af26f9bbd448f390b56589da491d425b1",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2803,7 +2803,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "eaef7de26a85ff35ae72decd10b371d361536c26d849e906f56cd9799538cc77",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2820,7 +2820,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "f7935be7bd4ff77070a2780014fa71d66db82e07ac7b631b5c02834c68ea54c0",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2836,7 +2836,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "0a3b23f9bb87870fff776bebf74889877812408f1b057207b814f5f9842af128",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2852,7 +2852,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "a5dc54d7898e9f4c5b4bd7916d7559c6bb95b4cbbe5b82d7cc3befd5807323b8",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2868,7 +2868,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "f32f4ea95e9418b91d29208defb8241633deeeca4bf88b7dabd65eeaa1692d5d",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2885,7 +2885,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "2dc158150bca35dddd45365d7e119266156353ea85e203e458335acb1a6d4a3f",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     },
@@ -2902,7 +2902,7 @@
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "842d73a06814a375770bd2c4564fcc373d7d1645ade63b60f80e44d09cbb9c0a",
       "license": "MIT",
-      "notice": "app/t3/NOTICE",
+      "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     }
@@ -2917,7 +2917,7 @@
       "localPaths": ["crates/minarbot-server/src/mcp/apps/proxy.html"],
       "adaptation": "Relay JSON-RPC through nested opaque frames using a per-frame channel and validated Window source.",
       "license": "MIT",
-      "notice": "app/t3/CopilotKit-NOTICE",
+      "notice": "app/third-party/NOTICE.relay",
       "dependencies": [],
       "compatibilityCheck": "None since the Node UI smokes were removed (#89)"
     }

@@ -1,4 +1,4 @@
-// Adapted from T3 (MIT); pinned source and notice in app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 // Definitions, footnotes, raw HTML, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
 const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;

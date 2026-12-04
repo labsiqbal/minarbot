@@ -1,4 +1,4 @@
-// Adapted from T3 Code's MCP Apps host (MIT, app/t3/NOTICE).
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 export type McpAppReference = { id: string; title: string };
 type RecordValue = Record<string, unknown>;
 type RpcId = string | number;

@@ -1,4 +1,4 @@
-// Adapted from T3 (MIT); source hashes and notices: app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 import { marked, type Token, type Tokens } from 'marked';
 import { decodeHTML } from 'entities';
 

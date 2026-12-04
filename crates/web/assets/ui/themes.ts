@@ -15,8 +15,8 @@ const minarbot = {
   dark: { background: '#121212', foreground: '#F5F5F5', card: '#161616', muted: '#282828', mutedForeground: '#B8B8B8', popover: '#1F1F1F', primary: '#6B71F2', primaryForeground: '#121212', secondary: '#303030', accent: '#282B5C', border: '#555555', ring: '#9DA1FF', destructive: '#FF6B6B', destructiveForeground: '#121212', sidebarBackground: '#0E0E0E', userBubble: '#30315A', },
 } satisfies Record<ColorMode, Palette>;
 
-// Palettes and sRGB contrast helpers adapted from Hermes Agent (MIT, NOTICE.hermes).
-// Semantic projection and independent appearance follow T3 (MIT, NOTICE.t3).
+// Palettes and sRGB contrast helpers adapted from MIT-licensed code (NOTICE.hermes).
+// Semantic projection and independent appearance adapted from MIT-licensed code (NOTICE.t3).
 // See provenance.json for pinned revisions and source paths.
 const presets: Record<Exclude<ColorTheme, 'minarbot'>, Record<ColorMode, Palette>> = {
   github: {
@@ -77,7 +77,7 @@ export function themeTokenValues(theme: ColorTheme, mode: ColorMode): ThemeToken
   const link = readable(mode === 'dark' ? '#8AB4F8' : '#185ABC', surfaces);
   const focus = readable(palette.ring, surfaces, 3);
   const danger = readable(palette.destructive, surfaces), warn = readable(mode === 'dark' ? '#F0B84B' : '#8A5A00', surfaces), success = readable(mode === 'dark' ? '#55D68A' : '#087443', surfaces);
-  // Bot HQ uses translucent neutral overlays for hover, selection and fills; opaque accent tints read as heavy blocks.
+  // Translucent neutral overlays for hover, selection and fills; opaque accent tints read as heavy blocks.
   return {
     '--color-bg-chrome': palette.background, '--color-bg-sidebar': palette.sidebarBackground, '--color-bg-pane': palette.card, '--color-bg-elevated': palette.popover,
     '--color-bg-active': `${palette.foreground}14`, '--color-bg-tertiary': `${palette.foreground}0A`, '--color-bg-hover': `${palette.foreground}0F`, '--color-bg-secondary-hover': palette.secondary, '--color-bg-secondary-active': palette.accent,

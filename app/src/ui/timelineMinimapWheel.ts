@@ -1,4 +1,4 @@
-// Adapted from T3 (MIT); see app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 const MOUSE_WHEEL_SCROLL_MS = 150;
 const PRECISE_WHEEL_DELTA_RATIOS = [1, 3];
 

@@ -50,7 +50,7 @@ pub fn publish_image(
         ("computer/image/Containerfile", "Containerfile"),
         ("app/LICENSE", "LICENSE"),
         ("app/agent-delegation.LICENSE", "agent-delegation.LICENSE"),
-        ("app/t3/NOTICE", "NOTICE"),
+        ("app/third-party/NOTICE", "NOTICE"),
         (
             "crates/minarbot-server/whatsapp-rust.LICENSE",
             "whatsapp-rust.LICENSE",
