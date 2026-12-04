@@ -221,10 +221,7 @@ pub(super) async fn event(
         }
     }
     if method == "thread/tokenUsage/updated" {
-        stream.usage = [
-            p["tokenUsage"]["last"]["inputTokens"].as_i64(),
-            p["tokenUsage"]["last"]["outputTokens"].as_i64(),
-        ];
+        stream.usage = super::usage::Usage::codex_update(&p["tokenUsage"], &mut stream.codex_start);
     }
     if method == "turn/completed" {
         if p["turn"]["status"] != "completed" {

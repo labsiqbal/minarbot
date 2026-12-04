@@ -348,7 +348,7 @@ fn inspection(run: Value) -> impl IntoView {
         let state = step_state(if status == "cancelled" && state == Some("interrupted") { Some("cancelled") } else { state }, status);
         let label = call["duration_ms"].as_f64().map_or_else(|| state.to_owned(), |ms| format!("{state} · {}", duration(ms)));
         let times = inspect_times(call["created"].as_str(), call["finished"].as_str());
-        let tokens = [("input_tokens", "Input tokens"), ("output_tokens", "Output tokens"), ("total_tokens", "Total tokens")]
+        let tokens = [("input_tokens", "Input tokens"), ("cache_read_tokens", "Cached input tokens"), ("cache_write_tokens", "Cache write tokens"), ("output_tokens", "Output tokens"), ("total_tokens", "Total tokens")]
             .into_iter().filter_map(|(field, label)| call[field].as_u64().map(|value| view! { <dt>{label}</dt><dd>{value.to_string()}</dd> })).collect_view();
         view! { <li><details><summary><span class="appearance-icon" inner_html=chevron.clone()></span>
             <span>{model}</span><span class="run-inspector__state">{label}</span>
