@@ -62,10 +62,10 @@ pub(super) fn initial(name: &str) -> String {
 
 pub(super) fn picture(agent: &Agent, size: u32) -> impl IntoView {
     let content = if agent.avatar_revision > 0 {
-        let src = format!(
+        let src = crate::machine_scope::api(&format!(
             "/api/agents/{}/avatar/image?v={}",
             agent.id, agent.avatar_revision
-        );
+        ));
         view! { <img src=src alt="" /> }.into_any()
     } else {
         initial(&agent.name).into_any()
@@ -130,7 +130,11 @@ pub(super) fn record_failure(id: &str) {
     }
 }
 
-pub(super) async fn save_created(id: &str, image: String) -> Result<(), String> {
+pub(super) async fn save_created(
+    lifecycle: Lifecycle,
+    id: &str,
+    image: String,
+) -> Result<(), String> {
     let command = json!({"id":ui::uuid(),"revision":0,"image":image});
     let key = format!("minarbot-avatar:{id}");
     let raw = command.to_string();
@@ -142,7 +146,11 @@ pub(super) async fn save_created(id: &str, image: String) -> Result<(), String> 
     storage
         .set_item(&key, &raw)
         .map_err(|_| "Browser could not save recovery data.")?;
-    api::post::<Value>(&format!("/api/agents/{id}/avatar"), &command).await?;
+    api::post::<Value>(
+        &lifecycle.api(&format!("/api/agents/{id}/avatar")),
+        &command,
+    )
+    .await?;
     if storage.get_item(&key).ok().flatten().as_deref() == Some(&raw) {
         storage
             .remove_item(&key)
@@ -263,7 +271,8 @@ pub(super) fn editor(
 ) -> impl IntoView {
     let confirm = use_context::<Confirm>().unwrap_or_else(|| RwSignal::new(None));
     let agent_id = StoredValue::new(agent.id);
-    let endpoint = StoredValue::new(format!("/api/agents/{}/avatar", agent_id.get_value()));
+    let endpoint =
+        StoredValue::new(lifecycle.api(&format!("/api/agents/{}/avatar", agent_id.get_value())));
     let status = query::<Value>(move || endpoint.get_value());
     let journal = Journal::new(
         format!("minarbot-avatar:{}", agent_id.get_value()),

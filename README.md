@@ -35,6 +35,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 
 **Machines**
 - Pair several machines. Each runs its own agents, and agents talk across machines.
+- Turn on **Agent access** for a paired machine to chat with, create, edit, hide and delete this machine's agents from there, with the full conversation view and side panel.
 - One-click updates for every machine from GitHub Releases, verified against a signed manifest, with rollback.
 - Installable as a mobile web app (PWA), backup and restore, usage and host metrics, and color themes.
 

@@ -115,6 +115,8 @@ pub(crate) struct Icons {
 #[derive(Clone, Debug)]
 pub struct ConversationConfig {
     pub base: String,
+    /// The paired machine the agent runs on; `base` already goes through it.
+    pub machine: Option<String>,
     pub scope: String,
     pub name: String,
     pub agent: Option<Agent>,

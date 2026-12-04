@@ -199,7 +199,7 @@ pub fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             {move || exchanges.get().into_iter().map(|value| {
                 let name = value["name"].as_str().unwrap_or("Agent").to_owned();
                 let text = value["reply"].as_str().or_else(|| value["error"].as_str()).unwrap_or_default().to_owned();
-                let href = value["agent"].as_str().zip(value["thread"].as_str()).filter(|(agent, thread)| protocol::id(agent) && protocol::id(thread)).map(|(agent, thread)| routes::link(&format!("/agents/{agent}/conversations/{thread}")));
+                let href = value["agent"].as_str().zip(value["thread"].as_str()).filter(|(agent, thread)| protocol::id(agent) && protocol::id(thread)).map(|(agent, thread)| chat.page(&format!("/agents/{agent}/conversations/{thread}")));
                 view! { <details class="inline-delegation__exchange"><summary>{name}</summary>{body(text, chat.base())}{href.map(|href| view! { <a class="k-link" href=href>"Open conversation"</a> })}</details> }
             }).collect_view()}
         </section>
@@ -235,7 +235,7 @@ fn run_panel(chat: Chat) -> impl IntoView {
             status.track();
             let id = chat.run.get();
             if protocol::id(&id) {
-                format!("/api/turns/{id}/inspect")
+                chat.api(&format!("/api/turns/{id}/inspect"))
             } else {
                 String::new()
             }
@@ -1113,7 +1113,7 @@ fn right_panel_impl(chat: Chat) -> impl IntoView {
                         .and_then(|value| value.computer.clone())
                 })
             })
-            .filter(|id| protocol::id(id))
+            .filter(|id| protocol::id(id) && chat.machine().is_none())
     });
     let status = RwSignal::new(None::<Result<ComputerStatus, String>>);
     files::watch(
@@ -1212,7 +1212,7 @@ fn right_panel_impl(chat: Chat) -> impl IntoView {
         let id = agent.as_ref().map(|agent| agent.id.clone());
         move |()| {
             if let (Some(lifecycle), Some(id)) = (lifecycle, &id) {
-                lifecycle.open(crate::agent_profile::DialogTarget::Edit(id.clone()));
+                lifecycle.edit(chat.machine(), id.clone());
             }
         }
     });

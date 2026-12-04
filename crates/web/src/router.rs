@@ -19,7 +19,6 @@ pub(crate) enum RouteKind {
     AgentList,
     Conversation,
     Inbox(String),
-    Remote(String, String),
     Automation,
     Project(String),
     Settings(SettingsRoute),
@@ -57,14 +56,19 @@ impl RouteKind {
             }
             ["rooms", room] if valid_id(room) => Self::Conversation,
             ["machines", machine, "agents", agent] if valid_id(machine) && valid_id(agent) => {
-                Self::Remote(machine.to_ascii_lowercase(), agent.to_ascii_lowercase())
+                Self::Conversation
+            }
+            ["machines", machine, "agents", agent, "conversations", thread]
+                if valid_id(machine) && valid_id(agent) && valid_id(thread) =>
+            {
+                Self::Conversation
             }
             _ => return None,
         })
     }
 
     pub(crate) fn is_conversation(&self) -> bool {
-        matches!(self, Self::Conversation | Self::Inbox(_) | Self::Remote(..))
+        matches!(self, Self::Conversation | Self::Inbox(_))
     }
 }
 

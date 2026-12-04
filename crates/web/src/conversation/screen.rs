@@ -8,6 +8,7 @@ use super::{
 /// Mount inside the conversation region of the Leptos shell.
 /// Key this component by conversation scope when changing routes.
 pub fn shell(config: ConversationConfig) -> impl IntoView {
+    provide_context(crate::machine_scope::MachineScope(config.machine.clone()));
     let chat = Chat::new(config.clone());
     let memory_open = RwSignal::new(false);
     let summary_open = RwSignal::new(false);
@@ -17,7 +18,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         config
             .agent
             .as_ref()
-            .map(|agent| format!("/api/agents/{}/memory", agent.id))
+            .map(|agent| crate::machine_scope::api(&format!("/api/agents/{}/memory", agent.id)))
             .unwrap_or_default()
     });
     let channel = config.channel;

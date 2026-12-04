@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod remote;
+
 #[tokio::test]
 async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()> {
     let root = TestRoot::new()?;
