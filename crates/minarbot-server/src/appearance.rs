@@ -140,7 +140,7 @@ pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
                 && !value.chars().any(char::is_control)
                 && path != "/settings"
                 && !path.starts_with("/settings/")
-                && crate::navigation(path)
+                && crate::app_paths::navigation(path)
         });
     let return_to = from.as_deref().unwrap_or("/");
     let escape = |value: &str| {

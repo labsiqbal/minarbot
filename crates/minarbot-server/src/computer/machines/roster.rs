@@ -32,8 +32,21 @@ pub(super) fn agents(value: &Value) -> Result<Value> {
     let mut result = Vec::new();
     let mut ids = std::collections::HashSet::new();
     for a in list {
-        fields(a, &["id", "name", "role", "model", "status", "hidden"])?;
-        if a.get("hidden").is_some_and(|v| !v.is_boolean()) {
+        fields(
+            a,
+            &[
+                "id",
+                "name",
+                "role",
+                "model",
+                "status",
+                "hidden",
+                "visibilityRevision",
+            ],
+        )?;
+        if a.get("hidden").is_some_and(|v| !v.is_boolean())
+            || a.get("visibilityRevision").is_some_and(|v| !v.is_u64())
+        {
             return Err(error(502, "Invalid remote agent list."));
         }
         let id = request_id(&a["id"])?;
@@ -41,10 +54,13 @@ pub(super) fn agents(value: &Value) -> Result<Value> {
             return Err(error(502, "Invalid remote agent list."));
         }
         result.push(json!({"id":id,"name":crate::data::field(a,"name",200)?,"role":text(a,"role").chars().filter(|c|!c.is_control() && *c!='\u{2028}'&&*c!='\u{2029}').collect::<String>().trim().chars().take(60).collect::<String>(),"model":a["model"].as_str().filter(|s|s.encode_utf16().count()<=200).unwrap_or(""),"status":field(&a["status"],32)?}));
-        // Only hidden agents carry the flag, so cached rosters keep their shape.
-        if a["hidden"] == true {
-            if let Some(last) = result.last_mut() {
+        // Only agents ever hidden carry these, so cached rosters keep their shape.
+        if let Some(last) = result.last_mut() {
+            if a["hidden"] == true {
                 last["hidden"] = json!(true);
+            }
+            if let Some(revision) = a["visibilityRevision"].as_u64().filter(|r| *r > 0) {
+                last["visibilityRevision"] = json!(revision);
             }
         }
     }

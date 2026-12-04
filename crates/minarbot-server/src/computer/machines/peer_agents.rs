@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 const AGENT_ROSTER: &str = "SELECT id,name,role,model,provider_instance,
     coalesce((SELECT hidden FROM agent_visibility v WHERE v.agent=agents.id),0) AS hidden,
+    coalesce((SELECT revision FROM agent_visibility v WHERE v.agent=agents.id),0) AS visibility_revision,
     CASE WHEN EXISTS(SELECT 1 FROM turns t WHERE t.agent=agents.id
         AND t.status IN('queued','running') AND t.paused=0) THEN 'working' ELSE 'idle' END AS status
     FROM agents";
@@ -26,8 +27,11 @@ fn agent_summary(mut agent: Value, extended: bool) -> Value {
     if let Some(fields) = agent.as_object_mut() {
         fields.remove("provider_instance");
         let hidden = fields.remove("hidden");
+        let revision = fields.remove("visibility_revision");
         if extended {
             fields.insert("hidden".into(), json!(hidden == Some(json!(1))));
+            // A paired machine with agent access hides and restores with it.
+            fields.insert("visibilityRevision".into(), revision.unwrap_or(json!(0)));
         }
     }
     agent

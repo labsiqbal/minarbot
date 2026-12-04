@@ -118,6 +118,37 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
     );
     drop(stream);
 
+    // The full agent form works there: provider instances, then a new agent
+    // that the roster lists at once.
+    call(&a, &format!("{forward}/provider-instances"), None, 200).await?;
+    let created = call(
+        &a,
+        &format!("{forward}/agents"),
+        Some(json!({"runtime": "api", "id": new_id(), "name": "Made here", "model": "fixture", "instructions": "Help"})),
+        201,
+    )
+    .await?;
+    let roster = first_machine(&a).await?;
+    ensure!(
+        roster["agents"]
+            .as_array()
+            .is_some_and(|agents| agents.iter().any(|item| item["id"] == created["id"])),
+        "created agent in the roster: {roster}"
+    );
+
+    // Its pages open under the machine. CI builds no web app, so only a
+    // missing route fails here.
+    let page = a
+        .client()?
+        .get(a.url(&format!(
+            "/machines/{}/agents/{agent}/conversations/{}",
+            b_on_a["id"].as_str().ok_or("machine")?,
+            new_id()
+        )))
+        .send()
+        .await?;
+    ensure!(page.status() != 404, "conversation page: {}", page.status());
+
     // Hiding the agent shows in the roster the paired machine reads.
     let visibility = format!("{forward}/agents/{agent}/visibility");
     call(
@@ -130,9 +161,36 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
     until_value(
         "hidden agent in the roster",
         || async { first_machine(&a).await },
-        |machine| machine["agents"][0]["hidden"] == true,
+        |machine| {
+            machine["agents"].as_array().is_some_and(|agents| {
+                agents
+                    .iter()
+                    .any(|item| item["id"] == agent.as_str() && item["hidden"] == true)
+            })
+        },
     )
     .await?;
+
+    // Restoring it there uses the revision the roster carries.
+    let revision = first_machine(&a).await?["agents"]
+        .as_array()
+        .and_then(|agents| agents.iter().find(|item| item["id"] == agent.as_str()))
+        .and_then(|item| item["visibilityRevision"].as_u64())
+        .ok_or("roster visibility revision")?;
+    let restored = call(
+        &a,
+        &visibility,
+        Some(json!({"id": new_id(), "hidden": false, "revision": revision})),
+        200,
+    )
+    .await?;
+    let listed = b.get("/api/agents").await?;
+    ensure!(
+        listed["agents"].as_array().is_some_and(|agents| agents
+            .iter()
+            .any(|item| item["id"] == agent.as_str() && item["hidden"] == false)),
+        "restored: {restored} {listed}"
+    );
 
     // Only agent routes pass, and a request must carry a granted token.
     call(&a, &format!("{forward}/vault"), None, 404).await?;
