@@ -1,0 +1,2 @@
+.bs-decisions :is(.k-row__title, .k-row__meta) { white-space: normal; overflow-wrap: anywhere; }
+.bs-decisions .k-inline { flex-wrap: wrap; gap: 8px; }

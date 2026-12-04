@@ -22,25 +22,63 @@ pub(super) fn initialize(db: &Connection) -> crate::db::Result<()> {
 pub(crate) const CONTEXT7_KEY: &str = "context7-api-key";
 
 pub(crate) fn context7_key(state: &AppState, db: &Connection) -> Result<Option<String>> {
+    Ok(
+        private_secret(state, db, CONTEXT7_KEY, "https://context7.com")?.filter(|value| {
+            value.starts_with("ctx7sk")
+                && value.len() <= 512
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        }),
+    )
+}
+
+/// A Vault secret only Minarbot itself uses: shared with no agent and saved
+/// for `site`. Missing, shared or saved for another site reads as none.
+pub(crate) fn private_secret(
+    state: &AppState,
+    db: &Connection,
+    name: &str,
+    site: &str,
+) -> Result<Option<String>> {
     let bytes: Option<Vec<u8>> = db
         .query_row(
             "SELECT e.payload FROM vault_entries e WHERE e.name=? AND e.kind='secret'
          AND NOT EXISTS(SELECT 1 FROM vault_grants g WHERE g.entry=e.name)",
-            [CONTEXT7_KEY],
+            [name],
             |row| row.get(0),
         )
         .optional()?;
     let Some(bytes) = bytes else { return Ok(None) };
-    let payload = open(&key(state, db, false)?, CONTEXT7_KEY, bytes)?;
-    Ok(
-        (origin(&payload.url).ok().as_deref() == Some("https://context7.com")
-            && payload.value.starts_with("ctx7sk")
-            && payload.value.len() <= 512
-            && payload
-                .value
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)))
-        .then_some(payload.value),
+    let payload = open(&key(state, db, false)?, name, bytes)?;
+    Ok((origin(&payload.url).ok().as_deref() == Some(site)).then_some(payload.value))
+}
+
+/// Saves a private secret for `site`, replacing an earlier private value.
+pub(crate) fn store_private_secret(
+    state: &AppState,
+    db: &Connection,
+    name: &str,
+    site: &str,
+    value: &str,
+) -> Result<()> {
+    if exists(db, "SELECT 1 FROM vault_grants WHERE entry=?", [name])? {
+        return Err(error(
+            409,
+            "This Vault entry is shared with agents. Rename it in Vault first.",
+        ));
+    }
+    let revision = one(
+        db,
+        "SELECT revision FROM vault_entries WHERE name=?",
+        [name],
+    )?
+    .and_then(|row| row["revision"].as_i64())
+    .unwrap_or(0);
+    save(
+        db,
+        &key(state, db, true)?,
+        &json!({"name":name,"kind":"secret","revision":revision,"agents":[],"url":site,"value":value}),
     )
 }
 

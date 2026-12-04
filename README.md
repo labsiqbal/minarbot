@@ -95,6 +95,15 @@ The hosted API receives the library name or its public Context7 ID, the requeste
 
 Minarbot calls the documented v2 search and context endpoints. The reference MCP server is MIT-licensed and is used as API documentation. The hosted service has its own terms and rate limits. Lookups run on demand, respect `Retry-After`, and use official sources after an error or index/version miss. Successful Context7 excerpts are cached locally for 24 hours, official excerpts for one hour. Documentation excerpts remain subject to the original sources' terms. [API guide](https://context7.com/docs/api-guide) · [MCP client reference](https://github.com/upstash/context7/blob/b1e3611e32a8b1369ae526cacdf335ddfd6e5fbb/packages/mcp/src/lib/api.ts) · [MIT license](https://github.com/upstash/context7/blob/b1e3611e32a8b1369ae526cacdf335ddfd6e5fbb/LICENSE) · [Upstash terms](https://upstash.com/legal/terms)
 
+### Decision model
+
+**Settings** → **Decision model** turns on a small decision model (`jev-latest`) that answers yes/no and pick-one questions in a fraction of a second. Add a TypeSafe or OpenRouter API key there; Minarbot stores it in Vault as a private secret that agents cannot read and sends it only to that provider. With both keys saved, **Auto** uses TypeSafe.
+
+- **Skip memory learning on small talk.** Before memory learns from a message, the decision model judges whether it holds anything worth remembering. Learning is skipped only when the model is fairly sure it does not.
+- **Route room requests.** A room request goes straight to the member the model picks when it is sure enough. Otherwise the routing model decides as before.
+
+The provider receives the message being judged, or the room's name, purpose, members and recent requests. Each decision appears on the usage page. When the model is off, unreachable or unsure, Minarbot takes its usual path. [TypeSafe](https://typesafe.ai) · [OpenRouter decisions API](https://openrouter.ai/docs)
+
 ### Optional Vault keys
 
 - **Context7** uses anonymous lookups by default. For higher limits, add a Vault **Secret** named `context7-api-key` for `https://context7.com` and leave agents unselected.

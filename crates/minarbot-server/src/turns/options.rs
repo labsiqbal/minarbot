@@ -5,6 +5,8 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 pub struct Options {
     pub agent_limits: Option<Value>,
+    /// Test servers send decision model requests here instead.
+    pub decision_origin: Option<String>,
 }
 impl Options {
     pub fn environment() -> crate::db::Result<Self> {

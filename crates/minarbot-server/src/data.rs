@@ -289,7 +289,8 @@ pub fn handles(path: &str) -> bool {
         ] | ["api", "provider-instances", "detected"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
-            | ["api", "settings", "library-docs"]
+            | ["api", "settings", "library-docs" | "decisions"]
+            | ["api", "settings", "decisions", "check"]
             | ["api", "threads", _]
             | ["api", "projects", _]
             | [
@@ -421,25 +422,20 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
             return Err(error(400, "Invalid request ID."));
         }
     }
-    if parts.get(1) == Some(&"provider-instances") {
+    let settings =
+        path == "/api/settings/library-docs" || path.starts_with("/api/settings/decisions");
+    if parts.get(1) == Some(&"provider-instances") || settings {
         if headers.contains_key("authorization")
             || headers.contains_key("origin") && !origin(state, &headers)
         {
-            return Err(error(
-                403,
-                "Provider instances require the local owner in Minarbot.",
-            ));
+            return Err(error(403, "These settings need the local owner."));
         }
-        return provider_instances::route(state, &parts, &method, &q, &body).await;
-    }
-    if path == "/api/settings/library-docs" {
-        if headers.contains_key("authorization")
-            || headers.contains_key("origin") && !origin(state, &headers)
-        {
-            return Err(error(
-                403,
-                "Library docs settings require the local owner in Minarbot.",
-            ));
+        if path.starts_with("/api/settings/decisions") {
+            let value = crate::turns::decisions::route(state, &path, &method, &body).await?;
+            return Ok(json_response(200, value));
+        }
+        if !settings {
+            return provider_instances::route(state, &parts, &method, &q, &body).await;
         }
         if method != Method::GET || !q.is_empty() {
             return Err(error(
@@ -790,6 +786,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/provider-instances/{id}/models", any(crate::dispatch))
         .route("/api/conversations/settings", any(crate::dispatch))
         .route("/api/settings/library-docs", any(crate::dispatch))
+        .route("/api/settings/decisions", any(crate::dispatch))
+        .route("/api/settings/decisions/check", any(crate::dispatch))
 }
 
 #[cfg(test)]

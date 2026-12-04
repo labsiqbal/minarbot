@@ -7,6 +7,7 @@ pub(crate) use history::{inspect, readable_file, requested_files};
 pub(crate) mod admission;
 mod compaction;
 mod coordination;
+pub(crate) mod decisions;
 pub(crate) mod diagnostics;
 mod dispatch;
 pub(crate) mod execution;
@@ -25,6 +26,7 @@ pub(crate) mod provider;
 mod questions;
 mod queue;
 pub(crate) mod room;
+mod routing;
 mod shell;
 pub(crate) mod stream;
 pub(crate) mod tools;
@@ -99,6 +101,7 @@ pub fn initialize_canonical(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
     verification::migrate(db)?;
     library_docs::initialize(db)?;
+    decisions::initialize(db)?;
     if !all(db, "PRAGMA table_info(queue_edits)", [])?
         .iter()
         .any(|column| column["name"] == "expires_at")
