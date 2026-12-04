@@ -1,3 +1,4 @@
+mod cards;
 mod changes;
 mod composer_files;
 mod controls;

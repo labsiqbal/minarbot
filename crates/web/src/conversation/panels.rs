@@ -2,21 +2,21 @@ use super::*;
 use serde_json::json;
 
 #[derive(Clone, Deserialize)]
-struct ComponentReply {
-    tree: Tree,
-    data: std::collections::HashMap<String, Value>,
-    frame: Option<Reply>,
+pub(super) struct ComponentReply {
+    pub(super) tree: Tree,
+    pub(super) data: std::collections::HashMap<String, Value>,
+    pub(super) frame: Option<Reply>,
 }
 #[derive(Clone, Deserialize)]
-struct Tree {
-    children: Vec<ComponentNode>,
+pub(super) struct Tree {
+    pub(super) children: Vec<ComponentNode>,
 }
 #[derive(Clone, Deserialize)]
-struct ComponentNode {
+pub(super) struct ComponentNode {
     #[serde(rename = "type")]
-    kind: String,
-    title: String,
-    data: String,
+    pub(super) kind: String,
+    pub(super) title: String,
+    pub(super) data: String,
 }
 
 #[wasm_bindgen]
@@ -73,7 +73,7 @@ fn dom_mount(
     });
 }
 
-fn rich_frame(chat: Chat, reply: Reply, mcp: bool) -> impl IntoView {
+pub(super) fn rich_frame(chat: Chat, reply: Reply, mcp: bool) -> impl IntoView {
     let reference =
         json!({"id": reply.id, "title": reply.title, "height": reply.height.unwrap_or(240)})
             .to_string();
@@ -142,30 +142,7 @@ fn rich_frame(chat: Chat, reply: Reply, mcp: bool) -> impl IntoView {
     view! { <div node_ref=node></div> }
 }
 
-fn component(chat: Chat, value: Value) -> impl IntoView {
-    let Ok(reply) = serde_json::from_value::<ComponentReply>(value) else {
-        return view! { <span /> }.into_any();
-    };
-    view! {
-        <div class="k-card component-reply">
-            {reply.tree.children.into_iter().map(|node| {
-                let title = node.title.clone();
-                let data = reply.data.get(&node.data).cloned().unwrap_or_default();
-                view! {
-                    <section class="component-node">
-                        {(!matches!(node.kind.as_str(), "form" | "table")).then(|| view! { <h3 class="k-section__title">{title.clone()}</h3> })}
-                        {if node.kind == "mermaid" {
-                            reply.frame.clone().map(|frame| rich_frame(chat, frame, false)).into_any()
-                        } else { component_data(node.kind, node.title, data) }}
-                    </section>
-                }
-            }).collect_view()}
-        </div>
-    }
-    .into_any()
-}
-
-fn component_data(kind: String, title: String, data: Value) -> AnyView {
+pub(super) fn component_data(kind: String, title: String, data: Value) -> AnyView {
     match kind.as_str() {
         "metric" => view! { <strong class="component-metric">{data["value"].as_str().map(str::to_owned).unwrap_or_else(|| data["value"].to_string())}</strong><p class="component-detail">{data["detail"].as_str().map(str::to_owned)}</p> }.into_any(),
         "table" => view! {
@@ -194,7 +171,7 @@ fn rich_reply(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             children=move |reply| rich_frame(chat, reply, false) />
         <For each=move || apps.get().into_iter().take(4) key=|reply| reply.id.clone()
             children=move |reply| rich_frame(chat, reply, true) />
-        {move || components.get().into_iter().map(|value| component(chat, value)).collect_view()}
+        {move || components.get().into_iter().map(|value| cards::component(chat, value)).collect_view()}
     }
 }
 

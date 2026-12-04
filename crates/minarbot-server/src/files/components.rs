@@ -103,7 +103,32 @@ enum FieldKind {
     Select,
 }
 
-pub fn spec() -> Value {
+/// The native reply tools and the calls that run them.
+pub const TOOLS: [&str; 2] = ["render_component", "show_surface"];
+
+pub async fn call(
+    state: &AppState,
+    turn: &Value,
+    call: &Value,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
+    if name == "show_surface" {
+        return super::surfaces::run(state, turn, call, args).await;
+    }
+    run(state, turn, call, args).await
+}
+
+pub fn specs() -> [Value; 2] {
+    [spec(), super::surfaces::spec()]
+}
+
+/// Tools whose payloads have their own tables, kept out of the tool journal.
+pub fn own_table(name: &str) -> bool {
+    matches!(name, "html_render" | "html_preview" | "library_docs") || TOOLS.contains(&name)
+}
+
+fn spec() -> Value {
     json!({"type":"function","function":{
         "name":"render_component",
         "description":"Show native Minarbot UI. Send tree:{type:'stack',children:[{type,title,data:'key'}]}, data keyed by the children's data keys, and actions:[] for static replies. Catalog: bar/line/pie [{label,value:number}]; table {columns:[label],rows:[[cell]]}; metric {value,detail?}; timeline [{label,when?,detail?}]; mermaid {source,description}. Form data [{name,label,type:'text'|'number'|'boolean'|'select',required?,options?:[string]}]. Set the form node's action to one matching actions entry {id,type:'submit',label,context:{...}}. The tool waits for the user; returns status, action, context and typed values on submission. Use forms for necessary input only. Never request secrets.",
@@ -111,7 +136,18 @@ pub fn spec() -> Value {
     }})
 }
 
-fn title_ok(title: &str) -> bool {
+pub(super) fn available(state: &AppState, turn: &Value) -> Result<()> {
+    if rich_html::available(state, turn) {
+        Ok(())
+    } else {
+        Err(error(
+            403,
+            "Native replies are unavailable for this conversation.",
+        ))
+    }
+}
+
+pub(super) fn title_ok(title: &str) -> bool {
     !title.trim().is_empty() && !title.chars().any(char::is_control)
 }
 
@@ -220,7 +256,7 @@ fn validate(args: &Value) -> Result<Reply> {
     Ok(reply)
 }
 
-fn without_secrets(state: &AppState, db: &Connection, raw: &str) -> Result<()> {
+pub(super) fn without_secrets(state: &AppState, db: &Connection, raw: &str) -> Result<()> {
     let secrets = turns::diagnostics::secrets(state, db)?;
     if turns::diagnostics::text(raw, &secrets) != raw
         || secrets
@@ -255,13 +291,51 @@ fn mermaid_source(diagram: Diagram) -> String {
 }
 
 pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> Result<Value> {
-    if !rich_html::available(state, turn) {
-        return Err(error(
-            403,
-            "Native replies are unavailable for this conversation.",
-        ));
-    }
+    available(state, turn)?;
     let reply = validate(args)?;
+    let form = reply
+        .tree
+        .children
+        .iter()
+        .find(|node| node.kind == Kind::Form)
+        .map(|node| ("form", node.title.as_str()));
+    deliver(state, turn, call, args, form, |db, id| {
+        let mut payload = args.clone();
+        payload["id"] = json!(id);
+        payload["frame"] = if let Some(node) = reply
+            .tree
+            .children
+            .iter()
+            .find(|node| node.kind == Kind::Mermaid)
+        {
+            let source = mermaid_source(decode(&reply.data[&node.data])?);
+            rich_html::publish(
+                state,
+                db,
+                turn,
+                &json!({"id":id}),
+                &json!({"title":node.title,"html":source,"height":180}),
+            )?["htmlRender"]
+                .clone()
+        } else {
+            Value::Null
+        };
+        Ok(payload)
+    })
+    .await
+}
+
+/// Stores a native reply for `call` and returns once it is shown. When
+/// `input` names a card kind and title, the call stays open until the user
+/// answers it through [`decide`] or the wait expires.
+pub(super) async fn deliver(
+    state: &AppState,
+    turn: &Value,
+    call: &Value,
+    args: &Value,
+    input: Option<(&str, &str)>,
+    payload: impl FnOnce(&Connection, &str) -> Result<Value>,
+) -> Result<Value> {
     let turn_id = text(turn, "id");
     let call_id = text(call, "id");
     let id = uuid::Uuid::new_v4().to_string();
@@ -294,47 +368,22 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
         {
             return Err(error(429, "A turn can show up to four native replies."));
         }
-        let form = reply
-            .tree
-            .children
-            .iter()
-            .find(|node| node.kind == Kind::Form);
-        if form.is_some()
+        if input.is_some()
             && exists(
                 db,
-                "SELECT 1 FROM harness_approvals WHERE turn=? AND kind='form' AND state='approval'",
+                "SELECT 1 FROM harness_approvals WHERE turn=? AND kind IN('form','surface') AND state='approval'",
                 [turn_id],
             )?
         {
             return Err(error(409, "A form is already waiting for input."));
         }
-        let clock = if form.is_some() {
+        let clock = if input.is_some() {
             CardWait::start(state, turn_id)?
         } else {
             None
         };
         transaction(db, || {
-            let frame = if let Some(node) = reply
-                .tree
-                .children
-                .iter()
-                .find(|node| node.kind == Kind::Mermaid)
-            {
-                let source = mermaid_source(decode(&reply.data[&node.data])?);
-                rich_html::publish(
-                    state,
-                    db,
-                    turn,
-                    &json!({"id":id}),
-                    &json!({"title":node.title,"html":source,"height":180}),
-                )?["htmlRender"]
-                    .clone()
-            } else {
-                Value::Null
-            };
-            let mut payload = args.clone();
-            payload["id"] = json!(id);
-            payload["frame"] = frame;
+            let payload = payload(db, &id)?;
             db.execute(
                 "INSERT INTO component_replies(id,turn,call_id,payload,frame_id) VALUES(?,?,?,?,?)",
                 params![
@@ -345,15 +394,15 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
                     payload["frame"]["id"].as_str()
                 ],
             )?;
-            if let Some(node) = form {
-                db.execute("INSERT INTO harness_approvals(id,turn,agent,runtime,workspace,kind,description,input,state) VALUES(?,?,?,'','','form',?,'null','approval')",
-                    params![id,turn_id,text(turn,"agent"),node.title])?;
+            if let Some((kind, title)) = input {
+                db.execute("INSERT INTO harness_approvals(id,turn,agent,runtime,workspace,kind,description,input,state) VALUES(?,?,?,'','',?,?,'null','approval')",
+                    params![id,turn_id,text(turn,"agent"),kind,title])?;
             } else {
                 turns::harness::journal(db, turn, call, &json!({"status":"rendered","id":id}))?;
             }
             Ok(())
         })?;
-        if form.is_none() {
+        if input.is_none() {
             return Ok(json!({"status":"rendered","id":id}));
         }
         clock
@@ -468,16 +517,55 @@ pub fn decide(
     approval: &Value,
     v: &Value,
 ) -> Result<Value> {
-    let turn_id = text(turn, "id");
-    let id = text(approval, "id");
+    if approval["kind"] == "surface" {
+        return super::surfaces::decide(state, db, turn, approval, v);
+    }
     let decision = text(v, "decision");
     if !closed(v, &["id", "revision", "decision", "values"])
-        || !integer(&v["revision"], 1, 9_007_199_254_740_991)
         || !matches!(
             (decision, v.get("values")),
             ("allow", Some(Value::Object(_))) | ("deny", None)
         )
     {
+        return Err(error(400, "Invalid form submission."));
+    }
+    settle(db, turn, approval, v, "render_component", |payload| {
+        let id = text(approval, "id");
+        let reply: Reply = decode(payload)?;
+        let node = reply
+            .tree
+            .children
+            .iter()
+            .find(|node| node.kind == Kind::Form)
+            .ok_or_else(Failure::storage)?;
+        let action = reply.actions.first().ok_or_else(Failure::storage)?;
+        Ok(if decision == "allow" {
+            validate_values(
+                &decode::<Vec<Field>>(&reply.data[&node.data])?,
+                &v["values"],
+            )?;
+            without_secrets(state, db, &v["values"].to_string())?;
+            json!({"status":"submitted","id":id,"action":action.id,"context":action.context,"values":v["values"]})
+        } else {
+            json!({"status":"cancelled","id":id,"action":action.id,"context":action.context})
+        })
+    })
+}
+
+/// Records the user's answer to an open input card as the result of the
+/// tool call that showed it. `result` turns the stored payload into it.
+pub(super) fn settle(
+    db: &Connection,
+    turn: &Value,
+    approval: &Value,
+    v: &Value,
+    tool: &str,
+    result: impl FnOnce(&Value) -> Result<Value>,
+) -> Result<Value> {
+    let turn_id = text(turn, "id");
+    let id = text(approval, "id");
+    let decision = text(v, "decision");
+    if !integer(&v["revision"], 1, 9_007_199_254_740_991) {
         return Err(error(400, "Invalid form submission."));
     }
     // Receipts store a digest, keeping values out of the approval command journal.
@@ -503,26 +591,9 @@ pub fn decide(
         [id, turn_id],
     )?
     .ok_or_else(Failure::storage)?;
-    let payload: Value = data::json(&row["payload"])?;
-    let reply: Reply = decode(&payload)?;
-    let node = reply
-        .tree
-        .children
-        .iter()
-        .find(|node| node.kind == Kind::Form)
-        .ok_or_else(Failure::storage)?;
-    let action = reply.actions.first().ok_or_else(Failure::storage)?;
-    let result = if decision == "allow" {
-        validate_values(
-            &decode::<Vec<Field>>(&reply.data[&node.data])?,
-            &v["values"],
-        )?;
-        without_secrets(state, db, &v["values"].to_string())?;
-        json!({"status":"submitted","id":id,"action":action.id,"context":action.context,"values":v["values"]})
-    } else {
-        json!({"status":"cancelled","id":id,"action":action.id,"context":action.context})
-    };
-    let call = json!({"id":row["call_id"],"type":"function","function":{"name":"render_component","arguments":"{}"}});
+    let result = result(&data::json(&row["payload"])?)?;
+    let call =
+        json!({"id":row["call_id"],"type":"function","function":{"name":tool,"arguments":"{}"}});
     turns::harness::journal(db, turn, &call, &result)?;
     db.execute(
         "UPDATE harness_approvals SET state='decided',decision=?,revision=revision+1 WHERE id=?",

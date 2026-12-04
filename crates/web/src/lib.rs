@@ -47,6 +47,7 @@ mod shell;
 mod skill_files;
 mod skill_import;
 mod skills;
+mod surface;
 mod system;
 mod time_zone;
 mod vault;

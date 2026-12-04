@@ -362,7 +362,8 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         let result = harness::tool(state, string(&caller, "turn"), name, &native, &call_id).await?;
         return Ok(reply(&body["id"], Ok(result)));
     }
-    if name == "render_component" && super::secrets::reflected(args.to_string().as_bytes(), &bearer)
+    if crate::files::components::TOOLS.contains(&name)
+        && super::secrets::reflected(args.to_string().as_bytes(), &bearer)
     {
         return Err(error(400, "Component replies cannot include credentials."));
     }

@@ -38,7 +38,11 @@ pub async fn run() -> crate::db::Result<()> {
         }
         let message: Value = serde_json::from_slice(&line)?;
         let mut request = client.post(url.clone()).bearer_auth(&token).json(&message);
-        if message["method"] == "tools/call" && message["params"]["name"] == "render_component" {
+        if message["method"] == "tools/call"
+            && message["params"]["name"]
+                .as_str()
+                .is_some_and(|name| crate::files::components::TOOLS.contains(&name))
+        {
             request = request.timeout(std::time::Duration::from_secs(
                 crate::files::components::FORM_WAIT_SECONDS + 10,
             ));
