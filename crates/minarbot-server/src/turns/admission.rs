@@ -318,7 +318,7 @@ pub fn route(
             )?;
             if let Some(form) = one(
                 db,
-                "SELECT * FROM harness_approvals WHERE id=? AND turn=? AND kind='form'",
+                "SELECT * FROM harness_approvals WHERE id=? AND turn=? AND kind IN('form','surface')",
                 [approval, turn],
             )? {
                 return Ok((

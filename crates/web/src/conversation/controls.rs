@@ -743,7 +743,7 @@ pub fn turn_controls(chat: Chat, row: RwSignal<Turn>, skip: bool) -> impl IntoVi
         <div class="turn-extras k-stack" hidden=move || questions.with(Vec::is_empty) && approvals.with(Vec::is_empty) && harness.with(Vec::is_empty)
             && row.with(|turn| turn.guide.as_ref().is_none_or(guide::Actions::is_empty))>
         {move || harness.get().into_iter().filter(|card| card["id"].as_str().is_some_and(protocol::id)).map(|card| {
-            if card["kind"] == "form" { form_approval(chat, row, scope.get_value(), card).into_any() }
+            if card["kind"] == "form" || card["kind"] == "surface" { cards::input(chat, row, scope.get_value(), card).into_any() }
             else { input::approval(chat, row, scope.get_value(), card, true).into_any() }
         }).collect_view()}
         {move || approvals.get().into_iter().filter(|card| card["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 500)).map(|card| input::approval(chat, row, scope.get_value(), card, false)).collect_view()}
@@ -819,30 +819,6 @@ pub fn turn_controls(chat: Chat, row: RwSignal<Turn>, skip: bool) -> impl IntoVi
                     </div>
                 </form>
             </dialog>
-        </div>
-    }
-}
-
-fn form_approval(chat: Chat, row: RwSignal<Turn>, path: String, a: Value) -> impl IntoView {
-    let id = a["id"].as_str().unwrap_or_default();
-    let card_id = row.with_untracked(|turn| format!("harness:{}:{id}", turn.id));
-    let path = format!("{path}/harness-approvals/{id}");
-    let busy = RwSignal::new(false);
-    let error = RwSignal::new(String::new());
-    let open = a["state"] == "approval";
-    let revision = a["revision"].as_u64().unwrap_or_default();
-    let result = if a["state"] == "expired" {
-        "Form expired"
-    } else if a["decision"] == "deny" {
-        "Form skipped"
-    } else {
-        "Form submitted"
-    };
-    view! {
-        <div class="turn-request" id=card_id tabindex="-1">
-            <div class="k-card component-reply"><section class="component-node">
-                {panels::form_reply(chat, a["input"].clone(), path, revision, open, result.to_owned(), (busy, error))}
-            </section></div>
         </div>
     }
 }

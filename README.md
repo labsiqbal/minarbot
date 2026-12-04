@@ -12,6 +12,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 - Create agents from templates, give each one an avatar, instructions and its own working folder.
 - Streaming replies with a collapsible "Worked for" summary of every step, side threads, question and approval cards, and compaction for long conversations.
 - Steer a running agent, stop it, queue messages, attach files and images, or record voice.
+- Native replies: charts, tables, timelines, diagrams and forms, plus interactive [A2UI v1.0](https://a2ui.org) surfaces from the basic catalog. An agent shows a surface with `show_surface`, and the button the user presses comes back to it with the values the button reads.
 - **Projects** group agents around one piece of work. **Sections** inside a project are group chats for different kinds of work, such as design or backend.
 
 **Agent engines**

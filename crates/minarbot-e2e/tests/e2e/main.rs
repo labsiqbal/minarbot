@@ -84,6 +84,7 @@ mod sa_schema;
 mod sa_shared_data;
 mod sa_slack;
 mod sa_support;
+mod sa_surfaces;
 mod sa_telegram;
 mod sa_telegram_output;
 mod sa_tool_budget;
