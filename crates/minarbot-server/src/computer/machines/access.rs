@@ -144,6 +144,22 @@ pub(in crate::computer) fn forward_target(path: &str) -> Option<(&str, String)> 
     Some((machine, format!("/api/{rest}")))
 }
 
+/// Whether a request changes the agent list a paired machine reports.
+fn roster_change(method: &Method, path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    *method == Method::POST
+        && matches!(
+            parts.as_slice(),
+            ["api", "agents"]
+                | [
+                    "api",
+                    "agents",
+                    _,
+                    "visibility" | "delete" | "edit" | "avatar"
+                ]
+        )
+}
+
 /// Recently checked routes to paired machines, so each forwarded request does
 /// not repeat the identity check.
 type Routes = Mutex<HashMap<String, (String, reqwest::Client, Instant)>>;
@@ -237,6 +253,7 @@ pub(in crate::computer) async fn forward(
         .query()
         .map(|query| format!("?{query}"))
         .unwrap_or_default();
+    let method_name = method.clone();
     let mut outbound = client
         .request(method, format!("{base}{path}{query}"))
         .bearer_auth(&token)
@@ -257,6 +274,11 @@ pub(in crate::computer) async fn forward(
         }
         error(503, "Paired machine is offline.")
     })?;
+    // Agent changes show in the sidebar's roster at once, not at the next
+    // health check.
+    if response.status().is_success() && roster_change(&method_name, path) {
+        let _ = super::health::check_machine(s, &paired, &client, RemoteRequest::Standard).await;
+    }
     let mut builder = Response::builder().status(response.status().as_u16());
     for name in RESPONSE_HEADERS {
         if let Some(value) = response.headers().get(&name) {
