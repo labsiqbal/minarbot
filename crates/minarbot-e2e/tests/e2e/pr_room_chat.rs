@@ -1087,17 +1087,12 @@ async fn room_stop_cancels_fan_out_delegated_descendants_and_pending_addressed_g
             if latest(&body) == "@Assistant, delegate." && !once.swap(true, Ordering::SeqCst) {
                 return tool(
                     "delegate_task",
-                    json!({"agent": helper, "task": "Held child", "wait": true}),
+                    json!({"agent": helper, "task": "Held child STEER_LATE", "wait": true}),
                 );
             }
-            if latest(&body) == "Held child" {
+            if latest(&body) == "Held child STEER_LATE" {
                 gate.wait().await;
                 return text("Late child result");
-            }
-            // B7: the steer restarts the child; hold that run until Stop.
-            if latest(&body) == "Pending guidance" {
-                gate.wait().await;
-                return text("Late guidance result");
             }
             text("Other work finished")
         }
@@ -1114,16 +1109,16 @@ async fn room_stop_cancels_fan_out_delegated_descendants_and_pending_addressed_g
         let rows = f
             .wait_for(&path, &root, |rows| {
                 rows.iter()
-                    .any(|row| row["text"] == "Held child" && row["status"] == "running")
+                    .any(|row| row["text"] == "Held child STEER_LATE" && row["status"] == "running")
             })
             .await?;
         let child = rows
             .iter()
-            .find(|row| row["text"] == "Held child")
+            .find(|row| row["text"] == "Held child STEER_LATE")
             .cloned()
             .ok_or("child missing")?;
-        // B7: a harness child cannot steer, so the guidance is a linked
-        // restart that cancels the child at once and runs in its place.
+        // The child's turn takes no steer (`STEER_LATE`), so the guidance
+        // waits for it.
         let guidance = new_id();
         let steer = f
             .post(
@@ -1134,27 +1129,8 @@ async fn room_stop_cancels_fan_out_delegated_descendants_and_pending_addressed_g
             )
             .await?;
         ensure!(
-            steer["dispatch_mode"] == "restart" && steer["dispatch_target"] == child["id"],
+            steer["dispatch_mode"] == "steer" && steer["dispatch_target"] == child["id"],
             "steer receipt: {steer}"
-        );
-        let running = guidance.clone();
-        let rows = f
-            .wait_for(&path, &root, move |rows| {
-                rows.iter()
-                    .any(|row| row["id"] == running.as_str() && row["status"] == "running")
-            })
-            .await?;
-        let restarted = rows
-            .iter()
-            .find(|row| row["id"] == child["id"])
-            .cloned()
-            .ok_or("child row missing")?;
-        ensure!(
-            restarted["status"] == "cancelled"
-                && restarted["error"]
-                    .as_str()
-                    .is_some_and(|error| error.starts_with("Stopped for restart.")),
-            "child not restarted: {restarted}"
         );
         let stopped = f
             .post(
@@ -1169,10 +1145,10 @@ async fn room_stop_cancels_fan_out_delegated_descendants_and_pending_addressed_g
             "root not cancelled: {stopped}"
         );
         ensure!(
-            cancelled.contains(&json!(guidance)),
-            "pending guidance not cancelled: {stopped}"
+            cancelled.contains(&json!(guidance)) && cancelled.contains(&child["id"]),
+            "pending guidance or child not cancelled: {stopped}"
         );
-        ensure!(cancelled.len() == 2, "cancelled: {stopped}");
+        ensure!(cancelled.len() == 3, "cancelled: {stopped}");
         held.open();
         let direct = format!("/api/agents/{}/turns", f.member(2));
         let id = new_id();

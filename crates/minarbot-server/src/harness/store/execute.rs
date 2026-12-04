@@ -4,7 +4,7 @@
 use super::launch;
 use super::prepare::{self, Prepared};
 use super::sessions::save_session;
-use super::{acp, claude, codex, pi};
+use super::{acp, claude, codex, pi, steer};
 use crate::data::{self, error, one, string};
 use crate::harness::{config, process::Process, snapshot::Snapshot, Result};
 use crate::{turns, web::Failure, AppState};
@@ -56,6 +56,8 @@ pub(super) struct Stream {
     pub(super) claude_message: String,
     /// Claude tool calls by ID: the tool name and, for Bash, its command.
     pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
+    /// Messages the owner sends into the running turn.
+    pub(super) steering: steer::Steering,
 }
 
 /// Whether the reply to the current prompt is complete.
@@ -134,6 +136,7 @@ pub(super) async fn execute(
         acp_segment: 0,
         claude_message: String::new(),
         claude_tools: HashMap::new(),
+        steering: steer::Steering::default(),
     };
     let usage = prompts(&ctx, process, &mut stream, &instructions, prompt).await?;
     child.notification = None;
@@ -231,7 +234,16 @@ async fn read_reply(
     stream: &mut Stream,
     prompt_id: &Value,
 ) -> Result<()> {
+    // Messages that steer this turn are sent about four times a second.
+    let mut steered = std::time::Instant::now();
     loop {
+        if steered.elapsed() >= Duration::from_millis(250) {
+            steered = std::time::Instant::now();
+            steer::deliver(ctx, process, stream).await?;
+        }
+        if stream.steering.gave_up() {
+            return Ok(());
+        }
         let value = tokio::select! {value=process.next()=>value?,_=tokio::time::sleep(Duration::from_millis(40))=>{stream.snapshot.flush()?;continue;}};
         let flow = match ctx.runtime {
             "codex" => codex::event(ctx, process, stream, &value).await?,

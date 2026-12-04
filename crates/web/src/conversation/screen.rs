@@ -117,10 +117,18 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
     let visible = Memo::new(move |_| {
         rows.with(|rows| {
             let focus = chat.focus.get();
+            // A delivered steer shows inside the turn it joined.
+            let joined = |turn: &Turn| {
+                turn.delivered_steer()
+                    && rows
+                        .iter()
+                        .any(|target| turn.dispatch_target.as_ref() == Some(&target.id))
+            };
             rows.iter()
                 .filter(|turn| {
                     turn.id == focus
                         || (!chat.queued(turn)
+                            && !joined(turn)
                             && (turn.status != "cancelled"
                                 || turn
                                     .error

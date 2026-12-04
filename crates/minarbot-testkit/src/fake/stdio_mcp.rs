@@ -101,7 +101,7 @@ impl StdioServer {
                 continue;
             }
             if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
-                break super::gateway::tool_error_value(
+                break super::gateway::tool_error(
                     error["message"].as_str().unwrap_or("MCP request failed."),
                     error["code"].clone(),
                 );

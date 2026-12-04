@@ -319,6 +319,16 @@ pub(super) fn turn_view(
         })
     });
     let prompt = Memo::new(move |_| row.with(|turn| turn.text.clone()));
+    let joined = id.clone();
+    let added = Memo::new(move |_| {
+        chat.turns.with(|rows| {
+            rows.iter()
+                .flatten()
+                .filter(|turn| turn.delivered_steer() && turn.dispatch_target.as_ref() == Some(&joined))
+                .map(|turn| (turn.id.clone(), turn.text.clone(), turn.created.clone()))
+                .collect::<Vec<_>>()
+        })
+    });
     view! {
         <article class="turn-block" class:is-latest=move || latest.get() id=format!("turn-{id}") tabindex="0"
             on:keydown=move |event| {
@@ -366,6 +376,20 @@ pub(super) fn turn_view(
                     {copy_action(move || row.with_untracked(|turn| turn.text.clone()), "Copy message")}
                 </div>
             </div>
+            <For each=move || added.get() key=|(id, ..)| id.clone()
+                children=move |(_, text, created)| {
+                    let copy = text.clone();
+                    view! {
+                        <div class="human-message" tabindex="-1" aria-label="Added while replying">
+                            <div class="human-bubble message-plain">{text}</div>
+                            <div class="turn-meta human-meta">
+                                <time class="message-time" datetime=created.clone()>{message_time(&created)}</time>
+                                <span class="message-origin">"Added while replying"</span>
+                                {copy_action(move || copy.clone(), "Copy message")}
+                            </div>
+                        </div>
+                    }
+                } />
             <Show when=move || row.with(|turn| turn.goal_continuation)>
                 <p class="message-muted goal-continuation">"Goal continued"</p>
             </Show>
