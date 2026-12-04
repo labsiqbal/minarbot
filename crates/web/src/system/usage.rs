@@ -32,6 +32,7 @@ fn call_row(call: Call) -> impl IntoView {
         ("compaction", _) => "History summary",
         ("decision_memory", _) => "Decision: memory learning",
         ("decision_routing", _) => "Decision: room routing",
+        ("decision_ui", _) => "Decision: reply format",
         (_, "routing") => "Channel recipient selection",
         _ => "Agent or workflow reply",
     };

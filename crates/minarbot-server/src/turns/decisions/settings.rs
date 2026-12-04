@@ -42,6 +42,7 @@ fn status(state: &AppState, db: &Connection) -> Result<Value> {
         "enabled": field("enabled", false),
         "memory": field("memory", true),
         "routing": field("routing", true),
+        "ui": field("ui", true),
         "provider": preference,
         "model": row.as_ref().map_or("", |row| string(row, "model")),
         "revision": row.as_ref().and_then(|row| row["revision"].as_i64()).unwrap_or(0),
@@ -76,9 +77,9 @@ fn save(state: &AppState, db: &Connection, body: &Value) -> Result<()> {
     if !closed(
         body,
         &[
-            "id", "revision", "enabled", "memory", "routing", "provider", "model", "key",
+            "id", "revision", "enabled", "memory", "routing", "ui", "provider", "model", "key",
         ],
-    ) || [flag("enabled"), flag("memory"), flag("routing")].contains(&None)
+    ) || [flag("enabled"), flag("memory"), flag("routing"), flag("ui")].contains(&None)
         || !matches!(string(body, "provider"), "auto" | "typesafe" | "openrouter")
         || !body["model"].as_str().is_some_and(valid_model)
         || !valid_key
@@ -104,13 +105,15 @@ fn save(state: &AppState, db: &Connection, body: &Value) -> Result<()> {
         )?;
     }
     db.execute(
-        "INSERT INTO decision_settings VALUES(1,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET
+        "INSERT INTO decision_settings(id,enabled,memory,routing,ui,provider,model,revision)
+           VALUES(1,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET
            enabled=excluded.enabled,memory=excluded.memory,routing=excluded.routing,
-           provider=excluded.provider,model=excluded.model,revision=revision+1",
+           ui=excluded.ui,provider=excluded.provider,model=excluded.model,revision=revision+1",
         params![
             flag("enabled"),
             flag("memory"),
             flag("routing"),
+            flag("ui"),
             string(body, "provider"),
             string(body, "model"),
         ],

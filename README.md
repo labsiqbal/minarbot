@@ -102,8 +102,9 @@ Minarbot calls the documented v2 search and context endpoints. The reference MCP
 
 - **Skip memory learning on small talk.** Before memory learns from a message, the decision model judges whether it holds anything worth remembering. Learning is skipped only when the model is fairly sure it does not.
 - **Route room requests.** A room request goes straight to the member the model picks when it is sure enough. Otherwise the routing model decides as before.
+- **Choose how to reply.** For each message you send, the model picks a written answer, a visual (a table, chart or cards) or a short form with buttons. The agent gets that pick as a note with your message and still decides; when the model is unsure, no note is added. Routines, workflows and work delegated between agents are skipped.
 
-The provider receives the message being judged, or the room's name, purpose, members and recent requests. Each decision appears on the usage page. When the model is off, unreachable or unsure, Minarbot takes its usual path. [TypeSafe](https://typesafe.ai) · [OpenRouter decisions API](https://openrouter.ai/docs)
+The provider receives the message being judged or answered, or the room's name, purpose, members and recent requests. Each decision appears on the usage page. When the model is off, unreachable or unsure, Minarbot takes its usual path. [TypeSafe](https://typesafe.ai) · [OpenRouter decisions API](https://openrouter.ai/docs)
 
 ### Optional Vault keys
 

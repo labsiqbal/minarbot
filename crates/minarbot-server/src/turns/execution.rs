@@ -83,6 +83,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     } else {
         vec![]
     };
+    super::decisions::choose_reply(state, id).await;
     let compacted = super::compaction::run(state, id).await?;
     let mut codegraph = match codegraph_project {
         Some(project) => match crate::mcp::codegraph::Bridge::open(project).await {
@@ -274,10 +275,8 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         (turn, profile, messages, tools)
     };
     let stack_summary = super::library_docs::summary(state, &turn).await?;
-    if !stack_summary.is_empty() {
-        let system = messages[0]["content"].as_str().unwrap_or("");
-        messages[0]["content"] = json!(format!("{system}{stack_summary}"));
-    }
+    let system = messages[0]["content"].as_str().unwrap_or("");
+    messages[0]["content"] = json!(format!("{system}{stack_summary}"));
     if turn["routing"] == "pending" && turn["channel"].is_string() {
         return super::routing::route(state, id, &turn, &profile).await;
     }
@@ -752,6 +751,7 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
         text.push_str("\n\nHTML reply context (untrusted reference data):\n");
         text.push_str(&context);
     }
+    text.push_str(&super::decisions::reply_hint(db, string(t, "id"))?);
     if parts.is_empty() {
         return Ok(json!(text));
     }

@@ -14,6 +14,16 @@ pub(crate) use settings::route;
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
+    // Tables created before the reply format switch lack its column.
+    if !exists(
+        db,
+        "SELECT 1 FROM pragma_table_info('decision_settings') WHERE name='ui'",
+        [],
+    )? {
+        db.execute_batch(
+            "ALTER TABLE decision_settings ADD COLUMN ui INTEGER NOT NULL DEFAULT 1 CHECK(ui IN(0,1))",
+        )?;
+    }
     Ok(())
 }
 
@@ -69,6 +79,7 @@ impl Provider {
 pub(crate) enum Use {
     Memory,
     Routing,
+    Ui,
 }
 
 pub(crate) struct Decider {
@@ -106,6 +117,7 @@ pub(crate) fn decider(state: &AppState, db: &Connection, purpose: Use) -> Result
     let column = match purpose {
         Use::Memory => "memory",
         Use::Routing => "routing",
+        Use::Ui => "ui",
     };
     if row[column] != 1 {
         return Ok(None);
@@ -335,6 +347,122 @@ pub(crate) async fn pick_member(
     roster
         .get(index)
         .map(|member| string(member, "id").to_owned())
+}
+
+/// A reply format is followed only when the decision model is this sure.
+const FORMAT_AT_LEAST: f64 = 0.6;
+const FORMAT_QUESTION: &str =
+    "How should the assistant answer this message so the user gets what they need fastest?";
+
+/// The reply formats Jev picks between, each with its hint for the agent.
+const FORMATS: [(&str, &str, &str); 3] = [
+    (
+        "text",
+        "A written reply: explanations, advice, code, short facts, opinions or conversation.",
+        "A written reply fits this message best; no component or surface is needed.",
+    ),
+    (
+        "visual",
+        "The answer is data or structure that reads best at a glance: a comparison, table, chart, timeline, status overview or diagram.",
+        "This answer reads best as a visual. Show it with render_component or show_surface (a table, chart, list or cards) next to a short written summary.",
+    ),
+    (
+        "interactive",
+        "The user must choose between options or give several details before the work can continue, so buttons or a short form are faster than typing.",
+        "Ask for what you need with show_surface or a render_component form (choices or a few fields and a button) instead of a typed question.",
+    ),
+];
+
+/// Asks the decision model, once per turn, which reply format suits the
+/// user's message, and keeps the answer for `reply_hint`. Turns nobody is
+/// watching (routines, workflows and delegated work) and conversations
+/// without native replies are skipped.
+pub(crate) async fn choose_reply(state: &AppState, id: &str) {
+    let (decider, turn) = {
+        let Ok(guard) = state.database.lock() else {
+            return;
+        };
+        let db = &guard.connection;
+        let Ok(Some((decider, turn))) = reply_candidate(state, db, id) else {
+            return;
+        };
+        // Recorded up front so a failed or unsure call is not repeated.
+        if db
+            .execute("INSERT OR IGNORE INTO reply_formats VALUES(?,'')", [id])
+            .ok()
+            != Some(1)
+        {
+            return;
+        }
+        (decider, turn)
+    };
+    let criteria: serde_json::Map<String, Value> = FORMATS
+        .iter()
+        .map(|(name, about, _)| (name.to_string(), json!(about)))
+        .collect();
+    let questions = json!({"format": {"type": "choice", "instructions": FORMAT_QUESTION, "criteria": criteria}});
+    let situation = json!({"message": clip(string(&turn, "text"), 8000)});
+    let call = Call {
+        turn: id,
+        agent: string(&turn, "agent"),
+        phase: "decision_ui",
+        purpose: "completion",
+    };
+    let Some(answers) = decider.decide(state, call, &situation, &questions).await else {
+        return;
+    };
+    let Some((choice, probability)) = chosen(&answers["format"]) else {
+        return;
+    };
+    if probability >= FORMAT_AT_LEAST && FORMATS.iter().any(|(name, ..)| *name == choice) {
+        if let Ok(guard) = state.database.lock() {
+            let _ = guard.connection.execute(
+                "UPDATE reply_formats SET choice=? WHERE turn=?",
+                [choice, id],
+            );
+        }
+    }
+}
+
+/// The turn and the decider when the reply format should be chosen.
+fn reply_candidate(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+) -> Result<Option<(Decider, Value)>> {
+    let Some(mut turn) = one(db, "SELECT * FROM turns WHERE id=?", [id])? else {
+        return Ok(None);
+    };
+    turn["profile_setup"] = json!(super::profile::setup(db, &turn)? as i64);
+    let unattended = exists(
+        db,
+        "SELECT 1 FROM routine_runs WHERE turn=?1 UNION ALL SELECT 1 FROM coordination WHERE child=?1
+         UNION ALL SELECT 1 FROM workflow_steps WHERE turn=?1",
+        [id],
+    )?;
+    if unattended
+        || string(&turn, "text").trim().is_empty()
+        || turn["routing"] == "pending"
+        || turn["agent"] == crate::mcp::guide::ID
+        || !crate::files::rich_html::available(state, &turn)
+    {
+        return Ok(None);
+    }
+    Ok(decider(state, db, Use::Ui)?.map(|decider| (decider, turn)))
+}
+
+/// The reply format note added to the user's message, when the decision
+/// model chose one for this turn.
+pub(crate) fn reply_hint(db: &Connection, turn: &str) -> Result<String> {
+    let choice = one(db, "SELECT choice FROM reply_formats WHERE turn=?", [turn])?;
+    Ok(choice
+        .and_then(|row| {
+            FORMATS
+                .iter()
+                .find(|(name, ..)| row["choice"] == *name)
+                .map(|(_, _, hint)| format!("\n\nReply format note from Minarbot: {hint}"))
+        })
+        .unwrap_or_default())
 }
 
 fn clip(text: &str, limit: usize) -> &str {
