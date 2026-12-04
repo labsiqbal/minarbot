@@ -369,27 +369,9 @@ fn navigation(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(1).collect();
     match parts.as_slice() {
         [""] | ["welcome"] | ["routines"] | ["workflows"] | ["calendar"] | ["settings"] => true,
-        ["settings", section] => [
-            "general",
-            "appearance",
-            "providers",
-            "engines",
-            "skills",
-            "connected-apps",
-            "hub",
-            "mcp",
-            "machines",
-            "devices",
-            "computer",
-            "updates",
-            "usage",
-            "data",
-            "backup",
-            "mcp-server",
-            "email",
-            "vault",
-        ]
-        .contains(section),
+        // An earlier settings path that still opens.
+        ["settings", "engines"] => true,
+        ["settings", _] => crate::appearance::SettingsRoute::from_path(path).is_some(),
         ["agents" | "rooms" | "projects", value] => id(value),
         ["agents", agent, "inbox"] => id(agent),
         ["agents", agent, "conversations", thread] => id(agent) && id(thread),

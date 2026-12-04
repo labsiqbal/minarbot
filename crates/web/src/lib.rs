@@ -13,6 +13,7 @@ mod connected_apps;
 mod connection_ui;
 #[cfg(feature = "workspace")]
 pub mod conversation;
+mod decision_model;
 mod email;
 mod general;
 #[cfg(feature = "hub")]

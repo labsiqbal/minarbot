@@ -69,6 +69,7 @@ mod sa_agent_messages;
 mod sa_agent_result_files;
 mod sa_coordination;
 mod sa_core;
+mod sa_decision_model;
 mod sa_fallback;
 mod sa_file_output_panel;
 mod sa_image_attachment;
