@@ -1,5 +1,5 @@
-// Adapted from T3 0af2d216: contracts/auth.ts and auth/PairingGrantStore.ts.
-// Copyright (c) 2026 T3 Tools Inc. MIT; see NOTICE and provenance.json.
+// Adapted from MIT-licensed contracts/auth.ts and auth/PairingGrantStore.ts at 0af2d216.
+// MIT License; copyright and terms in NOTICE and provenance.json.
 import { randomBytes } from 'node:crypto';
 export const PAIRING_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const PAIRING_CODE_LENGTH = 12;

@@ -1,4 +1,4 @@
-// Adapted from T3 useCopyToClipboard.ts (MIT); see app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 export async function copyText(value: string): Promise<void> {
   if (typeof window !== 'undefined' && window.top !== window) throw new Error('Copy is unavailable in embedded views. Open Minarbot directly.');
   try {

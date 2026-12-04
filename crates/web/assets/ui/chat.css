@@ -41,7 +41,7 @@
 }
 .cite-chip:hover { color: var(--color-text-primary); background: var(--color-bg-elevated-hover); }
 
-/* Markdown geometry adapted from T3 ChatMarkdown/index.css (MIT); app/t3/provenance.json. */
+/* Markdown geometry adapted from MIT-licensed CSS; app/third-party/provenance.json. */
 .chat :is(.markdown, .md) { min-width: 0; overflow-wrap: anywhere; line-height: 1.625; }
 .chat :is(.markdown, .md) :is(p, ul, ol, blockquote, pre, .markdown-code, .markdown-table, .md-table) { margin: .65rem 0; }
 .chat :is(.markdown, .md) :is(h1, h2, h3, h4, h5, h6) { margin: 1.25rem 0 .5rem; font-weight: 600; line-height: 1.3; color: var(--color-text-primary); }
@@ -274,7 +274,7 @@
 .transcript-jump { position: absolute; bottom: 12px; left: 50%; z-index: 3; transform: translateX(-50%); }
 .transcript-jump .jump-btn { position: static; transform: none; }
 
-/* T3 minimap: 8px pitch, fisheye ticks and a preview outside the scroll surface. */
+/* Minimap: 8px pitch, fisheye ticks and a preview outside the scroll surface. */
 .timeline-minimap { position: absolute; inset: 0 auto 0 0; z-index: 4; width: 72px; pointer-events: none; opacity: 1; transition: opacity 150ms var(--ease-out); }
 .timeline-minimap__rail { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: auto; user-select: none; }
 .timeline-minimap__hit { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--color-text-primary); cursor: pointer; }
@@ -316,7 +316,7 @@
 :root[data-theme="dark"] .composer { box-shadow: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .composer { box-shadow: none; } }
 
-/* T3 queue/voice patterns, using Minarbot surfaces and controls. */
+/* Queue and voice patterns on Minarbot surfaces and controls. */
 .queued-runs { max-width: var(--chat-content-max-width); margin: 0 auto 8px; max-height: 240px; overflow: auto; border: 1px solid var(--color-border-tertiary); border-radius: 14px; background: var(--color-bg-pane); padding: 8px 12px; }
 .queued-runs__heading { align-items: center; color: var(--color-text-secondary); font-size: 12px; display: flex; gap: 8px; }
 .queued-runs ol { list-style: none; padding: 0; margin: 0; }

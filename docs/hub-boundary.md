@@ -55,7 +55,7 @@ and recover stale writer locks with the listener stopped.
   authentication, tenant scope, grants, replay, session and database recovery.
   See the [test ledger](test-ledger.md#67-hosted-hub-test-migration).
 - `deploy/email-routing/worker.mjs` runs in Cloudflare Email Routing.
-  `app/t3/pi-harness-extension.mjs` runs in the Pi host for MCP registration
+  `app/third-party/pi-harness-extension.mjs` runs in the Pi host for MCP registration
   and local tool approval. Electron packaging stays in use pending #66.
 
 ## Stage B consumer check
@@ -71,7 +71,7 @@ handlers and persisted schema constraints.
 `sanitize-html` had no import consumers. The removed sanitizer reference in
 Vite only named a chunk. `@types/sanitize-html` had no type consumer.
 `@clerk/backend` still feeds canonical fixtures. MCP SDK and `ws` remain in
-transport and connector suites. The Anthropic SDK entry in T3 provenance
+transport and connector suites. The Anthropic SDK entry in the third-party provenance
 describes historical adapter source. Native `minarbot-server skills`,
 `script`, and `restore` replace the npm CLI aliases. Release staging drops
 their shell shim and retains the Python shared-data worker and notices.

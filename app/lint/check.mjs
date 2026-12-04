@@ -62,7 +62,7 @@ for (const file of ['server.ts', 'hub/probe.ts', 'src/lint-probe.tsx']) {
   await check('/* TODO(#123) TODO(#456) */', file);
   await check('// Hackathon showcase; showcase is not a banned word.', file);
   await check('const text = "workaround TODO /* comment */";', file);
-  for (const header of ['/* MIT License\nCopyright (c) T3\n' + 'x'.repeat(121) + '\n*/', '// Provenance: t3/provenance.json ' + 'x'.repeat(121), '// Adapted from T3 (MIT). ' + 'x'.repeat(121), '/* SPDX-License-Identifier: Apache-2.0\n' + 'x'.repeat(121) + ' */']) {
+  for (const header of ['/* MIT License\nCopyright (c) Example\n' + 'x'.repeat(121) + '\n*/', '// Provenance: third-party/provenance.json ' + 'x'.repeat(121), '// Adapted from upstream (MIT). ' + 'x'.repeat(121), '/* SPDX-License-Identifier: Apache-2.0\n' + 'x'.repeat(121) + ' */']) {
     await check(header + '\nexport {};', file);
     await check('export {};\n' + header, file, commentRule);
   }
@@ -151,7 +151,7 @@ const scriptLint = new ESLint({
     { languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: { ...globals.node, WebSocket: 'readonly' } }, rules: { 'no-undef': 'error' } },
   ],
 });
-const scriptProblems = (await scriptLint.lintFiles(['app/t3/*.mjs']))
+const scriptProblems = (await scriptLint.lintFiles(['app/third-party/*.mjs']))
   .flatMap(result => result.messages.map(message => `${result.filePath}:${message.line} ${message.message}`));
 assert.deepEqual(scriptProblems, [], 'Repository scripts must not reference undefined names.');
 

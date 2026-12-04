@@ -1,4 +1,4 @@
-// Adapted from T3 Code (MIT, app/t3/NOTICE). See app/t3/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const maxContextBytes = 4096;
 

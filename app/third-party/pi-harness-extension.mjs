@@ -1,4 +1,4 @@
-// Adapted from T3 Pi permission hook and MCP injection (MIT). See provenance.json.
+// Pi permission hook and MCP injection, adapted from MIT-licensed code. See provenance.json.
 export default async function minarbot(pi) {
   let sequence = 0, session;
   const owned = new Set();

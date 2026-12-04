@@ -1,4 +1,4 @@
-/* Minarbot additions on top of the Bot HQ layout: brand, avatars, conversation states and legacy-panel hosting. */
+/* Minarbot additions on top of the base layout: brand, avatars, conversation states and legacy-panel hosting. */
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
@@ -112,7 +112,7 @@
 .agent-identity { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .agent-meta { margin-top: 8px; }
 .agent-meta .turn-model { padding: 0; background: none; }
-/* T3 fold row (MessagesTimeline TurnFoldTimelineRow): muted label, right/down chevron, divider under the header (#33). */
+/* Fold row: muted label, right/down chevron, divider under the header (#33). */
 .turn-activity { margin-bottom: 8px; }
 .turn-activity .k-collapsible__trigger:hover { background: none; color: var(--color-text-primary); }
 .turn-activity .k-collapsible__trigger { font-size: 14px; line-height: 1.625; border-radius: 0; width: 100%; max-width: 100%; justify-content: flex-start; margin-left: 0; padding: 4px 4px 8px; gap: 4px; color: var(--color-text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -207,7 +207,7 @@
 .form-modal__body { flex: 1 1 auto; min-height: 0; }
 .legacy .setup label :is(span, small, p):not(.sr-only) { font-weight: 400; color: var(--color-text-secondary); }
 
-/* legacy panels: Bot HQ settings polish */
+/* legacy panels: settings polish */
 .legacy [tabindex="-1"]:focus { outline: none; }
 .app-settings .legacy fieldset, .page.legacy fieldset { padding: 14px 16px; border: 0.5px solid var(--color-border-tertiary); border-radius: var(--radius-md); }
 .app-settings .legacy fieldset { background: var(--color-bg-chrome); }
