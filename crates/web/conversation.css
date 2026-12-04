@@ -1,0 +1,176 @@
+@import "./assets/ui/source-control.css";
+@import "./assets/SpeechPlayback.css";
+@import "./assets/guide.css";
+@import "./appearance.css";
+@import "./assets/ui/details.css";
+@import "./assets/right-panel.css";
+@import "./assets/Conversations.css";
+@import "./assets/html-reply.css";
+@import "./assets/component-reply.css";
+@import "./assets/computer-viewer.css";
+@import "./assets/goal-mode.css";
+@import "./assets/attachments.css";
+@import "./assets/ui/source-control.css";
+@import "./assets/Routines.css";
+@import "./assets/ui/machines.css";
+
+.conversation-startup { padding: 24px; }
+.conversation-route { display: contents; }
+.conversation-route.is-workflow { display: none; }
+.agent-inbox .k-icon-btn svg { width: 16px; height: 16px; }
+body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
+@media (min-width: 768px) {
+  body[data-view="conversation"] .leptos-workspace > .sidebar { flex-basis: var(--sidebar-width, 300px); }
+  .conversation-panel-shell.is-resizable { position: relative; flex-basis: var(--details-width, 360px); }
+}
+.chat-pilot-menu summary { list-style: none; cursor: pointer; }
+.chat__pill-chev > svg { opacity: 0.5; flex-shrink: 0; }
+.chat-pilot-menu summary::-webkit-details-marker, .turn-activity__details summary::-webkit-details-marker { display: none; }
+.chat-pilot-menu__items { position: absolute; z-index: 6; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: max-content; min-width: 200px; animation: none; }
+.chat-pilot-menu__items .k-menu__item { justify-content: flex-start; white-space: nowrap; text-decoration: none; }
+.chat-pilot-menu__items .k-menu__item > .appearance-icon { display: inline-flex; flex: none; width: 16px; height: 16px; align-items: center; justify-content: center; color: var(--color-icon-secondary); }
+.chat-pilot-menu__items .k-menu__item > .appearance-icon > svg { width: 16px; height: 16px; }
+.conversation-layout .chat-pilot-menu.turn-task-controls:not([hidden]) { display: inline-block; position: relative; }
+.turn-task-controls [hidden] { display: none; }
+.task-actions { position: absolute; z-index: 6; bottom: calc(100% + 4px); left: 0; min-width: 140px; }
+.conversation-find { position: absolute; z-index: 5; top: 60px; inset-inline: 16px; }
+.conversation-layout .turn-activity { position: relative; }
+.conversation-inspect { position: absolute; inset: 0 4px auto auto; opacity: 0; }
+.turn-activity:hover .conversation-inspect, .turn-activity:focus-within .conversation-inspect { opacity: 1; }
+.conversation-layout .turn-activity__details summary { display: flex; width: 100%; list-style: none; }
+.conversation-layout .conversation-panel { flex: 0 1 360px; width: 360px; min-width: 0; }
+.conversation-panel .right-panel__header > .k-tabs__list > .k-tabs__tab[hidden] { display: none; }
+.conversation-panel a.panel-row { text-decoration: none; }
+.conversation-panel .panel-row > .appearance-icon > svg { width: 16px; height: 16px; }
+.conversation-panel .details-list-actions > button svg { width: 15px; height: 15px; }
+.right-panel.conversation-panel .details__identity { padding-inline: 20px; }
+.right-panel.conversation-panel .details__identity + .details__sections { padding-block-start: 28px; }
+.conversation-layout .conversation-panel .right-panel__body { overflow: auto; min-height: 0; }
+.conversation-card { padding: 12px; margin: 8px 0; }
+.conversation-card pre, .conversation-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-dialog {
+  max-width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
+  color: var(--color-text-primary); background: var(--color-bg-pane);
+  border: 1px solid var(--color-border-primary); border-radius: var(--radius-lg); padding: 18px;
+}
+.conversation-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.conversation-dialog:not([open]) { display: none; }
+.conversation-panel .computer-viewer__screen canvas { max-width: 100%; }
+
+/* Keep panel content mounted across viewport changes. Native modal handles focus and Escape. */
+.conversation-panel-shell {
+  position: static; inset: auto; margin: 0; padding: 0; border: 0; color: inherit;
+  background: transparent; max-width: none; max-height: none; height: 100%; flex: 0 1 360px; min-width: 0;
+}
+.conversation-panel-shell > .conversation-panel { width: 100%; }
+.conversation-panel-shell.is-overlay[open] {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 100%; height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--color-bg-pane); box-shadow: var(--shadow-popover); overscroll-behavior: contain; z-index: 81;
+}
+.conversation-panel-backdrop:not(:has(+ .conversation-panel-shell.is-overlay[open]:not(:modal))) { display: none; }
+.conversation-panel-shell:modal::backdrop { background: var(--color-bg-scrim); overflow: hidden; overscroll-behavior: contain; }
+.conversation-disclosure > summary { list-style: none; }
+.conversation-disclosure > summary::-webkit-details-marker { display: none; }
+.leptos-workspace .conversation-disclosure .k-collapsible__chev { display: inline-flex; }
+.conversation-disclosure .k-collapsible__chev svg { width: 15px; height: 15px; }
+.conversation-disclosure[open] .k-collapsible__chev { transform: rotate(180deg); }
+.approval-card-body { padding: 14px; }
+.approval-card-body > p { margin: 0; overflow-wrap: anywhere; }
+.approval-card-body .k-code { max-height: 280px; }
+.run-inspector summary > .appearance-icon { flex: none; }
+.run-inspector details[open] > summary > .appearance-icon { transform: rotate(90deg); }
+.computer-actions { position: relative; }
+.computer-window .computer-actions summary > .appearance-icon { display: contents; }
+.computer-actions .task-actions { top: calc(100% + 4px); bottom: auto; }
+.composer__cta--stop svg { fill: currentColor; }
+.conversation-layout .composer__input { height: round(nearest, calc(2lh + 8px), 1px); }
+.remote-conversation .composer__input { min-height: round(up, calc(2lh + 8px), 1px); field-sizing: content; }
+.remote-conversation .composer__cta .appearance-icon[hidden] { display: none; }
+.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__name svg { color: var(--color-text-secondary); }
+.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child { color: var(--color-ink); }
+.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child > span { display: flex; }
+.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child svg { width: 14px; height: 14px; }
+
+.chat-list-menu { position: relative; flex: none; margin-right: 4px; }
+.chat-list-menu > .k-icon-btn { width: 28px; height: 28px; }
+.chat-list-menu > .k-icon-btn svg { width: 15px; height: 15px; }
+.conversation-workspace > nav svg { width: 14px; height: 14px; }
+.conversation-workspace-page .k-btn svg { width: 14px; height: 14px; }
+.workspace-previous-icon, .conversation-workspace-page .k-row__chev { display: flex; }
+.workspace-previous-icon { rotate: 180deg; }
+.conversation-workspace-page .k-row__chev > svg { width: 16px; height: 16px; }
+.conversation-workspace .k-empty__icon > svg { width: 18px; height: 18px; }
+.chat-list-menu .k-pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 2; width: max-content; min-width: 160px; }
+.chat-list-menu .k-menu__item { width: 100%; border: 0; background: none; font: inherit; text-align: left; white-space: nowrap; text-decoration: none; }
+.chat-list-menu .k-menu__item:hover:not(:disabled), .chat-list-menu .k-menu__item:focus-visible { background: var(--color-bg-hover); }
+.chat-list-menu .k-menu__item:disabled { opacity: 0.45; cursor: default; }
+.chat-list-menu .k-menu__item input[type="checkbox"] { margin: 0; accent-color: var(--color-brand); }
+.leptos-workspace .turn-activity__details .k-collapsible__chev { display: inline-flex; }
+.turn-activity__details[open] .k-collapsible__chev { transform: none; }
+.answer-actions:not([hidden]) { display: contents; }
+.message-error > .appearance-icon > svg { flex: none; align-self: flex-start; margin-top: 5px; }
+
+.conversation-panel .right-panel__header { padding-inline-end: 8px; }
+
+.conversation-layout[hidden], .computer-viewer [hidden] { display: none; }
+.file-actions { flex: none; }
+.file-actions > button { width: 32px; height: 32px; }
+.file-actions .k-menu { position: fixed; inset: auto; margin: 0; }
+.conversation-kit-dialog { margin: 0; padding: 0; color: var(--color-text-primary); font-size: 14px; line-height: 20px; }
+.conversation-kit-dialog::backdrop { background: var(--color-bg-scrim); }
+.conversation-kit-dialog:not([open]) { display: none; }
+.conversation-html-preview { min-height: 320px; }
+.conversation-preview-code { max-height: 600px; }
+.conversation-workspace-code { max-height: 280px; }
+.conversation-workspace-page .k-field__hint { margin: 0; }
+.panel-skeleton { width: 55%; }
+.panel-skeleton.is-small { width: 28%; }
+.conversation-select { position: relative; max-width: 100%; }
+.conversation-select > select { appearance: none; padding-right: 30px; field-sizing: content; }
+.conversation-select > .k-select__chev { position: absolute; right: 8px; top: 50%; translate: 0 -50%; pointer-events: none; }
+.computer-empty-icon svg { width: 28px; height: 28px; stroke-width: 1.5; }
+
+.event-reveal { align-self: flex-start; }
+.chat-search-results { padding-inline-start: 20px; overflow-wrap: anywhere; }
+.chat-action-tooltip { position: relative; display: inline-flex; }
+.chat-action-tooltip > .k-tooltip { position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; display: none; white-space: nowrap; pointer-events: none; }
+.chat-action-tooltip:is(:hover, :focus-within) > .k-tooltip { display: block; }
+body[data-view="conversation"] .automation-select { position: fixed; inset: auto; margin: 0; overflow-y: auto; }
+body[data-view="conversation"] .k-select__chev svg { width: 14px; height: 14px; }
+body[data-view="conversation"] .automation-select .k-menu__item { width: 100%; }
+body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focus-visible) { background: var(--color-bg-hover); }
+@media (hover: hover) {
+  .conversation-layout .turn-block:not(:is(:hover, :focus-within, .is-latest)) .turn-controls:not(:has(> [role="alert"], .checkpoint-action > [role="status"]:not([hidden]))) { opacity: 0; }
+}
+.conversation-layout .turn-controls .chat-control-dialog .k-icon-btn { width: 30px; height: 30px; }
+.conversation-layout .turn-controls .chat-control-dialog .k-icon-btn svg { width: 16px; height: 16px; }
+.message-find .k-icon-btn svg { width: 15px; height: 15px; }
+.queued-run__actions :is(.lucide-arrow-up, .lucide-x) { width: 14px; height: 14px; }
+.queue-order-row-actions .k-icon-btn svg { width: 16px; height: 16px; }
+:is(.jump-btn, .timeline-minimap__next) svg { width: 16px; height: 16px; }
+:is(.chat-control-dialog, .section-settings) .k-check__box svg { width: 12px; height: 12px; stroke-width: 3; translate: 0 -1px; }
+.system-dialog:has(#guide-connection-title) .connection-select .k-select__chev { right: 12px; }
+.section-settings .k-dialog__foot { flex-wrap: wrap; }
+.queue-order-row-actions { margin-top: 6px; }
+.event-connection .k-field__hint { margin: 0; }
+.event-connection .k-alert__icon > svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
+
+.question-card-body { padding: 12px; }
+.question-card-body :is(h3, p, .k-check__label) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-card-note { margin: 0; overflow-wrap: anywhere; }
+.turn-request { scroll-margin-block-start: 12px; }
+
+.conversation-panel .activity-section[hidden] { display: none; }
+.conversation-panel .system-disclosure summary { list-style: none; }
+.conversation-panel [aria-label="Routines reporting here"] .k-collapsible__chev { width: 15px; height: 15px; }
+.conversation-panel .section-member-link { color: inherit; text-decoration: none; }
+.conversation-panel a.link-btn--small { text-decoration: none; }
+.sidebar-machine-icon { display: inline-flex; }
+.sidebar-machine-icon svg { width: 15px; height: 15px; }
+.workflow-step-conversation .chat__pill::before { content: none; }
+@media (max-width: 767px) {
+  .workflow-step-conversation .chat-pilot-menu > .chat__pill { gap: 4px; }
+}
+.leptos-workspace__outlet > .lazy-route-mount { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.lazy-route-mount:empty { display: none; }

@@ -1,0 +1,18 @@
+.updates-release { padding: 0 18px 18px; }
+.updates-notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; line-height: 1.6; max-width: 72ch; }
+.updates-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.updates-page .k-badge { font-variant-numeric: tabular-nums; }
+
+.sidebar-update { flex-shrink: 0; padding: 4px 16px 0; }
+.sidebar-update .sidebar-update__capsule { min-height: 40px; height: auto; padding-block: 4px; max-width: 100%; white-space: normal; }
+.sidebar-update__text { display: grid; text-align: start; font-variant-numeric: tabular-nums; }
+.sidebar-update__text small { color: var(--color-text-secondary); line-height: 14px; }
+.updates-download { display: block; width: min(100%, 160px); accent-color: var(--color-brand); }
+.sidebar-update + .sidebar__footer .sidebar__fade { display: none; }
+.updates-table tbody th { color: var(--color-ink); white-space: normal; min-width: 9rem; overflow-wrap: anywhere; }
+.updates-table tbody tr:last-child th { border-bottom: 0; }
+.updates-table small { display: block; color: var(--color-text-secondary); font-size: 12px; line-height: 18px; }
+.updates-table td:last-child { white-space: nowrap; }
+.updates-version { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.updates-result { display: grid; justify-items: start; gap: 4px; margin-top: 4px; }
+.updates-warning { min-width: 0; text-wrap: pretty; }

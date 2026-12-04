@@ -1,0 +1,46 @@
+/references
+/work/
+/notes/
+/backlog.md
+/context.md
+/MAP.md
+/PRODUCT.md
+/docs/
+/.impeccable/
+/app/DESIGN.md
+/app/README.md
+/app/src/README.md
+/app/src/ui/KIT.md
+/app/t3/README.md
+/crates/PORTING.md
+/deploy/searxng/README.md
+/desktop/README.md
+/codegraph.json
+/target/
+/node_modules/
+/crates/web/target/
+/crates/web/dist/
+
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.key
+*.pem
+# Test-only key pair for fake Clerk tokens (crates/minarbot-testkit/fixtures/README.md).
+!crates/minarbot-testkit/fixtures/clerk-test-key.pem
+!crates/minarbot-testkit/fixtures/clerk-test-key.pub.pem
+*.p12
+*.pfx
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+
+# Generated test artifacts; receipts and logs remain versioned
+__pycache__/
+*.py[cod]
+
+# CodeGraph local index
+/.codegraph/

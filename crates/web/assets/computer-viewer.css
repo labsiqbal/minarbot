@@ -1,0 +1,49 @@
+/* noVNC measures transformed bounds once; keep the live viewer at its final size. */
+.k-dialog:has(.computer-viewer) { animation: none; }
+/* Desktop viewer uses one bounded shell. */
+.k-dialog:has(.computer-viewer), .computer-window { width: min(calc(100vw - 32px), 1440px); max-width: 1440px; height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); }
+.k-dialog:has(.computer-viewer) > .k-dialog__body { display: flex; flex: 1; min-height: 0; padding: 14px 16px 16px; }
+.k-dialog .computer-viewer, .computer-window > .computer-viewer { flex: 1; min-height: 0; }
+.k-dialog .computer-viewer__screen, .computer-window .computer-viewer__screen { flex: 1; min-height: 120px; aspect-ratio: auto; }
+.computer-window { display: flex; }
+.computer-viewer { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.computer-viewer__toolbar { display: flex; gap: 20px; align-items: center; min-height: 46px; }
+.computer-viewer__identity { min-width: 0; flex: 1; }
+.computer-viewer__heading, .computer-viewer__meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.computer-viewer__heading .k-badge { flex: none; gap: 5px; }
+.computer-viewer__title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -.15px; color: var(--color-ink); }
+.computer-viewer__status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.computer-viewer__status-dot.is-starting { animation: computer-pulse 1.2s ease-in-out infinite; }
+@keyframes computer-pulse { 50% { opacity: .35; } }
+.computer-viewer__meta { margin-top: 3px; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
+.computer-viewer__since { font-variant-numeric: tabular-nums; }
+.computer-viewer__actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.computer-viewer__screen { position: relative; width: 100%; aspect-ratio: 16 / 10; flex: none; min-height: 180px; background: var(--color-viewer-bg); border-radius: 12px; overflow: hidden; outline: .5px solid var(--color-viewer-outline); }
+.computer-viewer__screen.is-controlled { outline: 2px solid var(--color-brand); outline-offset: -2px; }
+.computer-viewer__empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--color-viewer-text); font-size: 13px; text-align: center; padding: 24px; }
+.computer-viewer__empty p { margin: 0; }
+.computer-viewer__spinner { width: 24px; height: 24px; }
+.computer-viewer__text { display: flex; flex-direction: column; gap: 12px; width: 340px; max-width: 100%; }
+.computer-viewer__text .k-row-actions { justify-content: flex-end; }
+.computer-viewer__requests { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: .5px solid var(--color-border-secondary); border-radius: 10px; background: var(--color-warn-bg); font-size: 13px; line-height: 18px; color: var(--color-warn-text); }
+.computer-viewer__request { display: flex; align-items: center; gap: 12px; }
+.computer-viewer__request > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.computer-request p { margin: 0 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+.computer-window { margin: 16px auto; padding: 14px 16px 16px; border: .5px solid var(--color-border-secondary); border-radius: 18px; background: var(--color-bg-elevated); }
+.computer-viewer__canvas { width: 100%; height: 100%; }
+.computer-viewer__canvas canvas:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .computer-viewer__status-dot.is-starting { animation: none; } }
+.computer-viewer__canvas { display: grid; place-items: center; }
+.computer-viewer__canvas canvas { display: block; max-width: 100%; max-height: 100%; }
+
+.computer-viewer__toolbar { flex-wrap: wrap; gap: 10px; }
+.computer-viewer__actions { flex-wrap: wrap; }
+.computer-viewer__idle-control, .computer-card-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
+.computer-card-note .k-btn { padding-inline: 3px; height: auto; vertical-align: baseline; }
+.computer-compact-info strong, .computer-compact-info > span:not(.k-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-compact-info strong { font-size: 12px; font-weight: 500; }
+.right-panel__computer .computer-viewer__actions { gap: 4px; }
+.right-panel__computer .computer-viewer__actions .k-btn { padding-inline: 10px; }
+
+.computer-viewer__poll { position: absolute; width: 1px; height: 1px; }
+.computer-viewer__toolbar[hidden] { display: none; }

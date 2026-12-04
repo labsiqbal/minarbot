@@ -1,0 +1,45 @@
+{
+  "adapted": "Hermes Agent Bot Desktop runtime, lease/lock, display allocation and thumbnail concepts; rewritten in TypeScript for Minarbot.",
+  "repository": "https://github.com/NousResearch/hermes-agent",
+  "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
+  "sources": [
+    "tools/bot_desktop/runtime.py",
+    "tools/bot_desktop/launcher.sh",
+    "tools/bot_desktop/lease.py",
+    "tools/bot_desktop/thumbnail.py",
+    "tui_gateway/methods_display.py",
+    "tui_gateway/methods_display_watch.py",
+    "tui_gateway/contracts/display.py",
+    "plugins/computer_use/"
+  ],
+  "license": "MIT; notice in agent-desktop.LICENSE",
+  "takeover": {
+    "adapted_from": [
+      "tools/bot_desktop/lease.py",
+      "tui_gateway/methods_display.py",
+      "tui_gateway/methods_display_watch.py"
+    ],
+    "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
+    "logic": "Hermes single-holder lease, persistent holder/since/epoch, request reason, and tool-level human-control fence translated into TypeScript. Minarbot uses SQLite revisions, its own durable turn pause/resume journal, screenshot hand-back note, authenticated noVNC RFB relay and three-viewer cap; no Hermes runtime or UI copied."
+  },
+  "vnc_relay": {
+    "repository": "https://github.com/nickvasilescu/bot-hq",
+    "revision": "decf9a215cddd8792a5f20f4a11a87d4dffa6d15",
+    "source": "server/src/vnc.ts",
+    "adaptation": "RFB message framing and server-side watch-mode input filtering rewritten for Minarbot; no Bot HQ runtime or assets used.",
+    "license": "MIT; notice in app/src/ui/NOTICE"
+  },
+  "dependencies": [
+    {
+      "package": "@novnc/novnc",
+      "version": "1.7.0",
+      "license": "MPL-2.0",
+      "adaptation": "Unmodified RFB browser client used by app/src/ComputerViewer.tsx; license retained in app/novnc.LICENSE; upstream https://github.com/novnc/noVNC/tree/v1.7.0."
+    }
+  ],
+  "desktop_session": {
+    "source": "tools/bot_desktop/launcher.sh",
+    "localPath": "crates/minarbot-server/src/computer/desktop_supervisor.rs",
+    "adaptation": "Rust supervisor for TigerVNC Unix socket, component-wise Xfce, terminal launcher and private D-Bus. Minarbot owns the bwrap mounts, network namespace and Unix proxy relay."
+  }
+}

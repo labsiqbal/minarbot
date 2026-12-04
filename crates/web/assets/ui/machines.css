@@ -1,0 +1,25 @@
+.machines-page { max-width: 760px; }
+.machines-form-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.machines-origin { overflow-wrap: anywhere; }
+.machines-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 18px; border: .5px solid var(--color-border-secondary); border-radius: 14px; background: var(--color-bg-secondary); }
+.machines-code__value { font-family: var(--font-mono-stack); font-size: 22px; font-weight: 600; letter-spacing: 0; color: var(--color-text-primary); }
+.machines-countdown { font-variant-numeric: tabular-nums; }
+.machine-install { gap: 18px; }
+.machine-install p { margin: 0; }
+.machine-install .machine-install__command { min-height: 150px; font-family: var(--font-mono-stack); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.machine-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--color-text-tertiary); }
+.machine-dot.is-online { background: var(--color-success); }
+.machine-dot.is-stale, .machine-dot.is-unauthorized, .machine-dot.is-version-mismatch { background: var(--color-warn-text); }
+.chat__remote-context { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--color-text-secondary); }
+/* Keep machine identity readable beside the two owner permission controls. */
+.machines-page .k-card > .k-row { align-items: flex-start; flex-wrap: wrap; padding: 8px 0; }
+.machines-page .k-card > .k-row > .k-row__main { flex-basis: 100%; }
+.machines-page .k-row__trailing { width: 100%; padding: 0 12px 10px 54px; box-sizing: border-box; }
+.machines-page .k-row__trailing > .k-stack { width: 100%; }
+.machines-page .k-check__desc { max-width: 64ch; }
+dialog[aria-labelledby="machines-ssh-title"]:modal { overscroll-behavior: contain; }
+dialog[aria-labelledby="machines-ssh-title"]::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.machines-tailnet-pair { display: flex; align-items: center; gap: 16px; padding: 16px; }
+.machines-tailnet-pair img { border-radius: 8px; }
+/* The Tailscale row has no address line until Serve is on. */
+.k-row__meta:has(> .machines-origin:empty) { display: none; }

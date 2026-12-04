@@ -1,0 +1,12 @@
+{
+  "src/audio-recording.ts": {
+    "no-restricted-globals": {
+      "count": 1
+    }
+  },
+  "src/ui/timelineMinimapWheel.ts": {
+    "no-restricted-globals": {
+      "count": 2
+    }
+  }
+}

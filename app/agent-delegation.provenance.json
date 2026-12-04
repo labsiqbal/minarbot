@@ -1,0 +1,187 @@
+{
+  "adapted": "T3 durable child-task delivery and Hermes delegation, group discussion, silence filtering and relay policy, implemented by Minarbot in Rust and SQLite.",
+  "t3": {
+    "repository": "https://github.com/pingdotgg/t3code",
+    "revision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
+    "license": "MIT",
+    "sources": [
+      {
+        "path": "apps/server/src/orchestration-v2/Orchestrator.ts",
+        "sourceSha256": "1953abfb22164a93b918b3c4f55b71533416f0c9f5cfad81a7c837fea8fe4930",
+        "symbols": [
+          "planDelegatedCompletionDelivery",
+          "cancelDelegatedTask"
+        ]
+      },
+      {
+        "path": "apps/server/src/mcp/toolkits/orchestrator/handlers.ts",
+        "sourceSha256": "ce9941d24795e63718c13e7c33dce637ac7af8914490173ab78dd4e04b8ca70b",
+        "symbols": [
+          "delegate_task",
+          "task_status",
+          "task_cancel"
+        ]
+      }
+    ],
+    "localPath": "crates/minarbot-server/src/turns/messaging.rs",
+    "localPaths": [
+      "crates/minarbot-server/src/turns/messaging.rs"
+    ]
+  },
+  "hermes": {
+    "repository": "https://github.com/NousResearch/hermes-agent",
+    "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
+    "license": "MIT; notice in agent-delegation.LICENSE",
+    "sources": [
+      {
+        "path": "gateway/bot_loop_guard.py",
+        "sourceSha256": "271c1bb3846cbb2fa4a89efe482b9cc8a2d3bbee0faa2a1f3501298965953614",
+        "symbols": [
+          "BotLoopGuard",
+          "BotLoopGuardSettings"
+        ]
+      },
+      {
+        "path": "tools/delegate_tool_config.py",
+        "sourceSha256": "a0360af946ad929fac017d5299438c400f48ebe5e82edb0c8cd2e38d8d170dcb",
+        "symbols": [
+          "MAX_DEPTH",
+          "_get_max_concurrent_children"
+        ]
+      },
+      {
+        "path": "tools/bot_mode_probe.py",
+        "sourceSha256": "a0a51bbaa62340ffd5861fe87443362c0358dbb2a6c795a43b3353e9cd50057b",
+        "symbols": [
+          "Messaging other agents",
+          "Capability epoch"
+        ]
+      },
+      {
+        "path": "gateway/response_filters.py",
+        "sourceSha256": "d0bf3ee88a8d21db7b793553173c491d66dd0c099606717f87e34f95d0ff309e",
+        "symbols": [
+          "LIVE_GATEWAY_SILENT_MARKERS",
+          "is_intentional_silence_response"
+        ],
+        "adaptation": "Exact normalized silence marker filtering for room member results."
+      },
+      {
+        "path": "gateway/hosted_room_discussion.py",
+        "sourceSha256": "058e2ee9fe054b6d160c95b39675f683428bf1b97e9fa467b7915d80b3df95a3",
+        "symbols": [
+          "MAX_DISCUSSION_MEMBERS",
+          "MAX_DISCUSSION_ROUNDS",
+          "MAX_DISCUSSION_MESSAGES",
+          "plan_next_task",
+          "plan_publication",
+          "_unaddressed_member_mentions",
+          "_build_prompt",
+          "_effective_watermarks"
+        ],
+        "adaptation": "SQLite room discussion ledger with six-member, three-round and ten-message bounds. Immutable human-root generations and stopped-generation admission/publication fencing; addressed dispatch retains original scope. New human sends use separate roots. HRB: deterministic Section speaker lane ordered by saved human-root queue position, admission-pinned committed reply delta with stable speaker IDs, member watermarks and explicit truncation, and unresolved peer invitations deduplicated by source/member. Explicit child deliveries remain parallel and waiting parents yield through existing durable receipts."
+      },
+      {
+        "path": "agent/prompt_builder.py",
+        "sourceSha256": "660e7a2c311adf1b794c7b81c83090ea1b6f07619bd79be152c2f3c099ec0f05",
+        "symbols": [
+          "group-chat prompt"
+        ],
+        "adaptation": "Role and speaker-aware room system prompt translated to Minarbot."
+      },
+      {
+        "path": "tools/bot_relay.py",
+        "sourceSha256": "1f2408a68df3aec034b07dc862eef9dd41ac2a7c19729cd2e8cb33847fdb3bdb",
+        "symbols": [
+          "delivery_id",
+          "first reply wins"
+        ],
+        "adaptation": "Durable room delivery identity and restart-safe first-result handling."
+      },
+      {
+        "path": "tui_gateway/hosted_room_service.py",
+        "sourceSha256": "29d24ee40e8ff463016a09a8d1d99e32c437641852e584e2266b9268c7d3ec8a",
+        "symbols": [
+          "HostedRoomService.stop_room"
+        ],
+        "adaptation": "Persist room-root stop fence before aborting active members and cancelling queued descendants; exact immutable control receipts in Minarbot SQLite. No hosted driver, leases or Hermes runtime."
+      }
+    ],
+    "localPath": "crates/minarbot-server/src/turns/messaging.rs",
+    "localPaths": [
+      "crates/minarbot-server/src/turns/messaging.rs",
+      "crates/minarbot-server/src/turns/room.rs",
+      "crates/minarbot-server/src/data/history.rs"
+    ]
+  },
+  "remote": {
+    "sources": [
+      {
+        "path": "gateway/bot_loop_guard.py",
+        "sourceSha256": "271c1bb3846cbb2fa4a89efe482b9cc8a2d3bbee0faa2a1f3501298965953614",
+        "symbols": [
+          "BotLoopGuard"
+        ],
+        "adaptation": "TypeScript per-peer/per-agent durable sliding windows; transport and runtime omitted."
+      },
+      {
+        "path": "tools/bot_relay.py",
+        "sourceSha256": "1f2408a68df3aec034b07dc862eef9dd41ac2a7c19729cd2e8cb33847fdb3bdb",
+        "symbols": [
+          "delivery_id",
+          "first reply wins"
+        ],
+        "adaptation": "Durable Minarbot MCP request journal with bounded polling and uncertain-send fence."
+      }
+    ],
+    "localPath": "app/remote-agents.ts",
+    "license": "MIT; notice in agent-delegation.LICENSE",
+    "repository": "https://github.com/NousResearch/hermes-agent",
+    "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8"
+  },
+  "streamDelivery": {
+    "repository": "https://github.com/NousResearch/hermes-agent",
+    "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
+    "license": "MIT; notice in agent-delegation.LICENSE",
+    "sources": [
+      {
+        "path": "agent/stream_delivery.py",
+        "sourceSha256": "e0b3734108610ee5414c12e81e8973a5a75b2674c07be1ff6df3b1224a67ff47",
+        "symbols": [
+          "StreamDeliveryMixin._call_quietly",
+          "StreamDeliveryMixin._deliver_to_stream_callbacks"
+        ],
+        "adaptation": "Best-effort delivery callbacks cannot change provider or tool execution state."
+      },
+      {
+        "path": "agent/turn_tool_round.py",
+        "sourceSha256": "1ccd3574528597f5c3a5589729849f8a10e422f0d970af3bb03b1fbd277f1f29",
+        "symbols": [
+          "stream_delta_callback(None)"
+        ],
+        "adaptation": "Flush and seal pre-tool prose before tool work; subsequent text owns a separate segment."
+      },
+      {
+        "path": "gateway/stream_consumer.py",
+        "sourceSha256": "27b49c94f2f7a48f51ebf17d369e03f3dd8ec1ea6963fd7b194fd17147911172",
+        "symbols": [
+          "GatewayStreamConsumer.finish",
+          "GatewayStreamConsumer._end_segment",
+          "GatewayStreamConsumer._on_cancelled"
+        ],
+        "adaptation": "Authoritative final replaces matching provisional segment; boundary/error/abort flush retains unfinished snapshots. Browser persistence uses Minarbot's existing 40 ms cadence, never platform quotas."
+      }
+    ],
+    "localPaths": [
+      "app/harness-store.ts",
+      "app/harness.ts",
+      "app/server.ts",
+      "app/shared/turn-stream.ts",
+      "app/src/ui/transcript.ts",
+      "app/src/ui/TurnActivity.tsx",
+      "app/src/ui/AgentConversation.tsx",
+      "crates/minarbot-server/src/turns/stream.rs"
+    ],
+    "adaptation": "Minarbot-owned TypeScript snapshot writer and SQLite delivery seam. Latest admitted provider call, ordered segments, provisional/final reconciliation and isolated display failures. Hermes remains read-only logic evidence; no runtime, UI, reasoning, platform transport or quota copied."
+  }
+}

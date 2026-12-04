@@ -1,0 +1,233 @@
+@import "./assets/ui/tokens.css";
+@import "./assets/ui/base.css";
+@import "./assets/ui/shell.css";
+@import "./assets/ui/chat.css";
+@import "./assets/first-run.css";
+@import "./assets/Projects.css";
+@import "./assets/ui/source-control.css";
+@import "./assets/ui/config.css";
+@import "./assets/ui/legacy.css";
+@import "./assets/ui/minarbot.css";
+@import "./assets/ui/kit.css";
+@import "./assets/ui/density.css";
+@import "./assets/ui/general-settings.css";
+@import "./assets/ui/agent-email.css";
+@import "./assets/whatsapp-settings.css";
+@import "./assets/hub/hub.css";
+@import "./assets/ui/machines.css";
+@import "./assets/ui/updates.css";
+@import "./assets/machines-data.css";
+@import "./assets/devices.css";
+@import "./system.css";
+@import "./agent-profile.css";
+@import "./assets/MemoryPanel.css";
+@import "./assets/inter/index.css";
+@import "./assets/ui/quick-switcher.css";
+
+#appearance-dialog {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--color-text-primary);
+  animation: none;
+}
+#appearance-dialog:not([open]), #appearance-dialog [hidden], #appearance-fallback[hidden] {
+  display: none;
+}
+#appearance-dialog:modal, .leptos-workspace dialog:modal { overscroll-behavior: contain; }
+#appearance-dialog::backdrop, .leptos-workspace dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+#appearance-dialog .appearance-icon { display: contents; }
+#appearance-dialog .k-alert > .appearance-icon > svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
+#appearance-dialog .app-settings__search .appearance-icon svg { width: 14px; height: 14px; }
+#appearance-fallback { min-height: 100%; }
+#appearance-fallback .k-btn { text-decoration: none; }
+
+dialog.k-dialog:modal { overflow: visible; }
+.leptos-workspace [hidden] { display: none; }
+#leptos-root { height: 100%; }
+.leptos-workspace .appearance-icon { display: contents; }
+.leptos-workspace :is(.bot-row, .project-navigation__name, .project-navigation__room, .k-icon-btn) { text-decoration: none; }
+.leptos-workspace .sidebar { flex: 0 0 300px; width: 300px; max-width: 100vw; }
+/* A resized sidebar (src/panel_resize.rs); phones keep their own layout. */
+@media (min-width: 768px) {
+  .leptos-workspace > .sidebar { flex-basis: var(--sidebar-width, 300px); width: var(--sidebar-width, 300px); }
+}
+.leptos-workspace .sidebar a, .leptos-workspace a.k-btn { text-decoration: none; }
+.leptos-workspace .sidebar .bs-avatar { width: 36px; height: 36px; font-size: 15px; }
+.leptos-workspace .sidebar .provider-status { margin-right: auto; }
+.leptos-workspace .machine-group__chevron { display: flex; }
+.leptos-workspace .machine-group__chevron svg { width: 14px; height: 14px; }
+.leptos-workspace .machine-group[open] > summary > .machine-group__chevron { transform: rotate(90deg); }
+.leptos-workspace .machine-group__header .lucide-monitor { width: 15px; height: 15px; }
+.leptos-workspace .machine-group__content { padding-block: 4px 12px; }
+.leptos-workspace .project-home a { text-decoration: none; }
+.first-run .connection-select select:disabled { opacity: 1; }
+.first-run .connection-select .k-select__chev { right: 12px; }
+.leptos-workspace .project-navigation__chevron { display: flex; color: var(--color-ink); }
+.project-navigation__chevron svg { width: 14px; height: 14px; }
+.leptos-workspace .project-navigation__name .lucide { flex-shrink: 0; color: var(--color-text-secondary); }
+.leptos-workspace .project-navigation__header [aria-haspopup="menu"] .lucide-ellipsis { width: 15px; height: 15px; }
+.leptos-workspace .project-navigation__section .lucide-ellipsis { width: 14px; height: 14px; }
+.leptos-workspace .project-home .k-row__chev { display: flex; }
+.leptos-workspace .sidebar-filters { position: fixed; inset: auto; margin: 0; }
+.sidebar-filters .k-menu__item input[type="checkbox"] { margin: 0; accent-color: var(--color-brand); }
+.leptos-workspace__outlet { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; height: 100%; }
+.leptos-workspace__header { display: flex; align-items: center; min-height: 60px; padding-inline: 16px; }
+.leptos-workspace.is-sidebar-collapsed .leptos-workspace__header { padding-left: 56px; }
+
+@media (max-width: 767px) {
+  .leptos-workspace .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 81; max-width: calc(100vw - 40px); }
+  .leptos-workspace .sidebar .sidebar__controls .k-icon-btn { width: 44px; height: 44px; }
+  .leptos-workspace .sidebar .sidebar__footer .k-icon-btn { width: 40px; height: 40px; }
+}
+.leptos-workspace .project-dialog:not([open]) { display: none; }
+.leptos-workspace .project-dialog { inset: 50% auto auto 50%; margin: 0; color: var(--color-text-primary); }
+.leptos-workspace .project-dialog::backdrop { background: var(--color-bg-scrim); }
+.leptos-workspace .page-view { min-width: 0; }
+
+.connection-dialog:not([open]) { display: none; }
+.connection-dialog { inset: 50% auto auto 50%; margin: 0; padding: 0; color: var(--color-text-primary); }
+.connection-dialog::backdrop { background: var(--color-bg-scrim); }
+.connection-dialog .k-dialog__foot { flex-wrap: wrap; }
+.connection-dialog .connection-select .k-select__chev { right: 12px; }
+#appearance-dialog .connection-dialog .k-fieldset { padding: 0; border: 0; background: transparent; }
+.project-home .connection-dialog #mcp-connection .k-fieldset { margin: 0; padding: 0; border: 0; background: transparent; }
+.project-home .connection-dialog #mcp-connection .k-input { font-size: 13.5px; }
+.connection-select { position: relative; display: block; width: 100%; }
+.connection-select.is-small { width: auto; }
+.connection-select select { appearance: none; padding-right: 32px; }
+.connection-select .k-select__chev { position: absolute; right: 9px; top: 50%; translate: 0 -50%; pointer-events: none; }
+.connection-select .k-select__chev svg { width: 14px; height: 14px; }
+.connection-checkbox { accent-color: var(--color-brand); }
+.legacy .connection-disclosure > summary { display: inline-flex; list-style: none; }
+.connection-disclosure > summary::before { content: none; }
+.connection-disclosure > summary::-webkit-details-marker { display: none; }
+.connection-disclosure .k-collapsible__chev { display: inline-flex; }
+.connection-disclosure .k-collapsible__chev svg { width: 15px; height: 15px; }
+.connection-disclosure[open] > summary .k-collapsible__chev { transform: rotate(180deg); }
+.project-home .connection-disclosure:not([open]) > .k-collapsible__content { display: none; }
+.connection-menu-trigger .lucide-chevron-down { width: 14px; height: 14px; }
+.connection-menu { margin: 0; inset: 0 auto auto 0; color: var(--color-ink); }
+.connection-menu > button { border: 0; background: transparent; width: 100%; text-align: left; }
+.connection-menu > button:is(:focus, :hover) { background: var(--color-bg-hover); }
+.bs-root:is(.bs-set3-apps, .bs-set3-mcp) .k-row__title { white-space: normal; overflow-wrap: anywhere; }
+.bs-root:is(.bs-set3-apps, .bs-set3-mcp) .k-row__meta { overflow-wrap: anywhere; }
+.bs-set3-apps .k-row__chev { display: flex; }
+.apps-search { align-items: flex-end; }
+.bs-set3-skills .k-row__title, .bs-set3-skills .k-row__meta { white-space: normal; overflow-wrap: anywhere; }
+.bs-set3-skills .k-empty__icon > .appearance-icon > svg { width: 18px; height: 18px; }
+.hub-local .k-row__leading > .appearance-icon > svg { width: 17px; height: 17px; }
+.pack-create { justify-content: flex-end; }
+.skill-version { width: 96px; }
+.skill-description { min-height: 60px; }
+.skill-instructions { min-height: 200px; }
+
+.workspace-dialog { margin: 0; padding: 0; color: var(--color-text-primary); overscroll-behavior: contain; }
+.workspace-dialog:not([open]) { display: none; }
+.workspace-dialog::backdrop { background: var(--color-bg-scrim); overflow: hidden; overscroll-behavior: contain; }
+.workspace-dialog .quick-switcher__item { text-decoration: none; }
+.workspace-dialog .quick-switcher__search svg { width: 18px; height: 18px; }
+.workspace-dialog .quick-switcher__item:hover { background: var(--color-bg-hover); }
+
+.sidebar-create { position: relative; }
+.sidebar-create summary { list-style: none; cursor: pointer; }
+.sidebar-create summary::-webkit-details-marker { display: none; }
+.sidebar-create summary svg { width: 16px; height: 16px; }
+.sidebar-create .k-pop { position: absolute; inset: calc(100% + 4px) 0 auto auto; }
+
+.leptos-workspace .workspace-dialog .quick-switcher__avatar { width: 24px; height: 24px; font-size: 10px; }
+.leptos-workspace .system-dialog { inset: 50% auto auto 50%; margin: 0; padding: 0; color: var(--color-text-primary); }
+.leptos-workspace .system-dialog:not([open]) { display: none; }
+.leptos-workspace .system-dialog .k-dialog__foot { flex-wrap: wrap; }
+.leptos-workspace .system-dialog:has(#updates-plan-title) .k-dialog__foot { flex-wrap: nowrap; }
+.leptos-workspace .system-disclosure > summary { display: inline-flex; list-style: none; }
+.leptos-workspace .system-disclosure > summary::before { content: none; }
+.leptos-workspace .system-disclosure > summary::-webkit-details-marker { display: none; }
+.leptos-workspace .system-disclosure[open] > summary .k-collapsible__chev { transform: rotate(180deg); }
+.leptos-workspace .system-disclosure .k-collapsible__chev { display: inline-flex; }
+.leptos-workspace .system-disclosure .k-collapsible__chev svg { width: 15px; height: 15px; }
+
+.leptos-workspace .sidebar-update[hidden] + .sidebar__footer .sidebar__fade { display: block; }
+
+.memory-view .k-row__title { white-space: pre-wrap; overflow-wrap: anywhere; }
+.memory-view .connection-checkbox { appearance: none; border: 0; margin: 1px 0 0; }
+.memory-view .connection-checkbox:checked { background: var(--color-brand); box-shadow: none; }
+.memory-view .connection-checkbox:checked::after {
+  content: ""; width: 8px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+.leptos-workspace .memory-toolbar .connection-select > select { field-sizing: content; width: auto; padding-inline-end: 33px; }
+.leptos-workspace .system-dialog .memory-toolbar .connection-select > .k-select__chev { right: 12px; }
+.memory-toolbar .connection-select > .k-select__chev svg { width: 14px; height: 14px; }
+.leptos-workspace [aria-labelledby="history-summary-title"] .k-collapsible__chev { display: inline-flex; }
+.leptos-workspace [aria-labelledby="history-summary-title"] .k-collapsible__chev svg { width: 15px; height: 15px; }
+.memory-view .system-menu { inset: auto; margin: 0; }
+.memory-view .system-menu > button { width: 100%; }
+.memory-view .system-menu > button:focus-visible { background: var(--color-bg-hover); }
+.memory-summary { max-height: 280px; }
+
+.leptos-workspace .project-navigation__name:is(a) { color: inherit; }
+.leptos-workspace .project-navigation__name svg { flex-shrink: 0; color: var(--color-text-secondary); }
+.leptos-workspace .project-navigation__header > .k-icon-btn:first-child { color: var(--color-ink); }
+.project-navigation__header > .k-icon-btn:first-child > span { display: flex; }
+.project-navigation__header > .k-icon-btn:first-child svg { width: 14px; height: 14px; }
+.bs-root.bs-set3-environment > .k-page-head { padding-right: 40px; }
+.bs-root.bs-set3-environment :is(.k-row__title, .k-row__meta) { white-space: normal; overflow-wrap: anywhere; }
+
+/* Keep dialog scrolling on the body so half-pixel centering doesn't round two clipping boxes. */
+.leptos-workspace:has(.project-home) .connection-dialog,
+#appearance-dialog .bs-set3-apps .connection-dialog,
+#appearance-dialog:has(.bs-set3-apps) { overflow: visible; }
+
+@media (max-width: 767px) {
+  .leptos-workspace:has(.project-home) .sidebar .k-icon-btn { width: 44px; height: 44px; }
+  .leptos-workspace:has(.project-home) .sidebar .sidebar-settings { background: var(--color-bg-hover); color: var(--color-text-primary); }
+  .project-home .connection-dialog #project-environment-form .k-input { font-size: 13.5px; }
+}
+
+.leptos-workspace .project-member-avatar { width: 30px; height: 30px; font-size: 13px; }
+.leptos-workspace #new-project .project-member-avatar { width: 28px; height: 28px; font-size: 12px; }
+#new-project .k-row__trailing .connection-select > select { field-sizing: content; width: auto; max-inline-size: 20ch; }
+:is(.project-home, #new-project) .connection-select:not(.is-small) > .k-select__chev { right: 12px; }
+:is(.project-home, #new-project) .connection-select > select:not(.k-select--sm) { padding-right: 33px; text-overflow: ellipsis; }
+.project-home .connection-select.is-small > select { field-sizing: content; padding-right: 30px; }
+#new-project .k-row__trailing .k-icon-btn svg { width: 14px; height: 14px; }
+.leptos-workspace .project-navigation__new > .appearance-icon > svg { width: 14px; height: 14px; }
+
+#project-overview-panel .k-btn .lucide-plus,
+.project-home .source-control .lucide-refresh-cw { width: 14px; height: 14px; }
+#project-overview-panel .k-row__leading .lucide-folder,
+.project-home .k-empty__icon :is(.lucide-key-round, .lucide-plug) { width: 18px; height: 18px; }
+.bs-set3-apps .k-empty__icon .lucide-blocks { width: 20px; height: 20px; }
+.bs-set3-apps .k-row__chev, .project-home .k-row__chev { display: flex; }
+.project-section--archived { position: relative; }
+.project-section__actions { position: absolute; inset-inline-end: 4px; opacity: 0; }
+.project-section--archived:is(:hover, :focus-within) .project-section__actions { opacity: 1; }
+.project-section--archived:is(:hover, :focus-within) .k-row__chev { visibility: hidden; }
+@media (hover: none) {
+  .project-section__actions { opacity: 1; }
+  .project-section--archived .k-row__chev { visibility: hidden; }
+}
+.project-home .bs-set3-environment .lucide-refresh-cw { width: 15px; height: 15px; }
+.project-home #mcp-connection .lucide-info { width: 14px; height: 14px; }
+.project-home .k-collapsible__chev > .appearance-icon > svg { display: block; }
+.project-home .connection-checkbox + .k-check__text { font-weight: 500; }
+.project-home .mcp-tool-details { padding: 0 16px 12px; }
+.project-home .connection-checkbox { appearance: none; margin: 1px 0 0; }
+.project-home .connection-checkbox:checked { background: var(--color-brand); box-shadow: none; }
+.project-home .connection-checkbox:checked::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m20 6-11 11-5-5' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain;
+  position: relative;
+  top: -1px;
+}

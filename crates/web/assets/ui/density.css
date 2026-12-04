@@ -1,0 +1,103 @@
+/* Type follows the browser base size. Density changes space, never panel widths or icons. */
+:root { --density: 1; }
+:root[data-text-size='compact'] { font-size: 87.5%; --density: .875; }
+:root[data-text-size='large'] { font-size: 112.5%; --density: 1.125; }
+:root[data-text-size='larger'] { font-size: 125%; --density: 1.25; }
+
+.sidebar__bots-label { font-size: .8125rem; }
+.sidebar__tabs .k-tabs__tab { font-size: .8125rem; height: calc(34px * var(--density)); }
+.bot-row { height: max(44px, calc(48px * var(--density))); padding: calc(5px * var(--density)) calc(8px * var(--density)); gap: calc(10px * var(--density)); }
+.bot-row__text { gap: calc(3px * var(--density)); }
+.bot-list { gap: calc(6px * var(--density)); }
+.sidebar__scroll { padding: 0 calc(12px * var(--density)) calc(16px * var(--density)); }
+.sidebar__tabs .k-tabs__list { margin: 0 calc(16px * var(--density)) calc(10px * var(--density)); }
+.sidebar__search { min-height: calc(34px * var(--density)); margin: 0 calc(16px * var(--density)) calc(8px * var(--density)); gap: calc(6px * var(--density)); }
+.sidebar__search input { padding-block: calc(7px * var(--density)); }
+.machine-group__header { min-height: calc(32px * var(--density)); gap: calc(8px * var(--density)); }
+.machine-group { margin-block: calc(6px * var(--density)); }
+.machine-group__content { padding-block: calc(4px * var(--density)) calc(12px * var(--density)); }
+.project-navigation { gap: calc(6px * var(--density)); }
+.project-navigation__sections { gap: calc(2px * var(--density)); }
+.project-navigation__name { min-height: max(38px, calc(42px * var(--density))); }
+.project-navigation__room { min-height: max(32px, calc(36px * var(--density))); padding-block: calc(6px * var(--density)); }
+
+.bs-root .k-page { gap: calc(28px * var(--density)); }
+.bs-root .k-section { gap: calc(10px * var(--density)); }
+.bs-root .k-row { min-height: max(44px, calc(52px * var(--density))); gap: calc(4px * var(--density)); }
+.bs-root .k-row__main { min-height: max(44px, calc(52px * var(--density))); padding: calc(8px * var(--density)) calc(10px * var(--density)); gap: calc(12px * var(--density)); }
+.bs-root .k-tabs__list { gap: calc(2px * var(--density)); }
+.bs-root .k-tabs__tab { padding-inline: calc(10px * var(--density)); }
+.right-panel__header { height: max(44px, calc(48px * var(--density))); }
+.right-panel__header > .k-tabs__list > .k-tabs__tab { height: 100%; padding-inline: calc(10px * var(--density)); gap: calc(6px * var(--density)); }
+.right-panel__body { padding: calc(16px * var(--density)); }
+.right-panel__computer { padding: calc(12px * var(--density)); }
+.right-panel .details__scroll { padding-top: calc(16px * var(--density)); }
+.details__identity { gap: calc(6px * var(--density)); padding: calc(4px * var(--density)) calc(16px * var(--density)) calc(20px * var(--density)); }
+.details__sections { gap: calc(20px * var(--density)); }
+.details__sections > section { gap: calc(10px * var(--density)); }
+.transcript { padding: 60px calc(16px * var(--density)) calc(16px * var(--density)); }
+.transcript__col { gap: calc(16px * var(--density)); }
+.turn-block { gap: calc(16px * var(--density)); }
+.human-bubble { padding: calc(12px * var(--density)); }
+
+/* Narrow chat content wraps instead of imposing its intrinsic width on the layout. */
+.chat, .chat-row > .chat { min-width: 0; }
+.chat .transcript__col, .chat .agent-message, .chat .human-message, .chat .md { min-width: 0; overflow-wrap: anywhere; }
+.chat .md pre, .chat .md-table { max-width: 100%; }
+
+@media (max-width: 767px) {
+  :root { --mobile-input-size: 16px; }
+  .app { height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .sidebar-reveal { top: calc(8px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left)); }
+  .sidebar[role="dialog"] { min-width: min(300px, calc(100vw - 40px)); max-width: calc(100vw - 40px); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .sidebar[role="dialog"] .panel-resize-handle { display: none; }
+  .sidebar-agent > .agent-actions { position: static; transform: none; opacity: 1; margin-right: 4px; }
+
+  .chat__header { gap: 4px; padding-right: 8px; }
+  .chat__header-right { gap: 2px; }
+  .chat__pill { padding-right: 8px; gap: 4px; }
+  .app.is-sidebar-collapsed .chat__header { padding-left: 56px; }
+  .transcript { padding-inline: 12px; scrollbar-gutter: auto; }
+  .transcript__col { gap: 12px; }
+  .human-message { max-width: 90%; }
+  .composer-area { padding: 0 8px max(8px, env(safe-area-inset-bottom)); }
+  .composer__left { padding-inline: 12px; }
+  .composer__toolbar, .composer__right { gap: 4px; }
+  .composer__toolbar { flex-wrap: wrap; padding-inline: 4px; }
+  .composer__right { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  .composer__input, .chat input:not([type="radio"], [type="checkbox"], [type="file"]), .chat textarea { font-size: max(1rem, var(--mobile-input-size)); }
+  .transcript .k-row-actions .k-btn:not(.k-dialog *) { min-height: 44px; max-width: 100%; height: auto; white-space: normal; }
+  .transcript .k-fieldset, .transcript .k-check { min-width: 0; }
+  .transcript .k-check:not(.k-dialog *) { min-height: 44px; }
+  .transcript .k-row__title { white-space: normal; overflow-wrap: anywhere; }
+
+  .app-settings { flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); }
+  .app-settings__nav {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) 44px; align-items: center; column-gap: 12px;
+    width: 100%; padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    border: 0; border-bottom: .5px solid var(--color-border-tertiary);
+  }
+  .app-settings__heading { min-height: 56px; padding-inline: 4px; font-size: 13px; }
+  .app-settings__search { display: flex; min-height: 44px; }
+  .app-settings__search input { font-size: max(1rem, var(--mobile-input-size)); }
+  .app-settings__search kbd { display: none; }
+  .app-settings__groups {
+    grid-column: 1 / -1; display: flex; flex-direction: row; align-items: flex-end; gap: 12px;
+    overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 0 4px 6px;
+  }
+  .app-settings__group { position: relative; flex-direction: row; padding-top: 18px; gap: 2px; flex: none; }
+  .app-settings__group h2 { display: block; position: absolute; inset: 0 auto auto 0; padding: 0 8px; }
+  .app-settings__group .cfg-nav__item { min-height: 44px; white-space: nowrap; }
+  .app-settings__group .cfg-nav__item > span { display: inline; }
+  .app-settings .app-settings__close { inset: calc(8px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) auto auto; width: 44px; height: 44px; }
+  .app-settings__main { min-width: 0; min-height: 0; }
+  .app-settings__page { padding: 20px max(16px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .app-settings__page :is(input, textarea, select) { max-width: 100%; }
+  .app-settings__page :is(.k-page-head, .k-page-head__actions) { flex-wrap: wrap; }
+  .app-settings__page .k-row__trailing { min-width: 0; }
+  .app-settings .app-settings__page .k-page-head :is(.k-btn, .k-icon-btn) { height: auto; min-height: 44px; }
+
+  .sidebar[role="dialog"] .k-icon-btn, .chat__header :is(.k-icon-btn, .icon-btn), .sidebar-reveal.k-icon-btn,
+  .composer__btn, .composer__right .k-icon-btn, .composer__cta,
+  .right-panel__header .k-icon-btn { width: 44px; height: 44px; }
+}

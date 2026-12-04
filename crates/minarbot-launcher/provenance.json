@@ -1,0 +1,33 @@
+{
+  "scope": "Rust translation of Minarbot's T3-adapted release launcher; native SQLite snapshot preserves Minarbot backup format.",
+  "sources": [
+    {
+      "repository": "https://github.com/pingdotgg/t3code",
+      "sourcePath": "apps/server/src/serviceLauncher.ts",
+      "revision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
+      "sourceSha256": "44878720ffcc5141bbe8584a8cac96d4cfd673fea2f6ac0a01c785876a69ed54",
+      "symbols": [
+        "ServiceLauncher",
+        "backupDatabaseOnce",
+        "startTrial",
+        "returnToPrevious"
+      ],
+      "license": "MIT",
+      "notice": "crates/minarbot-launcher/NOTICE",
+      "localPaths": [
+        "crates/minarbot-launcher/src/main.rs",
+        "crates/minarbot-launcher/src/files.rs",
+        "crates/minarbot-launcher/src/backup.rs",
+        "crates/minarbot-launcher/src/lib.rs"
+      ],
+      "adaptation": "Preserve private config, durable acceptance, immutable snapshots, trial selection, health deadline, rollback, restart recovery and Node IPC activation; add native server selection and Linux parent-death supervision. Share release integrity with Rust server; native trials activate through private launcher socket after durable commit.",
+      "compatibilityCheck": "cargo test -p minarbot-launcher --test launcher && cargo test -p minarbot-e2e -- pr_updates::"
+    }
+  ],
+  "minarbotSourceRevision": "9a78457c",
+  "minarbotSources": [
+    "scripts/minarbot-launcher.mjs",
+    "app/update-backup.ts",
+    "app/backup.ts"
+  ]
+}

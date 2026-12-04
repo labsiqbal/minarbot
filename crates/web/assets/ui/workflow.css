@@ -1,0 +1,19 @@
+.bs-root .workflow-graph { max-height: 420px; overflow: auto; border: .5px solid var(--color-border-secondary); border-radius: 14px; background: var(--color-bg-pane); }
+.bs-root .workflow-graph-content { position: relative; }
+.bs-root .workflow-graph svg { display: block; }
+.bs-root .workflow-graph text { font: 12px var(--font-stack); fill: var(--color-text-secondary); }
+.bs-root .workflow-graph-node { position: absolute; width: 180px; height: 80px; padding: 8px 10px; display: flex; flex-direction: column; justify-content: center; gap: 4px; border: .5px solid var(--color-border-secondary); border-radius: 10px; background: var(--color-bg-pane); color: var(--color-text-primary); font: 13px var(--font-stack); text-align: left; }
+.bs-root .workflow-run-node { height: 100px; }
+.bs-root .workflow-graph-node span, .bs-root .workflow-graph-node small { color: var(--color-text-secondary); font-size: 12px; }
+.bs-root .workflow-graph-node strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-root .workflow-graph-node[aria-current] { border-color: var(--color-brand); box-shadow: inset 0 0 0 1px var(--color-brand); }
+.bs-root .workflow-graph-node:hover:not(:disabled) { background: var(--color-bg-hover); }
+.bs-root .workflow-graph-node:disabled { opacity: .5; }
+.bs-root .workflow-graph:focus-visible, .bs-root .workflow-graph-node:focus-visible, .bs-root .workflow-node:focus, .bs-root .workflow-step-detail:focus { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+.bs-root .workflow-graph-node[data-movable] { touch-action: none; user-select: none; }
+.bs-root .workflow-graph-links { margin-block: 12px; font-size: 12px; color: var(--color-text-secondary); }
+
+@media (max-width: 767px) {
+  .workflow-page > .k-page-head { flex-wrap: wrap; gap: 8px; }
+  .workflow-page > .k-page-head > .k-page-head__actions, #workflow-editor .k-inline { flex-wrap: wrap; }
+}
