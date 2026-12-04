@@ -576,6 +576,11 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
 }
 
 pub(crate) async fn gate(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    // A paired machine using this machine's agents enters as the owner here.
+    let request = match crate::computer::agent_access_gate(&state, request).await {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
     if state.auth.is_some() || request.uri().path() == crate::connectors::mailbox::INBOUND {
         return next.run(request).await;
     }

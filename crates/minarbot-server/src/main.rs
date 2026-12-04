@@ -833,10 +833,6 @@ async fn main() -> db::Result<()> {
             state.clone(),
             auth::pairing::gate,
         ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            computer::agent_access_gate,
-        ))
         .layer(middleware::from_fn(unread_body::close_unread))
         .merge(hub::meter::routes())
         .with_state(state);

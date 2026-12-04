@@ -16,9 +16,8 @@ use crate::web::Failure;
 use crate::AppState;
 use axum::{
     body::Body,
-    extract::{Request, State},
+    extract::Request,
     http::{header, HeaderName, HeaderValue, Method},
-    middleware::Next,
     response::Response,
 };
 use rusqlite::{params, Connection};
@@ -291,17 +290,20 @@ pub(in crate::computer) async fn forward(
 }
 
 /// Admits a request a paired machine forwarded for agent access, so the rest
-/// of the router handles it as the local owner's.
-pub(crate) async fn gate(State(s): State<AppState>, mut request: Request, next: Next) -> Response {
+/// of the router handles it as the local owner's. Other requests pass.
+pub(crate) async fn gate(
+    s: &AppState,
+    mut request: Request,
+) -> std::result::Result<Request, Response> {
     if !request.headers().contains_key(FORWARD_HEADER) {
-        return next.run(request).await;
+        return Ok(request);
     }
-    match admit(&s, &mut request).await {
-        Ok(()) => next.run(request).await,
-        Err(failure) => crate::json_response(
+    match admit(s, &mut request).await {
+        Ok(()) => Ok(request),
+        Err(failure) => Err(crate::json_response(
             failure.status,
             json!({"error": failure.message, "code": failure.code}),
-        ),
+        )),
     }
 }
 
