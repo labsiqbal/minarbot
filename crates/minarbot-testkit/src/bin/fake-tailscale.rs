@@ -1,5 +1,5 @@
 use minarbot_testkit::Result;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
 fn main() -> Result<()> {
@@ -22,11 +22,46 @@ fn main() -> Result<()> {
                 "{}".into()
             }
         ),
-        ["serve", "--bg", "--https=443", target] => {
-            fs::write(config, json!({"TCP":{"443":{"HTTPS":true}},"Web":{format!("{name}:443"): {"Handlers":{"/":{"Proxy":target}}}}}).to_string())?;
+        ["serve", "--bg", https, target] => {
+            let port = port(https)?;
+            let mut serve = read(&config)?;
+            serve["TCP"][port] = json!({"HTTPS": true});
+            serve["Web"][format!("{name}:{port}")] = json!({"Handlers": {"/": {"Proxy": target}}});
+            fs::write(config, serve.to_string())?;
         }
-        ["serve", "--https=443", "off"] => fs::remove_file(config)?,
+        ["serve", https, "off"] => {
+            let port = port(https)?;
+            let mut serve = read(&config)?;
+            for (section, key) in [("TCP", port.to_owned()), ("Web", format!("{name}:{port}"))] {
+                if let Some(entries) = serve[section].as_object_mut() {
+                    entries.remove(&key);
+                }
+            }
+            let empty = |section: &str| serve[section].as_object().is_none_or(|v| v.is_empty());
+            if empty("TCP") && empty("Web") {
+                fs::remove_file(config)?;
+            } else {
+                fs::write(config, serve.to_string())?;
+            }
+        }
         _ => return Err("unexpected Tailscale arguments".into()),
     }
     Ok(())
+}
+
+/// The port of an `--https=<port>` argument.
+fn port(argument: &str) -> Result<&str> {
+    argument
+        .strip_prefix("--https=")
+        .filter(|port| port.parse::<u16>().is_ok())
+        .ok_or_else(|| "unexpected Tailscale arguments".into())
+}
+
+/// The saved Serve configuration, or none.
+fn read(config: &std::path::Path) -> Result<Value> {
+    if config.exists() {
+        Ok(serde_json::from_str(&fs::read_to_string(config)?)?)
+    } else {
+        Ok(json!({}))
+    }
 }

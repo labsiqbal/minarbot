@@ -94,8 +94,8 @@ async fn status(args: &[&str]) -> Result<Value> {
         .map_err(|_| error(409, "Tailscale status is unavailable."))
 }
 
-async fn serve(target: &str) -> Result<()> {
-    if !run(&["serve", "--bg", "--https=443", target])
+async fn serve(port: u16, target: &str) -> Result<()> {
+    if !run(&["serve", "--bg", &format!("--https={port}"), target])
         .await?
         .status
         .success()
@@ -108,12 +108,12 @@ async fn serve(target: &str) -> Result<()> {
     Ok(())
 }
 
-fn served_at<'a>(config: &'a Value, name: &str) -> Option<&'a str> {
-    config["Web"][format!("{name}:443")]["Handlers"]["/"]["Proxy"].as_str()
+fn served_at<'a>(config: &'a Value, name: &str, port: u16) -> Option<&'a str> {
+    config["Web"][format!("{name}:{port}")]["Handlers"]["/"]["Proxy"].as_str()
 }
 
-async fn off() -> Result<()> {
-    if !run(&["serve", "--https=443", "off"])
+async fn off(port: u16) -> Result<()> {
+    if !run(&["serve", &format!("--https={port}"), "off"])
         .await?
         .status
         .success()
@@ -121,6 +121,53 @@ async fn off() -> Result<()> {
         return Err(error(409, "Could not turn off Tailscale Serve."));
     }
     Ok(())
+}
+
+/// The Tailscale Serve port for Minarbot, and whether Minarbot adds it: a
+/// port that already serves Minarbot, else 443, else Minarbot's own local
+/// port, since another app often holds 443.
+fn port(config: &Value, name: &str, target: &str) -> Result<(u16, bool)> {
+    let existing = config["Web"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find_map(|(address, web)| {
+            let port = address
+                .strip_prefix(name)?
+                .strip_prefix(':')?
+                .parse()
+                .ok()?;
+            (web["Handlers"]["/"]["Proxy"] == target).then_some(port)
+        });
+    let free = |port: u16| {
+        !config["TCP"][port.to_string()].is_object()
+            && !config["Web"][format!("{name}:{port}")].is_object()
+    };
+    let local = url::Url::parse(target).ok().and_then(|url| url.port());
+    let (port, managed) = match existing {
+        Some(port) => (port, false),
+        None if free(443) => (443, true),
+        None => match local.filter(|port| free(*port)) {
+            Some(port) => (port, true),
+            None => {
+                let holder = served_at(config, name, 443).unwrap_or("another service");
+                return Err(error(409, format!("Tailscale port 443 already serves {holder}, and Minarbot's port is in use too. Free one of them in Tailscale Serve.")));
+            }
+        },
+    };
+    if config["AllowFunnel"][format!("{name}:{port}")] == true {
+        return Err(error(
+            409,
+            format!("Turn off Tailscale Funnel for port {port} first."),
+        ));
+    }
+    Ok((port, managed))
+}
+
+/// The host name and HTTPS port of a saved Tailscale origin.
+fn address(origin: &str) -> Option<(String, u16)> {
+    let url = url::Url::parse(origin).ok()?;
+    Some((url.host_str()?.to_owned(), url.port().unwrap_or(443)))
 }
 
 async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
@@ -136,21 +183,15 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
                 "Sign in to Tailscale and enable MagicDNS and HTTPS first.",
             )
         })?;
-        let origin = format!("https://{name}");
         let config = status(&["serve", "status", "--json"]).await?;
-        let address = format!("{name}:443");
-        if config["AllowFunnel"][&address] == true {
-            return Err(error(409, "Turn off Tailscale Funnel for port 443 first."));
+        let (port, managed) = port(&config, &name, &state.origin)?;
+        if managed {
+            serve(port, &state.origin).await?;
         }
-        let managed = match served_at(&config, &name) {
-            Some(target) if target == state.origin => false,
-            _ if config["TCP"]["443"].is_object() || config["Web"][&address].is_object() => {
-                return Err(error(409, "Tailscale port 443 is already in use."))
-            }
-            _ => {
-                serve(&state.origin).await?;
-                true
-            }
+        let origin = if port == 443 {
+            format!("https://{name}")
+        } else {
+            format!("https://{name}:{port}")
         };
         let saved = (|| {
             let db = state.database.lock().map_err(|_| Failure::storage())?;
@@ -168,7 +209,7 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
         })();
         if let Err(failure) = saved {
             if managed {
-                let _ = off().await;
+                let _ = off(port).await;
             }
             return Err(failure);
         }
@@ -180,13 +221,12 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
             crate::files::one(&db.connection, "SELECT managed FROM machine_tailscale", [])?
                 .is_some_and(|row| row["managed"] == 1)
         };
-        if managed {
+        if let Some((name, port)) = address(&origin).filter(|_| managed) {
             let config = status(&["serve", "status", "--json"]).await?;
-            let name = origin.trim_start_matches("https://");
-            if served_at(&config, name) == Some(state.origin.as_str())
-                && config["AllowFunnel"][format!("{name}:443")] != true
+            if served_at(&config, &name, port) == Some(state.origin.as_str())
+                && config["AllowFunnel"][format!("{name}:{port}")] != true
             {
-                off().await?;
+                off(port).await?;
             }
         }
         let db = state.database.lock().map_err(|_| Failure::storage())?;

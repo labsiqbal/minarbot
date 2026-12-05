@@ -300,3 +300,90 @@ async fn tailscale_toggle_adds_live_origin_and_pairing_link() -> Result<()> {
     );
     Ok(())
 }
+
+/// A server with the fake Tailscale whose Serve configuration starts as
+/// `serve` (with `{origin}` replaced by the server's own address).
+async fn tailscale_with(root: &TestRoot, serve: &str) -> Result<Server> {
+    let bin = root.dir("bin")?;
+    fakes::install(Fake::Tailscale, &bin, "tailscale")?;
+    let app = root
+        .start(
+            ServerConfig::new()
+                .path_prefix(bin)
+                .env("MINARBOT_FAKE_TAILSCALE", root.path().to_string_lossy()),
+        )
+        .await?;
+    fs::write(
+        root.path().join("serve.json"),
+        serve.replace("{origin}", app.origin()),
+    )?;
+    Ok(app)
+}
+
+fn serve_config(root: &TestRoot) -> Result<Value> {
+    Ok(serde_json::from_str(&fs::read_to_string(
+        root.path().join("serve.json"),
+    )?)?)
+}
+
+#[tokio::test]
+async fn tailscale_uses_minarbots_port_when_another_app_holds_443() -> Result<()> {
+    let root = TestRoot::new()?;
+    let other = r#"{"TCP":{"443":{"HTTPS":true}},"Web":{"node.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}}}}"#;
+    let app = tailscale_with(&root, other).await?;
+    let port = app.origin().rsplit(':').next().ok_or("port")?.to_owned();
+    let origin = format!("{TAILNET}:{port}");
+    let access = app
+        .post_expect(TAILSCALE, json!({"enabled":true}), 200)
+        .await?;
+    ensure!(
+        access["origin"] == origin && access["pairing"]["url"] == format!("{origin}/pair"),
+        "status: {access}"
+    );
+    let serve = serve_config(&root)?;
+    ensure!(
+        serve["Web"][format!("node.fixture.ts.net:{port}")]["Handlers"]["/"]["Proxy"]
+            == app.origin()
+            && serve["Web"]["node.fixture.ts.net:443"]["Handlers"]["/"]["Proxy"]
+                == "http://127.0.0.1:9",
+        "serve config: {serve}"
+    );
+    let pair = app
+        .client()?
+        .get(app.url("/pair"))
+        .header("Host", format!("node.fixture.ts.net:{port}"))
+        .send()
+        .await?;
+    ensure!(pair.status().is_success(), "origin with port denied");
+    // Turning it off removes only Minarbot's port; the other app keeps 443.
+    app.post_expect(TAILSCALE, json!({"enabled":false}), 200)
+        .await?;
+    let serve = serve_config(&root)?;
+    ensure!(
+        serve["Web"].as_object().is_some_and(|web| web.len() == 1)
+            && serve["Web"]["node.fixture.ts.net:443"].is_object(),
+        "serve config after turning off: {serve}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tailscale_reuses_serve_that_already_reaches_minarbot() -> Result<()> {
+    let root = TestRoot::new()?;
+    let set_up = r#"{"TCP":{"443":{"HTTPS":true},"8443":{"HTTPS":true}},"Web":{"node.fixture.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9"}}},"node.fixture.ts.net:8443":{"Handlers":{"/":{"Proxy":"{origin}"}}}}}"#;
+    let app = tailscale_with(&root, set_up).await?;
+    let before = serve_config(&root)?;
+    let access = app
+        .post_expect(TAILSCALE, json!({"enabled":true}), 200)
+        .await?;
+    ensure!(
+        access["origin"] == format!("{TAILNET}:8443"),
+        "status: {access}"
+    );
+    ensure!(serve_config(&root)? == before, "Serve was changed");
+    // Minarbot did not add it, so turning off leaves it in place.
+    app.post_expect(TAILSCALE, json!({"enabled":false}), 200)
+        .await?;
+    ensure!(serve_config(&root)? == before, "Serve was removed");
+    Ok(())
+}
