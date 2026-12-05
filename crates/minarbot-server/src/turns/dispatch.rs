@@ -106,8 +106,16 @@ pub(super) fn restart(
     id: &str,
     mode: &str,
 ) -> Result<()> {
-    // Every supported provider runtime advertises steer:false.
     let source = string(active, "id");
+    if mode == "steer" && crate::harness::steers(&runtime(db, string(active, "agent"))?) {
+        // The running turn takes it before its next step; see
+        // `harness::store::steer`. Until then it waits in the queue.
+        db.execute(
+            "UPDATE turns SET dispatch_mode='steer',dispatch_target=?,dispatch_label='Sending into the current reply' WHERE id=?",
+            params![source, id],
+        )?;
+        return Ok(());
+    }
     db.execute(
         "INSERT INTO dispatch_links VALUES(?,?,?,'restart','',?)",
         params![
@@ -137,6 +145,12 @@ pub(super) fn restart(
         params![source, label, id],
     )?;
     Ok(())
+}
+/// The runtime of `agent`: its provider instance's kind.
+fn runtime(db: &Connection, agent: &str) -> Result<String> {
+    Ok(one(db,"SELECT p.kind FROM agents a JOIN provider_instances p ON p.id=a.provider_instance WHERE a.id=?",[agent])?
+        .map(|row| string(&row, "kind").to_owned())
+        .unwrap_or_default())
 }
 pub fn cancel(db: &Connection, id: &str, message: &str) -> Result<()> {
     for row in all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id WHERE NOT EXISTS(SELECT 1 FROM room_turns rt WHERE rt.turn=t.id AND rt.root=t.parent AND rt.round=1)) SELECT id FROM tree",[id])? {

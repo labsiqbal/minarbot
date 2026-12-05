@@ -47,8 +47,7 @@ pub fn hidden(db: &Connection, id: &str) -> Result<bool> {
     .is_some_and(|v| v["hidden"] == 1))
 }
 pub fn capabilities(runtime: &str) -> Value {
-    let _ = runtime;
-    json!({"queue":true,"restart":true,"steer":false})
+    json!({"queue":true,"restart":true,"steer":crate::harness::steers(runtime)})
 }
 pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
     crate::harness::executable(state, runtime)
@@ -986,11 +985,12 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_capabilities_disable_steering() {
+    fn only_codex_and_claude_steer_a_running_turn() {
         for runtime in ["codex", "claude", "hermes", "gemini", "kiro"] {
+            let steer = matches!(runtime, "codex" | "claude");
             assert_eq!(
                 capabilities(runtime),
-                json!({"queue": true, "restart": true, "steer": false})
+                json!({"queue": true, "restart": true, "steer": steer})
             );
         }
     }
