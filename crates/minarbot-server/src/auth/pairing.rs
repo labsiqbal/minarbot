@@ -457,6 +457,21 @@ async fn manage(
     }
 }
 
+/// Another machine calls its routes without a browser, and they check the
+/// caller themselves: by pairing code, or by the bearer token sent with the call.
+fn machine_request(request: &Request) -> bool {
+    use crate::computer::machines::{open_peer_route, peer_route};
+    let headers = request.headers();
+    let path = request.uri().path();
+    !["origin", "sec-fetch-site", "cookie"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+        && peer_route(path)
+        && (open_peer_route(path)
+            || crate::text_header(headers, "authorization")
+                .is_some_and(|value| value.starts_with("Bearer ")))
+}
+
 async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Response> {
     let host = crate::text_header(request.headers(), "host").unwrap_or("");
     let tailscale = state.computer.tailscale.origin();
@@ -509,7 +524,7 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
         let access = BrowserAccess::from_request(local, &request);
         return manage(state, request, &access, origin).await;
     }
-    if local {
+    if local || machine_request(&request) {
         return Ok(next.run(request).await);
     }
 

@@ -134,16 +134,7 @@ pub(crate) async fn feature(state: &AppState, request: Request) -> Result<Respon
 }
 async fn entry(State(state): State<AppState>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
-    let transport = [
-        "/api/environment",
-        "/api/pairing/redeem",
-        "/api/machines/reciprocal",
-        "/api/peer/agents",
-        machines::PEER_AGENT_CREATE,
-        machines::PEER_AGENT_MODELS,
-        "/api/peer/unpair",
-    ]
-    .contains(&path.as_str());
+    let transport = machines::PEER_ROUTES.contains(&path.as_str());
     let result = async {
         if state.auth.is_some() {
             return Err(error(404, "Route is not available yet."));
