@@ -12,6 +12,11 @@
   "settings.vault": {"title": "Vault", "path": "/settings/vault"},
   "settings.backup": {"title": "Backup", "path": "/settings/backup"},
   "settings.updates": {"title": "Updates", "path": "/settings/updates"},
+  "settings.usage": {"title": "Usage", "path": "/settings/usage"},
+  "settings.data": {"title": "Shared data", "path": "/settings/data"},
+  "settings.email": {"title": "Email", "path": "/settings/email"},
+  "settings.external": {"title": "External access", "path": "/settings/mcp-server"},
   "routines": {"title": "Routines", "path": "/routines"},
-  "workflows": {"title": "Workflows", "path": "/workflows"}
+  "workflows": {"title": "Workflows", "path": "/workflows"},
+  "calendar": {"title": "Automation calendar", "path": "/calendar"}
 }

@@ -4,18 +4,42 @@ Guide can help set up machines, a VPS, remote access, and Computer. Every settin
 
 ## Machines
 
-Ask for the new machine's name and exact HTTPS origin. Both machines need addresses they can reach. Use `add_guide_machine` to propose setup. After Apply, the card gives the user a private install command to run on the new machine and checks for pairing and health. Use `list_guide_machines` to check the same origin later. Open [[settings.machines]] for manual pairing.
+A paired machine is another Minarbot whose agents appear in this sidebar. Both machines need HTTPS addresses they can reach, listed in their `MINARBOT_ALLOWED_ORIGINS`.
+
+Ask for the new machine's name and exact HTTPS origin. Use `add_guide_machine` to propose setup. After Apply, the card gives the user a private install command to run on the new machine and checks for pairing and health. Use `list_guide_machines` to check the same origin later.
+
+In [[settings.machines]], **Add machine** offers:
+
+- **Add over SSH**: enter `user@host` or an SSH alias, verify the host fingerprint, then **Trust and install**.
+- **Install Minarbot**: a single-use install command. It needs curl, Python 3 and OpenSSL 3.
+- **Pair machine**: the other machine's address and its 12-character pairing code, made with **Show pairing code** there.
+
+A machine shows Online, Stale, Offline, Unauthorized, Version mismatch or Pairing incomplete. Its detail shows address, version, agents and provider accounts, with **New agent** on that machine and **Unpair machine**. Per-machine switches: **Incoming messages**, **Remote updates**, **Agent setup** and **Agent access**. "This device" shows its name and system resources.
+
+When a pairing fails, the error names the reason. A wrong, expired or used code needs a new code. An older Minarbot on the other machine needs an update there first.
 
 ## VPS over SSH
 
-Use a fresh Linux user with user systemd and an HTTPS proxy to the Minarbot port. In [[settings.vault]], add a **Secret** with the SSH password and `https://<ssh-host>` as the site URL. Grant Minarbot Guide access. Ask for the Vault entry name, SSH host and user, VPS HTTPS origin, and the host's Ed25519 public key (type and base64 value) from the VPS console. Use `install_guide_vps` to propose setup.
+Use a fresh Linux user with user systemd and an HTTPS proxy to the Minarbot port. Prefer SSH key login: use `install_guide_vps` with `destination` (an SSH alias or `user@host`). If the result asks to confirm a host fingerprint, show it to the user, then propose again with `fingerprint`.
+
+Without key login, use the Vault fallback. In [[settings.vault]], add a **Secret** with the SSH password and `https://<ssh-host>` as the site URL, and grant Minarbot Guide access. Ask for the Vault entry name, SSH host and user, VPS HTTPS origin, and the host's Ed25519 public key (type and base64 value) from the VPS console.
 
 Apply runs the signed installer, pairs the VPS, and checks health. If setup fails, follow the card's recovery steps. Check the VPS and [[settings.machines]] before retrying.
 
-## Remote access
+## Remote access and devices
 
-Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTPS Serve. Use `configure_guide_remote_access` with the detected tailnet-only HTTPS origin. After Apply, restart Minarbot and check reachability again. Open [[settings.devices]] from the card. On the phone or other machine, join the same tailnet, scan the QR, and enter the pairing code. A successful pairing confirms the device can reach Minarbot.
+Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTPS Serve. Use `configure_guide_remote_access` with the detected tailnet-only HTTPS origin. After Apply, restart Minarbot and check reachability again.
+
+[[settings.devices]] pairs a phone or another browser. **Pair a device** shows a QR code and a code valid for 2 minutes. The other device joins the same tailnet, opens the QR link (`/pair`), and enters the code and a device name. **Remote sign-in required** makes every remote browser pair first. **Paired devices** lists them with **Revoke**. Other Minarbot machines pair separately and keep working while sign-in is required.
 
 ## Computer
 
+Computer gives an agent a Linux desktop with a browser, which the user can watch and take over. It runs on Linux only. Setup reports missing programs, such as bubblewrap, TigerVNC, the Xfce desktop, xdotool, scrot and Chrome or Chromium. Turn it on per agent with the **Computer** switch in the agent's Advanced settings.
+
 Use `read_guide_computer_setup` to check readiness and `setup_guide_computer` to propose setup. After Apply, open [[settings.computer]] to follow progress. If setup stops, explain the missing programs or permissions reported there.
+
+Agents fill passwords only from Vault entries they are granted, and only on the entry's site. An agent can ask the user for a new secret through a secure form.
+
+## Command line
+
+`minarbot-server script` sends messages, runs routines and workflows, answers questions and approves steps with a script token. Routines with a **Local script** trigger use it. `minarbot-server restore` restores a backup, and `minarbot-server skills` lists or exports skills.
