@@ -21,6 +21,7 @@ mod hub;
 mod hub_connection;
 #[cfg(not(feature = "hub"))]
 mod lazy_view;
+mod mascot;
 mod mcp_connections;
 #[cfg(not(feature = "hub"))]
 mod memory;

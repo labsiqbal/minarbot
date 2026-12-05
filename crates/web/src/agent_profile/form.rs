@@ -755,7 +755,7 @@ pub(super) fn agent_form(
                 if let Some(agent) = lifecycle.live(&id.get_value()) {
                     avatar::picture(&agent, 40).into_any()
                 } else {
-                    view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{avatar::initial(&name.get())}</span></span> }.into_any()
+                    view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{move || crate::mascot::face(&name.get())}</span></span> }.into_any()
                 }
             }}
             <span class="agent-profile__name">{avatar_title.clone()}</span>

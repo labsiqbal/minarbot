@@ -39,6 +39,19 @@ async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()>
         page.reload().await?;
         page.wait_text("Ping from the smoke").await?;
         page.wait_text("Pong from the smoke model.").await?;
+        // An agent without a picture shows its mascot, not its initial.
+        let faces = page
+            .evaluate("[...document.querySelectorAll('.bs-avatar')].filter(avatar => avatar.closest('.sidebar, .conversation-header, .chat-header, header')).map(avatar => [!!avatar.querySelector('svg path[fill]'), avatar.textContent.trim()])")
+            .await?;
+        ensure!(
+            faces.as_array().is_some_and(|faces| !faces.is_empty()
+                && faces.iter().all(|face| face == &json!([true, ""]))),
+            "avatars: {faces}"
+        );
+        let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
+        capture_themes(page, &artifacts, "agent-mascots").await?;
         Ok(())
     })
     .await
