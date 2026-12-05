@@ -193,11 +193,18 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
     match kind {
         "Text" => {
             let text = ctx.text(&c["text"], &scope);
-            if c["variant"] == "caption" {
-                view! { <p class="a2ui-text component-detail">{text}</p> }.into_any()
-            } else {
-                view! { <p class="a2ui-text">{text}</p> }.into_any()
+            let variant = c["variant"].as_str().unwrap_or("body").to_owned();
+            // h1 to h5 head the surface, which sits under the conversation's
+            // own headings, so each is announced one level deeper.
+            let level = ["h1", "h2", "h3", "h4", "h5"]
+                .iter()
+                .position(|heading| *heading == variant)
+                .map(|index| index + 2);
+            view! {
+                <p class="a2ui-text" data-variant=variant role=level.map(|_| "heading")
+                    attr:aria-level=level>{text}</p>
             }
+            .into_any()
         }
         "Image" => {
             let url = ctx.text(&c["url"], &scope);
@@ -453,7 +460,11 @@ fn choices(
         Some(if chips {
             view! {
                 <button type="button" class="a2ui-chip" aria-pressed=move || selected.get().to_string()
-                    on:click=move |_| pick(value.clone(), !selected.get_untracked())>{text}</button>
+                    on:click=move |_| pick(value.clone(), !selected.get_untracked())>
+                    <svg class="a2ui-chip__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+                    {text}
+                </button>
             }
             .into_any()
         } else {
@@ -478,8 +489,8 @@ fn choices(
 
 fn button(ctx: Ctx, c: &Value, id: String, scope: String, child: Option<AnyView>) -> AnyView {
     let variant = match c["variant"].as_str() {
-        Some("primary") => "k-btn--primary",
-        Some("borderless") => "k-btn--ghost",
+        Some("primary") => "k-btn--brand",
+        Some("borderless") => "k-btn--ghost is-borderless",
         _ => "k-btn--secondary",
     };
     let action = c["action"].clone();
@@ -517,7 +528,7 @@ fn button(ctx: Ctx, c: &Value, id: String, scope: String, child: Option<AnyView>
     };
     let disabled = move || event && (ctx.press.is_none() || !ctx.live.get());
     view! {
-        <button type="button" class=format!("k-btn k-btn--sm {variant} a2ui-button") disabled=disabled on:click=press>
+        <button type="button" class=format!("k-btn k-btn--md {variant} a2ui-button") disabled=disabled on:click=press>
             {child}
         </button>
     }

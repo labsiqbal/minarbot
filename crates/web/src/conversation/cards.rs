@@ -33,7 +33,7 @@ pub(super) fn input(chat: Chat, row: RwSignal<Turn>, path: String, card: Value) 
             {crate::surface::view(&card["input"]["surface"], Some(press), live)}
             <p class="component-detail" role="status" hidden=open>{result}</p>
             <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-            <div class="k-row-actions" hidden=!open>
+            <div class="k-row-actions a2ui-footer" hidden=!open>
                 <button type="button" class="k-btn k-btn--sm k-btn--ghost" disabled=move || busy.get() || archived()
                     on:click=move |_| controls::mutate(path.clone(), json!({"decision": "deny", "revision": revision}), busy, error)>"Dismiss"</button>
             </div>
@@ -53,14 +53,14 @@ pub(super) fn input(chat: Chat, row: RwSignal<Turn>, path: String, card: Value) 
     };
     view! {
         <div class="turn-request" id=card_id tabindex="-1">
-            <div class="k-card component-reply"><section class="component-node">{body}</section></div>
+            <div class="k-card component-reply"><section class="component-node" class:is-surface=surface>{body}</section></div>
         </div>
     }
 }
 
 pub(super) fn component(chat: Chat, value: Value) -> impl IntoView {
     if value["surface"].is_object() {
-        return view! { <div class="k-card component-reply"><section class="component-node">
+        return view! { <div class="k-card component-reply"><section class="component-node is-surface">
             {crate::surface::view(&value["surface"], None, Signal::stored(false))}
         </section></div> }
         .into_any();

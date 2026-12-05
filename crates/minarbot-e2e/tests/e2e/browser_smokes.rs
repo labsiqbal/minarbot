@@ -1081,7 +1081,7 @@ async fn capture_machine_themes(
 async fn capture_themes(page: &Browser, artifacts: &std::path::Path, name: &str) -> Result<()> {
     for theme in ["dark", "light"] {
         page.evaluate(&format!(
-            "new Promise(resolve => {{ document.documentElement.dataset.theme = '{theme}'; requestAnimationFrame(() => requestAnimationFrame(resolve)); }})"
+            "new Promise(resolve => {{ document.documentElement.dataset.theme = '{theme}'; setTimeout(resolve, 250); }})"
         ))
         .await?;
         page.screenshot(&artifacts.join(format!("{name}-{theme}.png")))

@@ -372,7 +372,7 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
         check_scope(state, &scope)?;
         if result.get("isRepo").is_some() {
             let mut filtered = json!({"isRepo":result["isRepo"]});
-            for key in ["branch", "changedFiles"] {
+            for key in ["branch", "dirtyCount", "changedFiles"] {
                 if let Some(v) = result.get(key) {
                     filtered[key] = v.clone();
                 }
