@@ -19,33 +19,6 @@ pub(super) struct ComponentNode {
     pub(super) data: String,
 }
 
-type Mount = (js_sys::Function, Closure<dyn FnMut(String)>);
-
-fn dom_mount(
-    node: NodeRef<leptos::html::Div>,
-    mount: impl Fn(web_sys::HtmlElement) -> Option<Mount> + 'static,
-) {
-    let handle = StoredValue::new_local(None::<Mount>);
-    Effect::new(move |_| {
-        let next = node.get().and_then(|node| {
-            handle.update_value(|slot| {
-                if let Some((dispose, _)) = slot.take() {
-                    let _ = dispose.call0(&wasm_bindgen::JsValue::NULL);
-                }
-            });
-            mount(node.unchecked_into())
-        });
-        handle.set_value(next);
-    });
-    on_cleanup(move || {
-        handle.update_value(|slot| {
-            if let Some((dispose, _)) = slot.take() {
-                let _ = dispose.call0(&wasm_bindgen::JsValue::NULL);
-            }
-        })
-    });
-}
-
 pub(super) fn component_data(kind: String, title: String, data: Value) -> AnyView {
     match kind.as_str() {
         "metric" => view! { <strong class="component-metric">{data["value"].as_str().map(str::to_owned).unwrap_or_else(|| data["value"].to_string())}</strong><p class="component-detail">{data["detail"].as_str().map(str::to_owned)}</p> }.into_any(),
