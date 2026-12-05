@@ -174,6 +174,11 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE machine_agent_setup_policy( environment_id TEXT PRIMARY KEY REFERENCES paired_machines(environment_id) ON DELETE CASCADE, allowed INTEGER NOT NULL ) STRICT;",
     )?;
+    // Prompt-cache token counts per provider call.
+    db.execute_batch(
+        "ALTER TABLE provider_calls ADD COLUMN cache_read_tokens INTEGER;
+         ALTER TABLE provider_calls ADD COLUMN cache_write_tokens INTEGER;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

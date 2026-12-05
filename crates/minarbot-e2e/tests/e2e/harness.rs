@@ -586,9 +586,7 @@ async fn stream_tool_activity_mcp_lifetime_follow_up_and_restart_resume(
     }
     let usage = f.app.get("/api/usage").await?;
     ensure!(
-        usage["calls"].as_array().is_some_and(|calls| calls
-            .iter()
-            .any(|call| call["input_tokens"] == 11 && call["output_tokens"] == 7)),
+        minarbot_testkit::fake::usage::reported(&usage, 1),
         "usage: {usage}"
     );
     Ok(())
@@ -1219,9 +1217,7 @@ async fn done_check_nudges_once_and_preserves_native_session(runtime: &'static s
     } else {
         let usage = f.app.get("/api/usage").await?;
         ensure!(
-            usage["calls"].as_array().is_some_and(|calls| calls
-                .iter()
-                .any(|call| call["input_tokens"] == 22 && call["output_tokens"] == 14)),
+            minarbot_testkit::fake::usage::reported(&usage, 2),
             "usage: {usage}"
         );
     }

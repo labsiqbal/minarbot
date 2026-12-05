@@ -1413,7 +1413,7 @@ fn routine_run_details(id: String) -> impl IntoView {
                                     </summary><div class="run-inspector__details"><dl>
                                         <dt>"Started"</dt><dd>{inspect_time(&call["created"])}</dd>
                                         <dt>"Ended"</dt><dd>{inspect_time(&call["finished"])}</dd>
-                                        {[( "input_tokens","Input tokens"),("output_tokens","Output tokens"),("total_tokens","Total tokens")].into_iter()
+                                        {[("input_tokens","Input tokens"),("cache_read_tokens","Cached input tokens"),("cache_write_tokens","Cache write tokens"),("output_tokens","Output tokens"),("total_tokens","Total tokens")].into_iter()
                                             .filter_map(|(key,label)| call[key].as_i64().map(|tokens| view! { <dt>{label}</dt><dd>{tokens}</dd> })).collect_view()}
                                     </dl></div></details></li> }
                                 }).collect_view()}
