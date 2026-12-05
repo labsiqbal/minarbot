@@ -29,6 +29,7 @@ mod state;
 mod tab_stops;
 mod transfer;
 mod turn;
+mod vnc;
 mod wheel;
 mod work_log;
 
@@ -491,9 +492,3 @@ struct DispatchPoll {
     retry: RwSignal<(f64, u32)>,
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
-    async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-}

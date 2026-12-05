@@ -1,7 +1,2 @@
 {
-  "src/ui/timelineMinimapWheel.ts": {
-    "no-restricted-globals": {
-      "count": 2
-    }
-  }
 }

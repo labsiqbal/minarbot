@@ -4,6 +4,8 @@ use super::*;
 
 mod markdown;
 mod frames;
+mod computer;
+mod copy;
 mod remote;
 mod steps;
 mod transfer;

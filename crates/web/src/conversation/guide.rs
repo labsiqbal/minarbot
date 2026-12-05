@@ -168,7 +168,7 @@ fn install_command(install: Install, token: String, target: Value) -> impl IntoV
             <div class="k-row-actions"><button class="k-btn k-btn--sm k-btn--secondary" type="button" on:click=move |_| {
                 let text = command.get_value();
                 leptos::task::spawn_local(async move {
-                    if write_clipboard(&text).await.is_ok() {
+                    if crate::clipboard::copy_text(&text).await.is_ok() {
                         copied.try_set(true); error.try_set(String::new());
                     } else {
                         error.try_set("Select the command to copy it.".into());

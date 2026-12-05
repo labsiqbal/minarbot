@@ -5,9 +5,7 @@ import tseslint from 'typescript-eslint';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // Browser imports outside src receive the same boundary checks.
-export const browserSafeModules = [
-  'shared/speech-preference.ts', 'shared/speech.ts', 'shared/turn-stream.ts',
-];
+export const browserSafeModules = [];
 const builtinPattern = `^(?:node:|(?:${[...new Set(builtinModules.map(name => name.replace(/^node:/, '').split('/')[0]))].join('|')})(?:[/?#]|$))`;
 const nodeImport = new RegExp(builtinPattern);
 const serverMessage = 'Server module in browser code: import its types with `import type`, or move browser-safe code into an allowlisted module.';

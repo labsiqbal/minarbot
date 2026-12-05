@@ -26,6 +26,11 @@ verifies the wasm-bindgen and Binaryen CLI archives against upstream digests.
 It splits WebAssembly, runs `wasm-opt -Oz`, and emits the app and Hub
 documents, hashed assets, and the Hub asset allowlist in `app/dist/_leptos`. It also copies
 pairing CSS, the web manifest, and its icons from `public/` to `app/dist`.
+JavaScript libraries the client cannot do without live unchanged in
+`vendor/<name>-<version>/` with their license and `provenance.json`; the build
+checks each against its recorded digest and copies it to
+`app/dist/_leptos/<name>-<version>/`. The Computer screen imports noVNC from
+there when it first mounts.
 The app's TypeScript check leaves these files intact.
 
 `assets/` holds tokens, kit CSS, palettes, settings navigation, icons, Inter

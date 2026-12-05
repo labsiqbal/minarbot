@@ -19,23 +19,6 @@ pub(super) struct ComponentNode {
     pub(super) data: String,
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = mountVnc)]
-    fn mount_vnc(
-        target: &web_sys::HtmlElement,
-        agent: &str,
-        revision: u64,
-        control: bool,
-        status: &js_sys::Function,
-    ) -> js_sys::Function;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = readClipboard)]
-    async fn read_clipboard() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
-    async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-}
 
 type Mount = (js_sys::Function, Closure<dyn FnMut(String)>);
 
@@ -669,7 +652,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
             status.with(|s| s.as_ref().map_or(0, |s| s.control.revision)),
         )
     });
-    dom_mount(screen, move |node| {
+    vnc::mount_screen(screen, move |node| {
         reconnect.track();
         clipboard.set(String::new());
         connection.set(String::new());
@@ -677,24 +660,16 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
         if !running || !visible || locked {
             return None;
         }
-        let callback = Closure::<dyn FnMut(String)>::new(move |raw: String| {
-            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
-                if let Some(text) = value["clipboard"].as_str() {
-                    clipboard.set(text.into());
-                }
-                if let Some(text) = value["status"].as_str() {
-                    connection.set(text.into());
-                }
-            }
-        });
-        let dispose = mount_vnc(
-            &node,
-            &agent,
+        vnc::VncScreen::mount(
+            node,
+            agent.clone(),
             revision,
             user,
-            callback.as_ref().unchecked_ref(),
-        );
-        Some((dispose, callback))
+            move |update| match update {
+                vnc::Update::Clipboard(text) => clipboard.set(text),
+                vnc::Update::Status(text) => connection.set(text.into()),
+            },
+        )
     });
     let control = move |operation: Option<&str>| {
         controls.submit(operation.map(|operation| (operation, None)))
@@ -791,7 +766,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
         }
         let revision = status.with_untracked(|s| s.as_ref().map(|s| s.control.revision));
         leptos::task::spawn_local(async move {
-            let result = read_clipboard().await;
+            let result = crate::clipboard::read_text().await;
             if busy.is_disposed()
                 || locked()
                 || !running()
@@ -800,7 +775,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
             {
                 return;
             }
-            let Some(text) = result.ok().and_then(|value| value.as_string()) else {
+            let Ok(text) = result else {
                 error.set("Clipboard could not be read.".into());
                 return;
             };
@@ -863,7 +838,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" hidden=move || !user() || clipboard.with(String::is_empty)
                         on:click=move |_| {
                             let text = clipboard.get_untracked();
-                            leptos::task::spawn_local(async move { if write_clipboard(&text).await.is_err() { error.try_set("Clipboard could not be written.".into()); } });
+                            leptos::task::spawn_local(async move { if crate::clipboard::copy_text(&text).await.is_err() { error.try_set("Clipboard could not be written.".into()); } });
                         }>"Copy clipboard"</button>
                     <button type="button" class="k-btn k-btn--sm k-btn--primary" disabled=locked hidden=user
                         on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { let _ = dialog.show_modal(); } }>"Take control"</button>

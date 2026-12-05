@@ -90,7 +90,7 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
         <button type="button" class="k-icon-btn" aria-label=label on:click=move |_| {
             let text = text();
             leptos::task::spawn_local(async move {
-                match write_clipboard(&text).await {
+                match crate::clipboard::copy_text(&text).await {
                     Ok(_) => { feedback.try_set("Copied"); }
                     Err(_) => { feedback.try_set("Text could not be copied."); }
                 }

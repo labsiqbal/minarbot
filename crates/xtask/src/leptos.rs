@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod vendor;
+
 const VERSION: &str = "0.2.130";
 const WASM_PROFILE: &str = "wasm-release";
 /// `cargo xtask leptos --dev`: incremental, without LTO, `wasm-opt` or
@@ -518,6 +520,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             .replace("__CONFIG__", &config);
         fs::write(stage.path().join(document), html)?;
     }
+    let vendored = vendor::stage(&web, stage.path())?;
     for name in ["NOTICE", "NOTICE.hermes", "NOTICE.t3", "provenance.json"] {
         copy(
             &web.join("assets/ui").join(name),
@@ -554,6 +557,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             "binaryen": BINARYEN_VERSION,
             "bundles": bundles,
             "sizes": sizes,
+            "vendored": vendored,
         }))?
     );
     Ok(())

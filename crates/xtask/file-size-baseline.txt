@@ -31,7 +31,7 @@
 991 crates/minarbot-e2e/tests/e2e/fx_waits.rs
 1103 crates/minarbot-e2e/tests/e2e/harness.rs
 1687 crates/minarbot-e2e/tests/e2e/pd_local_projects.rs
-1589 crates/minarbot-e2e/tests/e2e/pd_rust_desktop_http.rs
+1506 crates/minarbot-e2e/tests/e2e/pd_rust_desktop_http.rs
 910 crates/minarbot-e2e/tests/e2e/pr_github.rs
 1594 crates/minarbot-e2e/tests/e2e/pr_hub/cases.rs
 1139 crates/minarbot-e2e/tests/e2e/pr_hub/fixture.rs
@@ -104,5 +104,5 @@
 890 crates/web/src/system/machines.rs
 1360 crates/web/src/system/updates.rs
 830 crates/xtask/src/github.rs
-907 crates/xtask/src/release.rs
+906 crates/xtask/src/release.rs
 812 desktop/tauri/src/main.rs
