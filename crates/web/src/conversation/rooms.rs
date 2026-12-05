@@ -505,7 +505,10 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
     });
     let blocks = Memo::new(move |_| {
         text.with(|text| {
-            markdown_blocks(text).into_iter().enumerate().collect::<Vec<_>>()
+            markdown_blocks(text)
+                .into_iter()
+                .enumerate()
+                .collect::<Vec<_>>()
         })
     });
     let base = StoredValue::new(chat.base());

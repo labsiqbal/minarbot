@@ -19,7 +19,6 @@ pub(super) struct ComponentNode {
     pub(super) data: String,
 }
 
-
 type Mount = (js_sys::Function, Closure<dyn FnMut(String)>);
 
 fn dom_mount(

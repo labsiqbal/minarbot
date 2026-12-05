@@ -297,7 +297,9 @@ impl Turn {
 
     /// A steer the running turn took. It shows inside the turn it joined.
     fn delivered_steer(&self) -> bool {
-        self.dispatch_mode.as_deref() == Some("steer") && self.status == "done" && self.reply.is_none()
+        self.dispatch_mode.as_deref() == Some("steer")
+            && self.status == "done"
+            && self.reply.is_none()
     }
 
     fn needs_you(&self) -> bool {
@@ -491,4 +493,3 @@ struct DispatchPoll {
     busy: RwSignal<bool>,
     retry: RwSignal<(f64, u32)>,
 }
-

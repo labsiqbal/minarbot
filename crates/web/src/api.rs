@@ -128,7 +128,10 @@ pub(crate) fn reply_json(status: u16, text: &str, fallback: &str) -> Result<Valu
 }
 
 /// Reads `response`'s body as JSON; see [`reply_json`].
-pub(crate) async fn read_json(response: &web_sys::Response, fallback: &str) -> Result<Value, Failure> {
+pub(crate) async fn read_json(
+    response: &web_sys::Response,
+    fallback: &str,
+) -> Result<Value, Failure> {
     let text = match response.text() {
         Ok(text) => wasm_bindgen_futures::JsFuture::from(text).await.ok(),
         Err(_) => None,
@@ -144,10 +147,7 @@ async fn decode<T: DeserializeOwned>(response: gloo_net::http::Response) -> Resu
         let fallback = format!("HTTP {}", response.status());
         return Err(response_error(response, &fallback).await);
     }
-    response
-        .json()
-        .await
-        .map_err(|_| INVALID_RESPONSE.into())
+    response.json().await.map_err(|_| INVALID_RESPONSE.into())
 }
 
 pub fn command_id(value: &str) -> bool {
@@ -177,11 +177,27 @@ mod tests {
             (201, "null", Ok(Value::Null)),
             (200, "", Err(Failure::Other(INVALID_RESPONSE.into()))),
             (200, "<html>", Err(Failure::Other(INVALID_RESPONSE.into()))),
-            (400, r#"{"error":"Invalid file ID."}"#, refusal(400, "Invalid file ID.")),
-            (409, r#"{"error":{"message":"Taken.","code":"used"}}"#, refusal(409, "Taken.")),
-            (403, r#"{"error":{"code":"denied"}}"#, refusal(403, "Upload failed.")),
+            (
+                400,
+                r#"{"error":"Invalid file ID."}"#,
+                refusal(400, "Invalid file ID."),
+            ),
+            (
+                409,
+                r#"{"error":{"message":"Taken.","code":"used"}}"#,
+                refusal(409, "Taken."),
+            ),
+            (
+                403,
+                r#"{"error":{"code":"denied"}}"#,
+                refusal(403, "Upload failed."),
+            ),
             (422, r#"{"error":7}"#, refusal(422, "Upload failed.")),
-            (404, r#"{"message":"elsewhere"}"#, refusal(404, "Upload failed.")),
+            (
+                404,
+                r#"{"message":"elsewhere"}"#,
+                refusal(404, "Upload failed."),
+            ),
             (500, "[]", refusal(500, "Upload failed.")),
             (500, "null", refusal(500, "Upload failed.")),
             (500, "Internal error", refusal(500, "Upload failed.")),

@@ -2,15 +2,15 @@
 
 use super::*;
 
-mod markdown;
-mod frames;
 mod computer;
 mod copy;
+mod frames;
+mod markdown;
 mod remote;
 mod steps;
+mod transcript;
 mod transfer;
 mod voice;
-mod transcript;
 
 #[tokio::test]
 async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()> {

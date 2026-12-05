@@ -11,7 +11,11 @@ pub(super) fn step_title(name: &str) -> String {
         "commandExecution" | "exec_command" | "Bash" | "bash" => "Run shell".into(),
         "fileChange" | "apply_patch" | "Edit" | "MultiEdit" => "Edit files".into(),
         _ => {
-            let title = name.rsplit("__").next().unwrap_or(name).replace(['_', '-'], " ");
+            let title = name
+                .rsplit("__")
+                .next()
+                .unwrap_or(name)
+                .replace(['_', '-'], " ");
             let mut letters = title.chars();
             letters.next().map_or_else(String::new, |first| {
                 format!("{}{}", first.to_uppercase(), letters.as_str())
@@ -242,7 +246,10 @@ pub(super) fn turn_view(
             if !outputs.with(Vec::is_empty) {
                 return vec![(0, text.clone())];
             }
-            markdown_blocks(text).into_iter().enumerate().collect::<Vec<_>>()
+            markdown_blocks(text)
+                .into_iter()
+                .enumerate()
+                .collect::<Vec<_>>()
         })
     });
     let activity = Memo::new(move |_| {
@@ -323,10 +330,9 @@ pub(super) fn turn_view(
                     .as_str()
                     .filter(|title| !title.is_empty())
                     .map_or_else(|| step_title(name), str::to_owned);
-                if !steps
-                    .iter()
-                    .any(|(prose, text)| !prose && (text == name || *text == title || *text == step_title(name)))
-                {
+                if !steps.iter().any(|(prose, text)| {
+                    !prose && (text == name || *text == title || *text == step_title(name))
+                }) {
                     steps.push((false, title));
                 }
             }
@@ -339,7 +345,9 @@ pub(super) fn turn_view(
         chat.turns.with(|rows| {
             rows.iter()
                 .flatten()
-                .filter(|turn| turn.delivered_steer() && turn.dispatch_target.as_ref() == Some(&joined))
+                .filter(|turn| {
+                    turn.delivered_steer() && turn.dispatch_target.as_ref() == Some(&joined)
+                })
                 .map(|turn| (turn.id.clone(), turn.text.clone(), turn.created.clone()))
                 .collect::<Vec<_>>()
         })

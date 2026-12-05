@@ -7,9 +7,9 @@ mod api;
 #[cfg(feature = "workspace")]
 mod app;
 mod appearance;
-mod clipboard;
 #[cfg(feature = "workspace")]
 mod automation;
+mod clipboard;
 mod connected_apps;
 mod connection_ui;
 #[cfg(feature = "workspace")]
@@ -53,11 +53,11 @@ mod shell;
 mod skill_files;
 mod skill_import;
 mod skills;
+mod speech;
 mod surface;
 mod system;
 mod time_zone;
 mod vault;
-mod speech;
 mod voice;
 mod workspace;
 mod workspace_route;
