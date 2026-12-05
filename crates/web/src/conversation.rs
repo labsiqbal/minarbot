@@ -3,6 +3,7 @@ mod changes;
 mod composer_files;
 mod controls;
 mod files;
+mod find_ranges;
 mod guide;
 mod header;
 mod history;
@@ -10,6 +11,7 @@ mod inbox;
 mod input;
 mod message_actions;
 mod minimap;
+mod minimap_preview;
 mod panels;
 mod polling;
 mod protocol;
@@ -23,8 +25,11 @@ mod routes;
 mod routines;
 mod screen;
 mod state;
+mod tab_stops;
 mod transfer;
 mod turn;
+mod wheel;
+mod work_log;
 
 use std::{collections::HashMap, time::Duration};
 
@@ -74,6 +79,17 @@ fn date_format(date: &js_sys::Date, locales: &js_sys::Array, fields: &[(&str, &s
         .ok()
         .and_then(|value| value.as_string())
         .unwrap_or_default()
+}
+
+/// A message's clock time, such as `09:41 AM`, in the viewer's time zone.
+fn message_time(value: &str) -> String {
+    let options = js_sys::Object::new();
+    for key in ["hour", "minute"] {
+        let _ = js_sys::Reflect::set(&options, &key.into(), &"2-digit".into());
+    }
+    js_sys::Date::new(&value.into())
+        .to_locale_time_string_with_options("en-US", &options)
+        .into()
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -476,15 +492,10 @@ extern "C" {
     #[wasm_bindgen(js_namespace = MinarbotConversation)]
     fn markdown(text: &str, scope: &str, files: Option<String>) -> String;
 
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = messageTime)]
-    fn message_time(value: &str) -> String;
-
     #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
     async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = markdownBlocks)]
     fn markdown_blocks(text: &str) -> js_sys::Array;
 
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = bindTurnTabStops)]
-    fn bind_turn_tab_stops(transcript: &web_sys::HtmlElement) -> js_sys::Function;
 }

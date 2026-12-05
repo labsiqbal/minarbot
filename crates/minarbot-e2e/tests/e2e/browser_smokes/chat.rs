@@ -6,6 +6,7 @@ mod remote;
 mod steps;
 mod transfer;
 mod voice;
+mod transcript;
 
 #[tokio::test]
 async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()> {
