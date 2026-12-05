@@ -4,6 +4,7 @@ mod composer_files;
 mod controls;
 mod files;
 mod find_ranges;
+mod frames;
 mod guide;
 mod header;
 mod history;

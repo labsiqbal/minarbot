@@ -2729,9 +2729,9 @@
         "htmlRenderFrameHeight"
       ],
       "localPaths": [
-        "app/src/html-reply.ts",
-        "app/src/HtmlReply.tsx",
-        "app/src/html-reply-bridge.ts",
+        "crates/web/src/conversation/frames.rs",
+        "crates/web/src/conversation/frames/data.rs",
+        "crates/web/src/conversation/frames/html_reply.rs",
         "crates/minarbot-server/src/files/rich_html/bootstrap.html"
       ],
       "adaptation": "Opaque iframe bootstrap, theme variables, content sizing and link forwarding. Minarbot bridge adds validated draft and context messages.",
@@ -2795,9 +2795,8 @@
         "mcpAppStyleVariables"
       ],
       "localPaths": [
-        "app/src/McpAppFrame.tsx",
-        "app/src/mcp-app-bridge.ts",
-        "app/src/mcp-app-host.ts"
+        "crates/web/src/conversation/frames/mcp_app.rs",
+        "crates/web/src/conversation/frames/mcp_bridge.rs"
       ],
       "adaptation": "Port JSON-RPC lifecycle, bounded messages, tool delivery, context and host theme.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
@@ -2813,8 +2812,8 @@
         "McpAppFrame"
       ],
       "localPaths": [
-        "app/src/McpAppFrame.tsx",
-        "app/src/mcp-app-bridge.ts"
+        "crates/web/src/conversation/frames.rs",
+        "crates/web/src/conversation/frames/mcp_bridge.rs"
       ],
       "adaptation": "Adopt frame source checks, user confirmations and host context on the Minarbot kit.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",

@@ -3,6 +3,7 @@
 use super::*;
 
 mod markdown;
+mod frames;
 mod remote;
 mod steps;
 mod transfer;

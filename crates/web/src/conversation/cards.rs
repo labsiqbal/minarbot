@@ -77,7 +77,7 @@ pub(super) fn component(chat: Chat, value: Value) -> impl IntoView {
                     <section class="component-node">
                         {(!matches!(node.kind.as_str(), "form" | "table")).then(|| view! { <h3 class="k-section__title">{title.clone()}</h3> })}
                         {if node.kind == "mermaid" {
-                            reply.frame.clone().map(|frame| panels::rich_frame(chat, frame, false)).into_any()
+                            reply.frame.clone().map(|frame| frames::rich_frame(chat, frame, false)).into_any()
                         } else { panels::component_data(node.kind, node.title, data) }}
                     </section>
                 }
