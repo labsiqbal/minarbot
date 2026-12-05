@@ -141,6 +141,7 @@ pub fn declarations() -> Result<Vec<Value>> {
                 "list_connected_apps",
                 "list_projects",
                 "read_project",
+                "read_update_status",
             ]
             .contains(&name)
     });
@@ -164,6 +165,7 @@ pub fn declarations() -> Result<Vec<Value>> {
         json!({"name":"setup_guide_computer","description":"Propose starting Computer setup. Apply runs the existing setup flow and reports missing programs.","inputSchema":{"type":"object","properties":{"requestId":uuid},"required":["requestId"],"additionalProperties":false}}),
         json!({"name":"list_guide_machines","description":"Check pairing and health. Filter by the target HTTPS origin when adding a machine.","inputSchema":{"type":"object","properties":{"origin":{"type":"string","maxLength":2048}},"additionalProperties":false}}),
         json!({"name":"inspect_guide_remote_access","description":"Inspect Tailscale sign-in, MagicDNS, HTTPS Serve for Minarbot and whether its pairing page is reachable from this server.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"name":"install_guide_update","description":"Propose installing the newer Minarbot version that read_update_status reports as available. Apply downloads and verifies it, then Minarbot restarts.","inputSchema":{"type":"object","properties":{"requestId":uuid,"version":{"type":"string","pattern":"^[0-9]+\\.[0-9]+\\.[0-9]+$","maxLength":32}},"required":["requestId","version"],"additionalProperties":false}}),
         json!({"name":"read_guide_computer_setup","description":"Read Computer setup state and missing programs.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     ]);
     for spec in &mut specs {
@@ -387,6 +389,9 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         .ok_or_else(|| error(403, "Guide tool is unavailable."))?;
     if !validate::valid(&spec["inputSchema"], args) {
         return Err(error(400, "Invalid guide tool arguments."));
+    }
+    if name == "install_guide_update" {
+        guide_infra::ready_update(state, string(args, "version")).await?;
     }
     let turn_id = string(turn, "id");
     {

@@ -22,6 +22,7 @@ pub const WRITES: &[&str] = &[
     "install_guide_vps",
     "configure_guide_remote_access",
     "setup_guide_computer",
+    "install_guide_update",
 ];
 pub const READS: &[&str] = &[
     "list_guide_machines",
@@ -126,9 +127,28 @@ pub fn plan(state: &AppState, db: &Connection, name: &str, args: &Value) -> Resu
             json!({"restartRequired":true}),
         ),
         "setup_guide_computer" => (Value::Null, json!({})),
+        "install_guide_update" => (
+            json!({"version":string(args, "version")}),
+            json!({"restartRequired":true}),
+        ),
         _ => return Err(Failure::storage()),
     };
     Ok(json!({"guideOperation":name,"target":target,"settings":settings}))
+}
+
+/// Refuses an update proposal this server cannot install.
+pub async fn ready_update(state: &AppState, version: &str) -> Result<()> {
+    let status = crate::updates::check(state).await?;
+    if status["launcherAvailable"] != true {
+        return Err(error(409, "This Minarbot runs outside the Minarbot launcher, so it cannot update itself. Update the installed Minarbot instead."));
+    }
+    if status["available"]["version"] != version {
+        return Err(error(
+            409,
+            "That version is not available. Read the update status for the available version.",
+        ));
+    }
+    Ok(())
 }
 
 pub async fn read(state: &AppState, name: &str, args: &Value) -> Result<Value> {
@@ -276,6 +296,13 @@ pub async fn apply(state: &AppState, id: &str, plan: &Value) -> Result<Value> {
             Ok(json!({"installRequest":id}))
         }
         "setup_guide_computer" => Ok(json!({"setup":crate::computer::guide_setup(state)?})),
+        "install_guide_update" => {
+            let version = string(target, "version");
+            crate::updates::apply(state, &json!({"id":id,"version":version})).await?;
+            Ok(
+                json!({"message":format!("Installing Minarbot {version}. Minarbot restarts when it is ready.")}),
+            )
+        }
         "configure_guide_remote_access" => {
             let origin = string(target, "origin");
             if tailscale(state).await?["httpsOrigin"] != origin {

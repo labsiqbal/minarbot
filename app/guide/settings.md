@@ -4,6 +4,10 @@ Use [[settings.general]] for notifications and web search. Use [[settings.appear
 
 Use [[settings.devices]] for remote browser pairing and [[settings.computer]] for Computer setup.
 
+# Updates
+
+Use `read_update_status` to answer questions about the running version and updates. `current` is the running version and `available` is a newer release, if any. When `launcherAvailable` is false, this Minarbot runs outside its launcher, for example a development or preview build, and cannot update itself: say so and suggest updating the installed Minarbot. When the user wants the update, propose `install_guide_update` with the available version. After Apply, Minarbot downloads and verifies the release, then restarts, so this conversation pauses briefly. Open [[settings.updates]] to follow progress, roll back, or update paired machines.
+
 # Skills
 
 Skills are reusable instructions with optional files. Open [[settings.skills]] and use **Create skill**, or **Import** a folder, a ZIP or a Minarbot skill export. The folder's `SKILL.md` starts with YAML frontmatter: a lowercase-hyphen `name` (the ZIP folder must match it) and a `description` of when to use it, up to 1024 characters. Other allowed keys are `license`, `compatibility` and `metadata`. Instructions hold up to 16000 characters, and a skill up to 32 files. Install a version on an agent, and enable or disable it there under **Installed**. **Packs** install a set of skills together.

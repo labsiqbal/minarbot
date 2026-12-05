@@ -833,18 +833,7 @@ pub(crate) async fn read(state: &AppState, c: &Value, name: &str, a: &Value) -> 
         }
         "read_update_status" => Ok(pick(
             &api(state, "/api/updates", None).await?,
-            &[
-                "supported",
-                "enabled",
-                "current",
-                "available",
-                "runningTurns",
-                "lastAttempt",
-                "launcherAvailable",
-                "status",
-                "version",
-                "reason",
-            ],
+            crate::updates::STATUS_FIELDS,
         )),
         "read_computer_status" => Ok(pick(
             &api(
