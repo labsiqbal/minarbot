@@ -3,20 +3,6 @@ use controls::dialog_open;
 use routes::Channel;
 use serde_json::json;
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = workLog)]
-    fn work_log(turn: &str, name: &str) -> String;
-}
-
-#[derive(Deserialize)]
-struct WorkEntry {
-    text: String,
-    state: Option<String>,
-    #[serde(default)]
-    prose: bool,
-}
-
 #[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Change {
@@ -586,15 +572,12 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
                 <div class="room-agent__activity">
                     <ol class="activity-list" aria-label="Turn activity">
                         {move || row.with(|turn| {
-                            let data = json!({"status": turn.status, "room": turn.room,
-                                "partial": turn.partial.as_ref().map(|part| json!({"seq": part.seq, "segment": part.segment})),
-                                "activity": {"stream": turn.activity.stream, "tools": turn.activity.tools,
-                                    "harness": turn.activity.harness, "fallback_model": turn.activity.fallback_model}});
-                            serde_json::from_str::<Vec<WorkEntry>>(&work_log(&data.to_string(), &from.get_value()))
-                                .unwrap_or_default().into_iter().map(|step| view! {
+                            let partial = turn.partial.as_ref().map(|part| (part.seq, part.segment.as_deref()));
+                            work_log::rows(&turn.status, turn.room.as_ref(), partial, &turn.activity)
+                                .into_iter().map(|step| view! {
                                     <li>{if step.prose { view! { <div class="legacy">{body(step.text, base.get_value())}</div> }.into_any() }
                                     else { view! { <span>{step.text}{step.state.map(|state| view! {
-                                        <span class="activity-step-state" data-state=state.clone()>{format!(" {state}")}</span>
+                                        <span class="activity-step-state" data-state=state>{format!(" {state}")}</span>
                                     })}</span> }.into_any() }}</li>
                                 }).collect_view()
                         })}
