@@ -439,6 +439,18 @@ fn local(db: &Connection) -> Result<()> {
 
 pub fn provider_tables(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("data/provider-calls.sql"))?;
+    // Prompt-cache counts came later; `input_tokens` includes both.
+    let columns = db
+        .prepare("SELECT name FROM pragma_table_info('provider_calls')")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for name in ["cache_read_tokens", "cache_write_tokens"] {
+        if !columns.iter().any(|column| column == name) {
+            db.execute_batch(&format!(
+                "ALTER TABLE provider_calls ADD COLUMN {name} INTEGER"
+            ))?;
+        }
+    }
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+mod access;
 mod credentials;
 mod health;
 mod pairing;
@@ -25,6 +26,8 @@ mod updates;
 #[cfg(test)]
 mod tests;
 
+pub(super) use access::{forward, forward_target};
+pub(crate) use access::{gate as agent_access_gate, Forwarded};
 pub(super) use credentials::authorize_route;
 pub use credentials::bridge;
 pub(crate) use credentials::now;
@@ -199,6 +202,13 @@ fn visible(s: &AppState, r: &Value) -> Result<Value> {
         db,
         text(r, "environment_id")
     ))?);
+    (v["allowAgentAccess"], v["agentAccess"]) = with_db(s, |db| {
+        let token = text(r, "local_token_id");
+        Ok((
+            json!(access::granted(db, token)?),
+            json!(access::offered(db, token)?),
+        ))
+    })?;
     if let Some(route) = ssh_route(s, text(r, "environment_id"))? {
         let (kind, address) = ssh::selected(s, &route);
         v["route"] = json!(kind);

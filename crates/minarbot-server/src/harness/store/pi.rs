@@ -135,10 +135,10 @@ pub(super) async fn event(
                 }
             }
         }
-        stream.usage = [
-            message["usage"]["input"].as_i64(),
-            message["usage"]["output"].as_i64(),
-        ];
+        // Each assistant message is one model call; the prompt sums them.
+        if let Some(call) = super::usage::Usage::pi(&message["usage"]) {
+            stream.usage = Some(stream.usage.unwrap_or_default() + call);
+        }
     }
     if matches!(
         value["type"].as_str(),

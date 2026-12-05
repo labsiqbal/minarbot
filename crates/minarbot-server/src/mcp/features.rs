@@ -1311,7 +1311,7 @@ fn usage_skills(state: &AppState, c: &Value, name: &str, a: &Value) -> Result<Va
         Value::Null
     };
     let limit = a["limit"].as_i64().unwrap_or(20);
-    let mut rows=all(db,"SELECT p.seq,p.agent,p.model,p.purpose,p.status,p.created,p.input_tokens,p.output_tokens,p.total_tokens FROM provider_calls p JOIN turns t ON t.id=p.turn WHERE p.seq<? AND (? IS NULL OR (t.agent=? AND t.channel IS ? AND t.thread IS ?)) ORDER BY p.seq DESC LIMIT ?",params![a["before"].as_i64().unwrap_or(i64::MAX),t["agent"].as_str(),t["agent"].as_str(),t["channel"].as_str(),t["thread"].as_str(),limit+1])?;
+    let mut rows=all(db,"SELECT p.seq,p.agent,p.model,p.purpose,p.status,p.created,p.input_tokens,p.output_tokens,p.total_tokens,p.cache_read_tokens,p.cache_write_tokens FROM provider_calls p JOIN turns t ON t.id=p.turn WHERE p.seq<? AND (? IS NULL OR (t.agent=? AND t.channel IS ? AND t.thread IS ?)) ORDER BY p.seq DESC LIMIT ?",params![a["before"].as_i64().unwrap_or(i64::MAX),t["agent"].as_str(),t["agent"].as_str(),t["channel"].as_str(),t["thread"].as_str(),limit+1])?;
     let next = if rows.len() > limit as usize {
         rows[limit as usize - 1]["seq"].clone()
     } else {

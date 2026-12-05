@@ -303,3 +303,103 @@ async fn http_git_reads_tools_checkpoints_use_workspace_gating_and_reject_foreig
     );
     Ok(())
 }
+
+/// A real project is larger than a toy repository: more than a thousand
+/// files and tens of megabytes, tracked and not. A turn still checkpoints it,
+/// and restoring that checkpoint returns exactly the files the turn changed.
+#[tokio::test]
+async fn a_large_workspace_is_checkpointed_and_restored() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|_| Reply::text("Done"));
+    let root = TestRoot::new()?;
+    let repo = root.dir("repo")?;
+    repository(&repo)?;
+    for group in 0..30 {
+        let folder = repo.join(format!("src/part{group}"));
+        std::fs::create_dir_all(&folder)?;
+        for file in 0..50 {
+            std::fs::write(
+                folder.join(format!("file{file}.rs")),
+                format!("// part {group} file {file}\n"),
+            )?;
+        }
+    }
+    std::fs::write(
+        repo.join("data.bin"),
+        (0..34 * 1024 * 1024)
+            .map(|byte| (byte % 251) as u8)
+            .collect::<Vec<_>>(),
+    )?;
+    git(&repo, &["add", "--", "."])?;
+    git(&repo, &["commit", "-q", "-m", "Large"])?;
+    std::fs::write(repo.join("draft.txt"), "untracked before\n")?;
+    let agent = new_id();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .model(&model)
+                .workspace(&agent, &repo, true),
+        )
+        .await?;
+    app.post_expect(
+        "/api/agents",
+        json!({"runtime": "api", "id": agent, "name": "Large", "model": "fixture",
+            "instructions": "Help"}),
+        201,
+    )
+    .await?;
+    let row = send(&app, &format!("/api/agents/{agent}/turns")).await?;
+    ensure!(row["status"] == "done", "large workspace turn: {row}");
+    ensure!(
+        row["checkpoint"]["restorable"] == true,
+        "checkpoint: {}",
+        row["checkpoint"]
+    );
+
+    // The turn's changes: one edit, one new file, one removal.
+    std::fs::write(repo.join("src/part3/file7.rs"), "changed\n")?;
+    std::fs::write(repo.join("new.txt"), "new\n")?;
+    std::fs::remove_file(repo.join("draft.txt"))?;
+    let path = format!("/api/agents/{agent}/git");
+    let turn = id(&row)?;
+    let preview = app.get(&format!("{path}/checkpoints/{turn}")).await?;
+    // The fixture gateway keeps its own files in the working directory.
+    let mut files = preview["files"]
+        .as_array()
+        .ok_or("preview files")?
+        .iter()
+        .filter(|file| !file["path"].as_str().unwrap_or("").contains("fake-gateway"))
+        .map(|file| {
+            format!(
+                "{} {}",
+                file["action"].as_str().unwrap_or(""),
+                file["path"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    ensure!(
+        files
+            == [
+                "remove new.txt",
+                "replace src/part3/file7.rs",
+                "restore draft.txt"
+            ],
+        "preview: {preview}"
+    );
+    let restored = app
+        .post(
+            &format!("{path}/checkpoints/{turn}/restore"),
+            json!({"id": new_id(), "checkpointId": turn, "digest": preview["digest"]}),
+        )
+        .await?;
+    ensure!(restored["restored"] == true, "restore: {restored}");
+    ensure!(
+        std::fs::read_to_string(repo.join("src/part3/file7.rs"))? == "// part 3 file 7\n"
+            && std::fs::read_to_string(repo.join("draft.txt"))? == "untracked before\n"
+            && !repo.join("new.txt").exists()
+            && std::fs::metadata(repo.join("data.bin"))?.len() == 34 * 1024 * 1024,
+        "workspace after restore"
+    );
+    Ok(())
+}

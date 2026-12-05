@@ -305,7 +305,7 @@ pub fn inspect(
     .collect::<Vec<_>>();
     let mut providers = all(
         db,
-        "SELECT seq,model,status,created,finished,input_tokens,output_tokens,total_tokens,
+        "SELECT seq,model,status,created,finished,input_tokens,output_tokens,total_tokens,cache_read_tokens,cache_write_tokens,
          CAST(round((julianday(finished)-julianday(created))*86400000) AS INTEGER) AS duration_ms
          FROM provider_calls WHERE turn=? ORDER BY seq",
         [id],

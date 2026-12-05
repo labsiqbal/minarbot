@@ -152,10 +152,13 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         });
     });
     rooms::read(chat, follow);
+    // Where the transcript was last scrolled to, and its height then.
     let last_scroll = RwSignal::new(0);
+    let last_height = RwSignal::new(0);
     let scroll_to_bottom = move |node: &web_sys::HtmlElement| {
         node.set_scroll_top(node.scroll_height());
         last_scroll.set(node.scroll_top());
+        last_height.set(node.client_height());
     };
     Effect::new(move |_| {
         let (Some(timeline), Some(content)) = (timeline.get(), content.get()) else {
@@ -273,10 +276,19 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                 <div class="transcript-wrap">
                 <section class="transcript" aria-label="Conversation history" node_ref=timeline on:scroll=move |_| {
                     if let Some(node) = timeline.get_untracked() {
+                        // Layout changes scroll too: the transcript resizing as the composer
+                        // grows, or the browser moving down as messages arrive. Only scrolling
+                        // up, away from the end, stops it following new messages.
+                        let height = node.client_height();
                         let top = node.scroll_top();
-                        if top == last_scroll.get_untracked() && follow.get_untracked() { return; }
+                        let resized = height != last_height.get_untracked();
+                        last_height.set(height);
+                        if follow.get_untracked() && (resized || top >= last_scroll.get_untracked()) {
+                            if node.scroll_height() - height - top >= 1 { scroll_to_bottom(&node); } else { last_scroll.set(top); }
+                            return;
+                        }
                         last_scroll.set(top);
-                        follow.set(node.scroll_height() - node.client_height() - top < 32);
+                        follow.set(node.scroll_height() - height - top < 32);
                     }
                 }>
                     <div class="transcript__col" node_ref=content>

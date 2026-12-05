@@ -334,10 +334,9 @@ impl Peer {
                         self.delta(&key[split..]);
                     }
                 }
-                self.notify(
-                    "thread/tokenUsage/updated",
-                    json!({"tokenUsage": {"last": {"inputTokens": 11, "outputTokens": 7}}}),
-                );
+                for usage in super::usage::codex() {
+                    self.notify("thread/tokenUsage/updated", usage);
+                }
                 self.notify(
                     "turn/completed",
                     json!({"turn": {"id": "fake-turn", "status": "completed"}}),
@@ -445,13 +444,12 @@ fn unsaved_marker(session: &str) -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|home| Path::new(&home).join(".fake-claude-unsaved").join(session))
 }
 
-fn result_message(session: &str, text: &str, input: u64, output: u64) -> Value {
+fn result_message(session: &str, text: &str, input: i64, output: i64) -> Value {
     json!({
         "type": "result", "subtype": "success", "is_error": false, "result": text,
         "session_id": session, "uuid": uuid(), "duration_ms": 5, "duration_api_ms": 5,
         "num_turns": 1, "total_cost_usd": 0,
-        "usage": {"input_tokens": input, "output_tokens": output,
-            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+        "usage": super::usage::claude(input, output),
         "modelUsage": {}, "permission_denials": [],
     })
 }
