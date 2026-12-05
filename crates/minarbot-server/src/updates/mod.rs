@@ -36,6 +36,20 @@ fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 const LOCAL_SOURCE: &str = "Local feed";
+/// Update status fields an agent may read.
+pub(crate) const STATUS_FIELDS: &[&str] = &[
+    "supported",
+    "enabled",
+    "current",
+    "available",
+    "runningTurns",
+    "lastAttempt",
+    "launcherAvailable",
+    "githubError",
+    "status",
+    "version",
+    "reason",
+];
 static RECEIVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn receive_lock() -> Result<tokio::sync::MutexGuard<'static, ()>> {
@@ -280,7 +294,7 @@ pub async fn status(state: &AppState) -> Result<Value> {
         )?);
     Ok(result)
 }
-async fn check(state: &AppState) -> Result<Value> {
+pub(crate) async fn check(state: &AppState) -> Result<Value> {
     let mut result = status(state).await?;
     if let Some(feed) = &state.config.update.options().github {
         match feed.check().await {
@@ -457,7 +471,7 @@ fn downloaded(state: &AppState, target: &str, sha256: &str) -> u64 {
         .map_or(0, |metadata| metadata.len())
 }
 
-async fn apply(state: &AppState, value: &Value) -> Result<Value> {
+pub(crate) async fn apply(state: &AppState, value: &Value) -> Result<Value> {
     command(value, &["id", "version", "source"])?;
     let source = source(value)?;
     let id = string(value, "id");

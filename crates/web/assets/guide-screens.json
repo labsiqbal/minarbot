@@ -11,6 +11,7 @@
   "settings.computer": {"title": "Computer", "path": "/settings/computer"},
   "settings.vault": {"title": "Vault", "path": "/settings/vault"},
   "settings.backup": {"title": "Backup", "path": "/settings/backup"},
+  "settings.updates": {"title": "Updates", "path": "/settings/updates"},
   "routines": {"title": "Routines", "path": "/routines"},
   "workflows": {"title": "Workflows", "path": "/workflows"}
 }

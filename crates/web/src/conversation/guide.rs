@@ -258,6 +258,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         "install_guide_vps" => "Install on VPS",
         "configure_guide_remote_access" => "Configure remote access",
         "setup_guide_computer" => "Set up Computer",
+        "install_guide_update" => "Install update",
         _ => "Proposed change",
     };
     let fields = fields(&change["target"])
@@ -356,6 +357,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                     "add_guide_machine" | "install_guide_vps" => screen("settings.machines", None),
                     "configure_guide_remote_access" => target.with_value(|target| screen("settings.devices", target["origin"].as_str())),
                     "setup_guide_computer" => screen("settings.computer", None),
+                    "install_guide_update" => screen("settings.updates", None),
                     _ => None,
                 }.into_any() }}
             </Show>

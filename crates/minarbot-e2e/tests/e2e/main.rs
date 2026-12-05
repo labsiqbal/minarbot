@@ -29,6 +29,7 @@ mod pd_files;
 mod pd_flows_http;
 mod pd_guide_infra;
 mod pd_guide_projects;
+mod pd_guide_updates;
 mod pd_history_tools;
 mod pd_image_generation;
 mod pd_local_projects;
