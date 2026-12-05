@@ -100,17 +100,28 @@ async fn a_paired_machines_agents_open_with_the_full_ui() -> Result<()> {
         )
         .await?;
         page.find("textbox", "Message Remote Agent").await?;
+        // The sidebar redraws that machine's agents once it reads the restore,
+        // which replaces the New agent button found before then.
+        let machine_name = b_on_a["name"].as_str().unwrap_or_default();
+        let row = json!(format!("Remote Agent on {machine_name}"));
+        until_value(
+            "restored in the sidebar",
+            || async {
+                page.evaluate(&format!(
+                    "[...document.querySelectorAll('a.bot-row')].some(row => \
+                     row.getAttribute('aria-label') === {row} && \
+                     row.querySelector('.bot-row__preview')?.textContent !== 'Hidden')"
+                ))
+                .await
+            },
+            |restored| *restored == true,
+        )
+        .await?;
 
         // A new agent there gets the full form. The sidebar may still be
         // settling after the reload, so this click is in place too.
         let create = page
-            .find(
-                "button",
-                &format!(
-                    "New agent on {}",
-                    b_on_a["name"].as_str().unwrap_or_default()
-                ),
-            )
+            .find("button", &format!("New agent on {machine_name}"))
             .await?;
         page.on(create, "function() { this.click(); }").await?;
         page.find("radio", "Draft with AI").await?;
