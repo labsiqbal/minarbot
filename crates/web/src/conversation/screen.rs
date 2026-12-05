@@ -164,6 +164,14 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
     // Where the transcript was last scrolled to, and its height then.
     let last_scroll = RwSignal::new(0);
     let last_height = RwSignal::new(0);
+    // When the person last scrolled by hand, and whether they hold the scrollbar.
+    let scrolled_at = StoredValue::new(f64::NEG_INFINITY);
+    let held = StoredValue::new(false);
+    let by_hand =
+        move || held.get_value() || js_sys::Date::now() - scrolled_at.get_value() < 1000.0;
+    let stamp = move || scrolled_at.set_value(js_sys::Date::now());
+    let release = window_event_listener(leptos::ev::pointerup, move |_| held.set_value(false));
+    on_cleanup(move || release.remove());
     let scroll_to_bottom = move |node: &web_sys::HtmlElement| {
         node.set_scroll_top(node.scroll_height());
         last_scroll.set(node.scroll_top());
@@ -283,16 +291,19 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             <main class="chat conversation-chat" class:is-finding=chat.finding aria-label=label>
                 {history::find(chat, timeline, follow)}
                 <div class="transcript-wrap">
-                <section class="transcript" aria-label="Conversation history" node_ref=timeline on:scroll=move |_| {
+                <section class="transcript" aria-label="Conversation history" node_ref=timeline
+                    on:wheel=move |_| stamp() on:touchmove=move |_| stamp() on:keydown=move |_| stamp()
+                    on:pointerdown=move |_| { held.set_value(true); stamp(); } on:scroll=move |_| {
                     if let Some(node) = timeline.get_untracked() {
-                        // Layout changes scroll too: the transcript resizing as the composer
-                        // grows, or the browser moving down as messages arrive. Only scrolling
-                        // up, away from the end, stops it following new messages.
+                        // Layout changes scroll too: the composer growing and shrinking back, or
+                        // messages arriving, can move the view up between two scroll events. Only
+                        // the person scrolling up, away from the end, stops it following.
                         let height = node.client_height();
                         let top = node.scroll_top();
                         let resized = height != last_height.get_untracked();
                         last_height.set(height);
-                        if follow.get_untracked() && (resized || top >= last_scroll.get_untracked()) {
+                        let away = !resized && top < last_scroll.get_untracked() && by_hand();
+                        if follow.get_untracked() && !away {
                             if node.scroll_height() - height - top >= 1 { scroll_to_bottom(&node); } else { last_scroll.set(top); }
                             return;
                         }

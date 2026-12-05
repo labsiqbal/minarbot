@@ -159,8 +159,20 @@ async fn transcript_follows_each_new_message_to_the_end() -> Result<()> {
             .await?;
         at_end("transcript end after a message from elsewhere").await?;
         // Scrolling up to read stops the following until the end is back.
-        page.evaluate("document.querySelector('.transcript').scrollTop = 0")
+        let center = page
+            .evaluate("(() => { const box = document.querySelector('.transcript').getBoundingClientRect(); \
+                return [box.x + box.width / 2, box.y + box.height / 2]; })()")
             .await?;
+        page.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mouseWheel", "x": center[0], "y": center[1], "deltaX": 0, "deltaY": -100_000}),
+        )
+        .await?;
+        until("transcript at the top", || async {
+            let top = page.evaluate("document.querySelector('.transcript').scrollTop").await?;
+            Ok((top == 0).then_some(()))
+        })
+        .await?;
         page.find("button", "Jump to latest").await?;
         app.post(
             &format!("/api/agents/{agent}/turns"),
