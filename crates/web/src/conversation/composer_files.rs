@@ -17,15 +17,6 @@ fn previewable(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/webp")
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch)]
-    async fn upload(
-        path: &str,
-        file: web_sys::File,
-    ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-}
-
 pub(super) fn files(
     chat: Chat,
     selected: web_sys::FileList,
@@ -67,13 +58,13 @@ pub(super) fn upload_files(
                 name: file.name(),
                 image: previewable(&file.type_()),
             };
-            let result = upload(&path, file).await;
+            let result = super::transfer::upload(&path, &picked.name, &file).await;
             if chat.files.is_disposed() {
                 return;
             }
             match result {
-                Ok(value) => {
-                    if let Some(id) = value.as_string().filter(|id| protocol::id(id)) {
+                Ok(id) => {
+                    if protocol::id(&id) {
                         let mut files = chat.files.get_untracked();
                         if !files.contains(&id) {
                             file_names.update(|names| {
@@ -85,11 +76,8 @@ pub(super) fn upload_files(
                     }
                 }
                 Err(reason) => {
-                    chat.error.set(
-                        reason
-                            .as_string()
-                            .unwrap_or_else(|| "Upload failed.".into()),
-                    );
+                    chat.error
+                        .set(reason.unwrap_or_else(|| "Upload failed.".into()));
                     break;
                 }
             }
