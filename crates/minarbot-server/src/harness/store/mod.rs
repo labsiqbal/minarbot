@@ -15,6 +15,7 @@ mod prepare;
 mod rpc;
 mod run;
 mod sessions;
+mod usage;
 
 #[cfg(test)]
 mod tests;

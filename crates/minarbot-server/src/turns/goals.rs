@@ -377,10 +377,13 @@ pub fn save_model(db: &Connection, agent: &str, runtime: &str, value: &Value) ->
     Ok(())
 }
 
+/// Tokens a goal has spent against its budget. Cache reads cost about a
+/// tenth of other input, so they count at a tenth.
 fn usage(db: &Connection, goal: &str) -> Result<i64> {
     Ok(db.query_row(
         "SELECT coalesce(sum(gt.estimated_tokens),0) + coalesce((SELECT
-            sum(min(1000000000,max(0,coalesce(p.total_tokens,p.input_tokens+p.output_tokens,0))))
+            sum(min(1000000000,max(0,coalesce(p.total_tokens,p.input_tokens+p.output_tokens,0)
+                -coalesce(p.cache_read_tokens,0)*9/10)))
             FROM provider_calls p JOIN goal_turns gt USING(turn) WHERE gt.goal=?1),0)
          FROM goal_turns gt WHERE gt.goal=?1",
         [goal],
