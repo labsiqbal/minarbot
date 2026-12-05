@@ -29,8 +29,11 @@ pairing CSS, the web manifest, and its icons from `public/` to `app/dist`.
 The app's TypeScript check leaves these files intact.
 
 `assets/` holds tokens, kit CSS, palettes, settings navigation, icons, Inter
-fonts, and notices. Vite still compiles `app.css` and `hub.css` and bundles browser adapters
-under `app/src/`. The app's startup module defines the workflow Markdown
+fonts, and notices. `cargo xtask leptos` bundles `app.css` and `hub.css` with
+Lightning CSS (imports inlined at their first import, type sizes in `rem`,
+hashed fonts) and writes `themes.css` and each document's route config from
+the palettes, settings sections, MCP scopes and Lucide icons. Vite still bundles
+the start scripts and the browser adapters under `app/src/`. The app's startup module defines the workflow Markdown
 adapter and loads the conversation adapter, at once on chat routes and on
 demand elsewhere. Runtime theme and text size changes run in Rust.
 
