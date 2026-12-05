@@ -634,7 +634,7 @@
     "type": "function",
     "function": {
       "name": "html_render",
-      "description": "Show interactive HTML inline above your reply. Use for charts, graphs and diagrams. Pass exactly one of html, file, or path. Use fluid layout, content-sized height, and theme variables --background, --foreground, --accent, --chart-1 through --chart-6. External scripts must use the pinned jsDelivr URLs in tool guidance.",
+      "description": "Show custom HTML inline above your reply, for something the user looks at: a chart, graph or diagram. When the user acts on what you show (checks items off, chooses, fills in or confirms), use show_surface instead, which returns their answer to you. Pass exactly one of html, file, or path. Use fluid layout, content-sized height, and theme variables --background, --foreground, --accent, --chart-1 through --chart-6. External scripts must use the pinned jsDelivr URLs in tool guidance.",
       "parameters": {
         "type": "object",
         "properties": {
