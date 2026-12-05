@@ -1,10 +1,9 @@
 //! Disposable `minarbot-server` processes.
 //!
-//! [`TestRoot`] owns one temporary directory (database, harness homes, server
-//! logs). [`TestRoot::start`] spawns the real server binary with
-//! `--test-config` and a JSON [`ServerConfig`]; [`Server::restart`] reuses the
-//! same data, so restart and recovery tests read exactly what the previous
-//! process stored.
+//! [`TestRoot`] owns one temporary directory (database, harness homes, server logs).
+//! [`TestRoot::start`] spawns the real server binary with `--test-config` and a JSON
+//! [`ServerConfig`]; [`Server::restart`] reuses the same data, so restart and recovery
+//! tests read exactly what the previous process stored.
 
 use crate::{
     bridge::Bridge,
@@ -64,6 +63,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "decisionOrigin",
     "testKeyring",
     "testKeyringLocked",
+    "testRemotePairing",
     "updates",
     "desktop",
     "machines",
