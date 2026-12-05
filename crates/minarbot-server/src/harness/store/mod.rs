@@ -16,6 +16,7 @@ mod rpc;
 mod run;
 mod sessions;
 mod steer;
+mod usage;
 
 #[cfg(test)]
 mod tests;

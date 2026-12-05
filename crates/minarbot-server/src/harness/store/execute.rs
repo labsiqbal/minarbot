@@ -4,6 +4,7 @@
 use super::launch;
 use super::prepare::{self, Prepared};
 use super::sessions::save_session;
+use super::usage::Usage;
 use super::{acp, claude, codex, pi, steer};
 use crate::data::{self, error, one, string};
 use crate::harness::{config, process::Process, snapshot::Snapshot, Result};
@@ -51,7 +52,9 @@ pub(super) struct Stream {
     pub(super) seq: i64,
     pub(super) snapshot: Snapshot,
     /// Token usage reported for the current prompt.
-    pub(super) usage: [Option<i64>; 2],
+    pub(super) usage: Option<Usage>,
+    /// The Codex thread total before the current prompt's first model call.
+    pub(super) codex_start: Option<Usage>,
     pub(super) acp_segment: i64,
     pub(super) claude_message: String,
     /// Claude tool calls by ID: the tool name and, for Bash, its command.
@@ -132,7 +135,8 @@ pub(super) async fn execute(
             ctx.secrets.clone(),
         )
         .private(ctx.judging),
-        usage: [None, None],
+        usage: None,
+        codex_start: None,
         acp_segment: 0,
         claude_message: String::new(),
         claude_tools: HashMap::new(),
@@ -151,7 +155,7 @@ async fn prompts(
     stream: &mut Stream,
     instructions: &str,
     mut prompt: String,
-) -> Result<[Option<i64>; 2]> {
+) -> Result<Option<Usage>> {
     let TurnContext {
         state,
         turn,
@@ -162,7 +166,7 @@ async fn prompts(
         ..
     } = *ctx;
     let turn_id = string(turn, "id");
-    let mut usage = [None, None];
+    let mut usage = None;
     for pass in 0..2 {
         if meter.is_none() {
             let effect = crate::computer::hub::before_effect(
@@ -175,15 +179,12 @@ async fn prompts(
             crate::computer::hub::finish_effect(state, effect, "succeeded").await?;
         }
         let prompt_id = send_prompt(ctx, process, stream, pass, instructions, &prompt).await?;
-        stream.usage = [None, None];
+        (stream.usage, stream.codex_start) = (None, None);
         read_reply(ctx, process, stream, &prompt_id).await?;
         usage = if pass == 0 {
             stream.usage
         } else {
-            [
-                usage[0].zip(stream.usage[0]).map(|(a, b)| a + b),
-                usage[1].zip(stream.usage[1]).map(|(a, b)| a + b),
-            ]
+            usage.zip(stream.usage).map(|(a, b)| a + b)
         };
         if pass == 0 {
             if let Some(reason) = reminder(state, turn, profile, phase)? {
@@ -261,7 +262,7 @@ async fn read_reply(
 fn finish(
     ctx: &TurnContext<'_>,
     mut snapshot: Snapshot,
-    usage: [Option<i64>; 2],
+    usage: Option<Usage>,
     estimated_input: i64,
 ) -> Result<String> {
     let TurnContext {
@@ -289,7 +290,18 @@ fn finish(
     }
     let reply = snapshot.finish()?;
     let db = state.database.lock().map_err(|_| Failure::storage())?;
-    db.connection.execute("UPDATE provider_calls SET status='received',finished=?,input_tokens=?,output_tokens=?,total_tokens=? WHERE seq=? AND status='pending'",rusqlite::params![data::iso(&db.connection,state.config.now())?,usage[0],usage[1],usage[0].zip(usage[1]).map(|(a,b)|a+b),call])?;
+    db.connection.execute(
+        "UPDATE provider_calls SET status='received',finished=?,input_tokens=?,output_tokens=?,total_tokens=?,cache_read_tokens=?,cache_write_tokens=? WHERE seq=? AND status='pending'",
+        rusqlite::params![
+            data::iso(&db.connection, state.config.now())?,
+            usage.map(|u| u.input),
+            usage.map(|u| u.output),
+            usage.map(|u| u.input + u.output),
+            usage.map(|u| u.cache_read),
+            usage.map(|u| u.cache_write),
+            call
+        ],
+    )?;
     if state.auth.is_none() && !memory {
         turns::goals::account_unmetered(
             &db.connection,

@@ -452,8 +452,8 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
                             let heading = (group != item.group).then_some(item.group);
                             group = item.group;
                             let icon = if let Some(src) = item.avatar.clone() {
-                                let initial = item.title.strip_prefix("Restore ").unwrap_or(&item.title).chars().next().map(|letter| letter.to_uppercase().to_string());
-                                view! { <span class="avatar bs-avatar quick-switcher__avatar" aria-hidden="true">{src.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or_else(|| initial.into_any())}</span> }.into_any()
+                                let face = crate::mascot::face(item.title.strip_prefix("Restore ").unwrap_or(&item.title));
+                                view! { <span class="avatar bs-avatar quick-switcher__avatar" aria-hidden="true">{src.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or(face)}</span> }.into_any()
                             } else {
                                 view! { <span class="appearance-icon" inner_html=item.icon.clone()></span> }.into_any()
                             };

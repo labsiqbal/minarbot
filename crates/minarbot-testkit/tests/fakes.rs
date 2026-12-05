@@ -344,7 +344,7 @@ async fn n7_n8_n9_n17_n18_codex_scripted_turns_usage_secrets_and_log() -> Result
         .expect("usage", method("thread/tokenUsage/updated"))
         .await?;
     ensure!(
-        usage["params"]["tokenUsage"]["last"] == json!({"inputTokens": 11, "outputTokens": 7}),
+        usage["params"]["tokenUsage"] == minarbot_testkit::fake::usage::codex()[0]["tokenUsage"],
         "N7 usage: {usage}"
     );
     peer.expect("completed", method("turn/completed")).await?;
@@ -669,7 +669,7 @@ async fn n19_n20_n24_n25_claude_stream_json_turns_usage_interrupt_and_resume() -
     );
     let result = peer.expect("result", |v| v["type"] == "result").await?;
     ensure!(
-        result["usage"]["input_tokens"] == 11 && result["usage"]["output_tokens"] == 7,
+        result["usage"] == minarbot_testkit::fake::usage::claude(11, 7),
         "N20 usage: {result}"
     );
     ensure!(

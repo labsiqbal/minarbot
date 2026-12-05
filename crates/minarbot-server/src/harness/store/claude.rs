@@ -266,14 +266,11 @@ pub(super) async fn event(
                 )?);
             }
             // A message sent as the reply finished starts one more reply.
-            let add = |old: Option<i64>, new: Option<i64>| match (old, new) {
+            let usage = super::usage::Usage::claude(&value["usage"]);
+            stream.usage = match (stream.usage, usage) {
                 (Some(old), Some(new)) => Some(old + new),
                 (old, new) => new.or(old),
             };
-            stream.usage = [
-                add(stream.usage[0], value["usage"]["input_tokens"].as_i64()),
-                add(stream.usage[1], value["usage"]["output_tokens"].as_i64()),
-            ];
             if stream.steering.pending() {
                 stream
                     .steering

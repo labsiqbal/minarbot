@@ -31,7 +31,7 @@
 .bs-root.set4-page :is(.k-btn, .k-icon-btn), .bs-root.set4-transcription :is(.k-btn, .k-icon-btn), .bs-root.k-dialog:has(.set4-detail, .updates-table) :is(.k-btn, .k-icon-btn) { min-height: 40px; min-width: 40px; }
 .bs-root .set4-detail .k-switch::after { content: ''; position: absolute; inset: -10px -3px; }
 
-.bs-root.set4-page .usage-calls { min-width: 1120px; table-layout: fixed; }
+.bs-root.set4-page .usage-calls { min-width: 1208px; table-layout: fixed; }
 .usage-call__compact { display: none; }
 @media (max-width: 767px) {
   .bs-root.set4-page .usage-calls { min-width: 0; }
