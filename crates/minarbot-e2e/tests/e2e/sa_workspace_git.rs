@@ -403,3 +403,115 @@ async fn a_large_workspace_is_checkpointed_and_restored() -> Result<()> {
     );
     Ok(())
 }
+
+/// A project with thousands of files, a large file, a link and a script
+/// still shows its changes, and an agent can branch it into a worktree.
+#[tokio::test]
+async fn a_large_project_shows_its_changes_and_gets_a_worktree() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|request| {
+        if let Some(result) = turn_tool_results(request).last() {
+            return Reply::text(result["content"].as_str().unwrap_or_default());
+        }
+        Reply::tool_call(
+            "worktree-call",
+            "git_create_worktree",
+            json!({"name": "feature/large"}),
+        )
+    });
+    let root = TestRoot::new()?;
+    let repo = root.dir("repo")?;
+    repository(&repo)?;
+    for group in 0..30 {
+        let folder = repo.join(format!("src/part{group}"));
+        std::fs::create_dir_all(&folder)?;
+        for file in 0..50 {
+            std::fs::write(
+                folder.join(format!("file{file}.rs")),
+                format!("// part {group} file {file}\n"),
+            )?;
+        }
+    }
+    let large = (0..34 * 1024 * 1024)
+        .map(|byte| (byte % 251) as u8)
+        .collect::<Vec<_>>();
+    std::fs::write(repo.join("data.bin"), &large)?;
+    std::os::unix::fs::symlink("src/part0/file0.rs", repo.join("first.rs"))?;
+    std::fs::write(repo.join("run.sh"), "#!/bin/sh\necho run\n")?;
+    std::fs::set_permissions(
+        repo.join("run.sh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )?;
+    git(&repo, &["add", "--", "."])?;
+    git(&repo, &["commit", "-q", "-m", "Large"])?;
+    // A build left 1,200 untracked files, and one source file changed.
+    let scratch = repo.join("scratch");
+    std::fs::create_dir_all(&scratch)?;
+    for file in 0..1200 {
+        std::fs::write(scratch.join(format!("out{file}.txt")), "built\n")?;
+    }
+    std::fs::write(repo.join("src/part3/file7.rs"), "changed\n")?;
+    let agent = new_id();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .model(&model)
+                .workspace(&agent, &repo, true),
+        )
+        .await?;
+    app.post_expect(
+        "/api/agents",
+        json!({"runtime": "api", "id": agent, "name": "Large", "model": "fixture",
+            "instructions": "Help"}),
+        201,
+    )
+    .await?;
+    let path = format!("/api/agents/{agent}/git");
+    let status = app.get(&path).await?;
+    let listed = status["changedFiles"].as_array().map_or(0, Vec::len);
+    ensure!(
+        status["dirtyCount"] == 1201
+            && status["untrackedCount"] == 1200
+            && listed == 1000
+            && status["changedFilesTruncated"] == true,
+        "status: {} with {listed} files listed",
+        json!({"dirty": status["dirtyCount"], "untracked": status["untrackedCount"],
+            "truncated": status["changedFilesTruncated"]})
+    );
+    let diff = app.get(&format!("{path}/diff")).await?;
+    ensure!(
+        diff["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("+changed")),
+        "diff: {}",
+        diff["text"]
+    );
+
+    let row = send(&app, &format!("/api/agents/{agent}/turns")).await?;
+    let created: Value = serde_json::from_str(row["reply"].as_str().unwrap_or("null"))?;
+    ensure!(created["created"] == true, "worktree: {row}");
+    let tree = std::path::PathBuf::from(created["path"].as_str().ok_or("worktree path")?);
+    ensure!(
+        git(&tree, &["rev-parse", "--abbrev-ref", "HEAD"])? == "feature/large",
+        "worktree branch"
+    );
+    ensure!(
+        std::fs::read(tree.join("data.bin"))? == large
+            && std::fs::read_to_string(tree.join("src/part29/file49.rs"))?
+                == "// part 29 file 49\n"
+            && std::fs::read_link(tree.join("first.rs"))? == Path::new("src/part0/file0.rs")
+            && std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(tree.join("run.sh"))?.permissions()
+            ) & 0o100
+                != 0,
+        "worktree files"
+    );
+    // The worktree holds the commit, without the main checkout's changes.
+    ensure!(
+        git(&tree, &["status", "--porcelain"])?.is_empty()
+            && !tree.join("scratch").exists()
+            && std::fs::read_to_string(tree.join("src/part3/file7.rs"))? == "// part 3 file 7\n",
+        "worktree is not a clean checkout"
+    );
+    Ok(())
+}

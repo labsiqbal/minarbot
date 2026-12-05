@@ -79,6 +79,8 @@ pub fn panel(project: StoredValue<String>, folder: String) -> impl IntoView {
                     {data.filter(|row| row.is_repo).map(|row| {
                         let branches = row.local_branches.len();
                         let worktrees = row.worktrees.len();
+                        let listed = row.changed_files.len();
+                        let more = (listed < row.dirty_count).then(|| format!("Showing the first {listed} of {} changed files.", row.dirty_count));
                         view! {
                             <div class="k-card">
                                 <Row title=row.branch.unwrap_or_else(|| "Detached HEAD".into()) icon="git-branch"
@@ -105,6 +107,7 @@ pub fn panel(project: StoredValue<String>, folder: String) -> impl IntoView {
                                     }}
                                 </div>
                             </div>
+                            {more.map(|more| view! { <p class="source-control__hint">{more}</p> })}
                             <p class="source-control__hint">{format!("Local branches: {branches} · Worktrees: {worktrees}")}</p>
                         }
                     })}

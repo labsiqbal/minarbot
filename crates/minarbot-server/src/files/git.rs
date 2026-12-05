@@ -7,6 +7,8 @@ use std::{
 use tokio::io::AsyncReadExt;
 #[path = "git_snapshot.rs"]
 mod snapshot;
+#[path = "git_worktree.rs"]
+mod worktree;
 #[path = "git_writes.rs"]
 #[allow(dead_code)]
 pub(crate) mod writes;
@@ -306,7 +308,7 @@ async fn changed(repo: &Repo) -> Result<Vec<Value>> {
         "--",
         ".",
     ]));
-    let (bytes, _, _) = run(&repo.directory, &a, &[], 512 * 1024, false).await?;
+    let (bytes, _, _) = run(&repo.directory, &a, &[], snapshot::LISTING, false).await?;
     let source = std::str::from_utf8(&bytes).map_err(|_| error(400, "Git output is not UTF-8."))?;
     let mut files = Vec::new();
     for row in source.split('\0').filter(|s| !s.is_empty()) {
@@ -319,15 +321,11 @@ async fn changed(repo: &Repo) -> Result<Vec<Value>> {
                 .ok_or_else(|| error(400, "Workspace is outside its repository."))?
         };
         files.push(json!({"code":code,"path":path(file)?}));
-        if files.len() > 1000 {
-            return Err(error(
-                400,
-                "Status exceeds 1000 files. Bind a smaller workspace.",
-            ));
-        }
     }
     Ok(files)
 }
+/// Changed files a status lists; the counts still cover every change.
+const LISTED: usize = 1000;
 pub async fn status(binding: Option<&WorkspaceConfig>) -> Result<Value> {
     let Some(binding) = binding else {
         return Ok(json!({"isRepo":false}));
@@ -379,7 +377,7 @@ pub async fn status(binding: Option<&WorkspaceConfig>) -> Result<Value> {
         })
         .collect();
     Ok(
-        json!({"isRepo":true,"root":repo.root,"directory":repo.directory,"branch":(!branch.is_empty()).then_some(branch),"head":repo.head,"aheadCount":null,"behindCount":null,"dirtyCount":files.len(),"stagedCount":files.iter().filter(|f|text(f,"code")!="??"&&!text(f,"code").starts_with(' ')).count(),"unstagedCount":files.iter().filter(|f|text(f,"code")!="??"&&!text(f,"code").ends_with(' ')).count(),"untrackedCount":files.iter().filter(|f|f["code"]=="??").count(),"changedFiles":files,"localBranches":branches.lines().filter(|s|!s.is_empty()).collect::<Vec<_>>(),"worktrees":worktrees,"write":binding.write}),
+        json!({"isRepo":true,"root":repo.root,"directory":repo.directory,"branch":(!branch.is_empty()).then_some(branch),"head":repo.head,"aheadCount":null,"behindCount":null,"dirtyCount":files.len(),"stagedCount":files.iter().filter(|f|text(f,"code")!="??"&&!text(f,"code").starts_with(' ')).count(),"unstagedCount":files.iter().filter(|f|text(f,"code")!="??"&&!text(f,"code").ends_with(' ')).count(),"untrackedCount":files.iter().filter(|f|f["code"]=="??").count(),"changedFiles":&files[..files.len().min(LISTED)],"changedFilesTruncated":files.len()>LISTED,"localBranches":branches.lines().filter(|s|!s.is_empty()).collect::<Vec<_>>(),"worktrees":worktrees,"write":binding.write}),
     )
 }
 pub async fn diff(binding: &WorkspaceConfig, selected: Option<&str>) -> Result<Value> {
@@ -462,15 +460,15 @@ pub async fn diff(binding: &WorkspaceConfig, selected: Option<&str>) -> Result<V
         let mut a = filters(&repo).await?;
         if tracked {
             let object = object.as_deref().ok_or_else(Failure::storage)?;
-            let (old, _, _) = run(
+            let (old, _, large) = run(
                 &repo.directory,
                 &args(&["cat-file", "blob", object]),
                 &[],
                 10 * 1024 * 1024,
-                false,
+                true,
             )
             .await?;
-            if !is_text(&old) {
+            if large || !is_text(&old) {
                 binary.push(file);
                 continue;
             }
