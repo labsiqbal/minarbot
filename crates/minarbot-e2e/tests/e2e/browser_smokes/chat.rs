@@ -1,9 +1,10 @@
-//! Chat smokes: sending a message and composer attachments.
+//! Chat smokes: sending a message, composer attachments and file transfers.
 
 use super::*;
 
 mod remote;
 mod steps;
+mod transfer;
 
 #[tokio::test]
 async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()> {

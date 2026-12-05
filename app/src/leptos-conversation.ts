@@ -16,9 +16,7 @@ import { bindMcpApp } from './mcp-app-bridge';
 import { readMcpAppReference } from './mcp-app-host';
 import type RFB from '@novnc/novnc';
 import { HttpError, readJson } from './http';
-import { downloadBlob } from './hooks/downloadBlob';
 import { copyText, readClipboardText } from './ui/clipboard';
-import { uploadLimitError } from './attachments';
 import { startAudioRecording } from './audio-recording';
 
 const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -90,48 +88,6 @@ function markdown(text: string, scope: string, rawFiles?: string) {
   try {
     return marked.parse(text, { async: false, renderer: Object.assign(new marked.Renderer(), renderer) }) + remainder();
   } catch { return escape(text) + remainder(); }
-}
-
-async function upload(path: string, file: File) {
-  const problem = uploadLimitError([file], 0);
-  if (problem) throw problem;
-  const key = 'minarbot:upload:' + path;
-  const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))]
-    .map(byte => byte.toString(16).padStart(2, '0')).join('');
-  const raw = sessionStorage.getItem(key);
-  const previous = raw === null ? null : JSON.parse(raw) as { id?: string; name?: string; size?: number; digest?: string };
-  if (raw !== null && (!previous || !/^[a-f0-9-]{36}$/i.test(previous.id ?? '') || previous.name !== file.name || previous.size !== file.size || previous.digest !== digest)) {
-    throw 'Select original file to retry pending upload.';
-  }
-  const request = previous ?? { id: crypto.randomUUID(), name: file.name, size: file.size, digest };
-  sessionStorage.setItem(key, JSON.stringify(request));
-  try {
-    const response = await fetch(`${path}/${request.id}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
-    const result = await readJson<{ id: string }>(response, 'Upload failed.');
-    if (result.id !== request.id) throw 'Upload receipt does not match pending file.';
-    sessionStorage.removeItem(key);
-    return result.id;
-  } catch (error) {
-    if (error instanceof HttpError && error.status < 500 && error.status !== 409) sessionStorage.removeItem(key);
-    throw error instanceof Error ? error.message : String(error);
-  }
-}
-
-async function copyPanelFile(base: string, source: string, name: string) {
-  const response = await fetch(source);
-  if (!response.ok) throw 'File could not load. Try again.';
-  return upload(base, new File([await response.blob()], name));
-}
-
-async function downloadWorkspace(path: string, name: string) {
-  try {
-    const response = await fetch(path);
-    if (!response.ok) await readJson(response, 'Download failed. Try again.');
-    downloadBlob(await response.blob(), name);
-  } catch (error) {
-    if (error instanceof TypeError) throw 'Download interrupted. Check the connection and try again.';
-    throw error instanceof Error ? error.message : 'Download failed. Try again.';
-  }
 }
 
 function ask(title: string, text: string, label: string, signal: AbortSignal) {
@@ -301,10 +257,6 @@ function bindTurnTabStops(transcript: HTMLElement) {
   return () => observer.disconnect();
 }
 
-function postKeepalive(path: string, body: string) {
-  void fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
-}
-
 function workLog(turn: string, name: string) {
   return JSON.stringify(turnActivitySteps(JSON.parse(turn), name));
 }
@@ -360,5 +312,5 @@ function speechPlayback(listener: (enabled: boolean, owner: string, playing: boo
   };
 }
 
-export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
+export const browserAdapter = { findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
   writeClipboard: copyText };
