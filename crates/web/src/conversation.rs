@@ -25,7 +25,10 @@ mod turn;
 
 use std::{collections::HashMap, time::Duration};
 
-use crate::memory;
+use crate::{
+    markdown::{markdown, markdown_blocks},
+    memory,
+};
 
 use gloo_net::http::{Request, Response};
 use leptos::{leptos_dom::helpers::set_timeout, prelude::*};
@@ -469,17 +472,11 @@ struct DispatchPoll {
 
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation)]
-    fn markdown(text: &str, scope: &str, files: Option<String>) -> String;
-
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = messageTime)]
     fn message_time(value: &str) -> String;
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
     async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = markdownBlocks)]
-    fn markdown_blocks(text: &str) -> js_sys::Array;
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = bindTurnTabStops)]
     fn bind_turn_tab_stops(transcript: &web_sys::HtmlElement) -> js_sys::Function;
