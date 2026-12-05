@@ -203,6 +203,8 @@ name) and, where listed, end to end by an e2e module.
 | N25 | `--resume <id>` and `--session-id <id>` set the session. | `stream_tool_activity...` |
 | N26 | `NATIVE_SETUP_FIXTURE` with `Initial needs:` calls MCP `create_text_file` (expects 403), then `edit_profile` (expects revision 2). | - |
 | N27 | Codex `LARGE_ITEM`: an `imageGeneration` item with a 3.2 MB base64 `result`, then the default turn; a later `thread/resume` without `excludeTurns: true` returns that item in `thread.turns`. | `large_codex_image...` |
+| N28 | Codex `turn/steer` naming `fake-turn` while a turn runs answers `{turnId}` and logs `{steer, taken: true}`; after `turn/completed`, or in a `STEER_LATE` turn, it answers `-32600` "no active turn to steer". Proven end to end only. | `harness::steer::*::codex` |
+| N29 | Claude `user` input with a `uuid` while a reply runs: `command_lifecycle` `started` for it and a logged steer. Otherwise, or in a `STEER_LATE` turn, it starts the next reply once the current one sent its `result`. Proven end to end only. | `harness::steer::*::claude` |
 
 | ID | `fake-acp` (from `fake-acp.mjs` and the goal-judge script) | E2E |
 | --- | --- | --- |
@@ -242,6 +244,7 @@ name) and, where listed, end to end by an e2e module.
 | G17 | Provider requests carry `MINARBOT_PROVIDER_KEY` as a bearer token and the thread's model. | goals |
 | G18 | `fake-gateway-log.jsonl`: method, ID, thread and run stage (`tools`, `provider`, `error`). | - |
 | G19 | Every extra `mcp_servers.<name>` entry with a `command` (CodeGraph) is mounted as a stdio MCP server: its tools are offered and called next to Minarbot's. Proven end to end only. | `pd_local_projects::built_in_codegraph...` |
+| G20 | `turn/steer` input joins the conversation as a user message before the next provider request; a final answer with input still unread asks the provider once more before `turn/completed`. `STEER_LATE` refuses steers as N28. Proven end to end only. | `fx_dispatch::steer_joins...`, `fx_dispatch::steer_during...` |
 
 When stdin closes, a peer finishes its pending work (timers, gates,
 requests) before it exits, as the Node fixtures did.

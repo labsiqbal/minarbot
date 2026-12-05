@@ -320,7 +320,7 @@ pub(super) fn agent_form(
         if editing {
             format!("minarbot:leptos-action:/api/agents/{}/edit", id.get_value())
         } else {
-            "minarbot-agent-creation".into()
+            lifecycle.key("minarbot-agent-creation")
         },
         64_000,
         if editing { valid_edit } else { valid_creation },
@@ -328,7 +328,7 @@ pub(super) fn agent_form(
     let saved = journal.pending.get_untracked().unwrap_or(Value::Null);
     let initial =
         |key: &str, default: String| saved[key].as_str().map(str::to_owned).unwrap_or(default);
-    let choose_machine = !editing && onboarding.is_none();
+    let choose_machine = !editing && onboarding.is_none() && lifecycle.machine().is_none();
     let machine = RwSignal::new(if choose_machine && saved.is_null() {
         preselected_machine.unwrap_or_default()
     } else {
@@ -427,7 +427,7 @@ pub(super) fn agent_form(
             .unwrap_or(profile.learn_from_conversations != Some(0)),
     );
     let model_edited = RwSignal::new(editing || !saved.is_null());
-    let instances = query::<ProviderInstances>(|| "/api/provider-instances".into());
+    let instances = query::<ProviderInstances>(move || lifecycle.api("/api/provider-instances"));
     let models = query_request::<Models, _>(move || {
         let instance = provider_instance.get_untracked();
         if instance.is_empty() {
@@ -439,10 +439,10 @@ pub(super) fn agent_form(
         }
         Some(async move {
             if machine.is_empty() {
-                api::read(&format!(
+                api::read(&lifecycle.api(&format!(
                     "/api/provider-instances/{}/models",
                     ui::encode(&instance)
-                ))
+                )))
                 .await
             } else {
                 api::command(
@@ -559,7 +559,7 @@ pub(super) fn agent_form(
                 let image = avatar::png(look).await;
                 let id = updated["id"].as_str().unwrap_or_default();
                 let saved = match image {
-                    Ok(image) => avatar::save_created(id, image).await,
+                    Ok(image) => avatar::save_created(lifecycle, id, image).await,
                     Err(error) => Err(error),
                 };
                 if saved.is_err() {
@@ -612,9 +612,9 @@ pub(super) fn agent_form(
                 }
                 (
                     if editing {
-                        format!("/api/agents/{}/edit", id.get_value())
+                        lifecycle.api(&format!("/api/agents/{}/edit", id.get_value()))
                     } else {
-                        "/api/agents".into()
+                        lifecycle.api("/api/agents")
                     },
                     command.clone(),
                 )
@@ -755,7 +755,7 @@ pub(super) fn agent_form(
                 if let Some(agent) = lifecycle.live(&id.get_value()) {
                     avatar::picture(&agent, 40).into_any()
                 } else {
-                    view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{avatar::initial(&name.get())}</span></span> }.into_any()
+                    view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{move || crate::mascot::face(&name.get())}</span></span> }.into_any()
                 }
             }}
             <span class="agent-profile__name">{avatar_title.clone()}</span>
@@ -917,7 +917,7 @@ pub(super) fn agent_form(
                 {switch_row("Web access", web.into(), locked, Callback::new(move |value| web.set(value)))}
             </Card>
             <Show when=move || tab.get() == "advanced">
-                {move || resources::computer(id.get_value())}
+                {move || lifecycle.machine().is_none().then(|| resources::computer(id.get_value()))}
                 {move || resources::folder(id.get_value())}
             </Show>
             <div class="details-list agent-profile__resources">

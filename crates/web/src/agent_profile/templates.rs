@@ -369,7 +369,10 @@ pub(super) fn export(
     let template = RwSignal::new(None::<Value>);
     let busy = RwSignal::new(false);
     let failure = RwSignal::new(String::new());
-    let endpoint = StoredValue::new(format!("/api/agents/{}/template", agent.id));
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/agents/{}/template",
+        agent.id
+    )));
     let preview = move || {
         failure.set(String::new());
         template.set(None);

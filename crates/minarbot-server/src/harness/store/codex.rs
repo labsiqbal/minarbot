@@ -153,9 +153,10 @@ pub(super) async fn prompt(
         }
     }
     let result=rpc(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":if binding.write{json!({"type":"workspaceWrite","writableRoots":[workspace],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})}else{json!({"type":"readOnly"})}})).await?;
-    if !result["turn"]["id"].is_string() {
+    let Some(id) = result["turn"]["id"].as_str() else {
         return Err(process::stopped());
-    }
+    };
+    stream.steering.codex_turn = id.to_owned();
     Ok(())
 }
 
@@ -171,6 +172,10 @@ pub(super) async fn event(
     let p = &value["params"];
     if value.get("id").is_some() && value.get("method").is_some() {
         request(ctx, process, &stream.session, value).await?;
+        return Ok(Flow::Next);
+    }
+    if value.get("id").is_some() {
+        super::steer::codex_response(ctx, stream, value)?;
         return Ok(Flow::Next);
     }
     if p["threadId"]
@@ -221,10 +226,7 @@ pub(super) async fn event(
         }
     }
     if method == "thread/tokenUsage/updated" {
-        stream.usage = [
-            p["tokenUsage"]["last"]["inputTokens"].as_i64(),
-            p["tokenUsage"]["last"]["outputTokens"].as_i64(),
-        ];
+        stream.usage = super::usage::Usage::codex_update(&p["tokenUsage"], &mut stream.codex_start);
     }
     if method == "turn/completed" {
         if p["turn"]["status"] != "completed" {

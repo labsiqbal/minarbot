@@ -134,7 +134,7 @@ fn avatar(agent: shell::Agent) -> impl IntoView {
             {if agent.avatar_revision > 0 {
                 view! { <img src=format!("/api/agents/{}/avatar/image?v={}", agent.id, agent.avatar_revision) alt="" /> }.into_any()
             } else {
-                agent.name.chars().next().map(|initial| initial.to_uppercase().to_string()).into_any()
+                crate::mascot::face(&agent.name)
             }}
         </span>
     }

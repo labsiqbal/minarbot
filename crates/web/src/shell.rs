@@ -101,6 +101,9 @@ pub(crate) struct Machine {
     agents: Vec<MachineAgent>,
     #[serde(flatten)]
     pub agent_setup: agent_profile::AgentSetup,
+    /// Whether that machine lets this one use its agents fully.
+    #[serde(default, rename = "agentAccess")]
+    pub agent_access: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +115,10 @@ struct MachineAgent {
     name: String,
     #[serde(default)]
     role: String,
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default, rename = "visibilityRevision")]
+    visibility_revision: u64,
 }
 
 pub(crate) fn machine_status(status: &str) -> &'static str {
@@ -220,6 +227,20 @@ fn relative_time(value: &str) -> String {
         format!("{}h", minutes / 60)
     } else {
         format!("{}d", minutes / 1_440)
+    }
+}
+
+/// A sidebar agent row's context menu and its keyboard shortcuts open the
+/// row's actions.
+fn agent_context_menu(event: web_sys::MouseEvent) {
+    event.prevent_default();
+    open_agent_actions(event.current_target());
+}
+
+fn agent_menu_key(event: web_sys::KeyboardEvent) {
+    if event.key() == "ContextMenu" || event.shift_key() && event.key() == "F10" {
+        event.prevent_default();
+        open_agent_actions(event.current_target());
     }
 }
 

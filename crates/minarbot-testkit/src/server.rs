@@ -61,6 +61,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "installationId",
     "mailFrom",
     "mailOrigin",
+    "decisionOrigin",
     "testKeyring",
     "testKeyringLocked",
     "updates",
@@ -555,10 +556,9 @@ pub fn server_binary(explicit: Option<&Path>) -> Result<PathBuf> {
     .into())
 }
 
-/// At most this many servers run at once per test process
-/// (`MINARBOT_TEST_SERVERS`, default half the CPUs, from 2 to 8), so a
-/// parallel test run on a shared host keeps each server responsive enough
-/// for its wait budgets.
+/// At most this many servers run at once per test process (`MINARBOT_TEST_SERVERS`,
+/// default half the CPUs, from 2 to 8), so parallel runs on a shared host keep each
+/// server responsive enough for its wait budgets.
 fn slots() -> Arc<tokio::sync::Semaphore> {
     static SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
     SLOTS

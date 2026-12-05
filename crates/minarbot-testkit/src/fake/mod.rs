@@ -9,6 +9,8 @@ pub mod acp;
 pub mod gateway;
 pub mod native;
 pub mod stdio_mcp;
+pub mod steer;
+pub mod usage;
 
 use serde_json::Value;
 use std::{

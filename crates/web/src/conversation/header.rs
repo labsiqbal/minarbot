@@ -5,24 +5,19 @@ pub(super) fn avatar(agent: Option<Agent>, name: &str, channel: bool, size: u8) 
         .as_ref()
         .filter(|agent| agent.avatar_revision > 0 && protocol::id(&agent.id))
         .map(|agent| {
-            format!(
+            crate::machine_scope::api(&format!(
                 "/api/agents/{}/avatar/image?v={}",
                 agent.id, agent.avatar_revision
-            )
+            ))
         });
-    let initial = if channel {
-        "#".into()
+    let face = if channel {
+        "#".into_any()
     } else {
-        agent
-            .as_ref()
-            .map_or(name, |agent| agent.name.as_str())
-            .chars()
-            .next()
-            .map_or_else(String::new, |letter| letter.to_uppercase().collect())
+        crate::mascot::face(agent.as_ref().map_or(name, |agent| agent.name.as_str()))
     };
     view! {
         <span class="avatar bs-avatar" class:is-channel=channel style:width=format!("{size}px") style:height=format!("{size}px") style:font-size=format!("{}px", (size as f32 * 0.42).round()) aria-hidden="true">
-            {image.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or_else(|| initial.into_any())}
+            {image.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or(face)}
         </span>
     }
 }
@@ -54,8 +49,9 @@ pub(super) fn header(
             .as_ref()
             .is_some_and(|thread| thread.project.is_some())
     }) {
+        let path = crate::machine_scope::api(&format!("/api/projects/{id}"));
         leptos::task::spawn_local(async move {
-            if let Ok(value) = crate::api::read::<Value>(&format!("/api/projects/{id}")).await {
+            if let Ok(value) = crate::api::read::<Value>(&path).await {
                 project_name.try_set(value["name"].as_str().map(str::to_owned));
             }
         });
@@ -94,7 +90,10 @@ pub(super) fn header(
         .as_ref()
         .filter(|agent| !agent.builtin)
         .map(|agent| agent.id.clone());
-    let workflow_owner = StoredValue::new(profile_agent.clone().filter(|_| !embedded));
+    // Routines, workflows and templates of a paired machine's agent stay on
+    // that machine; its menu offers the profile only.
+    let local = config.machine.is_none();
+    let workflow_owner = StoredValue::new(profile_agent.clone().filter(|_| !embedded && local));
     let preload_workflows = move |include_library| {
         workflow_owner.with_value(|owner| {
             if let Some(owner) = owner {
@@ -191,8 +190,9 @@ pub(super) fn header(
                             {main_chat.then(|| view! { <button type="button" class="k-menu__item" on:click=move |_| {
                                 if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
                                 if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
-                                if let Some(lifecycle) = lifecycle { lifecycle.open(crate::agent_profile::DialogTarget::Edit(target.get_value())); }
+                                if let Some(lifecycle) = lifecycle { lifecycle.edit(chat.machine(), target.get_value()); }
                             }><crate::connection_ui::Icon name="edit" />"Edit profile"</button> })}
+                            {local.then(|| view! {
                             <a class="k-menu__item" href=target.with_value(|agent| routines::manage(agent))><crate::connection_ui::Icon name="schedule" />"Routines"</a>
                             <a class="k-menu__item" href=target.with_value(|agent| routines::workflow_url(agent))><crate::connection_ui::Icon name="workflow" />"Workflows"</a>
                             <button type="button" class="k-menu__item" on:click=move |_| {
@@ -200,6 +200,7 @@ pub(super) fn header(
                                 if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
                                 if let Some(lifecycle) = lifecycle { lifecycle.open(crate::agent_profile::DialogTarget::Export(target.get_value())); }
                             }><crate::connection_ui::Icon name="download" />"Export template"</button>
+                            })}
                         }
                     })}
                 </nav>

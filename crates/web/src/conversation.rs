@@ -1,3 +1,4 @@
+mod cards;
 mod changes;
 mod composer_files;
 mod controls;
@@ -114,6 +115,8 @@ pub(crate) struct Icons {
 #[derive(Clone, Debug)]
 pub struct ConversationConfig {
     pub base: String,
+    /// The paired machine the agent runs on; `base` already goes through it.
+    pub machine: Option<String>,
     pub scope: String,
     pub name: String,
     pub agent: Option<Agent>,
@@ -265,6 +268,11 @@ struct Turn {
 impl Turn {
     fn active(&self) -> bool {
         matches!(self.status.as_str(), "running" | "queued")
+    }
+
+    /// A steer the running turn took. It shows inside the turn it joined.
+    fn delivered_steer(&self) -> bool {
+        self.dispatch_mode.as_deref() == Some("steer") && self.status == "done" && self.reply.is_none()
     }
 
     fn needs_you(&self) -> bool {

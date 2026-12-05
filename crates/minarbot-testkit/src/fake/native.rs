@@ -1,13 +1,13 @@
 //! Native Codex and Claude Code peers (port of `app/fixtures/fake-harness.mjs`).
 //!
 //! * Codex speaks `app-server` JSON-RPC: `initialize`, `thread/start`,
-//!   `thread/resume`, `turn/start`, `turn/interrupt`, server-to-client
-//!   approval requests and `item/*`, `thread/tokenUsage/updated` and
-//!   `turn/completed` notifications.
+//!   `thread/resume`, `turn/start`, `turn/steer`, `turn/interrupt`,
+//!   server-to-client approval requests and `item/*`,
+//!   `thread/tokenUsage/updated` and `turn/completed` notifications.
 //! * Claude speaks Claude Code `stream-json`: `control_request` /
 //!   `control_response` (initialize, interrupt, `hook_callback`,
-//!   `can_use_tool`), `user` input, and `system`, `stream_event`,
-//!   `assistant`, `user` and `result` output.
+//!   `can_use_tool`), `user` input (a steer when it has a `uuid`), and
+//!   `system`, `stream_event`, `assistant`, `user` and `result` output.
 //!
 //! Turns are scripted by keywords in the prompt (see [`run`]). Every peer
 //! appends to `fake-log.jsonl` in its working directory, which tests read
@@ -96,10 +96,6 @@ type Shared = Arc<Peer>;
 
 fn uuid() -> String {
     Uuid::new_v4().to_string()
-}
-
-fn exists(name: &str) -> bool {
-    Path::new(name).exists()
 }
 
 /// Entry point of `fake-codex` and `fake-claude`.
@@ -252,7 +248,13 @@ impl Peer {
         self.with(|state| state.prompt.clone())
     }
 
+    fn mcp_config(&self) -> Result<String> {
+        let config = self.args.value("--mcp-config");
+        config.ok_or_else(|| "--mcp-config missing".into())
+    }
+
     fn send(&self, value: Value) {
+        super::steer::sent(&value);
         self.out.send(&value);
     }
 
@@ -334,10 +336,9 @@ impl Peer {
                         self.delta(&key[split..]);
                     }
                 }
-                self.notify(
-                    "thread/tokenUsage/updated",
-                    json!({"tokenUsage": {"last": {"inputTokens": 11, "outputTokens": 7}}}),
-                );
+                for usage in super::usage::codex() {
+                    self.notify("thread/tokenUsage/updated", usage);
+                }
                 self.notify(
                     "turn/completed",
                     json!({"turn": {"id": "fake-turn", "status": "completed"}}),
@@ -445,13 +446,12 @@ fn unsaved_marker(session: &str) -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|home| Path::new(&home).join(".fake-claude-unsaved").join(session))
 }
 
-fn result_message(session: &str, text: &str, input: u64, output: u64) -> Value {
+fn result_message(session: &str, text: &str, input: i64, output: i64) -> Value {
     json!({
         "type": "result", "subtype": "success", "is_error": false, "result": text,
         "session_id": session, "uuid": uuid(), "duration_ms": 5, "duration_api_ms": 5,
         "num_turns": 1, "total_cost_usd": 0,
-        "usage": {"input_tokens": input, "output_tokens": output,
-            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+        "usage": super::usage::claude(input, output),
         "modelUsage": {}, "permission_denials": [],
     })
 }
@@ -465,7 +465,7 @@ fn later(peer: &Shared, delay: Duration, action: impl FnOnce(&Shared) + Send + '
 }
 
 async fn released() {
-    while !exists(RELEASE) {
+    while !Path::new(RELEASE).exists() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
@@ -491,6 +491,7 @@ async fn released() {
 /// | `FINAL_SECRET`, `FINAL_PROVIDER_SECRET` | split secret in final text | `FINAL_SECRET` |
 /// | anything else | shell item and `finished` after 100 ms | same |
 fn run(peer: &Shared, text: String) {
+    super::steer::open(&text);
     if text.contains("STREAM_GATE") || text.contains("STREAM_CRASH") {
         stream_gate(peer, text);
         return;
@@ -850,12 +851,13 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
             let mut thread = json!({"id": peer.session()});
             if method == Some("thread/resume")
                 && params["excludeTurns"] != true
-                && exists(LARGE_HISTORY)
+                && Path::new(LARGE_HISTORY).exists()
             {
                 thread["turns"] = json!([{"id": "fake-turn", "items": [large_image("completed")]}]);
             }
             peer.send(json!({"id": id, "result": {"thread": thread}}));
         }
+        Some("turn/steer") => super::steer::codex(&peer.out, LOG, id, params),
         Some("turn/start") => {
             if let Some(message) = super::codex_input_error(&params["input"]) {
                 peer.send(json!({"id": id, "error": {"code": -32600, "message": message}}));
@@ -971,11 +973,7 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
                     entry["context"] = context;
                 }
                 log(LOG, &entry);
-                let raw = peer
-                    .args
-                    .value("--mcp-config")
-                    .ok_or("--mcp-config missing")?;
-                let config: Value = serde_json::from_str(&raw)?;
+                let config: Value = serde_json::from_str(&peer.mcp_config()?)?;
                 check(
                     config["mcpServers"]["minarbot"]["type"] == "stdio",
                     "Minarbot MCP server must be stdio",
@@ -1000,13 +998,7 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
         }
     }
     if value["type"] == "user" {
-        peer.send(
-            json!({"type": "system", "subtype": "init", "session_id": peer.session(),
-            "uuid": uuid(), "cwd": cwd(), "tools": [], "mcp_servers": [], "model": "fake",
-            "permissionMode": "default", "apiKeySource": "none", "slash_commands": []}),
-        );
-        let content = &value["message"]["content"];
-        let text = match content {
+        let text = match &value["message"]["content"] {
             Value::String(text) => text.clone(),
             Value::Array(blocks) => blocks
                 .iter()
@@ -1015,7 +1007,15 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
                 .join("\n"),
             _ => String::new(),
         };
-        run(peer, text);
+        let replying = peer.clone();
+        super::steer::claude(&peer.out, LOG, value, text.clone(), move || {
+            replying.send(
+                json!({"type": "system", "subtype": "init", "session_id": replying.session(),
+                "uuid": uuid(), "cwd": cwd(), "tools": [], "mcp_servers": [], "model": "fake",
+                "permissionMode": "default", "apiKeySource": "none", "slash_commands": []}),
+            );
+            run(&replying, text);
+        });
     }
     if value["type"] != "control_response" {
         return Ok(());
@@ -1069,10 +1069,7 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
                 inner["hookSpecificOutput"]["permissionDecision"] == "allow",
                 "run_shell must be allowed",
             )?;
-            let raw = peer
-                .args
-                .value("--mcp-config")
-                .ok_or("--mcp-config missing")?;
+            let raw = peer.mcp_config()?;
             tokio::task::spawn_blocking(move || run_workspace_shell(&raw)).await??;
             peer.finish(true);
         }

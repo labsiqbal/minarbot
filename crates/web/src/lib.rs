@@ -13,6 +13,7 @@ mod connected_apps;
 mod connection_ui;
 #[cfg(feature = "workspace")]
 pub mod conversation;
+mod decision_model;
 mod email;
 mod general;
 #[cfg(feature = "hub")]
@@ -20,6 +21,8 @@ mod hub;
 mod hub_connection;
 #[cfg(not(feature = "hub"))]
 mod lazy_view;
+mod machine_scope;
+mod mascot;
 mod mcp_connections;
 #[cfg(not(feature = "hub"))]
 mod memory;
@@ -47,6 +50,7 @@ mod shell;
 mod skill_files;
 mod skill_import;
 mod skills;
+mod surface;
 mod system;
 mod time_zone;
 mod vault;

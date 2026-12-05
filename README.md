@@ -12,6 +12,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 - Create agents from templates, give each one an avatar, instructions and its own working folder.
 - Streaming replies with a collapsible "Worked for" summary of every step, side threads, question and approval cards, and compaction for long conversations.
 - Steer a running agent, stop it, queue messages, attach files and images, or record voice.
+- Native replies: charts, tables, timelines, diagrams and forms, plus interactive [A2UI v1.0](https://a2ui.org) surfaces from the basic catalog. An agent shows a surface with `show_surface`, and the button the user presses comes back to it with the values the button reads.
 - **Projects** group agents around one piece of work. **Sections** inside a project are group chats for different kinds of work, such as design or backend.
 
 **Agent engines**
@@ -34,6 +35,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 
 **Machines**
 - Pair several machines. Each runs its own agents, and agents talk across machines.
+- Turn on **Agent access** for a paired machine to chat with, create, edit, hide and delete this machine's agents from there, with the full conversation view and side panel.
 - One-click updates for every machine from GitHub Releases, verified against a signed manifest, with rollback.
 - Installable as a mobile web app (PWA), backup and restore, usage and host metrics, and color themes.
 
@@ -94,6 +96,16 @@ Library docs and the stack summary follow the agent's **Web access** setting. Mi
 The hosted API receives the library name or its public Context7 ID, the requested version when available, and a short public API topic. Minarbot keeps manifest contents, file paths, project metadata, conversation history and project credentials out of these requests. Use public identifiers and keywords in tool arguments. Context7 may retain lookup queries under its data privacy policy. [Context7 data privacy](https://context7.com/docs/security/data-privacy)
 
 Minarbot calls the documented v2 search and context endpoints. The reference MCP server is MIT-licensed and is used as API documentation. The hosted service has its own terms and rate limits. Lookups run on demand, respect `Retry-After`, and use official sources after an error or index/version miss. Successful Context7 excerpts are cached locally for 24 hours, official excerpts for one hour. Documentation excerpts remain subject to the original sources' terms. [API guide](https://context7.com/docs/api-guide) · [MCP client reference](https://github.com/upstash/context7/blob/b1e3611e32a8b1369ae526cacdf335ddfd6e5fbb/packages/mcp/src/lib/api.ts) · [MIT license](https://github.com/upstash/context7/blob/b1e3611e32a8b1369ae526cacdf335ddfd6e5fbb/LICENSE) · [Upstash terms](https://upstash.com/legal/terms)
+
+### Decision model
+
+**Settings** → **Decision model** turns on a small decision model (`jev-latest`) that answers yes/no and pick-one questions in a fraction of a second. Add a TypeSafe or OpenRouter API key there; Minarbot stores it in Vault as a private secret that agents cannot read and sends it only to that provider. With both keys saved, **Auto** uses TypeSafe.
+
+- **Skip memory learning on small talk.** Before memory learns from a message, the decision model judges whether it holds anything worth remembering. Learning is skipped only when the model is fairly sure it does not.
+- **Route room requests.** A room request goes straight to the member the model picks when it is sure enough. Otherwise the routing model decides as before.
+- **Choose how to reply.** For each message you send, the model picks a written answer, a visual (a table, chart or cards) or a short form with buttons. The agent gets that pick as a note with your message and still decides; when the model is unsure, no note is added. Routines, workflows and work delegated between agents are skipped.
+
+The provider receives the message being judged or answered, or the room's name, purpose, members and recent requests. Each decision appears on the usage page. When the model is off, unreachable or unsure, Minarbot takes its usual path. [TypeSafe](https://typesafe.ai) · [OpenRouter decisions API](https://openrouter.ai/docs)
 
 ### Optional Vault keys
 

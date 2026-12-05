@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS machine_agent_setup_policy(
     allowed INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS computer_peer_messaging(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS mcp_server_tokens (
     id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL CHECK(kind IN ('session','peer')),
     name TEXT NOT NULL, agent TEXT REFERENCES agents(id), turn TEXT REFERENCES turns(id), scopes TEXT NOT NULL,

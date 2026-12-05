@@ -25,8 +25,9 @@
 //!
 //! `model/list` forwards the provider's `GET /models` as one catalog page.
 //! Provider or MCP failures become an `error` notification; `turn/interrupt`
-//! aborts the running turn without further output. Each input message's
-//! method, id and thread are appended to `fake-gateway-log.jsonl`.
+//! aborts the running turn without further output; `turn/steer` input joins
+//! it before the next provider request ([`super::steer`]). Each input
+//! message's method, id and thread are appended to `fake-gateway-log.jsonl`.
 
 mod conversation;
 
@@ -95,9 +96,8 @@ impl Peer {
 
     fn next_id(&self) -> u64 {
         self.with(|state| {
-            let id = state.next_id;
             state.next_id += 1;
-            id
+            state.next_id - 1
         })
     }
 
@@ -228,7 +228,7 @@ impl Peer {
             LOG,
             &json!({"stage": "provider-response", "pid": std::process::id(), "ok": response.is_ok()}),
         );
-        let response = response?;
+        let mut response = response?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("Gateway provider returned {}", status.as_u16()).into());
@@ -236,7 +236,6 @@ impl Peer {
         if body["stream"] != true {
             return Ok((response.json().await?, Vec::new()));
         }
-        let mut response = response;
         let mut pending: Vec<u8> = Vec::new();
         let mut lines: Vec<String> = Vec::new();
         let mut content = String::new();
@@ -375,16 +374,11 @@ fn function(tool: &Value) -> Value {
 }
 
 /// `isError` tool result, also for stdio servers.
-pub(super) fn tool_error_value(message: &str, status: Value) -> Value {
-    tool_error(message, status)
-}
-
-fn tool_error(message: &str, status: Value) -> Value {
+pub(super) fn tool_error(message: &str, status: Value) -> Value {
     json!({"isError": true, "content": [{"type": "text", "text": message}],
         "structuredContent": {"error": message, "status": status}})
 }
 
-/// Text the model sees for a tool result.
 /// Tool result text for the model: structured content when present; a
 /// result with fields beyond `content`/`isError` (Minarbot's `files`,
 /// `omitted`, `uncertain`) as its full JSON, as the Node provider saw it;
@@ -498,6 +492,7 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
                 "Stopped after {} tool steps. Tools are now disabled. Summarise what you did, what is left, and tell the user they can reply \"continue\". Do not claim unfinished work is complete.",
                 peer.budget)}));
         }
+        messages.extend(super::steer::take());
         let current = current_user.map_or(-1, |index| index as i64);
         let mut body_messages: Vec<Value> = messages
             .iter()
@@ -697,6 +692,9 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
             "item/completed",
             json!({"item": {"id": id, "type": "agentMessage", "text": content}}),
         );
+        if super::steer::more(&mut messages, &content) {
+            continue;
+        }
         // A provider answer without usage leaves the counts unknown, so the
         // peer reports no token usage for it.
         let usage = &value["usage"];
@@ -848,6 +846,7 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
+                super::steer::open(&prompt);
                 let additional = params["additionalContext"].clone();
                 // Attached images arrive as `image` items after the text.
                 let images: Vec<String> = params["input"]
@@ -892,6 +891,7 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                     }
                 });
             }
+            Some("turn/steer") => super::steer::codex(&peer.out, LOG, id, params),
             Some("turn/interrupt") => {
                 let key = params["threadId"]
                     .as_str()

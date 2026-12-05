@@ -17,6 +17,8 @@ struct Call {
     input_tokens: Value,
     output_tokens: Value,
     total_tokens: Value,
+    #[serde(default)]
+    cache_read_tokens: Value,
 }
 #[derive(Clone, PartialEq, Deserialize)]
 struct Report {
@@ -30,6 +32,9 @@ fn call_row(call: Call) -> impl IntoView {
     let purpose = match (call.phase.as_str(), call.purpose.as_str()) {
         ("image", _) => "Image generation",
         ("compaction", _) => "History summary",
+        ("decision_memory", _) => "Decision: memory learning",
+        ("decision_routing", _) => "Decision: room routing",
+        ("decision_ui", _) => "Decision: reply format",
         (_, "routing") => "Channel recipient selection",
         _ => "Agent or workflow reply",
     };
@@ -49,6 +54,8 @@ fn call_row(call: Call) -> impl IntoView {
             "openai-images" => "OpenAI Images-compatible",
             "gemini" => "Gemini GenerateContent",
             "anthropic" => "Anthropic Messages",
+            "typesafe" => "TypeSafe decision model",
+            "openrouter" => "OpenRouter decision model",
             _ => "OpenAI-compatible",
         }
         .into()
@@ -59,18 +66,23 @@ fn call_row(call: Call) -> impl IntoView {
     } else {
         call.account.unwrap_or_else(|| "Server default".into())
     };
-    let [input, output, total] =
-        [call.input_tokens, call.output_tokens, call.total_tokens].map(number);
+    let [input, cached, output, total] = [
+        call.input_tokens,
+        call.cache_read_tokens,
+        call.output_tokens,
+        call.total_tokens,
+    ]
+    .map(number);
     view! {
         <tr>
           <td><strong>{call.agent_name}</strong><br /><span class="k-field__hint">
             {call.model}<br />{account}<br />{date_time(call.created, "en-US")}</span>
             <div class="usage-call__compact k-field__hint">{provider()}<details><summary>"Details"</summary>
-              <div>{purpose}</div><div>{format!("Input {input} · Output {output} · Total {total}")}</div>
+              <div>{purpose}</div><div>{format!("Input {input} · Cached {cached} · Output {output} · Total {total}")}</div>
             </details></div>
           </td>
           <td>{provider()}</td><td>{purpose}</td><td>{status}</td>
-          <td class="is-num">{input}</td><td class="is-num">{output}</td><td class="is-num">{total}</td>
+          <td class="is-num">{input}</td><td class="is-num">{cached}</td><td class="is-num">{output}</td><td class="is-num">{total}</td>
         </tr>
     }
 }
@@ -110,6 +122,8 @@ pub fn panel() -> impl IntoView {
         ("Failed or canceled", "failed"),
         ("Disconnected", "interrupted"),
         ("Input tokens", "input_tokens"),
+        ("Cached input tokens", "cache_read_tokens"),
+        ("Cache write tokens", "cache_write_tokens"),
         ("Output tokens", "output_tokens"),
         ("Total tokens", "total_tokens"),
     ];
@@ -145,7 +159,7 @@ pub fn panel() -> impl IntoView {
             <Show when=move || query.error.with(String::is_empty)>{skeleton(3, "Loading usage...")}</Show>
           }>
             <div role="tabpanel" id="usage-calls-panel" aria-labelledby="usage-calls-tab" class="k-tabs__panel" hidden=move || !calls.get()>
-              {hint("Usage details", "Provider-reported counts since tracking began. Totals may be incomplete; failed or disconnected calls may still be billed. Tool responses count per call, not per message.")}
+              {hint("Usage details", "Provider-reported counts since tracking began. Input includes cached tokens. Totals may be incomplete; failed or disconnected calls may still be billed. Tool responses count per call, not per message.")}
               <div class="k-card set4-totals">
                 {totals.map(|(label, field)| view! { <Row title=text(label) trailing=content(move || view! {
                   {move || report.with(|value| value.as_ref().map(|value| number(value.summary[field].clone())))}
@@ -155,8 +169,8 @@ pub fn panel() -> impl IntoView {
                 {move || report.with(|value| value.as_ref().map(|value| {
                     if value.calls.is_empty() { return empty("No calls", icons().receipt).into_any(); }
                     view! { <div class="k-table-wrap"><table class="k-table usage-calls">
-                      <colgroup><col class="usage-agent-col" /><col class="usage-provider-col" /><col class="usage-purpose-col" /><col class="usage-status-col" /><col class="usage-number-col" span="3" /></colgroup>
-                      <thead><tr><th scope="col">"Agent and model"</th><th scope="col">"Provider"</th><th scope="col">"Purpose"</th><th scope="col">"Status"</th><th scope="col" class="is-num">"Input"</th><th scope="col" class="is-num">"Output"</th><th scope="col" class="is-num">"Total"</th></tr></thead>
+                      <colgroup><col class="usage-agent-col" /><col class="usage-provider-col" /><col class="usage-purpose-col" /><col class="usage-status-col" /><col class="usage-number-col" span="4" /></colgroup>
+                      <thead><tr><th scope="col">"Agent and model"</th><th scope="col">"Provider"</th><th scope="col">"Purpose"</th><th scope="col">"Status"</th><th scope="col" class="is-num">"Input"</th><th scope="col" class="is-num">"Cached"</th><th scope="col" class="is-num">"Output"</th><th scope="col" class="is-num">"Total"</th></tr></thead>
                       <tbody>{value.calls.iter().cloned().map(call_row).collect_view()}</tbody>
                     </table></div> }.into_any()
                 }))}

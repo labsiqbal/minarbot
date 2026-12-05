@@ -21,25 +21,33 @@ pub(super) fn remote_rows(
                     let status = machine_status(&machine.status);
                     let online = machine.status == "online";
                     let count = machine.agent_count.unwrap_or(machine.agents.len());
-                    let links = machine.agents.iter().filter_map(|agent| {
+                    // Hidden agents follow the others, marked as hidden.
+                    let agents = machine.agents.iter().filter(|agent| !agent.hidden).chain(machine.agents.iter().filter(|agent| agent.hidden));
+                    let links = agents.filter_map(|agent| {
                         if !format!("{} {}", agent.name, agent.role).to_lowercase().contains(&query) { return None; }
                         let path = format!("/machines/{}/agents/{}", machine.id, agent.id);
-                        let current = route_path() == path;
-                        let initial = agent.name.chars().next().map(|initial| initial.to_uppercase().to_string());
+                        let current = route_path().strip_prefix(&path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+                        let detail = if agent.hidden { "Hidden".to_owned() } else { agent.role.clone() };
+                        let actions = machine.agent_access.then(|| agent_profile::row_actions(lifecycle.on_machine(machine.id.clone()),
+                            agent.id.clone(), agent.name.clone(), agent.hidden, agent.visibility_revision, false));
                         Some(view! {
+                            <div class="sidebar-agent" on:contextmenu=agent_context_menu on:keydown=agent_menu_key>
                             <a class="bot-row" class:is-selected=current href=path aria-current=current.then_some("page")
                                 aria-label=format!("{} on {}", agent.name, machine.name)>
                                 <span class="bot-row__avatar">
-                                    <span class="avatar bs-avatar" aria-hidden="true">{initial}</span>
+                                    <span class="avatar bs-avatar" aria-hidden="true">{crate::mascot::face(&agent.name)}</span>
                                     <span class=if online { "status-dot is-online" } else { "status-dot is-offline" } role="img" aria-label=status></span>
                                 </span>
-                                <span class="bot-row__text"><span class="bot-row__name">{agent.name.clone()}</span><span class="bot-row__preview">{agent.role.clone()}</span></span>
-                            </a>
+                                <span class="bot-row__text"><span class="bot-row__name">{agent.name.clone()}</span><span class="bot-row__preview">{detail}</span></span>
+                            </a>{actions}
+                            </div>
                         })
                     }).collect_view();
                     if links.is_empty() && !query.is_empty() { return None; }
-                    let new_agent = (query.is_empty() && machine.agent_setup.can_create(&machine.status)).then(|| {
-                        let target = DialogTarget::Create(Some(machine.id.clone()));
+                    // With agent access the full form runs there; else the paired
+                    // machine's agent setup creates a simpler agent.
+                    let new_agent = (query.is_empty() && if machine.agent_access { online } else { machine.agent_setup.can_create(&machine.status) }).then(|| {
+                        let target = if machine.agent_access { DialogTarget::Machine(machine.id.clone(), None) } else { DialogTarget::Create(Some(machine.id.clone())) };
                         view! {
                             <button type="button" class="bot-list__empty" aria-label=format!("New agent on {}", machine.name)
                                 on:click=move |_| lifecycle.open(target.clone())>

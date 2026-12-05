@@ -67,6 +67,18 @@ async fn step(state: &AppState) -> Result<bool> {
         (work, secrets, model)
     };
     let (system, input) = work.prompt();
+    let content = crate::mcp::secrets::redact(string(&input, "content"), &secrets, false);
+    if work.extracting()
+        && !super::decisions::worth_learning(state, work.source(), string(&input, "role"), &content)
+            .await
+    {
+        // Nothing to learn: the message stays searchable as conversation history.
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        return Store::new(&guard.connection)
+            .apply_work(&work, r#"{"facts":[]}"#)
+            .map(|()| true)
+            .map_err(|_| Failure::storage());
+    }
     let messages = [
         json!({"role":"system","content":system}),
         json!({"role":"user","content":crate::mcp::secrets::redact(&input.to_string(),&secrets,false)}),

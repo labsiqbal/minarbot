@@ -31,7 +31,10 @@ use axum::{
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
@@ -183,6 +186,7 @@ pub struct Reply {
     step: Step,
     usage: Option<(u64, u64)>,
     delay: Option<Duration>,
+    gate: Option<Arc<AtomicBool>>,
     finish_reason: Option<String>,
 }
 
@@ -192,6 +196,7 @@ impl Reply {
             step,
             usage: None,
             delay: None,
+            gate: None,
             finish_reason: None,
         }
     }
@@ -244,6 +249,12 @@ impl Reply {
     /// Wait before answering.
     pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = Some(delay);
+        self
+    }
+
+    /// Answer only once `gate` is set, so a test decides when the reply ends.
+    pub fn until(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.gate = Some(gate);
         self
     }
 
@@ -531,6 +542,11 @@ async fn completion(State(shared): State<Shared>, headers: HeaderMap, body: Byte
     };
     if let Some(delay) = reply.delay {
         tokio::time::sleep(delay).await;
+    }
+    if let Some(gate) = &reply.gate {
+        while !gate.load(Ordering::SeqCst) && !*shared.stopping.borrow() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
     match &reply.step {
         Step::Hold => {

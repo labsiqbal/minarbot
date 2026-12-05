@@ -176,7 +176,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     }
     specs.extend(crate::mcp::execution::specs()?);
     if crate::files::rich_html::available(state, turn) {
-        specs.push(crate::files::components::spec());
+        specs.extend(crate::files::components::specs());
     }
     specs.extend(crate::computer::craft::specs(state));
     if turn["profile_setup"] == 1 {
@@ -234,8 +234,8 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     if matches!(name, "recall" | "reflect" | "search_history") {
         return super::memory::tool(state, turn, name, &args).await;
     }
-    if name == "render_component" {
-        return crate::files::components::run(state, turn, call, &args).await;
+    if crate::files::components::TOOLS.contains(&name) {
+        return crate::files::components::call(state, turn, call, name, &args).await;
     }
     if ["project_stack", "library_docs"].contains(&name) {
         let result = match super::library_docs::tool(state, turn, name, &args).await {
@@ -476,10 +476,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
 
 pub fn journal(db: &Connection, turn: &Value, call: &Value, result: &Value) -> Result<()> {
     if exists(db,"SELECT 1 FROM flow_tool_calls WHERE turn=? AND call_id=? UNION ALL SELECT 1 FROM generated_files WHERE turn=? AND call_id=?",[string(turn,"id"),string(call,"id"),string(turn,"id"),string(call,"id")])? {return Ok(());}
-    let recorded = if matches!(
-        string(&call["function"], "name"),
-        "html_render" | "html_preview" | "render_component" | "library_docs"
-    ) {
+    let recorded = if crate::files::components::own_table(string(&call["function"], "name")) {
         // Reply payloads have their own tables. Keep raw documents out of the tool journal.
         let mut recorded = call.clone();
         recorded["function"]["arguments"] = json!("{}");

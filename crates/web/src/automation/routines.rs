@@ -426,10 +426,9 @@ pub(crate) fn routines_page() -> impl IntoView {
                                         open.set(Some(value.clone()));
                                     }>{name.clone()}</button>{(flow_agents>1).then(|| kit::badge("neutral",format!("{flow_agents} agents")))}</td>
                                     <td><span class="routine-owner">{avatar.map(|agent| {
-                                        let first=agent.name.chars().next().map(|value|value.to_uppercase().to_string());
                                         let img=(agent.avatar_revision>0).then(||format!("/api/agents/{}/avatar/image?v={}",agent.id,agent.avatar_revision));
                                         view! { <span class="avatar bs-avatar routine-avatar" aria-hidden="true">
-                                            {img.map_or_else(||first.into_any(),|src|view!{<img src=src alt="" />}.into_any())}
+                                            {img.map_or_else(||crate::mascot::face(&agent.name),|src|view!{<img src=src alt="" />}.into_any())}
                                         </span> }
                                     })}<span>{owner}</span></span></td>
                                     <td>{row["project_name"].as_str().map_or_else(

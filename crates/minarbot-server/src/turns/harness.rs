@@ -154,7 +154,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
     }
     specs.extend(crate::mcp::execution::specs()?);
     if crate::files::rich_html::available(state, turn) {
-        specs.push(crate::files::components::spec());
+        specs.extend(crate::files::components::specs());
     }
     if super::goals::offer_tools(state, db, turn)? {
         specs.extend(super::goals::specs());

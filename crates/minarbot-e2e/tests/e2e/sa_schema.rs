@@ -19,6 +19,7 @@ const PUSH: &str = include_str!("../../../minarbot-server/src/push/schema.sql");
 const FILES: &str = include_str!("../../../minarbot-server/src/files/schema.sql");
 const LIBRARY_DOCS: &str =
     include_str!("../../../minarbot-server/src/turns/library_docs/schema.sql");
+const DECISIONS: &str = include_str!("../../../minarbot-server/src/turns/decisions/schema.sql");
 const MEMORY_SCHEMA: &str = include_str!("../../../minarbot-memory/src/schema.sql");
 const MEMORY_RETAIN: &str = include_str!("../../../minarbot-memory/src/retain.sql");
 const MEMORY_REFLECT: &str = include_str!("../../../minarbot-memory/src/reflect.sql");
@@ -163,6 +164,7 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         "ALTER TABLE agents ADD COLUMN library_docs_access INTEGER NOT NULL DEFAULT 1 CHECK(library_docs_access IN(0,1))",
     )?;
     db.execute_batch(LIBRARY_DOCS)?;
+    db.execute_batch(DECISIONS)?;
     // SSH routes and the Tailscale origin for machines (#94).
     db.execute_batch(
         "CREATE TABLE ssh_machine_routes ( id TEXT PRIMARY KEY, environment_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL CHECK(json_valid(data)) ) STRICT;
@@ -171,6 +173,15 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     // Agent setup permission for paired machines (#144).
     db.execute_batch(
         "CREATE TABLE machine_agent_setup_policy( environment_id TEXT PRIMARY KEY REFERENCES paired_machines(environment_id) ON DELETE CASCADE, allowed INTEGER NOT NULL ) STRICT;",
+    )?;
+    // Prompt-cache token counts per provider call.
+    db.execute_batch(
+        "ALTER TABLE provider_calls ADD COLUMN cache_read_tokens INTEGER;
+         ALTER TABLE provider_calls ADD COLUMN cache_write_tokens INTEGER;",
+    )?;
+    // Agent access a paired machine offers, as its last roster said.
+    db.execute_batch(
+        "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
     )?;
     // What each saved harness session has already received (#25).
     db.execute_batch(
