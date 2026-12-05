@@ -12,7 +12,7 @@ type Palette = {
 
 const minarbot = {
   light: { background: '#FCFCFC', foreground: '#1C1C1C', card: '#FFFFFF', muted: '#F1F1F1', mutedForeground: '#5A5A5A', popover: '#FFFFFF', primary: '#4F55D9', primaryForeground: '#FFFFFF', secondary: '#E9E9E9', accent: '#E7E8FB', border: '#C9C9C9', ring: '#4F55D9', destructive: '#C62835', destructiveForeground: '#FFFFFF', sidebarBackground: '#F5F5F5', userBubble: '#E2E3FA', },
-  dark: { background: '#121212', foreground: '#F5F5F5', card: '#161616', muted: '#282828', mutedForeground: '#B8B8B8', popover: '#1F1F1F', primary: '#6B71F2', primaryForeground: '#121212', secondary: '#303030', accent: '#282B5C', border: '#555555', ring: '#9DA1FF', destructive: '#FF6B6B', destructiveForeground: '#121212', sidebarBackground: '#0E0E0E', userBubble: '#30315A', },
+  dark: { background: '#121212', foreground: '#F5F5F5', card: '#161616', muted: '#282828', mutedForeground: '#B8B8B8', popover: '#1F1F1F', primary: '#5A60E8', primaryForeground: '#FFFFFF', secondary: '#303030', accent: '#282B5C', border: '#555555', ring: '#9DA1FF', destructive: '#FF6B6B', destructiveForeground: '#121212', sidebarBackground: '#0E0E0E', userBubble: '#30315A', },
 } satisfies Record<ColorMode, Palette>;
 
 // Palettes and sRGB contrast helpers adapted from MIT-licensed code (NOTICE.hermes).
