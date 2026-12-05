@@ -4,6 +4,22 @@ pub(super) fn body(text: String, base: String) -> impl IntoView {
     view! { <div class="markdown" inner_html=markdown(&text, &base, None)></div> }
 }
 
+/// A readable name for a tool step: a shell command or file edit by its
+/// action, any other tool by its own name in sentence case.
+pub(super) fn step_title(name: &str) -> String {
+    match name {
+        "commandExecution" | "exec_command" | "Bash" | "bash" => "Run shell".into(),
+        "fileChange" | "apply_patch" | "Edit" | "MultiEdit" => "Edit files".into(),
+        _ => {
+            let title = name.rsplit("__").next().unwrap_or(name).replace(['_', '-'], " ");
+            let mut letters = title.chars();
+            letters.next().map_or_else(String::new, |first| {
+                format!("{}{}", first.to_uppercase(), letters.as_str())
+            })
+        }
+    }
+}
+
 pub(super) fn activity_label(turn: &Turn, now: f64) -> String {
     if turn.active() && turn.waiting_for_answer() {
         return "Waiting for your answer".into();
@@ -250,7 +266,10 @@ pub(super) fn turn_view(
                                 p.seq == step.seq && p.segment.as_deref() == Some(step.id.as_str())
                             }))
                 })
-                .map(|step| (step.kind == "text", step.text.clone()))
+                .map(|step| match step.kind.as_str() {
+                    "tool" => (false, step_title(&step.text)),
+                    kind => (kind == "text", step.text.clone()),
+                })
                 .collect::<Vec<_>>();
             if turn.room.is_none() {
                 if let Some(routing) = turn.routing.as_deref() {
@@ -307,12 +326,12 @@ pub(super) fn turn_view(
                 let title = tool["title"]
                     .as_str()
                     .filter(|title| !title.is_empty())
-                    .unwrap_or(name);
+                    .map_or_else(|| step_title(name), str::to_owned);
                 if !steps
                     .iter()
-                    .any(|(prose, text)| !prose && (text == name || text == title))
+                    .any(|(prose, text)| !prose && (text == name || *text == title || *text == step_title(name)))
                 {
-                    steps.push((false, title.to_owned()));
+                    steps.push((false, title));
                 }
             }
             steps

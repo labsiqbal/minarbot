@@ -375,15 +375,7 @@ fn inspection(run: Value) -> impl IntoView {
         let data = native.or(tool).unwrap_or(&Value::Null);
         let state = inspection_step_state(native, tool, status);
         let name = data["name"].as_str().unwrap_or_default();
-        let title = data["title"].as_str().map(str::to_owned).unwrap_or_else(|| match name {
-            "commandExecution" | "exec_command" | "Bash" | "bash" => "Run shell".into(),
-            "fileChange" | "apply_patch" | "Edit" | "MultiEdit" => "Edit files".into(),
-            _ => {
-                let title = name.rsplit("__").next().unwrap_or(name).replace(['_', '-'], " ");
-                let mut letters = title.chars();
-                letters.next().map_or_else(String::new, |first| format!("{}{}", first.to_uppercase(), letters.as_str()))
-            }
-        });
+        let title = data["title"].as_str().map(str::to_owned).unwrap_or_else(|| super::turn::step_title(name));
         let field = |key: &str| native.and_then(|value| value[key].as_str()).or_else(|| tool.and_then(|value| value[key].as_str()));
         let started = field("started");
         let ended = field("finished");

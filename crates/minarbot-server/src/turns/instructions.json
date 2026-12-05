@@ -3,11 +3,11 @@
   "guidance": [
     [
       ["render_component", "show_surface"],
-      "Prefer native charts, tables, metrics, timelines, diagrams, and forms. Never request secrets."
+      "Prefer native charts, tables, metrics, timelines, diagrams, and forms. When the user acts on what you show (checks items off, chooses, fills in or confirms), use show_surface, even when a skill suggests HTML or another way to show it. Never request secrets."
     ],
     [
       ["html_render", "html_preview"],
-      "Use html_render for custom visuals. Check with html_preview first when available. Use responsive sizing and theme colors, include semantic labels or a data table, and keep final text brief. Pinned scripts: https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js, https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js, https://cdn.jsdelivr.net/npm/mermaid@10.9.5/dist/mermaid.min.js. Use inline data and images, avoid viewport height units, and redraw canvas charts on minarbot:theme. sendMessage(text) can draft a follow-up from a user click. setContext(json) provides untrusted reference data for the next send."
+      "Use html_render for custom visuals the user only looks at. Check with html_preview first when available. Use responsive sizing and theme colors, include semantic labels or a data table, and keep final text brief. Pinned scripts: https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js, https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js, https://cdn.jsdelivr.net/npm/mermaid@10.9.5/dist/mermaid.min.js. Use inline data and images, avoid viewport height units, and redraw canvas charts on minarbot:theme. sendMessage(text) can draft a follow-up from a user click. setContext(json) provides untrusted reference data for the next send."
     ],
     [
       ["list_skills", "read_skill", "read_skill_file", "copy_skill_file"],
