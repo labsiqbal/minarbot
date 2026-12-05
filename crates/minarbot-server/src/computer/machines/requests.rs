@@ -18,6 +18,19 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+/// What the owner can do about a refusal from another machine. Only these
+/// known answers are shown, never text the other machine chose.
+fn refusal(value: &Value) -> Option<(u16, &'static str)> {
+    if value["code"] == "device_pairing_required" {
+        return Some((502, "The other machine asks machines for browser sign-in. Update Minarbot there, then try again."));
+    }
+    Some(match value["error"].as_str()? {
+        "Pairing request is invalid or expired." => (400, "The other machine refused the pairing code. It may be wrong, expired or already used, or this machine is still paired there. Create a new code on the other machine."),
+        "Too many pairing attempts. Try again in two minutes." => (429, "The other machine received too many pairing attempts. Try again in two minutes."),
+        "Update is being verified. Retry after restart." => (503, "The other machine is finishing an update. Try again in a minute."),
+        _ => return None,
+    })
+}
 fn rejection(status: u16, update: bool, value: Option<&Value>) -> Failure {
     if update {
         if let Some(failure) = value.and_then(|v| {
@@ -50,6 +63,8 @@ fn rejection(status: u16, update: bool, value: Option<&Value>) -> Failure {
             "Remote machine rejected the update (HTTP {status}).{}",
             reason.map(|r| format!(" {r}")).unwrap_or_default()
         )
+    } else if let Some((status, reason)) = value.and_then(refusal) {
+        return error(status, reason);
     } else {
         "Remote machine rejected the request.".to_owned()
     };
@@ -349,9 +364,6 @@ async fn remote_with_client(
         }
         if agent_setup && matches!(status.as_u16(), 401 | 403) {
             return Err(error(403, AGENT_SETUP_PERMISSION));
-        }
-        if !status.is_success() && !update && !agent_setup {
-            return Err(rejection(status.as_u16(), false, None));
         }
         if response.url().origin().ascii_serialization() != origin
             || response.content_length().is_some_and(|n| n > 128 * 1024)
