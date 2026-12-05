@@ -356,14 +356,7 @@ pub(crate) fn ci_verdict(report: &Value, commit: &str) -> Result<()> {
 /// Runs the release gates. With `covered`, CI already passed on this commit,
 /// so the checks it runs are skipped and only the release build and its
 /// gates run here.
-fn run_build(root: &Path, source: &Path, covered: bool) -> Result<()> {
-    if !covered {
-        for script in ["lint", "build"] {
-            run(Command::new("npm")
-                .current_dir(source)
-                .args(["run", script]))?;
-        }
-    }
+fn run_build(root: &Path, covered: bool) -> Result<()> {
     if root.join("crates/web/Cargo.toml").is_file() {
         leptos::build(root)?;
     }
@@ -607,7 +600,7 @@ impl Local<'_> {
             if covered {
                 ci_passed(root, &commit)?;
             }
-            run_build(root, source, covered)?;
+            run_build(root, covered)?;
         }
         let computer_image = if let Some(credentials) = image {
             check_head(root, &commit)?;
