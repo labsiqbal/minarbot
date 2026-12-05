@@ -1,9 +1,5 @@
 import { createSpeechPlayer, voiceKey } from '../shared/speech';
 import { speechPreferenceStore } from '../shared/speech-preference';
-import { messageRanges } from './ui/messageFindRanges';
-import { turnActivitySteps } from './ui/transcript';
-import { forwardWheelToTimeline } from './ui/timelineMinimapWheel';
-import { resolveTimelineMinimapPreview } from './ui/timelineMinimapItems';
 import { marked, type Tokens } from 'marked';
 import { markdownLink } from './markdown-link';
 import { resultTarget, type ResultTarget } from './navigation';
@@ -257,70 +253,8 @@ function record(state: (value: string) => void, file: (value: File) => void, err
   return [session.stop, session.cancel];
 }
 
-const messageTime = (value: string) => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-
-function findMatches(viewport: HTMLElement, query: string) {
-  const ranges = messageRanges(viewport, query);
-  if ('highlights' in CSS) {
-    const highlights = new Highlight();
-    for (const range of ranges) highlights.add(range);
-    CSS.highlights.set('message-find', highlights);
-  }
-  return ranges;
-}
-
-function selectMatch(viewport: HTMLElement, range: Range | undefined, scroll: boolean) {
-  if ('highlights' in CSS) CSS.highlights.set('message-find-current', new Highlight(...(range ? [range] : [])));
-  if (scroll && range) {
-    const top = parseFloat(getComputedStyle(viewport).scrollPaddingTop);
-    viewport.scrollTop += range.getBoundingClientRect().top - viewport.getBoundingClientRect().top - top - 16;
-  }
-}
-
-function clearMatches() {
-  if ('highlights' in CSS) {
-    CSS.highlights.delete('message-find');
-    CSS.highlights.delete('message-find-current');
-  }
-}
-
-function bindTurnTabStops(transcript: HTMLElement) {
-  const actions = 'article.turn-block :is(button, a[href], input, textarea, select, [contenteditable="true"], summary)';
-  const reset = (element: HTMLElement) => {
-    if (element.tabIndex !== -1 && !element.closest('form, dialog, [role="menu"], [role="listbox"]')) element.tabIndex = -1;
-  };
-  const observer = new MutationObserver(records => {
-    for (const record of records) for (const node of record.addedNodes) {
-      if (!(node instanceof HTMLElement)) continue;
-      if (node.matches(actions)) reset(node);
-      node.querySelectorAll<HTMLElement>(actions).forEach(reset);
-    }
-  });
-  observer.observe(transcript, { childList: true, subtree: true });
-  transcript.querySelectorAll<HTMLElement>(actions).forEach(reset);
-  return () => observer.disconnect();
-}
-
 function postKeepalive(path: string, body: string) {
   void fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
-}
-
-function workLog(turn: string, name: string) {
-  return JSON.stringify(turnActivitySteps(JSON.parse(turn), name));
-}
-
-function bindTimelineWheel(rail: HTMLElement, viewport: HTMLElement, navigate: () => void) {
-  const handler = (event: WheelEvent) => {
-    if (event.defaultPrevented || event.ctrlKey || !event.deltaY) return;
-    navigate();
-    forwardWheelToTimeline(event, viewport);
-  };
-  rail.addEventListener('wheel', handler, { passive: false });
-  return () => rail.removeEventListener('wheel', handler);
-}
-
-function minimapPreview(text: string) {
-  return resolveTimelineMinimapPreview({ id: '', rowIndex: 0, userText: null, assistantText: text })?.assistantText ?? '';
 }
 
 function speechPlayback(listener: (enabled: boolean, owner: string, playing: boolean, error: string) => void) {
@@ -360,5 +294,5 @@ function speechPlayback(listener: (enabled: boolean, owner: string, playing: boo
   };
 }
 
-export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
+export const browserAdapter = { copyPanelFile, downloadWorkspace, postKeepalive, speechPlayback, record, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
   writeClipboard: copyText };
