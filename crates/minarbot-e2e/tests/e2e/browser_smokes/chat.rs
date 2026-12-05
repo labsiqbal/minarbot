@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod markdown;
 mod remote;
 mod steps;
 mod transfer;

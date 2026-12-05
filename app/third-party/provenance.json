@@ -1347,14 +1347,13 @@
         "splitMarkdownBlocks"
       ],
       "localPaths": [
-        "app/src/ui/markdownStreamBlocks.ts",
-        "app/src/Markdown.ts"
+        "crates/web/src/markdown/blocks.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Copy conservative blank-line/fence splitter and preserve whole-document fallback; memoized completed blocks retain DOM through partial/final transitions.",
-      "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
+      "adaptation": "Port the conservative blank-line/fence splitter to Rust and preserve whole-document fallback; memoized completed blocks retain DOM through partial/final transitions.",
+      "compatibilityCheck": "crates/web/src/markdown/tests.rs; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/markdownStreamBlocks.test.tsx",
@@ -2349,7 +2348,7 @@
         "Route"
       ],
       "localPaths": [
-        "app/src/navigation.ts",
+        "crates/web/src/markdown/link.rs",
         "app/src/hooks/useAppRoute.ts",
         "app/server.ts"
       ],

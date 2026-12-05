@@ -29,7 +29,7 @@ pub(super) fn report(chat: Chat, row: RwSignal<Turn>, report: Report) -> impl In
                 <time datetime=move || row.with(|turn| turn.created.clone())>{move || row.with(|turn| message_time(&turn.created))}</time>
             </div>
             <div class="legacy routine-report__body">{move || replies.with(|(reply, files)| {
-                let html = markdown(reply, &chat.base(), serde_json::to_string(files).ok());
+                let html = markdown(reply, &chat.base(), serde_json::to_string(files).ok().as_deref());
                 view! { <div class="markdown" inner_html=html></div> }
             })}</div>
             {href.map(|href| view! { <a class="k-link" href=href>"Open full run"</a> })}

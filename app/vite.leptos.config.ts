@@ -12,7 +12,6 @@ export default defineConfig({
   publicDir: false,
   resolve: { alias: {
     'minarbot-conversation-adapter': conversation,
-    'minarbot-workflow-markdown': fileURLToPath(new URL('./src/workflow-markdown.ts', import.meta.url)),
   } },
   build: {
     reportCompressedSize: false,

@@ -242,11 +242,7 @@ pub(super) fn turn_view(
             if !outputs.with(Vec::is_empty) {
                 return vec![(0, text.clone())];
             }
-            markdown_blocks(text)
-                .iter()
-                .enumerate()
-                .filter_map(|(index, block)| Some((index, block.as_string()?)))
-                .collect::<Vec<_>>()
+            markdown_blocks(text).into_iter().enumerate().collect::<Vec<_>>()
         })
     });
     let activity = Memo::new(move |_| {
@@ -473,7 +469,7 @@ pub(super) fn turn_view(
                                 <For each=move || blocks.get() key=|(index, block): &(usize, String)| (*index, block.clone())
                                     children=move |(_, block)| {
                                         let scope = text_base.clone();
-                                        view! { <div class="markdown" inner_html=move || markdown(&block, &scope, serde_json::to_string(&outputs.get()).ok())></div> }
+                                        view! { <div class="markdown" inner_html=move || markdown(&block, &scope, serde_json::to_string(&outputs.get()).ok().as_deref())></div> }
                                     } />
                             </div>
                             <span class="stream-caret" aria-hidden="true" hidden=move || !streaming.get()></span>

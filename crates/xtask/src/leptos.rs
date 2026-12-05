@@ -26,11 +26,9 @@ const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
     ("app", &["--features", "workspace"], 431_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
-/// Defines the app's browser adapters before its Wasm loads: workflow
-/// Markdown, and the conversation adapter, fetched at once on chat routes.
-const APP_PRELUDE: &str = "globalThis.minarbotWorkflowMarkdown = (text, scope) =>
-  import('minarbot-workflow-markdown').then(({ renderWorkflowMarkdown }) => renderWorkflowMarkdown(text, scope));
-let conversation;
+/// Defines the app's browser adapter before its Wasm loads: the
+/// conversation adapter, fetched at once on chat routes.
+const APP_PRELUDE: &str = "let conversation;
 globalThis.minarbotLoadConversation = () => conversation ??= import('minarbot-conversation-adapter')
   .then(({ browserAdapter }) => { globalThis.MinarbotConversation = browserAdapter; })
   .catch(error => { conversation = undefined; throw error; });
