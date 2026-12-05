@@ -7,6 +7,14 @@ pub(super) struct Status {
     branch: Option<String>,
     #[serde(rename = "changedFiles", default)]
     pub changed_files: Vec<Changed>,
+    /// Every changed file; a large change set lists only the first ones.
+    #[serde(rename = "dirtyCount", default)]
+    dirty_count: usize,
+}
+impl Status {
+    pub(super) fn changed(&self) -> usize {
+        self.dirty_count.max(self.changed_files.len())
+    }
 }
 #[derive(Clone, PartialEq, Deserialize)]
 pub(super) struct Changed {
@@ -158,6 +166,9 @@ pub(super) fn panel(chat: Chat, status: RwSignal<Option<Result<Status, String>>>
                 .unwrap_or_default()
         })
     });
+    let total = Memo::new(move |_| {
+        status.with(|status| status.as_ref().and_then(|value| value.as_ref().ok()).map_or(0, Status::changed))
+    });
     let file = Memo::new(move |_| {
         files.with(|files| {
             files
@@ -187,7 +198,7 @@ pub(super) fn panel(chat: Chat, status: RwSignal<Option<Result<Status, String>>>
                 <h2 class="k-section__title"><span class="right-panel__branch"><span class="appearance-icon" inner_html=icons.branch></span>
                     {move || status.with(|status| status.as_ref().and_then(|value| value.as_ref().ok()).and_then(|value| value.branch.clone()).unwrap_or_else(|| "Detached HEAD".into()))}
                 </span></h2>
-                <div class="k-section__actions"><span class="k-badge is-neutral">{move || format!("{} changed", files.with(Vec::len))}</span></div>
+                <div class="k-section__actions"><span class="k-badge is-neutral">{move || format!("{} changed", total.get())}</span></div>
             </div></section>
             {move || files.with(Vec::is_empty).then(|| files::empty("Working tree clean"))}
             <div class="right-panel__changed-files" aria-label="Changed files" hidden=move || files.with(Vec::is_empty)>
@@ -207,6 +218,9 @@ pub(super) fn panel(chat: Chat, status: RwSignal<Option<Result<Status, String>>>
                         </span></button></div> }
                     } />
                 </div>
+                {move || (total.get() > files.with(Vec::len)).then(|| view! {
+                    <p class="source-control__hint">{format!("Showing the first {} of {} changed files.", files.with(Vec::len), total.get())}</p>
+                })}
             </div>
             <div class="right-panel__preview-head" hidden=move || file.with(Option::is_none)>
                 <span class="right-panel__path" title=move || file.get()>{file}</span>

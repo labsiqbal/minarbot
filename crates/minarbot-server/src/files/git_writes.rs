@@ -30,7 +30,7 @@ impl Drop for IndexLock {
         let _ = fs::remove_file(&self.0);
     }
 }
-fn io<T>(result: std::io::Result<T>) -> Result<T> {
+pub(super) fn io<T>(result: std::io::Result<T>) -> Result<T> {
     result.map_err(|_| error(400, "Git operation failed or exceeded its output limit."))
 }
 fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -42,7 +42,7 @@ fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Resul
             .connection,
     )
 }
-fn hash(value: &Value) -> String {
+pub(super) fn hash(value: &Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 fn sorted(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -79,7 +79,12 @@ fn check_path(root: &Path, value: &str) -> Result<()> {
     }
     Ok(())
 }
-async fn command(root: &Path, a: &[String], env: &[(&str, &str)], input: &[u8]) -> Result<Vec<u8>> {
+pub(super) async fn command(
+    root: &Path,
+    a: &[String],
+    env: &[(&str, &str)],
+    input: &[u8],
+) -> Result<Vec<u8>> {
     Ok(run_input(root, a, &[], LISTING, false, env, input).await?.0)
 }
 async fn string(root: &Path, a: &[String], env: &[(&str, &str)], input: &[u8]) -> Result<String> {
@@ -620,22 +625,30 @@ async fn commit(repo: &Repo, value: &Value) -> Result<Value> {
     io(io(workspace::open_directory(parent))?.sync_all())?;
     Ok(json!({"committed":true,"hash":next,"paths":selected}))
 }
-fn publish(root: &Path, file: &str, bytes: &[u8], mode: &str, replace: bool) -> Result<()> {
+/// Creates the folders of `parent` under `root` without following a link.
+pub(super) fn folders(root: &Path, parent: &str) -> Result<PathBuf> {
+    let mut directory = root.to_owned();
+    for part in parent.split('/').filter(|part| !part.is_empty()) {
+        let fd = io(workspace::open_directory(&directory))?;
+        match at::mkdirat(&fd, part, Mode::RWXU) {
+            Ok(()) => io(fd.sync_all())?,
+            Err(rustix::io::Errno::EXIST) => (),
+            Err(e) => return Err(error(400, e.to_string())),
+        }
+        directory.push(part);
+    }
+    Ok(directory)
+}
+pub(super) fn publish(
+    root: &Path,
+    file: &str,
+    bytes: &[u8],
+    mode: &str,
+    replace: bool,
+) -> Result<()> {
     path(file)?;
     let (parent, name) = file.rsplit_once('/').unwrap_or(("", file));
-    let mut directory = root.to_owned();
-    if !parent.is_empty() {
-        for part in parent.split('/') {
-            let fd = io(workspace::open_directory(&directory))?;
-            match at::mkdirat(&fd, part, Mode::RWXU) {
-                Ok(()) => io(fd.sync_all())?,
-                Err(rustix::io::Errno::EXIST) => (),
-                Err(e) => return Err(error(400, e.to_string())),
-            }
-            directory.push(part);
-        }
-    }
-    let fd = io(workspace::open_directory(&directory))?;
+    let fd = io(workspace::open_directory(&folders(root, parent)?))?;
     let staged = format!(".minarbot-git-{}.tmp", uuid::Uuid::new_v4());
     let result = (|| {
         let permissions = if mode == "100755" {
@@ -665,77 +678,6 @@ fn publish(root: &Path, file: &str, bytes: &[u8], mode: &str, replace: bool) -> 
         Err(e) => return Err(error(400, e.to_string())),
     }
     result
-}
-async fn worktree(repo: &Repo, data_dir: &Path, name: &str) -> Result<Value> {
-    if !repo.prefix.is_empty() {
-        return Err(error(400,"Worktree creation requires a binding to the repository root; a subdirectory binding cannot copy sibling files."));
-    }
-    io(workspace::open_directory(data_dir))?;
-    if !data_dir.starts_with(repo.root.parent().ok_or_else(Failure::storage)?)
-        || data_dir.starts_with(&repo.directory)
-    {
-        return Err(error(400,"Managed data storage must be outside the workspace and inside the repository root parent. Host approval is required for another location."));
-    }
-    let head = repo
-        .head
-        .as_deref()
-        .ok_or_else(|| error(400, "Commit the repository before creating a worktree."))?;
-    let entries = tree(repo, head).await?;
-    if entries.len() > 1000 {
-        return Err(error(400, "Worktree exceeds 1000 regular files."));
-    }
-    let mut contents = Vec::new();
-    let mut total = 0;
-    for entry in entries {
-        let bytes = run(
-            &repo.directory,
-            &args(&["cat-file", "blob", &entry.hash]),
-            &[],
-            10 * 1024 * 1024,
-            false,
-        )
-        .await?
-        .0;
-        total += bytes.len();
-        if total > 32 * 1024 * 1024 {
-            return Err(error(400, "Worktree exceeds 32 MiB."));
-        }
-        contents.push((entry, bytes));
-    }
-    let mut parent = data_dir.to_owned();
-    let key = hash(&json!(repo.root));
-    for part in ["worktrees", &key[..16]] {
-        parent.push(part);
-        match fs::DirBuilder::new().mode(0o700).create(&parent) {
-            Ok(()) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-            Err(e) => return Err(error(400, e.to_string())),
-        }
-        io(workspace::open_directory(&parent))?;
-    }
-    let location = parent.join(uuid::Uuid::new_v4().to_string());
-    command(
-        &repo.directory,
-        &args(&[
-            "worktree",
-            "add",
-            "--no-checkout",
-            "-b",
-            name,
-            "--",
-            location.to_str().ok_or_else(Failure::storage)?,
-            head,
-        ]),
-        &[],
-        &[],
-    )
-    .await?;
-    io(workspace::open_directory(&location))?;
-    command(&location, &args(&["read-tree", head]), &[], &[]).await?;
-    for (entry, bytes) in contents {
-        publish(&location, &entry.path, &bytes, &entry.mode, false)?;
-    }
-    Ok(json!({"created":true,"branch":name,"path":location}))
 }
 pub async fn execute(
     state: &AppState,
@@ -788,7 +730,7 @@ pub async fn execute(
         )
         .await?;
         if name == "git_create_worktree" {
-            return worktree(
+            return super::worktree::create(
                 &repo,
                 state
                     .config
@@ -1383,7 +1325,7 @@ mod tests {
             );
         }
         let repo = repository(&binding, true).await?;
-        assert!(worktree(&repo, &workspace, "denied")
+        assert!(super::super::worktree::create(&repo, &workspace, "denied")
             .await
             .is_err_and(|error| error.message.contains("Host approval")));
         io(std::os::unix::fs::symlink(
@@ -1649,7 +1591,7 @@ mod tests {
         )
         .await
         .is_err_and(|e| e.message.contains("Nothing to commit")));
-        assert!(worktree(&repo, &dir.0, "forbidden")
+        assert!(super::super::worktree::create(&repo, &dir.0, "forbidden")
             .await
             .is_err_and(|e| e.message.contains("binding to the repository root")));
         Ok(())

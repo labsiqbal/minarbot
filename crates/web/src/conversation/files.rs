@@ -258,7 +258,7 @@ pub(super) fn panel(
                 })>
                     {move || git.with(|git| git.as_ref().and_then(|value| value.as_ref().ok()).filter(|status| status.is_repo)
                         .map(|status| view! { <button type="button" class="right-panel__nav-row k-btn k-btn--ghost k-btn--md" on:click=move |_| chat.select_tab("diff")>
-                            <span class="appearance-icon" inner_html=icons.diff.clone()></span>"Source control" <span class="k-badge is-neutral">{format!("{} changed", status.changed_files.len())}</span>
+                            <span class="appearance-icon" inner_html=icons.diff.clone()></span>"Source control" <span class="k-badge is-neutral">{format!("{} changed", status.changed())}</span>
                         </button> }))}
                     <button type="button" class="right-panel__nav-row k-btn k-btn--ghost k-btn--md" hidden=move || !has_preview()
                         on:click=move |_| chat.select_tab("preview")><span class="appearance-icon" inner_html=icons.globe></span>"Preview artifacts"</button>
