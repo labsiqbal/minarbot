@@ -25,8 +25,12 @@ fn source(request: &ModelRequest) -> Option<String> {
                 .iter()
                 .any(|prefix| content.starts_with(prefix));
             // A streamed tool step folds to `content: ""` (the Node API runtime
-            // sent `null`), which is not an answer.
-            let answered = messages.get(index + 1).is_some_and(|next| {
+            // sent `null`), which is not an answer. A steer may sit between the
+            // source and its answer.
+            let reply = messages[index + 1..]
+                .iter()
+                .find(|next| next["role"] != "user");
+            let answered = reply.is_some_and(|next| {
                 next["role"] == "assistant"
                     && next["content"]
                         .as_str()
