@@ -22,6 +22,7 @@ mod routines;
 mod screen;
 mod state;
 mod turn;
+mod vnc;
 
 use std::{collections::HashMap, time::Duration};
 
@@ -474,9 +475,6 @@ extern "C" {
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = messageTime)]
     fn message_time(value: &str) -> String;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
-    async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = markdownBlocks)]
     fn markdown_blocks(text: &str) -> js_sys::Array;
