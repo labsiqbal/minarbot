@@ -29,6 +29,10 @@ Use `read_update_status` to answer questions about the running version and updat
 
 [[settings.backup]] downloads a backup of all conversations, files, instructions and webhook secrets. The file is not encrypted. Restore runs on the command line: `./bin/minarbot-server restore workspace BACKUP.sqlite --db /new-directory/minarbot.sqlite`, then point `MINARBOT_DATA_DIR` at that directory. A restored workspace starts with schedules, webhooks and script access off, and unfinished work held for review.
 
+# Updates
+
+Use `read_update_status` to answer questions about the running version and updates. `current` is the running version and `available` is a newer release, if any. When `launcherAvailable` is false, this Minarbot runs outside its launcher, for example a development or preview build, and cannot update itself: say so and suggest updating the installed Minarbot. When the user wants the update, propose `install_guide_update` with the available version. After Apply, Minarbot downloads and verifies the release, then restarts, so this conversation pauses briefly. If the new version fails to start, Minarbot returns to the previous version and restores its data. Open [[settings.updates]] to follow progress or update paired machines.
+
 # Skills
 
 Skills are reusable instructions with optional files. Open [[settings.skills]] and use **Create skill**, or **Import** a folder, a ZIP or a Minarbot skill export. The folder's `SKILL.md` starts with YAML frontmatter: a lowercase-hyphen `name` (the ZIP folder must match it) and a `description` of when to use it, up to 1024 characters. Other allowed keys are `license`, `compatibility` and `metadata`. Instructions hold up to 16000 characters, and a skill up to 32 files. Install a version on an agent, and enable or disable it there under **Installed**. **Packs** install a set of skills together.
