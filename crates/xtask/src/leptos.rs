@@ -1,3 +1,7 @@
+mod config;
+mod css;
+mod themes;
+
 use super::{copy, output, private_stage, run, sha256, Result};
 use serde_json::json;
 use std::{
@@ -8,6 +12,8 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+
+mod vendor;
 
 const VERSION: &str = "0.2.130";
 const WASM_PROFILE: &str = "wasm-release";
@@ -22,11 +28,9 @@ const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
     ("app", &["--features", "workspace"], 431_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
-/// Defines the app's browser adapters before its Wasm loads: workflow
-/// Markdown, and the conversation adapter, fetched at once on chat routes.
-const APP_PRELUDE: &str = "globalThis.minarbotWorkflowMarkdown = (text, scope) =>
-  import('minarbot-workflow-markdown').then(({ renderWorkflowMarkdown }) => renderWorkflowMarkdown(text, scope));
-let conversation;
+/// Defines the app's browser adapter before its Wasm loads: the
+/// conversation adapter, fetched at once on chat routes.
+const APP_PRELUDE: &str = "let conversation;
 globalThis.minarbotLoadConversation = () => conversation ??= import('minarbot-conversation-adapter')
   .then(({ browserAdapter }) => { globalThis.MinarbotConversation = browserAdapter; })
   .catch(error => { conversation = undefined; throw error; });
@@ -231,23 +235,20 @@ fn split_wasm(
     Ok((primary, prefetches))
 }
 
+/// The files the Hub document loads: its start script with everything that
+/// script imports, by Vite's manifest, and the `shared` files built outside Vite.
 fn hub_assets(
     manifest: &serde_json::Value,
-    entries: [&str; 2],
-    shared: [&str; 3],
+    start: &str,
+    shared: [&str; 4],
 ) -> Result<BTreeSet<String>> {
     let manifest = manifest.as_object().ok_or("Invalid Leptos manifest.")?;
     let mut files = BTreeSet::new();
-    let mut pending = entries
-        .into_iter()
-        .map(|path| {
-            manifest
-                .iter()
-                .find(|(_, entry)| entry["file"].as_str() == path.strip_prefix(NAMESPACE))
-                .map(|(key, _)| key.as_str())
-                .ok_or("Missing hub asset in Leptos manifest.")
-        })
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut pending = vec![manifest
+        .iter()
+        .find(|(_, entry)| entry["file"].as_str() == start.strip_prefix(NAMESPACE))
+        .map(|(key, _)| key.as_str())
+        .ok_or("Missing hub asset in Leptos manifest.")?];
     let mut visited = BTreeSet::new();
     while let Some(key) = pending.pop() {
         if !visited.insert(key) {
@@ -436,7 +437,12 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
                 .replace("__PRELUDE__", prelude),
         )?;
         inputs.insert(format!("{name}-start"), start);
-        inputs.insert(name.to_owned(), web.join(format!("{name}.css")));
+        let styles = temp.path().join(format!("{name}.css"));
+        fs::write(
+            &styles,
+            css::bundle(&web.join(format!("{name}.css")), &assets)?,
+        )?;
+        hash_asset(&styles, &assets, name, "css")?;
     }
     let bundle = temp.path().join("bundle");
     run(Command::new("node")
@@ -454,7 +460,10 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
     let manifest = serde_json::from_slice::<serde_json::Value>(&fs::read(
         bundle.join(".vite/manifest.json"),
     )?)?;
-    let themes = hash_asset(&bundle.join("themes.css"), &assets, "themes", "css")?;
+    let themes = temp.path().join("themes.css");
+    fs::write(&themes, themes::theme_styles()?)?;
+    let themes = hash_asset(&themes, &assets, "themes", "css")?;
+    let configs = config::route_configs()?;
     let icon = hash_asset(&web.join("assets/favicon.svg"), &assets, "minarbot", "svg")?;
     let mut sizes = BTreeMap::new();
     let entries = fs::read_dir(&assets)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -478,14 +487,18 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
                 .ok_or_else(|| format!("Missing Leptos asset {prefix}{extension}"))?;
             Ok(format!("{NAMESPACE}{path}"))
         };
-        let config =
-            fs::read_to_string(bundle.join(format!("{name}-config.json")))?.replace('<', "\\u003c");
+        let config = configs
+            .iter()
+            .find(|(group, _)| *group == name)
+            .ok_or_else(|| format!("Missing Leptos {name} config"))?
+            .1
+            .replace('<', "\\u003c");
         let document = format!("{name}.html");
         let styles = asset(name, ".css")?;
         let start = asset(&format!("{name}-start"), ".js")?;
         if name == "hub" {
             let wasm = asset(name, ".wasm")?;
-            let mut files = hub_assets(&manifest, [&styles, &start], [&themes, &icon, &wasm])?;
+            let mut files = hub_assets(&manifest, &start, [&styles, &themes, &icon, &wasm])?;
             let css = fs::read_to_string(stage.path().join(styles.trim_start_matches(NAMESPACE)))?;
             files.extend(
                 sizes
@@ -507,6 +520,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             .replace("__CONFIG__", &config);
         fs::write(stage.path().join(document), html)?;
     }
+    let vendored = vendor::stage(&web, stage.path())?;
     for name in ["NOTICE", "NOTICE.hermes", "NOTICE.t3", "provenance.json"] {
         copy(
             &web.join("assets/ui").join(name),
@@ -543,6 +557,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             "binaryen": BINARYEN_VERSION,
             "bundles": bundles,
             "sizes": sizes,
+            "vendored": vendored,
         }))?
     );
     Ok(())

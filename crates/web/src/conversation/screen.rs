@@ -67,7 +67,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             0,
         );
     });
-    message_actions::playback();
+    read_aloud::playback();
     if config
         .agent
         .as_ref()
@@ -153,12 +153,8 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         let Some(timeline) = timeline.get() else {
             return;
         };
-        let stop = StoredValue::new_local(bind_turn_tab_stops(&timeline));
-        on_cleanup(move || {
-            stop.with_value(|close| {
-                let _ = close.call0(&wasm_bindgen::JsValue::NULL);
-            });
-        });
+        let stops = StoredValue::new_local(tab_stops::bind(&timeline));
+        on_cleanup(move || stops.dispose());
     });
     rooms::read(chat, follow);
     // Where the transcript was last scrolled to, and its height then.

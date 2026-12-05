@@ -265,7 +265,7 @@ async fn static_ui(
     query: &str,
     gzip_ok: bool,
 ) -> Result<Response, Failure> {
-    let leptos_asset = appearance::asset(path);
+    let leptos_asset = appearance::asset(path) || appearance::vendor_module(path);
     let (file, mut bytes, encoded, page) = if leptos_asset || public_ui_asset(path) {
         let file = state.config.dist.join(path.trim_start_matches('/'));
         let precompressed = if leptos_asset && gzip_ok {

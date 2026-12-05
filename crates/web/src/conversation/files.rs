@@ -1,3 +1,4 @@
+use super::transfer::{copy_panel_file, download_workspace};
 use super::*;
 use results::{Kind, ResultTarget};
 use serde_json::json;
@@ -287,22 +288,6 @@ pub(super) fn panel(
     }
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = downloadWorkspace)]
-    async fn download_workspace(
-        path: &str,
-        name: &str,
-    ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = copyPanelFile)]
-    async fn copy_panel_file(
-        base: &str,
-        source: &str,
-        name: &str,
-    ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-}
-
 fn row(
     chat: Chat,
     file: PanelFile,
@@ -417,14 +402,8 @@ fn row(
                     Ok(_) => Ok(original.clone()),
                     Err((404, _)) => copy_panel_file(&endpoint, &file.path, &file.name)
                         .await
-                        .map_err(|error| {
-                            error
-                                .as_string()
-                                .unwrap_or_else(|| "File could not load. Try again.".into())
-                        })
-                        .and_then(|value| {
-                            value
-                                .as_string()
+                        .and_then(|id| {
+                            Some(id)
                                 .filter(|id| protocol::id(id))
                                 .ok_or_else(|| "File receipt is invalid.".into())
                         }),
@@ -1046,7 +1025,7 @@ fn workspace_download(path: String, name: String, icons: StoredValue<Icons>) -> 
                 error.set(String::new());
                 leptos::task::spawn_local(async move {
                     if let Err(reason) = download_workspace(&path, &name).await {
-                        error.try_set(reason.as_string().unwrap_or_else(|| "Download failed. Try again.".into()));
+                        error.try_set(reason);
                     }
                     busy.try_set(false);
                 });

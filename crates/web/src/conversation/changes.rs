@@ -167,7 +167,12 @@ pub(super) fn panel(chat: Chat, status: RwSignal<Option<Result<Status, String>>>
         })
     });
     let total = Memo::new(move |_| {
-        status.with(|status| status.as_ref().and_then(|value| value.as_ref().ok()).map_or(0, Status::changed))
+        status.with(|status| {
+            status
+                .as_ref()
+                .and_then(|value| value.as_ref().ok())
+                .map_or(0, Status::changed)
+        })
     });
     let file = Memo::new(move |_| {
         files.with(|files| {

@@ -1,18 +1,6 @@
 // Minimap geometry adapted from MIT-licensed code. See app/third-party/provenance.json.
 use super::*;
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = minimapPreview)]
-    fn preview_text(text: &str) -> String;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = bindTimelineWheel)]
-    fn bind_wheel(
-        rail: &web_sys::HtmlElement,
-        viewport: &web_sys::HtmlElement,
-        navigate: &js_sys::Function,
-    ) -> js_sys::Function;
-}
+use minimap_preview::preview_text;
 
 #[derive(Clone, Default, PartialEq)]
 struct Metrics {
@@ -135,16 +123,10 @@ pub(super) fn minimap(
         let (Some(rail), Some(viewport)) = (rail.get(), viewport.get()) else {
             return;
         };
-        let navigate = Closure::<dyn FnMut()>::new(move || {
+        let binding = StoredValue::new_local(wheel::bind(&rail, &viewport, move || {
             follow.set(false);
-        });
-        let stop = bind_wheel(&rail, &viewport, navigate.as_ref().unchecked_ref());
-        let handle = StoredValue::new_local((stop, navigate));
-        on_cleanup(move || {
-            handle.with_value(|(stop, _)| {
-                let _ = stop.call0(&wasm_bindgen::JsValue::NULL);
-            })
-        });
+        }));
+        on_cleanup(move || binding.dispose());
     });
     let release = window_event_listener(leptos::ev::mouseup, move |_| {
         held.set(false);

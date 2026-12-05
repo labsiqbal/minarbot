@@ -1,0 +1,20 @@
+{
+  "scope": "noVNC's RFB browser client for the Computer screen. crates/web/src/conversation/vnc.rs imports core/rfb.js when a screen mounts; cargo xtask leptos copies this directory to app/dist/_leptos/novnc-1.7.0.",
+  "package": "@novnc/novnc",
+  "version": "1.7.0",
+  "repository": "https://github.com/novnc/noVNC",
+  "revision": "v1.7.0",
+  "tarball": "https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz",
+  "integrity": "sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==",
+  "tarballSha256": "32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903",
+  "files": [
+    "core/",
+    "vendor/pako/",
+    "AUTHORS"
+  ],
+  "filesSha256": "9e862805e6b0e711849d26f683ffd3f6491ec8099ab00cb111a6ba8948f8e026",
+  "filesSha256Command": "find core vendor AUTHORS -type f | LC_ALL=C sort | xargs sha256sum | sha256sum",
+  "adaptation": "None. The listed files are the tarball's package/ files, unchanged and unbundled.",
+  "license": "MPL-2.0 for core/; MIT for vendor/pako (vendor/pako/LICENSE)",
+  "notice": "crates/web/vendor/novnc-1.7.0/LICENSE: the package's LICENSE.txt followed by the MPL-2.0 text of its docs/LICENSE.MPL-2.0"
+}
