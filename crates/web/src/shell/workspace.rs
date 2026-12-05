@@ -380,7 +380,7 @@ pub(crate) fn WorkspaceShell(
             let dot = if active > 0 || agent.provider_available == Some(false) { "is-attention" } else if working { "is-working" } else { "is-idle" };
             let time = summary.filter(|_| active == 0).and_then(|row| row.time.as_deref());
             let avatar = (agent.avatar_revision > 0).then(|| format!("/api/agents/{}/avatar/image?v={}", agent.id, agent.avatar_revision));
-            let initial = agent.name.chars().next().map(|initial| initial.to_uppercase().to_string());
+            let face = crate::mascot::face(&agent.name);
             let actions = agent_profile::row_actions(lifecycle, agent.id.clone(), agent.name.clone(), agent.hidden, agent.visibility_revision, agent.builtin);
             let href = first.as_ref().map_or_else(|| path, attention::Notice::href);
             let badge = if active == 1 { "Needs you".into() } else { format!("Needs you in {active} conversations") };
@@ -395,7 +395,7 @@ pub(crate) fn WorkspaceShell(
                     }
                 }>
                     <span class="bot-row__avatar" aria-hidden="true"><span class="avatar bs-avatar">
-                        {if let Some(src) = avatar { view! { <img src=src alt="" /> }.into_any() } else { initial.into_any() }}
+                        {if let Some(src) = avatar { view! { <img src=src alt="" /> }.into_any() } else { face }}
                     </span><span class=format!("status-dot {dot}")></span></span>
                     <span class="sr-only">{status}{(agent.provider_available == Some(false)).then_some(" - Provider account unavailable")}</span>
                     <span class="bot-row__text"><span class="bot-row__name">{agent.name}</span><span class="bot-row__preview">{detail}</span></span>

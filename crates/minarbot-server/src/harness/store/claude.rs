@@ -258,10 +258,7 @@ pub(super) async fn event(
                     &ctx.secrets,
                 )?);
             }
-            stream.usage = [
-                value["usage"]["input_tokens"].as_i64(),
-                value["usage"]["output_tokens"].as_i64(),
-            ];
+            stream.usage = super::usage::Usage::claude(&value["usage"]);
             return Ok(Flow::Done);
         }
         _ => (),

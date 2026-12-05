@@ -1,5 +1,7 @@
 use super::*;
 use crate::connection_ui::{self as ui, query, ErrorNotice};
+pub(super) use crate::mascot::Look;
+use crate::mascot::{looks, EYES};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use js_sys::Uint8Array;
 use wasm_bindgen::JsCast;
@@ -8,32 +10,7 @@ use web_sys::{CanvasRenderingContext2d, File, HtmlCanvasElement, HtmlImageElemen
 
 const MAX_IMAGE: usize = 512 * 1024;
 const IMAGE_ERROR: &str = "Choose a PNG, JPEG, or WebP image up to 512 KiB.";
-const EYES: &str =
-    "M43 49a3.5 3.5 0 0 0-7 0v5a3.5 3.5 0 0 0 7 0ZM64 49a3.5 3.5 0 0 0-7 0v5a3.5 3.5 0 0 0 7 0Z";
 const CHECK: &str = "M20 6 9 17l-5-5";
-
-#[derive(Deserialize, Default)]
-struct Looks {
-    shapes: Vec<Shape>,
-    colors: Vec<Color>,
-}
-#[derive(Deserialize)]
-struct Shape {
-    name: String,
-    path: String,
-}
-#[derive(Deserialize)]
-struct Color {
-    name: String,
-    fill: String,
-}
-
-fn looks() -> &'static Looks {
-    static LOOKS: std::sync::OnceLock<Looks> = std::sync::OnceLock::new();
-    LOOKS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../assets/ui/avatar-looks.json")).unwrap_or_default()
-    })
-}
 
 fn check_icon(size: u8, stroke: &'static str) -> impl IntoView {
     view! {
@@ -45,21 +22,6 @@ fn check_icon(size: u8, stroke: &'static str) -> impl IntoView {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Look {
-    shape: usize,
-    color: usize,
-}
-
-pub(super) fn initial(name: &str) -> String {
-    name.trim()
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string()
-}
-
 pub(super) fn picture(agent: &Agent, size: u32) -> impl IntoView {
     let content = if agent.avatar_revision > 0 {
         let src = crate::machine_scope::api(&format!(
@@ -68,24 +30,14 @@ pub(super) fn picture(agent: &Agent, size: u32) -> impl IntoView {
         ));
         view! { <img src=src alt="" /> }.into_any()
     } else {
-        initial(&agent.name).into_any()
+        crate::mascot::face(&agent.name)
     };
     view! { <span class="avatar bs-avatar" style:width=format!("{size}px") style:height=format!("{size}px")
     style:font-size=format!("{}px", (size as f64 * 0.42).round()) aria-hidden="true">{content}</span> }
 }
 
 pub(super) fn mascot(look: Look, size: u32) -> impl IntoView {
-    let shape = looks()
-        .shapes
-        .get(look.shape)
-        .map_or("", |shape| shape.path.as_str());
-    let color = looks()
-        .colors
-        .get(look.color)
-        .map_or("", |color| color.fill.as_str());
-    view! { <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width=size height=size aria-hidden="true">
-        <path d=shape fill=color></path><path d=EYES fill="#1C1C1C"></path>
-    </svg> }
+    crate::mascot::svg(look, Some(size))
 }
 
 pub(super) async fn png(look: Look) -> Result<String, String> {
@@ -179,7 +131,7 @@ fn picker(
                     looks().shapes.get(look.shape)?.name
                 ))
             })
-            .unwrap_or_else(|| "Initials avatar preview".into())
+            .unwrap_or_else(|| "Default avatar preview".into())
         })
     };
     view! {
@@ -188,12 +140,12 @@ fn picker(
                 <div class="k-avatar-picker__preview" role="img" aria-label=preview_label>
                     {move || match look.get() {
                         Some(look) => mascot(look, 76).into_any(),
-                        None => view! { <span class="bs-avatar" aria-hidden="true">{initial(&name.get())}</span> }.into_any(),
+                        None => view! { <span class="bs-avatar" aria-hidden="true">{move || crate::mascot::face(&name.get())}</span> }.into_any(),
                     }}
                 </div>
                 <div class="k-avatar-picker__intro">
                     <span class="k-field__label">"Choose a look "<span class="k-field__optional">"Optional"</span></span>
-                    <span class="k-field__hint">"Pick a shape and color, or keep initials."</span>
+                    <span class="k-field__hint">"Pick a shape and color, or keep the one its name picks."</span>
                     <Show when=move || look.with(Option::is_some)>
                         <Button label="Clear choice" size="sm" variant="ghost" disabled=locked click=Callback::new(move |()| choose(None)) />
                     </Show>

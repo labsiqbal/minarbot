@@ -10,19 +10,14 @@ pub(super) fn avatar(agent: Option<Agent>, name: &str, channel: bool, size: u8) 
                 agent.id, agent.avatar_revision
             ))
         });
-    let initial = if channel {
-        "#".into()
+    let face = if channel {
+        "#".into_any()
     } else {
-        agent
-            .as_ref()
-            .map_or(name, |agent| agent.name.as_str())
-            .chars()
-            .next()
-            .map_or_else(String::new, |letter| letter.to_uppercase().collect())
+        crate::mascot::face(agent.as_ref().map_or(name, |agent| agent.name.as_str()))
     };
     view! {
         <span class="avatar bs-avatar" class:is-channel=channel style:width=format!("{size}px") style:height=format!("{size}px") style:font-size=format!("{}px", (size as f32 * 0.42).round()) aria-hidden="true">
-            {image.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or_else(|| initial.into_any())}
+            {image.map(|src| view! { <img src=src alt="" /> }.into_any()).unwrap_or(face)}
         </span>
     }
 }

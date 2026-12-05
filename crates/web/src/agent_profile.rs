@@ -630,12 +630,12 @@ pub(crate) fn hidden_agents(
             <div class="machine-group__content"><nav aria-label="Hidden agents">
                 {move || rows.get().into_iter().map(|(id, name, avatar_revision, version)| {
                     let src = (avatar_revision != 0).then(|| format!("/api/agents/{id}/avatar/image?v={avatar_revision}"));
-                    let initial = avatar::initial(&name);
+                    let face = crate::mascot::face(&name);
                     let agent = StoredValue::new(id.clone());
                     view! {
                         <div class="hidden-agent-row">
                             <a class="bot-row" aria-label=format!("Open hidden agent {name}") href=lifecycle.link(&id)>
-                                <span class="avatar bs-avatar agent-hidden-avatar" aria-hidden="true">{src.map_or_else(|| initial.into_any(), |src| view! { <img src=src alt="" /> }.into_any())}</span>
+                                <span class="avatar bs-avatar agent-hidden-avatar" aria-hidden="true">{src.map_or_else(|| face, |src| view! { <img src=src alt="" /> }.into_any())}</span>
                                 <span class="bot-row__text"><span class="bot-row__name">{name.clone()}</span></span>
                             </a>
                             <Button label="Restore" aria=format!("Restore {name}") variant="ghost" size="sm"

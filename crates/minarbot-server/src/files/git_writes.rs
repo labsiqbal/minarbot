@@ -1,9 +1,9 @@
+use super::snapshot::{snapshot, Entry, Others, LISTING};
 use super::*;
 use rustix::fs::{self as at, AtFlags, Mode, OFlags};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     fs::{self, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -18,13 +18,7 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "checkpoints@minarbot.local"),
 ];
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Entry {
-    path: String,
-    mode: String,
-    hash: String,
-}
-struct Temporary(PathBuf);
+pub(super) struct Temporary(pub(super) PathBuf);
 impl Drop for Temporary {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -86,9 +80,7 @@ fn check_path(root: &Path, value: &str) -> Result<()> {
     Ok(())
 }
 async fn command(root: &Path, a: &[String], env: &[(&str, &str)], input: &[u8]) -> Result<Vec<u8>> {
-    Ok(run_input(root, a, &[], 512 * 1024, false, env, input)
-        .await?
-        .0)
+    Ok(run_input(root, a, &[], LISTING, false, env, input).await?.0)
 }
 async fn string(root: &Path, a: &[String], env: &[(&str, &str)], input: &[u8]) -> Result<String> {
     Ok(String::from_utf8(command(root, a, env, input).await?)
@@ -103,12 +95,6 @@ fn paths(bytes: &[u8]) -> Result<Vec<String>> {
         .filter(|s| !s.is_empty())
         .map(|s| path(s).map(str::to_owned))
         .collect::<Result<Vec<_>>>()?;
-    if values.len() > 1000 {
-        return Err(error(
-            400,
-            "Workspace exceeds 1000 files. Bind a smaller workspace.",
-        ));
-    }
     Ok(sorted(values))
 }
 async fn names(repo: &Repo, untracked: bool) -> Result<Vec<String>> {
@@ -146,67 +132,7 @@ async fn names(repo: &Repo, untracked: bool) -> Result<Vec<String>> {
             });
         }
     }
-    let values = sorted(values);
-    if values.len() > 1000 {
-        return Err(error(
-            400,
-            "Workspace exceeds 1000 files. Bind a smaller workspace.",
-        ));
-    }
-    Ok(values)
-}
-async fn snapshot(repo: &Repo, selected: &[String], write: bool) -> Result<Vec<Entry>> {
-    if selected.len() > 1000 {
-        return Err(error(
-            400,
-            "Workspace exceeds 1000 files. Bind a smaller workspace.",
-        ));
-    }
-    let mut entries = Vec::new();
-    let mut total = 0;
-    for file in selected {
-        check_path(&repo.directory, file)?;
-        let meta = match fs::symlink_metadata(repo.directory.join(file)) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => {
-                return Err(error(
-                    400,
-                    "Git operation failed or exceeded its output limit.",
-                ))
-            }
-        };
-        if !meta.is_file() {
-            return Err(error(
-                400,
-                "Directories, submodules and links cannot be captured. Choose regular files.",
-            ));
-        }
-        let (_, bytes) = workspace::download(&repo.directory, file)?;
-        total += bytes.len();
-        if total > 32 * 1024 * 1024 {
-            return Err(error(
-                400,
-                "Workspace capture exceeds 32 MiB. Bind a smaller workspace.",
-            ));
-        }
-        let mut a = args(&["hash-object", "--no-filters"]);
-        if write {
-            a.push("-w".to_owned());
-        }
-        a.push("--stdin".to_owned());
-        entries.push(Entry {
-            path: file.clone(),
-            mode: if meta.mode() & 0o111 != 0 {
-                "100755"
-            } else {
-                "100644"
-            }
-            .to_owned(),
-            hash: string(&repo.directory, &a, &[], &bytes).await?,
-        });
-    }
-    Ok(entries)
+    Ok(sorted(values))
 }
 async fn tree(repo: &Repo, reference: &str) -> Result<Vec<Entry>> {
     let bytes = command(
@@ -241,7 +167,7 @@ async fn tree(repo: &Repo, reference: &str) -> Result<Vec<Entry>> {
     }
     Ok(entries)
 }
-fn temporary(repo: &Repo) -> Result<Temporary> {
+pub(super) fn temporary(repo: &Repo) -> Result<Temporary> {
     let root = repo
         .common
         .join(format!("minarbot-index-{}", uuid::Uuid::new_v4()));
@@ -337,7 +263,7 @@ async fn capture_repo(
     })?;
     let result=async {
         let selected=sorted(names(repo,true).await?.into_iter().chain(include.iter().cloned()));
-        let entries=snapshot(repo,&selected,true).await?; let temp=temporary(repo)?; let index=temp.0.join("index");
+        let entries=snapshot(repo,&selected,Others::Skip,true).await?; let temp=temporary(repo)?; let index=temp.0.join("index");
         let env=[("GIT_INDEX_FILE",index.to_str().ok_or_else(Failure::storage)?)];
         command(&repo.directory,&args(&["read-tree","--empty"]),&env,&[]).await?;
         index_info(repo,&index,&entries,&[]).await?;
@@ -425,9 +351,13 @@ async fn plan(state: &AppState, repo: &Repo, agent: &str, turn: &str) -> Result<
             .into_iter()
             .chain(before.iter().map(|e| e.path.clone())),
     );
-    let current = snapshot(repo, &selected, false).await?;
-    let files=selected.into_iter().filter_map(|file| {
-        let left=before.iter().find(|e|e.path==file); let right=current.iter().find(|e|e.path==file);
+    let current = snapshot(repo, &selected, Others::Skip, false).await?;
+    let (left, right): (HashMap<_, _>, HashMap<_, _>) = (
+        before.iter().map(|e| (e.path.as_str(), e)).collect(),
+        current.iter().map(|e| (e.path.as_str(), e)).collect(),
+    );
+    let files=selected.iter().filter_map(|file| {
+        let left=left.get(file.as_str()); let right=right.get(file.as_str());
         (left!=right).then(||json!({"path":file,"action":if left.is_none(){"remove"}else if right.is_none(){"restore"}else{"replace"}}))
     }).collect();
     let digest = hash(&json!([
@@ -607,7 +537,7 @@ async fn commit(repo: &Repo, value: &Value) -> Result<Value> {
         &[],
     )
     .await?;
-    let mut entries = snapshot(repo, &selected, true).await?;
+    let mut entries = snapshot(repo, &selected, Others::Refuse, true).await?;
     let full = |file: &str| {
         if repo.prefix.is_empty() {
             file.to_owned()
@@ -939,27 +869,39 @@ pub async fn restore(
         for file in &plan.files {
             check_path(&repo.directory, text(file, "path"))?;
         }
-        let mut contents = Vec::new();
-        for file in &plan.files {
-            let path = text(file, "path");
-            let entry = plan.before.iter().find(|e| e.path == path);
-            let bytes = if let Some(entry) = entry {
-                run(
+        // Every file to write back must be readable before the first is
+        // written; each is then read and written on its own.
+        let before: HashMap<_, _> = plan.before.iter().map(|e| (e.path.as_str(), e)).collect();
+        let contents: Vec<_> = plan
+            .files
+            .iter()
+            .map(|file| (text(file, "path"), before.get(text(file, "path")).copied()))
+            .collect();
+        let sizes = super::snapshot::sizes(
+            &repo,
+            contents
+                .iter()
+                .filter_map(|(_, e)| e.map(|e| e.hash.as_str())),
+        )
+        .await?;
+        if sizes.values().any(Option::is_none) {
+            return Err(error(409, "Checkpoint ref changed or was pruned."));
+        }
+        for (file, entry) in contents {
+            if let Some(entry) = entry {
+                let size = sizes
+                    .get(&entry.hash)
+                    .copied()
+                    .flatten()
+                    .unwrap_or_default();
+                let (bytes, ..) = run(
                     &repo.directory,
                     &args(&["cat-file", "blob", &entry.hash]),
                     &[],
-                    10 * 1024 * 1024,
+                    usize::try_from(size).map_err(|_| Failure::storage())?,
                     false,
                 )
-                .await?
-                .0
-            } else {
-                Vec::new()
-            };
-            contents.push((path, entry, bytes));
-        }
-        for (file, entry, bytes) in contents {
-            if let Some(entry) = entry {
+                .await?;
                 publish(&repo.directory, file, &bytes, &entry.mode, true)?;
             } else {
                 let (parent, name) = file.rsplit_once('/').unwrap_or(("", file));
@@ -1448,11 +1390,17 @@ mod tests {
             "/etc/passwd",
             workspace.join("link"),
         ))?;
-        assert!(capture(&state, &binding, &uuid::Uuid::new_v4().to_string())
-            .await
-            .is_err());
-        let failed = preview(&state, &binding, &turn).await;
-        assert!(failed.is_err());
+        // A checkpoint leaves a link out and never reads through it.
+        let linked = uuid::Uuid::new_v4().to_string();
+        capture(&state, &binding, &linked).await?;
+        assert_eq!(
+            preview(&state, &binding, &linked).await?["files"],
+            json!([])
+        );
+        assert!(tree(&repo, &format!("refs/minarbot/checkpoints/{linked}"))
+            .await?
+            .iter()
+            .all(|entry| entry.path != "link"));
         let prepared = uuid::Uuid::new_v4().to_string();
         begin(
             &state,

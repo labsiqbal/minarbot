@@ -282,7 +282,7 @@ pub fn usage(db: &Connection, q: &[(String, String)]) -> Result<Value> {
     )?;
     let summary = one(
         db,
-        "SELECT count(*) AS calls,count(*) FILTER(WHERE status='pending') AS pending,count(*) FILTER(WHERE status='failed') AS failed,count(*) FILTER(WHERE status='interrupted') AS interrupted,CAST(sum(input_tokens) AS TEXT) AS input_tokens,CAST(sum(output_tokens) AS TEXT) AS output_tokens,CAST(sum(total_tokens) AS TEXT) AS total_tokens,count(*) FILTER(WHERE input_tokens IS NULL) AS unknown_input,count(*) FILTER(WHERE output_tokens IS NULL) AS unknown_output,count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_total FROM provider_calls",
+        "SELECT count(*) AS calls,count(*) FILTER(WHERE status='pending') AS pending,count(*) FILTER(WHERE status='failed') AS failed,count(*) FILTER(WHERE status='interrupted') AS interrupted,CAST(sum(input_tokens) AS TEXT) AS input_tokens,CAST(sum(output_tokens) AS TEXT) AS output_tokens,CAST(sum(total_tokens) AS TEXT) AS total_tokens,CAST(sum(cache_read_tokens) AS TEXT) AS cache_read_tokens,CAST(sum(cache_write_tokens) AS TEXT) AS cache_write_tokens,count(*) FILTER(WHERE input_tokens IS NULL) AS unknown_input,count(*) FILTER(WHERE output_tokens IS NULL) AS unknown_output,count(*) FILTER(WHERE total_tokens IS NULL) AS unknown_total FROM provider_calls",
         [],
     )?
     .ok_or_else(Failure::storage)?;
@@ -331,12 +331,12 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
             "CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL);
-             CREATE TABLE provider_calls(seq INTEGER PRIMARY KEY,agent TEXT,status TEXT,input_tokens INTEGER,output_tokens INTEGER,total_tokens INTEGER);
+             CREATE TABLE provider_calls(seq INTEGER PRIMARY KEY,agent TEXT,status TEXT,input_tokens INTEGER,output_tokens INTEGER,total_tokens INTEGER,cache_read_tokens INTEGER,cache_write_tokens INTEGER);
              CREATE TABLE transcriptions(status TEXT,usage TEXT);",
         )?;
         db.execute("INSERT INTO agents VALUES('agent','Agent')", [])?;
         db.execute(
-            "INSERT INTO provider_calls VALUES(1,'agent','received',2,3,5)",
+            "INSERT INTO provider_calls VALUES(1,'agent','received',2,3,5,1,0)",
             [],
         )?;
         db.execute(
@@ -346,6 +346,8 @@ mod tests {
 
         let result = usage(&db, &[])?;
         assert_eq!(result["summary"]["calls"], 1);
+        assert_eq!(result["summary"]["cache_read_tokens"], "1");
+        assert_eq!(result["summary"]["cache_write_tokens"], "0");
         assert_eq!(result["transcription"]["calls"], 1);
         assert_eq!(result["transcription"]["input_tokens"], "7");
         assert_eq!(result["transcription"]["total_tokens"], "18");
