@@ -79,6 +79,8 @@ pub(in crate::computer) async fn handle_route(
                     crate::text_header(request.headers(), "x-minarbot-provider-accounts")
                         == Some("1"),
                     crate::text_header(request.headers(), PEER_PROBE_HEADER) == Some("1"),
+                    crate::text_header(request.headers(), super::access::ROSTER_HEADER)
+                        == Some("2"),
                 )
                 .await?
             }
@@ -152,7 +154,10 @@ pub(in crate::computer) async fn handle_route(
         crate::files::mutation(s, &request)?;
         if matches!(
             path.as_str(),
-            "/api/machines/agent-setup" | "/api/machines/agents" | "/api/machines/agent-models"
+            "/api/machines/agent-setup"
+                | "/api/machines/agent-access"
+                | "/api/machines/agents"
+                | "/api/machines/agent-models"
         ) && auth.is_some()
         {
             return Err(error(
@@ -213,6 +218,7 @@ pub(in crate::computer) async fn handle_route(
         "/api/machines/agents" => remote_agent_setup(s, &value, PEER_AGENT_CREATE).await?,
         "/api/machines/agent-models" => remote_agent_setup(s, &value, PEER_AGENT_MODELS).await?,
         "/api/machines/agent-setup" => set_agent_setup(s, &value)?,
+        "/api/machines/agent-access" => super::access::set_agent_access(s, &value)?,
         "/api/machines/updates" => set_updates(s, &value)?,
         "/api/machines/agent-messaging" => {
             fields(&value, &["id", "environmentId", "allowed"])?;

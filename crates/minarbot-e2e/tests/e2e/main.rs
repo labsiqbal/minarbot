@@ -42,6 +42,7 @@ mod pd_skill_tools;
 mod pd_webhooks;
 mod pd_workflow_parallel;
 mod pd_workspace_shell;
+mod pr_agent_access;
 mod pr_agent_setup;
 mod pr_fanout;
 mod pr_github;

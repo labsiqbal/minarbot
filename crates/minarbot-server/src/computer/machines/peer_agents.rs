@@ -17,13 +17,22 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 const AGENT_ROSTER: &str = "SELECT id,name,role,model,provider_instance,
+    coalesce((SELECT hidden FROM agent_visibility v WHERE v.agent=agents.id),0) AS hidden,
+    coalesce((SELECT revision FROM agent_visibility v WHERE v.agent=agents.id),0) AS visibility_revision,
     CASE WHEN EXISTS(SELECT 1 FROM turns t WHERE t.agent=agents.id
         AND t.status IN('queued','running') AND t.paused=0) THEN 'working' ELSE 'idle' END AS status
     FROM agents";
 
-fn agent_summary(mut agent: Value) -> Value {
+fn agent_summary(mut agent: Value, extended: bool) -> Value {
     if let Some(fields) = agent.as_object_mut() {
         fields.remove("provider_instance");
+        let hidden = fields.remove("hidden");
+        let revision = fields.remove("visibility_revision");
+        if extended {
+            fields.insert("hidden".into(), json!(hidden == Some(json!(1))));
+            // A paired machine with agent access hides and restores with it.
+            fields.insert("visibilityRevision".into(), revision.unwrap_or(json!(0)));
+        }
     }
     agent
 }
@@ -34,6 +43,7 @@ pub(super) async fn peer_agents(
     policy: bool,
     report_providers: bool,
     probe: bool,
+    extended: bool,
 ) -> Result<Value> {
     let auth = authorize(s, header).await?;
     if with_db(s,|db|one(db,"SELECT 1 FROM paired_machines WHERE local_token_id=? UNION ALL SELECT 1 FROM peer_pairing_pending WHERE token_id=? AND expires>?",params![text(&auth,"id"),text(&auth,"id"),s.config.now()]))?.is_none(){return Err(error(401,"Unauthorized peer request."));}
@@ -73,7 +83,10 @@ pub(super) async fn peer_agents(
             result["providerInstances"] = metadata.clone();
             result["agentProviderInstances"] = json!(bindings);
         }
-        result["agents"] = json!(roster.into_iter().map(agent_summary).collect::<Vec<_>>());
+        result["agents"] = json!(roster
+            .into_iter()
+            .map(|agent| agent_summary(agent, extended))
+            .collect::<Vec<_>>());
         Ok(result)
     })?;
     if policy {
@@ -91,6 +104,11 @@ pub(super) async fn peer_agents(
                     .as_array()
                     .is_some_and(|a| a.contains(&json!("agents:message")))
         );
+    }
+    if extended {
+        result["agentAccess"] = json!(auth["scopes"]
+            .as_array()
+            .is_some_and(|scopes| scopes.contains(&json!(super::access::AGENT_ACCESS_SCOPE))));
     }
     no_secrets(&result, &[text(&auth, "token")])?;
     Ok(result)
@@ -202,7 +220,7 @@ pub(super) async fn create_peer_agent(
             [text(&created, "id")],
         )?
         .ok_or_else(Failure::storage)?;
-        let summary = agent_summary(summary);
+        let summary = agent_summary(summary, false);
         no_secrets(&summary, &[text(&auth, "token")])?;
         Ok((status, summary))
     })

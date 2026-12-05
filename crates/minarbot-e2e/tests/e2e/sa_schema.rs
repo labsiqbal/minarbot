@@ -179,6 +179,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         "ALTER TABLE provider_calls ADD COLUMN cache_read_tokens INTEGER;
          ALTER TABLE provider_calls ADD COLUMN cache_write_tokens INTEGER;",
     )?;
+    // Agent access a paired machine offers, as its last roster said.
+    db.execute_batch(
+        "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }
