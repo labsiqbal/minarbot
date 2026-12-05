@@ -21,15 +21,6 @@ pub(super) struct ComponentNode {
 
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = mountFrame)]
-    fn mount_frame(
-        wrapper: &web_sys::HtmlElement,
-        scope: &str,
-        reference: &str,
-        mcp: bool,
-        action: &js_sys::Function,
-    ) -> js_sys::Function;
-
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = mountVnc)]
     fn mount_vnc(
         target: &web_sys::HtmlElement,
@@ -73,75 +64,6 @@ fn dom_mount(
     });
 }
 
-pub(super) fn rich_frame(chat: Chat, reply: Reply, mcp: bool) -> impl IntoView {
-    let reference =
-        json!({"id": reply.id, "title": reply.title, "height": reply.height.unwrap_or(240)})
-            .to_string();
-    let scope = chat.base();
-    let node = NodeRef::<leptos::html::Div>::new();
-    dom_mount(node, move |node| {
-        let callback = Closure::<dyn FnMut(String)>::new(move |raw: String| {
-            if chat.locked() {
-                return;
-            }
-            let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-                return;
-            };
-            match value["kind"].as_str() {
-                Some("message") => {
-                    if let Some(text) = value["text"].as_str() {
-                        chat.send_from_app(text);
-                    }
-                }
-                Some("draft") => {
-                    if let Some(text) = value["text"]
-                        .as_str()
-                        .filter(|text| !text.trim().is_empty())
-                    {
-                        let old = chat.draft.get_untracked();
-                        let text = if old.trim().is_empty() {
-                            text.to_owned()
-                        } else {
-                            format!("{old}\n\n{text}")
-                        };
-                        if text.encode_utf16().count() <= MAX_MESSAGE {
-                            chat.draft(text);
-                        } else {
-                            chat.error.set(
-                                "Free up space in your draft before adding this reply.".into(),
-                            );
-                        }
-                    }
-                }
-                Some("context") => {
-                    let context = if value["context"].is_object() {
-                        value["context"].clone()
-                    } else {
-                        json!({"renderId": value["id"], "data": value["data"]})
-                    };
-                    if context["data"] == "" {
-                        chat.context.set(None);
-                    } else if let Ok(context) = serde_json::from_value::<ReplyContext>(context) {
-                        if context.valid() {
-                            chat.context.set(Some(context));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        });
-        let dispose = mount_frame(
-            &node,
-            &scope,
-            &reference,
-            mcp,
-            callback.as_ref().unchecked_ref(),
-        );
-        Some((dispose, callback))
-    });
-    view! { <div node_ref=node></div> }
-}
-
 pub(super) fn component_data(kind: String, title: String, data: Value) -> AnyView {
     match kind.as_str() {
         "metric" => view! { <strong class="component-metric">{data["value"].as_str().map(str::to_owned).unwrap_or_else(|| data["value"].to_string())}</strong><p class="component-detail">{data["detail"].as_str().map(str::to_owned)}</p> }.into_any(),
@@ -168,9 +90,9 @@ fn rich_reply(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     let components = Memo::new(move |_| row.with(|turn| turn.components.clone()));
     view! {
         <For each=move || html.get().into_iter().take(4) key=|reply| reply.id.clone()
-            children=move |reply| rich_frame(chat, reply, false) />
+            children=move |reply| frames::rich_frame(chat, reply, false) />
         <For each=move || apps.get().into_iter().take(4) key=|reply| reply.id.clone()
-            children=move |reply| rich_frame(chat, reply, true) />
+            children=move |reply| frames::rich_frame(chat, reply, true) />
         {move || components.get().into_iter().map(|value| cards::component(chat, value)).collect_view()}
     }
 }
