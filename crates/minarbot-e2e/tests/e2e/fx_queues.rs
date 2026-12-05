@@ -442,7 +442,7 @@ async fn queue_order_survives_restart_preserves_transcript_order_blocks_edits_an
         if messages
             .first()
             .and_then(|message| message["content"].as_str())
-            .is_some_and(|content| content.starts_with("Summarize conversation history"))
+            .is_some_and(|content| content.contains("Summarize conversation history"))
         {
             return Answer::text("REORDERED SUMMARY");
         }
@@ -491,11 +491,7 @@ async fn queue_order_survives_restart_preserves_transcript_order_blocks_edits_an
         model
             .requests()
             .iter()
-            .filter(|request| {
-                !request
-                    .system()
-                    .starts_with("Summarize conversation history")
-            })
+            .filter(|request| !request.system().contains("Summarize conversation history"))
             .map(|request| request.last_text())
             .collect()
     };
@@ -618,9 +614,7 @@ async fn queue_order_survives_restart_preserves_transcript_order_blocks_edits_an
     let last_id = id(&last)?;
     ensure!(
         model.requests().iter().any(|request| {
-            request
-                .system()
-                .starts_with("Summarize conversation history")
+            request.system().contains("Summarize conversation history")
                 && request
                     .messages()
                     .get(1)

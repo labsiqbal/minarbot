@@ -334,3 +334,24 @@ pub fn inspect(
         }),
     ))
 }
+
+/// The request of an earlier turn, with the question cards it raised.
+pub(super) fn request_with_cards(db: &Connection, row: &Value) -> Result<Value> {
+    let request = super::execution::prompt(db, row, false)?;
+    let mut cards = all(
+        db,
+        "SELECT id,prompt,choices,answer FROM questions WHERE turn=? ORDER BY rowid",
+        [string(row, "id")],
+    )?;
+    if cards.is_empty() {
+        return Ok(request);
+    }
+    for card in &mut cards {
+        card["choices"] = data::json(&card["choices"])?;
+    }
+    Ok(json!(format!(
+        "{}\n\nUser question cards (reference data): {}",
+        request.as_str().unwrap_or(""),
+        json!(cards)
+    )))
+}

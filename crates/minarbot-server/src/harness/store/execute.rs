@@ -33,7 +33,8 @@ pub(super) struct TurnContext<'a> {
     pub(super) meter: Option<&'a crate::hub::meter::Handle<'a>>,
     /// A memory completion, which also runs on finished turns.
     pub(super) memory: bool,
-    /// A private completion (goal judge or memory) that may use no tools.
+    /// A private completion (goal judge, memory, routing or compaction) that
+    /// may use no tools.
     pub(super) judging: bool,
 }
 
@@ -144,6 +145,11 @@ pub(super) async fn execute(
     };
     let usage = prompts(&ctx, process, &mut stream, &instructions, prompt).await?;
     child.notification = None;
+    // Routing and compaction calls may run in the session too, but only an
+    // answer settles what the session has seen of the conversation.
+    if ctx.phase == "answer" {
+        super::sessions::remember_context(ctx.state, &stream.session, ctx.turn, ctx.messages)?;
+    }
     finish(&ctx, stream.snapshot, usage, estimated_input)
 }
 

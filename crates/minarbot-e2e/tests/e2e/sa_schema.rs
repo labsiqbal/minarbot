@@ -183,6 +183,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
     )?;
+    // What each saved harness session has already received (#25).
+    db.execute_batch(
+        "CREATE TABLE harness_session_context(session TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(session,key)) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

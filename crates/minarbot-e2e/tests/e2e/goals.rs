@@ -28,7 +28,7 @@ fn judge(met: bool, reason: &str) -> Reply {
 fn judging(request: &ModelRequest) -> bool {
     request
         .system()
-        .starts_with("Judge whether the target is met.")
+        .contains("Judge whether the target is met.")
 }
 
 fn config(model: &ScriptedModel) -> ServerConfig {

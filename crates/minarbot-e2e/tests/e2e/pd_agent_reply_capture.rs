@@ -43,7 +43,7 @@ fn route(script: &Script, request: &ModelRequest) -> Route {
         "beta" => return Route::Now(Answer::text("READY_BETA")),
         _ => {}
     }
-    if request.system().starts_with(ROUTING) {
+    if request.system().contains(ROUTING) {
         return Route::Now(Answer::text(
             json!({"action": "assign", "recipient": targets.get(2)}).to_string(),
         ));

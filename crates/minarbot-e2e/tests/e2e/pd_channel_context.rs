@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 const ROUTING: &str = "Choose exactly one channel member";
 
 fn routing(request: &ModelRequest) -> bool {
-    request.system().starts_with(ROUTING)
+    request.system().contains(ROUTING)
 }
 
 fn text(message: &Value) -> String {
@@ -101,9 +101,12 @@ impl Fixture {
                 ensure!(context.contains(member), "{member} missing: {context}");
             }
             if is_routing {
+                // The routing request is the latest user message; a resumed
+                // session may hold earlier ones.
                 let user = call
                     .messages()
                     .iter()
+                    .rev()
                     .find(|message| message["role"] == "user")
                     .map(text)
                     .ok_or("routing user message")?;

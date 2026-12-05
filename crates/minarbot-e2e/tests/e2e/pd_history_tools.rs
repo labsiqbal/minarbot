@@ -23,7 +23,7 @@ struct Plan {
 }
 
 fn compaction(request: &ModelRequest) -> bool {
-    request.system().starts_with(COMPACTION)
+    request.system().contains(COMPACTION)
 }
 
 fn disclosure(request: &ModelRequest) -> bool {

@@ -24,9 +24,9 @@ fn source(request: &ModelRequest) -> Option<String> {
             let tagged = ["LOOP:", "HOLD:", "PARTIAL:"]
                 .iter()
                 .any(|prefix| content.starts_with(prefix));
-            // A streamed tool step folds to `content: ""` (the Node API runtime
-            // sent `null`), which is not an answer.
-            let answered = messages.get(index + 1).is_some_and(|next| {
+            // An empty streamed tool step is no answer; a steer may come first.
+            let reply = messages[index + 1..].iter().find(|m| m["role"] != "user");
+            let answered = reply.is_some_and(|next| {
                 next["role"] == "assistant"
                     && next["content"]
                         .as_str()

@@ -29,7 +29,10 @@
 //! it before the next provider request ([`super::steer`]). Each input
 //! message's method, id and thread are appended to `fake-gateway-log.jsonl`.
 
+mod conversation;
+
 use super::{stdio_mcp::StdioServer, Args, Out, Result};
+use conversation::{last_index, transcript, with_context};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashMap,
@@ -116,7 +119,13 @@ impl Peer {
                 .workspace
                 .join(format!(".fake-gateway-{}.json", state.session))
         });
-        let _ = std::fs::write(path, Value::Array(messages.to_vec()).to_string());
+        // The session file sits in the workspace, which tests scan for the
+        // provider key; an answer may echo it, so the file never keeps it.
+        let mut text = Value::Array(messages.to_vec()).to_string();
+        if !self.provider_key.is_empty() {
+            text = text.replace(&self.provider_key, "[provider key]");
+        }
+        let _ = std::fs::write(path, text);
     }
 
     /// MCP JSON-RPC call. HTTP 5xx and "uncertain" errors fail the turn;
@@ -398,57 +407,6 @@ fn tool_text(result: &Value) -> String {
     result.to_string()
 }
 
-/// Messages embedded in a prompt: `<minarbot-message>{json}</minarbot-message>`
-/// tags, else `role: ` blocks separated by blank lines.
-fn transcript(prompt: &str) -> Vec<Value> {
-    let mut tagged = Vec::new();
-    let mut rest = prompt;
-    while let Some(start) = rest.find("<minarbot-message>") {
-        let after = &rest[start + "<minarbot-message>".len()..];
-        let Some(end) = after.find("</minarbot-message>") else {
-            break;
-        };
-        if let Ok(message) = serde_json::from_str(&after[..end]) {
-            tagged.push(message);
-        }
-        rest = &after[end + "</minarbot-message>".len()..];
-    }
-    if !tagged.is_empty() {
-        return tagged;
-    }
-    let mut markers = Vec::new();
-    for role in ["system", "user", "assistant", "tool"] {
-        let marker = format!("{role}: ");
-        if prompt.starts_with(&marker) {
-            markers.push((0, marker.len(), role));
-        }
-        let separated = format!("\n\n{marker}");
-        let mut from = 0;
-        while let Some(at) = prompt[from..].find(&separated) {
-            let index = from + at;
-            markers.push((index, separated.len(), role));
-            from = index + separated.len();
-        }
-    }
-    markers.sort_by_key(|marker| marker.0);
-    markers
-        .iter()
-        .enumerate()
-        .map(|(position, (index, length, role))| {
-            let end = markers
-                .get(position + 1)
-                .map_or(prompt.len(), |next| next.0);
-            json!({"role": role, "content": &prompt[index + length..end]})
-        })
-        .collect()
-}
-
-fn last_index(messages: &[Value], before: usize, role: &str) -> Option<usize> {
-    messages[..before.min(messages.len())]
-        .iter()
-        .rposition(|message| message["role"] == role)
-}
-
 async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>) -> Result<()> {
     let context = additional
         .as_object()
@@ -464,9 +422,12 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
     let parsed = transcript(&prompt);
     let saved = peer.with(|state| state.saved.clone());
     let mut messages: Vec<Value> = if !parsed.is_empty() {
-        parsed.clone()
+        with_context(&parsed, &context, saved.as_deref())
     } else if let Some(saved) = saved {
-        let mut messages = saved;
+        let mut messages: Vec<Value> = saved
+            .into_iter()
+            .filter(|message| message["final"] != true)
+            .collect();
         messages.push(json!({"role": "user", "content": prompt}));
         messages
     } else {
@@ -478,12 +439,10 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
             .join("\n\n");
         vec![json!({"role": "system", "content": system})]
     };
-    let parsed_user = last_index(&parsed, parsed.len(), "user");
     let reminder = prompt.contains("One verification reminder:");
-    let current_user = match parsed_user {
-        Some(index) if reminder => last_index(&parsed, index, "user"),
-        Some(index) => Some(index),
-        None => last_index(&messages, messages.len(), "user"),
+    let current_user = match last_index(&messages, messages.len(), "user") {
+        Some(index) if reminder && !parsed.is_empty() => last_index(&messages, index, "user"),
+        other => other,
     };
     if !messages.iter().any(|message| message["role"] == "user") {
         let content = parsed
@@ -751,6 +710,9 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
             "turn/completed",
             json!({"turn": {"id": "fake-turn", "status": "completed"}}),
         );
+        // The thread keeps the answer, as Codex does. A reminder pass of the
+        // same turn reads the thread without it (see `run`).
+        messages.push(json!({"role": "assistant", "content": content, "final": true}));
         peer.save(&messages);
         return Ok(());
     }

@@ -1366,11 +1366,11 @@ async fn g8_g9_g11_g15_g16_gateway_budget_resume_interrupt_judge_and_catalog() -
         "user: earlier\n\nassistant: reply\n\nuser: latest",
     )
     .await?;
-    let parsed = model.requests().last().cloned().ok_or("request")?;
+    let parsed = model.requests().last().cloned().ok_or("request")?.texts();
     ensure!(
-        parsed.texts() == ["earlier", "reply", "latest"],
-        "G9 role markers: {:?}",
-        parsed.texts()
+        parsed.ends_with(&["earlier".into(), "reply".into(), "latest".into()])
+            && parsed[0] == "loop",
+        "G9 role markers: {parsed:?}"
     );
     peer.exit().await?;
     ensure!(
@@ -1384,7 +1384,7 @@ async fn g8_g9_g11_g15_g16_gateway_budget_resume_interrupt_judge_and_catalog() -
     gateway_turn(&mut resumed, 6, "after resume").await?;
     let after = model.requests().last().cloned().ok_or("request")?;
     ensure!(
-        after.texts().first().map(String::as_str) == Some("earlier")
+        after.texts().first().map(String::as_str) == Some("loop")
             && after.last_text() == "after resume",
         "G9 resume history: {:?}",
         after.texts()

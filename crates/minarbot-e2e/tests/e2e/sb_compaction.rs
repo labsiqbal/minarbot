@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 const SUMMARY: &str = "Summarize conversation history";
 
 fn summary_request(request: &ModelRequest) -> bool {
-    request.system().starts_with(SUMMARY)
+    request.system().contains(SUMMARY)
 }
 
 /// JSON input of a summary request (`{previous, messages}`).

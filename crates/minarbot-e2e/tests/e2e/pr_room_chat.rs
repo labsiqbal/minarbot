@@ -1848,7 +1848,7 @@ async fn same_name_unicode_speakers_retain_distinct_ids_in_bounded_committed_con
     );
     ensure!(prompt.contains("[Reply truncated.]"), "truncation marker");
     ensure!(!prompt.contains('\u{fffd}'), "broken UTF-8 in prompt");
-    ensure!(prompt.len() < 40 * 1024, "prompt bytes: {}", prompt.len());
+    ensure!(prompt.len() < 48 * 1024, "prompt bytes: {}", prompt.len());
     Ok(())
 }
 

@@ -231,8 +231,10 @@ async fn question_cards_persist_answer_once_in_scope_and_resume_without_repeatin
     let text_turn = ask(&app, &direct).await?;
     let (_, _, prompt) = state(&script)?;
     let prompt = prompt.unwrap_or_default();
+    // The resumed session already holds the first turn and its answer, so
+    // Minarbot does not replay that turn's question cards.
     ensure!(
-        prompt.contains("User question cards (reference data)") && prompt.contains("Yes"),
+        prompt.contains("User chose Yes") && !prompt.contains("User question cards"),
         "free-text prompt: {prompt}"
     );
     app.post(

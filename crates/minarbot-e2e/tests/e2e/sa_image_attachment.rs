@@ -79,7 +79,7 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
         state.stage += 1;
         if request
             .system()
-            .starts_with("Choose exactly one channel member")
+            .contains("Choose exactly one channel member")
         {
             let last = request.messages().last().cloned().unwrap_or(Value::Null);
             let text = last["content"][0]["text"]
@@ -176,7 +176,7 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
         for request in model.requests().into_iter().skip(start) {
             if request
                 .system()
-                .starts_with("Choose exactly one channel member")
+                .contains("Choose exactly one channel member")
             {
                 continue;
             }
