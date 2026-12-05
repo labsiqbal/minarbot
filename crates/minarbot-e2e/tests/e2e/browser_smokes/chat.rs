@@ -181,11 +181,14 @@ async fn transcript_follows_each_new_message_to_the_end() -> Result<()> {
 async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
     let root = TestRoot::new()?;
     let model = catalog_model().await?;
-    model.respond(|request| {
+    // The first reply lasts until the steer joined it.
+    let joined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = joined.clone();
+    model.respond(move |request| {
         if request.mentions("Cover the edge case too") {
             Reply::text("Covered the edge case too.")
         } else {
-            Reply::deltas(["Working on the main case."]).delay(std::time::Duration::from_secs(8))
+            Reply::deltas(["Working on the main case."]).until(gate.clone())
         }
     });
     let app = start(&root).await?;
@@ -218,6 +221,7 @@ async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
         page.click_element(send).await?;
         page.gone("listitem", "Queued message: Cover the edge case too")
             .await?;
+        joined.store(true, std::sync::atomic::Ordering::SeqCst);
         page.wait_text("Covered the edge case too.").await?;
         let asked = model.requests();
         ensure!(
