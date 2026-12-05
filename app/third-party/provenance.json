@@ -122,7 +122,7 @@
       "sourceSha256": "d723ccee7571f98bc1bc931a880d7d856b5c5f660703845e4f5b66d7f56310ef",
       "symbols": [],
       "localPaths": [
-        "app/src/ui/themes.ts",
+        "crates/xtask/src/leptos/themes.rs",
         "app/src/ui/chat.css",
         "app/src/ui/minarbot.css"
       ],
