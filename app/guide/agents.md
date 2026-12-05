@@ -1,8 +1,20 @@
-# Agents and conversations
+# Agents
 
-Open **New agent** from the workspace menu. Give the agent a name, instructions, and a model. Choose **Run with** to select its connection. Open the agent from the sidebar to send it a message. Use **New conversation** for a separate thread.
+Open **New agent** from the Create new menu. Choose **Manual** or **Draft with AI**. Draft with AI turns the instructions into a brief: **Create and draft** creates the agent, and its first turn writes its own name, role and instructions. Fields: Name, Role (shown under the name), Instructions (up to 8,000 characters), Machine (when machines are paired), **Provider**, **Model** and model options such as reasoning effort. Advanced: **Parallel chats** (1-32) and **Tool step limit** (10-200).
 
-In an agent's sidebar menu, **Edit** changes its profile, **Hide** removes it from the main list, and **Restore** brings it back from Hidden agents. Use **Export template** from the conversation menu to save a profile. Use **Import template** in the workspace menu to create another agent from that file.
+An agent's sidebar menu has **Edit**, **Inbox**, **Hide** or **Restore**, and **Delete**. The Guide's menu has **AI connection** instead. Hiding pauses the agent's queue and rejects new messages. **Restore**, in the Hidden group or the quick switcher, resumes it, and missed schedules do not run again. **Delete agent** permanently removes its data and access.
+
+## Profile
+
+The profile has three tabs:
+
+- **Profile**: name, role, instructions and avatar. Choose a look, or **Upload image** (PNG, JPEG or WebP up to 512 KiB).
+- **Model**: provider, model, an optional **Goal judge model**, and **Learn from conversations**.
+- **Advanced**: limits and **Web access** (the `web_fetch` tool). It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
+
+## Templates
+
+**Export template** in the conversation or profile menu saves the profile and avatar, without history, files or provider credentials. Preview it, then **Download reviewed template**. **Import template** takes a file up to 750 KB, with **Omit avatar** and a fallback model. Model IDs from another computer may be unavailable there. A fallback model replaces a failing model, and the reply shows "Fallback model used".
 
 Starter templates for onboarding:
 
@@ -11,3 +23,19 @@ Starter templates for onboarding:
 - Writing assistant: draft for the requested audience and channel. Preserve facts and flag missing details.
 
 Adapt each starter's instructions to the user's work. Ask for their goal and desired output before proposing a profile.
+
+## Memory
+
+The **Minarbot Memory** dialog holds an agent's private memory, or a project section's shared memory. Tabs:
+
+- **Notes**: **New note**, **Pin to context**, **Allow agent to manage context selection**, and Forget.
+- **Learned**: facts the agent learned, each with Pin, Edit, Forget and Sources. Learning follows **Learn from conversations**.
+- **Standing questions**: **Add question**.
+
+## Agent sites
+
+**Agent sites** in the profile creates simple HTML pages (up to 262,144 characters) served at `/sites/<id>` on this Minarbot. They are private to its users, not published to the internet. Scripts and images are removed.
+
+## Inbox
+
+Each agent receives email at `<agent-name>@<domain>` once a receiving domain is set in [[settings.email]]. **Inbox** in the agent menu lists its mail and has **Copy email address**. An agent saves a reply as a draft that the owner approves with **Approve draft**. Minarbot does not send email.
