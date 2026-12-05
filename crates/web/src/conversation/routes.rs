@@ -20,6 +20,8 @@ pub struct Agent {
     #[serde(default)]
     pub revision: u64,
     #[serde(default)]
+    pub visibility_revision: u64,
+    #[serde(default)]
     pub builtin: bool,
 }
 
@@ -81,185 +83,12 @@ pub struct Channel {
     pub read_position: u64,
 }
 
-enum Route {
-    Default,
-    Agent(String, Option<String>),
-    Channel(String),
-}
+mod load;
 
-fn route(path: &str) -> Option<Route> {
-    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
-    match parts.as_slice() {
-        [""] => Some(Route::Default),
-        ["agents", agent] if protocol::id(agent) => {
-            Some(Route::Agent(agent.to_ascii_lowercase(), None))
-        }
-        ["agents", agent, "conversations", thread]
-            if protocol::id(agent) && protocol::id(thread) =>
-        {
-            Some(Route::Agent(
-                agent.to_ascii_lowercase(),
-                Some(thread.to_ascii_lowercase()),
-            ))
-        }
-        ["rooms", channel] if protocol::id(channel) => {
-            Some(Route::Channel(channel.to_ascii_lowercase()))
-        }
-        _ => None,
-    }
-}
+use load::{load, load_error, route, Loaded, Route, ThreadCache};
 
 pub fn link(path: &str) -> String {
     path.to_owned()
-}
-
-fn load_error(message: &str) -> ApiError {
-    ApiError {
-        message: message.into(),
-        definitive: true,
-    }
-}
-
-type ThreadCache = RwSignal<Option<(f64, Thread)>>;
-
-async fn load(
-    route: Route,
-    directory_cache: RwSignal<Option<(f64, Vec<Agent>)>>,
-    thread_cache: ThreadCache,
-) -> Result<ConversationConfig, ApiError> {
-    let fresh = directory_cache.get_untracked().filter(|(loaded, agents)| {
-        js_sys::Date::now() - loaded <= 10_000.0
-            && match &route {
-                Route::Agent(id, _) => agents.iter().any(|agent| agent.id == *id),
-                Route::Default | Route::Channel(_) => true,
-            }
-    });
-    let agents = if let Some((_, agents)) = fresh {
-        agents
-    } else {
-        let directory: Directory = get("/api/agents").await?;
-        let agents = directory
-            .agents
-            .into_iter()
-            .chain(directory.guide)
-            .collect::<Vec<_>>();
-        directory_cache.try_set(Some((js_sys::Date::now(), agents.clone())));
-        agents
-    };
-    Ok(match route {
-        Route::Default => {
-            let agent = agents
-                .iter()
-                .find(|agent| !agent.hidden && !agent.builtin && agent.runnable)
-                .cloned()
-                .ok_or_else(|| load_error("Set up an agent before opening chat."))?;
-            let id = agent.id.clone();
-            ConversationConfig {
-                base: format!("/api/agents/{id}"),
-                scope: id,
-                name: agent.name.clone(),
-                archived: false,
-                can_send: agent.runnable,
-                agent: Some(agent),
-                thread: None,
-                members: Vec::new(),
-                channel: false,
-                room: None,
-            }
-        }
-        Route::Agent(id, thread_id) => {
-            let agent = agents
-                .iter()
-                .find(|agent| agent.id == id)
-                .cloned()
-                .ok_or_else(|| load_error("Agent not found."))?;
-            let thread = if let Some(id) = thread_id {
-                let cached = thread_cache.get_untracked().filter(|(loaded, thread)| {
-                    thread.id == id && js_sys::Date::now() - loaded <= 10_000.0
-                });
-                let thread = if let Some((_, thread)) = cached {
-                    thread
-                } else {
-                    let thread: Thread = get(&format!("/api/threads/{id}")).await?;
-                    thread_cache.try_set(Some((js_sys::Date::now(), thread.clone())));
-                    thread
-                };
-                if thread.id != id || thread.agent != agent.id || thread.deleted != 0 {
-                    return Err(load_error("Conversation not found."));
-                }
-                Some(thread)
-            } else {
-                None
-            };
-            ConversationConfig {
-                scope: thread
-                    .as_ref()
-                    .map_or_else(|| id.clone(), |thread| format!("thread:{}", thread.id)),
-                base: thread.as_ref().map_or_else(
-                    || format!("/api/agents/{id}"),
-                    |thread| format!("/api/threads/{}", thread.id),
-                ),
-                name: thread
-                    .as_ref()
-                    .map_or_else(|| agent.name.clone(), |thread| thread.name.clone()),
-                archived: agent.hidden
-                    || thread.as_ref().is_some_and(|thread| thread.archived != 0),
-                can_send: agent.runnable,
-                agent: Some(agent),
-                thread,
-                members: Vec::new(),
-                channel: false,
-                room: None,
-            }
-        }
-        Route::Channel(id) => {
-            let channels: Vec<Channel> = get("/api/channels").await?;
-            let channel = channels
-                .into_iter()
-                .find(|row| row.id == id)
-                .ok_or_else(|| load_error("Section not found."))?;
-            let project: Option<Value> =
-                if let Some(project) = channel.project.as_deref().filter(|id| protocol::id(id)) {
-                    get(&format!("/api/projects/{project}")).await.ok()
-                } else {
-                    None
-                };
-            let section_name = project
-                .as_ref()
-                .and_then(|project| project["sections"].as_array())
-                .and_then(|sections| sections.iter().find(|section| section["id"] == channel.id))
-                .and_then(|section| section["name"].as_str());
-            let name = project
-                .as_ref()
-                .and_then(|project| project["name"].as_str())
-                .zip(section_name)
-                .map_or_else(
-                    || channel.name.clone(),
-                    |(project, section)| format!("{project} / {section}"),
-                );
-            let channel = Channel {
-                section_name: section_name.map(str::to_owned).or(channel.section_name),
-                ..channel
-            };
-            let members: Vec<_> = agents
-                .iter()
-                .filter(|agent| !agent.hidden && channel.members.contains(&agent.id))
-                .cloned()
-                .collect();
-            ConversationConfig {
-                base: format!("/api/channels/{id}"),
-                scope: format!("channel:{id}"),
-                channel: true,
-                name,
-                archived: channel.archived != 0,
-                can_send: !members.is_empty() && members.iter().all(|agent| agent.runnable),
-                agent: None,
-                thread: None,
-                members,
-                room: Some(channel),
-            }
-        }
-    })
 }
 
 /// The chat route this conversation view shows. It follows the app router
@@ -293,16 +122,6 @@ fn agent_surface(path: &str) -> Option<AnyView> {
         ["agents", agent, "inbox"] if protocol::id(agent) => {
             let agent = agent.to_ascii_lowercase();
             Some(crate::lazy_view::load("inbox", move || inbox_view(agent.clone())).into_any())
-        }
-        ["machines", machine, "agents", agent] if protocol::id(machine) && protocol::id(agent) => {
-            let machine = machine.to_ascii_lowercase();
-            let agent = agent.to_ascii_lowercase();
-            Some(
-                crate::lazy_view::load("remote agent", move || {
-                    remote_view(machine.clone(), agent.clone())
-                })
-                .into_any(),
-            )
         }
         _ => None,
     }
@@ -341,6 +160,8 @@ pub fn standalone() -> impl IntoView {
         return view;
     }
     let config = RwSignal::new(None);
+    // A paired machine's agent without agent access: its messaging view.
+    let messaging = RwSignal::new(None::<(String, String)>);
     let directory_cache = RwSignal::new(None);
     let thread_cache = RwSignal::new(None::<(f64, Thread)>);
     provide_context(thread_cache);
@@ -400,6 +221,7 @@ pub fn standalone() -> impl IntoView {
             return;
         }
         config.set(None);
+        messaging.set(None);
         leptos::task::spawn_local(async {
             let _ = __wasm_split_preload_render_conversation().await;
         });
@@ -417,7 +239,11 @@ pub fn standalone() -> impl IntoView {
                 return;
             }
             match result {
-                Ok(value) => {
+                Ok(Loaded::Messaging(machine, agent)) => {
+                    messaging.set(Some((machine, agent)));
+                }
+                Ok(Loaded::Conversation(value)) => {
+                    let value = *value;
                     if path.split('?').next() == Some("/") {
                         if let Some(agent) = &value.agent {
                             let search = window().location().search().unwrap_or_default();
@@ -450,12 +276,16 @@ pub fn standalone() -> impl IntoView {
             inert=move || workflow.with(Option::is_some)>
             {move || if deleting() {
                 view! { <main class="chat chat--empty bs-root"><p class="empty-chat__sub" role="status">"Deleting agent..."</p></main> }.into_any()
+            } else if let Some((machine, agent)) = messaging.get() {
+                crate::lazy_view::load("remote agent", move || {
+                    remote_view(machine.clone(), agent.clone())
+                }).into_any()
             } else {
                 config.get().map(|config| chat_view(config, restore_conversation_focus.get_untracked())).into_any()
             }}
         </div>
         {move || workflow.get().map(|(owner, back)| crate::app::scoped_workflows(owner, back))}
-        <p class="conversation-startup" role="status" hidden=move || workflow.with(Option::is_some) || config.with(Option::is_some) || !error.with(String::is_empty)>"Loading conversation…"</p>
+        <p class="conversation-startup" role="status" hidden=move || workflow.with(Option::is_some) || config.with(Option::is_some) || messaging.with(Option::is_some) || !error.with(String::is_empty)>"Loading conversation…"</p>
         <div class="conversation-startup" hidden=move || error.with(String::is_empty)>
             <p class="message-error" role="alert">{error}</p>
             <button type="button" class="k-btn k-btn--sm" on:click=move |_| {
@@ -511,9 +341,10 @@ pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         }
         .into_any();
     }
-    let upcoming = (!agent.builtin).then(|| agent.id.clone());
-    let base = format!("/agents/{}", agent.id);
-    let api = StoredValue::new(format!("/api{base}/threads"));
+    // Routines run on the machine that runs the agent and are managed there.
+    let upcoming = (!agent.builtin && chat.machine().is_none()).then(|| agent.id.clone());
+    let base = chat.page(&format!("/agents/{}", agent.id));
+    let api = StoredValue::new(chat.api(&format!("/api/agents/{}/threads", agent.id)));
     let threads = RwSignal::new(Vec::<Thread>::new());
     let error = RwSignal::new(String::new());
     let show_archived = RwSignal::new(false);
@@ -578,8 +409,8 @@ pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         let create = path == api.get_value();
         let known = threads.with_untracked(|rows| {
             rows.iter().any(|thread| {
-                path == format!("/api/threads/{}/edit", thread.id)
-                    || path == format!("/api/threads/{}/delete", thread.id)
+                path == chat.api(&format!("/api/threads/{}/edit", thread.id))
+                    || path == chat.api(&format!("/api/threads/{}/delete", thread.id))
             })
         });
         if (!create && !known)
@@ -612,11 +443,11 @@ pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                         dialog.close();
                     }
                     if create || selected.with_value(|id| id.as_ref() == Some(&thread.id)) {
-                        let route = if thread.archived != 0 || thread.deleted != 0 {
+                        let route = chat.page(&if thread.archived != 0 || thread.deleted != 0 {
                             format!("/agents/{agent}")
                         } else {
                             format!("/agents/{agent}/conversations/{}", thread.id)
-                        };
+                        });
                         if create {
                             crate::router::open(&route);
                         } else {
@@ -753,7 +584,7 @@ pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                     let body = if action == "delete" { json!({"id": id, "revision": thread.revision}) } else {
                         json!({"id": id, "revision": thread.revision, "name": name.trim(), "archived": action == "archive" || action == "rename" && thread.archived != 0})
                     };
-                    execute(Some(json!({"path": format!("/api/threads/{}/{operation}", thread.id), "data": body})));
+                    execute(Some(json!({"path": chat.api(&format!("/api/threads/{}/{operation}", thread.id)), "data": body})));
                 }>
                     <label class="k-field" hidden=move || editing.with(|entry| entry.as_ref().is_none_or(|(_, action)| *action != "rename"))>
                         <span>"Conversation name"</span><input class="k-input" maxlength="80" required prop:value=new_name
@@ -787,12 +618,15 @@ pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {
     let directory_cache = RwSignal::new(None);
     let thread_cache = RwSignal::new(None);
     let load_step = Callback::new(move |()| {
-        let route = Route::Agent(agent.clone(), Some(thread.clone()));
+        let route = Route::Agent(None, agent.clone(), Some(thread.clone()));
         error.set(String::new());
         leptos::task::spawn_local(async move {
             match load(route, directory_cache, thread_cache).await {
-                Ok(value) => {
-                    config.try_set(Some(value));
+                Ok(Loaded::Conversation(value)) => {
+                    config.try_set(Some(*value));
+                }
+                Ok(Loaded::Messaging(..)) => {
+                    error.try_set("Step conversation not found.".into());
                 }
                 Err(reason) => {
                     error.try_set(reason.message);

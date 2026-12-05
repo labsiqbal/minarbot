@@ -95,6 +95,21 @@ impl Chat {
         self.config.with_value(|config| config.base.clone())
     }
 
+    /// The paired machine this chat's agent runs on.
+    pub(super) fn machine(self) -> Option<String> {
+        self.config.with_value(|config| config.machine.clone())
+    }
+
+    /// `path` (`/api/...`) on this chat's machine.
+    pub(super) fn api(self, path: &str) -> String {
+        crate::machine_scope::api_on(self.machine().as_deref(), path)
+    }
+
+    /// The page `path` (`/agents/...`) on this chat's machine.
+    pub(super) fn page(self, path: &str) -> String {
+        crate::machine_scope::page_on(self.machine().as_deref(), path)
+    }
+
     pub(super) fn locked(self) -> bool {
         self.blocked.get()
             || self.panel_upload.get()

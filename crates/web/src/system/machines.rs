@@ -8,6 +8,8 @@ use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod policies;
+
 pub(super) const PATH: &str = "/api/machines";
 pub(super) const ENVIRONMENT: &str = "/api/environment";
 
@@ -36,6 +38,9 @@ pub(super) struct Machine {
     agent_setup: AgentSetup,
     last_seen: Option<f64>,
     allow_agent_messaging: bool,
+    allow_agent_access: bool,
+    #[serde(default)]
+    agent_access: bool,
     pub allow_updates: bool,
     pub agents: Vec<Agent>,
     provider_accounts: Option<Vec<Account>>,
@@ -477,11 +482,11 @@ pub fn panel() -> impl IntoView {
           open=is_open(DialogKind::Peer) on_close=close locked=busy
           footer=content(move || view! {
             <Button label=text("Unpair machine") variant="danger" disabled=busy on_click=move || if let Some(machine) = untrack(peer) { unpair(machine); } />
-            <Show when=move || lifecycle.is_some() && peer().is_some_and(|machine| machine.agent_setup.can_create(&machine.status))>
+            <Show when=move || lifecycle.is_some() && peer().is_some_and(|machine| if machine.agent_access { machine.status == "online" } else { machine.agent_setup.can_create(&machine.status) })>
               <Button label=text("New agent") variant="primary" disabled=busy on_click=move || {
                 if let (Some(lifecycle), Some(machine)) = (lifecycle, untrack(peer)) {
                     close();
-                    lifecycle.open(DialogTarget::Create(Some(machine.id)));
+                    lifecycle.open(if machine.agent_access { DialogTarget::Machine(machine.id, None) } else { DialogTarget::Create(Some(machine.id)) });
                 }
               } />
             </Show>
@@ -500,22 +505,7 @@ pub fn panel() -> impl IntoView {
                 <Row title=text("Last seen") trailing=content(move || machine.last_seen.map_or_else(|| "Not seen yet".into(), |value| date_time(value, "default")).into_view()) />
               </Card> }
             })}
-            <Card>
-              <Row title=text("Incoming messages") trailing=content(move || view! {
-                <Switch label="Incoming messages" checked=Signal::derive(move || peer().is_some_and(|machine| machine.allow_agent_messaging)) disabled=busy
-                  on_change=move |allowed| update_policy("/api/machines/agent-messaging", allowed) />
-              }) />
-              <Row title=text("Remote updates") trailing=content(move || view! {
-                <Switch label="Remote updates" checked=Signal::derive(move || peer().is_some_and(|machine| machine.allow_updates)) disabled=busy
-                  on_change=move |allowed| update_policy("/api/machines/updates", allowed) />
-              }) />
-              <Show when=move || peer().is_some_and(|machine| machine.agent_setup.paired())>
-                <Row title=text("Agent setup") trailing=content(move || view! {
-                  <Switch label="Agent setup" checked=Signal::derive(move || peer().is_some_and(|machine| machine.agent_setup.allow_agent_setup)) disabled=busy
-                    on_change=move |allowed| update_policy("/api/machines/agent-setup", allowed) />
-                }) />
-              </Show>
-            </Card>
+            {policies::card(peer, busy, update_policy)}
             <Section title="Provider accounts">
               {move || match peer().and_then(|machine| machine.provider_accounts) {
                 None => empty("Provider accounts unavailable", String::new()).into_any(),

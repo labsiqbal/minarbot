@@ -43,6 +43,8 @@ pub(crate) enum DialogTarget {
     Create(Option<String>),
     Import,
     Edit(String),
+    /// Create (no agent) or edit an agent on a paired machine with agent access.
+    Machine(String, Option<String>),
     #[cfg(feature = "workspace")]
     Export(String),
 }
@@ -113,6 +115,9 @@ pub(crate) struct Lifecycle {
     directory: RwSignal<Option<Result<Directory, String>>>,
     pub error: RwSignal<String>,
     pub deleting: RwSignal<String>,
+    /// The paired machine whose agents this manages; none for this machine.
+    machine: StoredValue<Option<String>>,
+    refresh: Option<crate::shell::RefreshMachines>,
 }
 
 impl Lifecycle {
@@ -122,11 +127,50 @@ impl Lifecycle {
             directory,
             error: RwSignal::new(String::new()),
             deleting: RwSignal::new(String::new()),
+            machine: StoredValue::new(None),
+            refresh: None,
         }
+    }
+
+    /// The agents on a paired machine that grants agent access, with their
+    /// own directory. Their requests go through this Minarbot's forward route.
+    pub fn on_machine(self, machine: String) -> Self {
+        Self {
+            directory: RwSignal::new(None),
+            machine: StoredValue::new(Some(machine)),
+            refresh: use_context(),
+            ..self
+        }
+    }
+
+    pub fn machine(self) -> Option<String> {
+        self.machine.get_value()
+    }
+
+    /// A browser storage key, kept apart for each machine.
+    pub fn key(self, name: &str) -> String {
+        self.machine.with_value(|machine| match machine {
+            Some(machine) => format!("{name}:{machine}"),
+            None => name.to_owned(),
+        })
+    }
+
+    /// `path` (`/api/...`) on this lifecycle's machine.
+    pub fn api(self, path: &str) -> String {
+        self.machine
+            .with_value(|machine| crate::machine_scope::api_on(machine.as_deref(), path))
     }
 
     pub fn open(self, target: DialogTarget) {
         self.target.set(Some(target));
+    }
+
+    /// Opens the profile of an agent here or on a paired machine.
+    pub fn edit(self, machine: Option<String>, agent: String) {
+        self.open(match machine {
+            Some(machine) => DialogTarget::Machine(machine, Some(agent)),
+            None => DialogTarget::Edit(agent),
+        });
     }
 
     pub fn close(self) {
@@ -134,7 +178,9 @@ impl Lifecycle {
     }
 
     pub fn link(self, agent: &str) -> String {
-        format!("/agents/{agent}")
+        self.machine.with_value(|machine| {
+            crate::machine_scope::page_on(machine.as_deref(), &format!("/agents/{agent}"))
+        })
     }
 
     /// Close the dialog, list the new agent in the sidebar, then open it.
@@ -148,7 +194,7 @@ impl Lifecycle {
             return;
         };
         spawn_local(async move {
-            match api::read("/api/agents").await {
+            match api::read(&self.api("/api/agents")).await {
                 Ok(data) => {
                     self.directory.try_set(Some(Ok(data)));
                 }
@@ -156,13 +202,14 @@ impl Lifecycle {
                     self.error.try_set(message);
                 }
             }
+            self.refresh_machines();
             crate::router::open(&self.link(&id));
         });
     }
 
     fn current(self, id: &str) -> bool {
         let path = window().location().pathname().unwrap_or_default();
-        let base = format!("/agents/{id}");
+        let base = self.link(id);
         path == base
             || path
                 .strip_prefix(&base)
@@ -189,7 +236,7 @@ impl Lifecycle {
             return;
         }
         spawn_local(async move {
-            match api::read("/api/agents").await {
+            match api::read(&self.api("/api/agents")).await {
                 Ok(data) => {
                     self.directory.try_set(Some(Ok(data)));
                 }
@@ -197,7 +244,16 @@ impl Lifecycle {
                     self.error.try_set(message);
                 }
             }
+            self.refresh_machines();
         });
+    }
+
+    /// The sidebar lists a paired machine's agents from its roster, which
+    /// that machine refreshes after each change made here.
+    fn refresh_machines(self) {
+        if let Some(refresh) = self.refresh {
+            refresh.0.run(());
+        }
     }
 }
 
@@ -237,7 +293,46 @@ fn profile_dialog(lifecycle: Lifecycle, target: DialogTarget) -> crate::lazy_vie
             .map(|agent| templates::export(agent, move || lifecycle.close(), true))
             .into_any(),
         DialogTarget::Import => templates::import(lifecycle).into_any(),
+        DialogTarget::Machine(machine, agent) => machine_form(lifecycle, machine, agent).into_any(),
     })
+}
+
+/// The agent form for a paired machine's agent, once its agents are read.
+#[cfg(not(feature = "hub"))]
+fn machine_form(lifecycle: Lifecycle, machine: String, agent: Option<String>) -> impl IntoView {
+    provide_context(crate::machine_scope::MachineScope(Some(machine.clone())));
+    let remote = lifecycle.on_machine(machine);
+    let loaded = RwSignal::new(false);
+    spawn_local(async move {
+        match api::read::<Directory>(&remote.api("/api/agents")).await {
+            Ok(data) => {
+                remote.directory.try_set(Some(Ok(data)));
+                loaded.try_set(true);
+            }
+            Err(message) => {
+                lifecycle.error.set(message);
+                lifecycle.close();
+            }
+        }
+    });
+    // Read once: the form keeps its own state while the directory refreshes.
+    move || {
+        loaded.get().then(|| match &agent {
+            Some(id) => remote
+                .get(id)
+                .map(|agent| form::agent_form(remote, Some(agent), String::new(), None, None))
+                .into_any(),
+            None => {
+                let model = remote.directory.with_untracked(|data| {
+                    data.as_ref()
+                        .and_then(|data| data.as_ref().ok())
+                        .map(|data| data.default_model.clone())
+                        .unwrap_or_default()
+                });
+                form::agent_form(remote, None, model, None, None).into_any()
+            }
+        })
+    }
 }
 
 #[cfg(not(feature = "hub"))]
@@ -271,21 +366,31 @@ pub(crate) fn mount(lifecycle: Lifecycle) -> impl IntoView {
     }
 }
 
-pub(crate) fn row_actions(lifecycle: Lifecycle, agent: Agent) -> impl IntoView {
-    let builtin = agent.builtin;
-    let id = StoredValue::new(agent.id);
-    let name = StoredValue::new(agent.name);
+/// The sidebar menu for an agent: its id, name, whether it is hidden, its
+/// visibility revision and whether it is the built-in guide.
+pub(crate) fn row_actions(
+    lifecycle: Lifecycle,
+    id: String,
+    name: String,
+    hidden: bool,
+    version: u64,
+    builtin: bool,
+) -> impl IntoView {
+    let id = StoredValue::new(id);
+    let name = StoredValue::new(name);
     let confirm = use_context::<Confirm>();
-    let visibility = if agent.hidden { "Restore" } else { "Hide" };
-    let visibility_icon = if agent.hidden { "eye" } else { "eye-off" };
+    let visibility = if hidden { "Restore" } else { "Hide" };
+    let visibility_icon = if hidden { "eye" } else { "eye-off" };
+    // A paired machine's agent has no inbox here.
+    let inbox = !builtin && lifecycle.machine.with_value(Option::is_none);
     let item_icons = if builtin {
         vec!["edit", visibility_icon]
-    } else {
+    } else if inbox {
         vec!["edit", "inbox", visibility_icon, "trash"]
+    } else {
+        vec!["edit", visibility_icon, "trash"]
     };
     let busy = RwSignal::new(String::new());
-    let version = agent.visibility_revision;
-    let hidden = agent.hidden;
     let mut items = vec![MenuItem {
         label: if builtin { "AI connection" } else { "Edit" }.into(),
         danger: false,
@@ -296,11 +401,11 @@ pub(crate) fn row_actions(lifecycle: Lifecycle, agent: Agent) -> impl IntoView {
                     &lifecycle.link(&id.get_value()),
                 ));
             } else {
-                lifecycle.open(DialogTarget::Edit(id.get_value()));
+                lifecycle.edit(lifecycle.machine(), id.get_value());
             }
         }),
     }];
-    if !builtin {
+    if inbox {
         items.push(MenuItem {
             label: "Inbox".into(),
             danger: false,
@@ -356,7 +461,12 @@ fn delete(
             let id = id.get_value();
             lifecycle.deleting.set(id.clone());
             spawn_local(async move {
-                match api::command::<Value>(&format!("/api/agents/{id}/delete"), json!({})).await {
+                match api::command::<Value>(
+                    &lifecycle.api(&format!("/api/agents/{id}/delete")),
+                    json!({}),
+                )
+                .await
+                {
                     Ok(_) => {
                         lifecycle.close();
                         if lifecycle.current(&id) {
@@ -399,7 +509,7 @@ fn availability(
     );
     let reload = UiAction::new(move |()| {
         spawn_local(async move {
-            match api::read::<Directory>("/api/agents").await {
+            match api::read::<Directory>(&lifecycle.api("/api/agents")).await {
                 Ok(data) => {
                     if let Some(agent) = data
                         .agents
@@ -424,7 +534,7 @@ fn availability(
             json!({"revision": version.get_untracked(), "hidden": next}),
             |command| {
                 (
-                    format!("/api/agents/{}/visibility", id.get_value()),
+                    lifecycle.api(&format!("/api/agents/{}/visibility", id.get_value())),
                     command.clone(),
                 )
             },
@@ -563,7 +673,7 @@ fn change_visibility(
     lifecycle.error.set(String::new());
     spawn_local(async move {
         let result = api::command::<Value>(
-            &format!("/api/agents/{id}/visibility"),
+            &lifecycle.api(&format!("/api/agents/{id}/visibility")),
             json!({"revision":version,"hidden":hidden}),
         )
         .await;

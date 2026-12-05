@@ -10,7 +10,7 @@ pub(super) struct Report {
 
 pub(super) fn report(chat: Chat, row: RwSignal<Turn>, report: Report) -> impl IntoView {
     let href = (protocol::id(&report.agent) && protocol::id(&report.thread)).then(|| {
-        routes::link(&format!(
+        chat.page(&format!(
             "/agents/{}/conversations/{}",
             report.agent, report.thread
         ))

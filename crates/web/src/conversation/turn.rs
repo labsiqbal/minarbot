@@ -123,7 +123,7 @@ pub(super) fn answer_actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                     match post::<Thread>(&endpoint, &serde_json::json!({"id": id}).to_string()).await {
                         Ok(thread) if protocol::id(&thread.agent) && protocol::id(&thread.id) => {
                             let _ = remove(&key);
-                            crate::router::open(&format!("/agents/{}/conversations/{}", thread.agent, thread.id));
+                            crate::router::open(&chat.page(&format!("/agents/{}/conversations/{}", thread.agent, thread.id)));
                         }
                         Ok(_) => { error.try_set("Fork response was invalid.".into()); }
                         Err(reason) => { error.try_set(reason.message); }
@@ -360,7 +360,7 @@ pub(super) fn turn_view(
                         let href = format!("#turn-{parent}");
                         view! { <a class="link-btn link-btn--small" href=href on:click=move |event| { event.prevent_default(); chat.focus_turn(&parent); }>"View parent task"</a> }
                     })}
-                    {move || row.with(|turn| turn.origin.as_ref().and_then(|origin| history::destination(origin["agent"].as_str().unwrap_or_default(), origin["thread"].as_str(), origin["channel"].as_str()))).map(|href| {
+                    {move || row.with(|turn| turn.origin.as_ref().and_then(|origin| history::destination(origin["agent"].as_str().unwrap_or_default(), origin["thread"].as_str(), origin["channel"].as_str()))).map(|href| chat.page(&href)).map(|href| {
                         view! { <a class="link-btn link-btn--small" href=href>"Open requester conversation"</a> }
                     })}
                     {copy_action(move || row.with_untracked(|turn| turn.text.clone()), "Copy message")}
