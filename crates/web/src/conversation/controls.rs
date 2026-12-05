@@ -319,12 +319,12 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                 </div>
                 {hidden_agent.map(|id| {
                     let agent = StoredValue::new(id);
+                    let lifecycle = lifecycle.map(|lifecycle| chat.machine().map_or(lifecycle, |machine| lifecycle.on_machine(machine)));
                     view! { <div class="composer__note">"Hidden "
                         <button type="button" class="k-btn k-btn--sm k-btn--ghost" disabled=move || !restoring.with(String::is_empty) on:click=move |_| {
                             if let Some(lifecycle) = lifecycle {
-                                if let Some(profile) = lifecycle.get(&agent.get_value()) {
-                                    crate::agent_profile::restore(lifecycle, agent, profile.visibility_revision, restoring);
-                                }
+                                let version = chat.config.with_value(|config| config.agent.as_ref().map_or(0, |agent| agent.visibility_revision));
+                                crate::agent_profile::restore(lifecycle, agent, version, restoring);
                             }
                         } >"Restore"</button>
                     </div> }
@@ -400,7 +400,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         <div class="composer__right">
                             <span class="composer__retry" hidden=move || chat.busy.get() || chat.pending.with(Option::is_none)>"Retry send"</span>
                             {recording_control(chat, recording, uploading, file_names)}
-                            <button class="composer__cta" type="submit" aria-label=send_label title=send_label
+                            <button class="composer__cta" type="submit" aria-label=send_label title=move || if chat.target().is_some_and(|run| run.capabilities.steer) && !chat.busy.get() && chat.pending.with(Option::is_none) { "Queue message. Ctrl+Enter adds it to the current reply." } else { send_label() }
                                 hidden=move || active.with(Option::is_some) && value().trim().is_empty() && attachments.with(Vec::is_empty) && chat.pending.with(Option::is_none)
                                 disabled=move || chat.busy.get() || chat.blocked.get() || uploading.get() || recording.get() != "idle" || chat.config.with_value(|c| c.archived)
                                     || chat.pending.with(Option::is_none) && (!chat.can_send() || chat.draft.with(|draft| draft.trim().is_empty()) && attachments.with(Vec::is_empty))>
@@ -782,7 +782,7 @@ pub fn turn_controls(chat: Chat, row: RwSignal<Turn>, skip: bool) -> impl IntoVi
                             close();
                             let agent = chat.config.with_value(|config| config.agent.as_ref().map(|agent| agent.id.clone()));
                             if let (Some(lifecycle), Some(agent)) = (lifecycle, agent) {
-                                lifecycle.open(crate::agent_profile::DialogTarget::Edit(agent));
+                                lifecycle.edit(chat.machine(), agent);
                             }
                         }>"Change model"</button>
                     <button type="button" class="k-menu__item" role="menuitem" disabled=busy hidden=move || !available() || !skip && !resumable()
@@ -840,10 +840,10 @@ pub(super) fn edit_dialog(
     let name = thread
         .as_ref()
         .map_or_else(|| agent.name.clone(), |value| value.name.clone());
-    let endpoint = thread.as_ref().map_or_else(
+    let endpoint = crate::machine_scope::api(&thread.as_ref().map_or_else(
         || format!("/api/agents/{}/edit", agent.id),
         |thread| format!("/api/threads/{}/edit", thread.id),
-    );
+    ));
     let recovery = format!("minarbot:leptos-action:{endpoint}");
     let pending = RwSignal::new(saved(&recovery));
     let recovery = StoredValue::new(recovery);

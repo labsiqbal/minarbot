@@ -7,6 +7,7 @@ pub(crate) mod process;
 mod protocol;
 mod snapshot;
 mod store;
+pub use store::steers;
 
 use crate::{
     data::{self, error, one, string},
@@ -50,7 +51,7 @@ pub fn label(runtime: &str) -> &str {
     }
 }
 pub fn capabilities(runtime: &str) -> Value {
-    json!({"steer":false,"interrupt":true,"resume":runtime!="pi","images":false,"mcp":true,"approvals":true})
+    json!({"steer":store::steers(runtime),"interrupt":true,"resume":runtime!="pi","images":false,"mcp":true,"approvals":true})
 }
 pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;

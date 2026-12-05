@@ -16,7 +16,9 @@ pub(super) fn folder(agent: String) -> impl IntoView {
         32_000,
         valid_folder,
     );
-    let endpoint = StoredValue::new(format!("/api/agents/{agent}/folder"));
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/agents/{agent}/folder"
+    )));
     let folder = query::<Value>(move || endpoint.get_value());
     let choice = RwSignal::new(false);
     let path = RwSignal::new(String::new());
@@ -237,7 +239,9 @@ pub(super) fn sites(
     close: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let journal = Journal::new(format!("minarbot-sites:{agent}"), 1_600_000, valid_site);
-    let endpoint = StoredValue::new(format!("/api/agents/{agent}/sites"));
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/agents/{agent}/sites"
+    )));
     let cursors = RwSignal::new(vec![String::new()]);
     let page = query::<Page>(move || {
         format!(

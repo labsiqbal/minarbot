@@ -36,7 +36,7 @@ fn event_connection(id: String) -> impl IntoView {
     let connection = RwSignal::new(None::<EventConnection>);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
-    let path = format!("/api/turn-waits/{id}");
+    let path = crate::machine_scope::api(&format!("/api/turn-waits/{id}"));
     view! {
         <section class="k-stack bs-root event-connection">
             <h3 class="k-section__title">"Waiting for event"</h3>
@@ -110,7 +110,8 @@ pub(super) fn checkpoint(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
         return ().into_any();
     };
     let key = StoredValue::new(format!("minarbot:git-restore:{agent}:{turn}"));
-    let endpoint = StoredValue::new(format!("/api/agents/{agent}/git/checkpoints/{turn}"));
+    let endpoint =
+        StoredValue::new(chat.api(&format!("/api/agents/{agent}/git/checkpoints/{turn}")));
     let raw = saved(&key.get_value());
     let command = raw
         .as_deref()

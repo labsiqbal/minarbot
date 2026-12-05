@@ -890,7 +890,7 @@ pub(super) fn workspace_page(chat: Chat, agent: String, name: String) -> impl In
         });
     });
     view! { <main class="chat page-view bs-root"><div class="page-scroll"><div class="page legacy">
-        {workspace(format!("/api/agents/{agent}/workspace"), Some((name, close)), None)}
+        {workspace(chat.api(&format!("/api/agents/{agent}/workspace")), Some((name, close)), None)}
     </div></div></main> }
 }
 

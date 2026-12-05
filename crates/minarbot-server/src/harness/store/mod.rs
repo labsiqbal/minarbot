@@ -15,6 +15,7 @@ mod prepare;
 mod rpc;
 mod run;
 mod sessions;
+mod steer;
 mod usage;
 
 #[cfg(test)]
@@ -27,3 +28,4 @@ pub use home::Home;
 pub(super) use rpc::rpc;
 pub use run::run;
 pub use sessions::SESSION_MISSING;
+pub use steer::steers;

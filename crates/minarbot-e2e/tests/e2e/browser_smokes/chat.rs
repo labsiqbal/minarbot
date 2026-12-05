@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod remote;
+
 #[tokio::test]
 async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()> {
     let root = TestRoot::new()?;
@@ -170,6 +172,83 @@ async fn transcript_follows_each_new_message_to_the_end() -> Result<()> {
             .evaluate("document.querySelector('.transcript').scrollTop")
             .await?;
         ensure!(top == 0, "the transcript moved while reading: {top}");
+        Ok(())
+    })
+    .await
+}
+
+/// A queued message sent with **Send now** joins the running reply: the
+/// agent answers it in the same turn, without stopping.
+#[tokio::test]
+async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    // The first reply lasts until the steer joined it.
+    let joined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = joined.clone();
+    model.respond(move |request| {
+        if request.mentions("Cover the edge case too") {
+            Reply::text("Covered the edge case too.")
+        } else {
+            Reply::deltas(["Working on the main case."]).until(gate.clone())
+        }
+    });
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
+    browser::smoke("send-now-steer", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let composer = page.find("textbox", "Message Smoke Agent").await?;
+        page.fill_element(composer, "Handle the main case").await?;
+        page.key("Enter").await?;
+        model.wait_calls(1).await?;
+        let composer = page.find("textbox", "Message Smoke Agent").await?;
+        page.fill_element(composer, "Cover the edge case too").await?;
+        page.key("Enter").await?;
+        let queued = page.find("listitem", "Queued message: Cover the edge case too").await?;
+        let send = page.find_in("button", "Send now", Some(queued)).await?;
+        let title = page.on(send, "function() { return this.title; }").await?;
+        ensure!(
+            title == "Add this message to the current reply",
+            "Send now title: {title}"
+        );
+        page.click_element(send).await?;
+        page.gone("listitem", "Queued message: Cover the edge case too")
+            .await?;
+        joined.store(true, std::sync::atomic::Ordering::SeqCst);
+        page.wait_text("Covered the edge case too.").await?;
+        let asked = model.requests();
+        ensure!(
+            asked.len() == 2 && asked[1].last_user_text() == "Cover the edge case too",
+            "model requests: {:?}",
+            asked
+                .iter()
+                .map(|request| request.last_user_text())
+                .collect::<Vec<_>>()
+        );
+        page.wait_no_text("Stopped for restart").await?;
+        let layout = page
+            .evaluate(
+                "(() => { const turns = [...document.querySelectorAll('article.turn-block')]; \
+                 const bubbles = turns[0] ? [...turns[0].querySelectorAll('.human-bubble')].map(node => node.textContent) : []; \
+                 const added = turns[0]?.querySelector('[aria-label=\"Added while replying\"]'); \
+                 const reply = turns[0]?.querySelector('.agent-message'); \
+                 return { turns: turns.length, bubbles, before: !!added && !!reply && !!(added.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING) }; })()",
+            )
+            .await?;
+        ensure!(
+            layout == json!({"turns": 1, "bubbles": ["Handle the main case", "Cover the edge case too"], "before": true}),
+            "transcript layout: {layout}"
+        );
+        capture_themes(page, &artifacts, "send-now-steer").await?;
         Ok(())
     })
     .await

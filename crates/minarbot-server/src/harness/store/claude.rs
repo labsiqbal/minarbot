@@ -136,6 +136,7 @@ pub(super) fn args(
         "stream-json",
         "--verbose",
         "--include-partial-messages",
+        "--replay-user-messages",
         "--permission-prompt-tool",
         "stdio",
         "--permission-mode",
@@ -246,7 +247,13 @@ pub(super) async fn event(
             }
         }
         "assistant" => assistant(stream, value)?,
+        // Claude echoes each message it reads from stdin; steering waits for
+        // the command it starts instead.
+        "user" if value["isReplay"] == true => (),
         "user" => tool_results(ctx, stream, value)?,
+        "command_lifecycle" if value["state"] == "started" => {
+            super::steer::answered(ctx, stream, string(value, "command_uuid"), true)?;
+        }
         "result" => {
             if value["subtype"] != "success" || value["is_error"] == true {
                 return Err(claude_failure(
@@ -258,7 +265,19 @@ pub(super) async fn event(
                     &ctx.secrets,
                 )?);
             }
-            stream.usage = super::usage::Usage::claude(&value["usage"]);
+            // A message sent as the reply finished starts one more reply.
+            let usage = super::usage::Usage::claude(&value["usage"]);
+            stream.usage = match (stream.usage, usage) {
+                (Some(old), Some(new)) => Some(old + new),
+                (old, new) => new.or(old),
+            };
+            if stream.steering.pending() {
+                stream
+                    .steering
+                    .late
+                    .get_or_insert_with(std::time::Instant::now);
+                return Ok(Flow::Next);
+            }
             return Ok(Flow::Done);
         }
         _ => (),

@@ -149,8 +149,8 @@ fn outlet(router: Router, error_icon: StoredValue<String>) -> impl IntoView {
     });
     view! {
         {move || page.get().map(|kind| match kind {
-            // Inbox and remote agents carry their path, so each one mounts anew.
-            RouteKind::Conversation | RouteKind::Root | RouteKind::Inbox(_) | RouteKind::Remote(..) => {
+            // An inbox carries its path, so each one mounts anew.
+            RouteKind::Conversation | RouteKind::Root | RouteKind::Inbox(_) => {
                 lazy_view::load("conversation", conversation).into_any()
             }
             RouteKind::Automation => lazy_view::load("automation", automation).into_any(),

@@ -26,10 +26,10 @@
 1479 crates/minarbot-e2e/tests/e2e/fx_composio.rs
 1711 crates/minarbot-e2e/tests/e2e/fx_connectors.rs
 1403 crates/minarbot-e2e/tests/e2e/fx_delegation.rs
-1114 crates/minarbot-e2e/tests/e2e/fx_dispatch.rs
+1101 crates/minarbot-e2e/tests/e2e/fx_dispatch.rs
 1772 crates/minarbot-e2e/tests/e2e/fx_tools.rs
 991 crates/minarbot-e2e/tests/e2e/fx_waits.rs
-1362 crates/minarbot-e2e/tests/e2e/harness.rs
+1103 crates/minarbot-e2e/tests/e2e/harness.rs
 1687 crates/minarbot-e2e/tests/e2e/pd_local_projects.rs
 1589 crates/minarbot-e2e/tests/e2e/pd_rust_desktop_http.rs
 910 crates/minarbot-e2e/tests/e2e/pr_github.rs
@@ -38,7 +38,7 @@
 1025 crates/minarbot-e2e/tests/e2e/pr_machines.rs
 804 crates/minarbot-e2e/tests/e2e/pr_peer_transfer.rs
 962 crates/minarbot-e2e/tests/e2e/pr_remote_agents.rs
-2006 crates/minarbot-e2e/tests/e2e/pr_room_chat.rs
+1982 crates/minarbot-e2e/tests/e2e/pr_room_chat.rs
 884 crates/minarbot-e2e/tests/e2e/pr_tp/events.rs
 941 crates/minarbot-e2e/tests/e2e/pr_tp/execution.rs
 1053 crates/minarbot-e2e/tests/e2e/pr_tp/journal.rs
@@ -89,7 +89,7 @@
 920 crates/minarbot-testkit/src/browser.rs
 1043 crates/minarbot-testkit/src/chat_connector.rs
 946 crates/minarbot-testkit/src/fake/gateway.rs
-1150 crates/minarbot-testkit/src/fake/native.rs
+1149 crates/minarbot-testkit/src/fake/native.rs
 995 crates/minarbot-testkit/src/server.rs
 1428 crates/minarbot-testkit/tests/fakes.rs
 1064 crates/web/src/agent_profile/form.rs
@@ -99,10 +99,9 @@
 993 crates/web/src/conversation/controls.rs
 1134 crates/web/src/conversation/files.rs
 1848 crates/web/src/conversation/panels.rs
-815 crates/web/src/conversation/routes.rs
 847 crates/web/src/hub.rs
 903 crates/web/src/skills.rs
-900 crates/web/src/system/machines.rs
+890 crates/web/src/system/machines.rs
 1360 crates/web/src/system/updates.rs
 830 crates/xtask/src/github.rs
 907 crates/xtask/src/release.rs
