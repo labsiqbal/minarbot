@@ -21,6 +21,7 @@ mod routes;
 mod routines;
 mod screen;
 mod state;
+mod transfer;
 mod turn;
 
 use std::{collections::HashMap, time::Duration};
@@ -36,6 +37,7 @@ use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen, JsCast};
 use web_sys::{EventSource, MessageEvent, Storage};
 
 use header::avatar;
+use transfer::post_keepalive;
 use turn::{activity_label, answer_actions, attachment, body};
 
 pub(crate) use routes::workflow_step;
@@ -483,7 +485,4 @@ extern "C" {
 
     #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = bindTurnTabStops)]
     fn bind_turn_tab_stops(transcript: &web_sys::HtmlElement) -> js_sys::Function;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = postKeepalive)]
-    fn post_keepalive(path: &str, body: &str);
 }
