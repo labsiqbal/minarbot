@@ -54,6 +54,7 @@ mod surface;
 mod system;
 mod time_zone;
 mod vault;
+mod speech;
 mod voice;
 mod workspace;
 mod workspace_route;

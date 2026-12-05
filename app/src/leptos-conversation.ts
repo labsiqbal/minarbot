@@ -1,5 +1,3 @@
-import { createSpeechPlayer, voiceKey } from '../shared/speech';
-import { speechPreferenceStore } from '../shared/speech-preference';
 import { messageRanges } from './ui/messageFindRanges';
 import { turnActivitySteps } from './ui/transcript';
 import { forwardWheelToTimeline } from './ui/timelineMinimapWheel';
@@ -19,7 +17,6 @@ import { HttpError, readJson } from './http';
 import { downloadBlob } from './hooks/downloadBlob';
 import { copyText, readClipboardText } from './ui/clipboard';
 import { uploadLimitError } from './attachments';
-import { startAudioRecording } from './audio-recording';
 
 const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -252,11 +249,6 @@ function mountVnc(target: HTMLElement, agent: string, revision: bigint, control:
   return dispose;
 }
 
-function record(state: (value: string) => void, file: (value: File) => void, error: (value: string) => void) {
-  const session = startAudioRecording(state, file, error);
-  return [session.stop, session.cancel];
-}
-
 const messageTime = (value: string) => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
 function findMatches(viewport: HTMLElement, query: string) {
@@ -323,42 +315,5 @@ function minimapPreview(text: string) {
   return resolveTimelineMinimapPreview({ id: '', rowIndex: 0, userText: null, assistantText: text })?.assistantText ?? '';
 }
 
-function speechPlayback(listener: (enabled: boolean, owner: string, playing: boolean, error: string) => void) {
-  const engine = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window ? window.speechSynthesis : null;
-  if (!engine) return null;
-  const player = createSpeechPlayer(engine, text => new SpeechSynthesisUtterance(text));
-  const report = () => {
-    const state = player.getSnapshot();
-    listener(speechPreferenceStore.getSnapshot().enabled, state.owner, state.playing, state.error);
-  };
-  const update = player.subscribe(report);
-  const preference = speechPreferenceStore.subscribe(() => { player.stop(); report(); });
-  const hide = () => player.stop();
-  window.addEventListener('pagehide', hide);
-  report();
-  return {
-    play(owner: string, text: string) {
-      const active = player.getSnapshot();
-      if (active.owner === owner && active.playing) { player.stop(owner); return; }
-      const selected = speechPreferenceStore.getSnapshot();
-      if (!selected.enabled) return;
-      try {
-        if (!engine.getVoices().some(voice => voice.localService && voiceKey(voice) === selected.voice)) {
-          listener(true, owner, false, 'Pick a voice in Settings > General.');
-          return;
-        }
-        player.play(owner, text, selected.voice);
-      } catch { listener(true, owner, false, 'Voice unavailable. Pick a voice in Settings > General.'); }
-    },
-    stop(owner: string) { player.stop(owner); },
-    dispose() {
-      update();
-      preference();
-      window.removeEventListener('pagehide', hide);
-      player.stop();
-    },
-  };
-}
-
-export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
+export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
   writeClipboard: copyText };
