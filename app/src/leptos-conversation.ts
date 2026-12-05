@@ -14,10 +14,8 @@ import { bindHtmlReply } from './html-reply-bridge';
 import { readHtmlReply } from './html-reply';
 import { bindMcpApp } from './mcp-app-bridge';
 import { readMcpAppReference } from './mcp-app-host';
-import type RFB from '@novnc/novnc';
 import { HttpError, readJson } from './http';
 import { downloadBlob } from './hooks/downloadBlob';
-import { copyText, readClipboardText } from './ui/clipboard';
 import { uploadLimitError } from './attachments';
 import { startAudioRecording } from './audio-recording';
 
@@ -198,60 +196,6 @@ function frame(wrapper: HTMLElement, scope: string, raw: string, mcp: boolean, a
   return () => { dispose(); wrapper.replaceChildren(); };
 }
 
-function mountVnc(target: HTMLElement, agent: string, revision: bigint, control: boolean, status: (raw: string) => void) {
-  const abort = new AbortController();
-  let socket: WebSocket | undefined;
-  let client: RFB | undefined;
-  const report = (message: string) => { if (!abort.signal.aborted) status(JSON.stringify({ status: message })); };
-  const dispose = () => {
-    abort.abort();
-    if (client) client.disconnect();
-    else if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
-    target.replaceChildren();
-  };
-  const fail = (message: string) => { report(message); dispose(); };
-  const timeout = AbortSignal.timeout(15_000);
-  const timedOut = () => fail('Screen connection timed out.');
-  timeout.addEventListener('abort', timedOut, { once: true, signal: abort.signal });
-  report('Connecting to computer…');
-  void import('@novnc/novnc').then(async ({ default: Rfb }) => {
-      const response = await fetch(`/api/agents/${agent}/computer/vnc-ticket`, {
-        signal: abort.signal, method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: control ? 'control' : 'watch', revision: Number(revision) }),
-      });
-      const { ticket } = await readJson<{ ticket: string }>(response);
-      if (abort.signal.aborted) return;
-      const url = new URL(`/api/agents/${agent}/computer/vnc`, location.href);
-      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      url.searchParams.set('ticket', ticket);
-      const channel = new WebSocket(url, ['minarbot-vnc-v1', 'binary']);
-      socket = channel;
-      channel.binaryType = 'arraybuffer';
-      channel.addEventListener('open', () => {
-        const opened = performance.now();
-        const attach = (slow: boolean) => {
-          if (abort.signal.aborted) return;
-          client = new Rfb(target, channel, { shared: true });
-          if (slow) { client.qualityLevel = 0; client.compressionLevel = 6; }
-          client.viewOnly = !control; client.scaleViewport = true; client.resizeSession = false; client.background = 'transparent'; client.focusOnClick = control;
-          client.addEventListener('connect', () => { timeout.removeEventListener('abort', timedOut); report('Live'); }, { once: true, signal: abort.signal });
-          client.addEventListener('clipboard', event => {
-            const text = (event as CustomEvent<{ text?: unknown }>).detail?.text;
-            if (!control || typeof text !== 'string') return;
-            if (text.length <= 4000) status(JSON.stringify({ clipboard: text }));
-            else report('Clipboard text exceeds 4000 characters.');
-          }, { signal: abort.signal });
-        };
-        if (channel.protocol === 'minarbot-vnc-v1') channel.addEventListener('message', () => attach(performance.now() - opened > 130), { once: true, signal: abort.signal });
-        else attach(false);
-      }, { once: true, signal: abort.signal });
-      channel.addEventListener('close', event => fail(event.code === 4408 ? 'Viewer limit reached.' : event.code === 4409 ? 'Desktop stopped.' : 'Screen connection closed.'), { once: true, signal: abort.signal });
-    }).catch(error => {
-      if (!abort.signal.aborted) fail(error instanceof HttpError && error.code === 'viewer_limit' ? 'Viewer limit reached.' : 'Screen connection failed.');
-    });
-  return dispose;
-}
-
 function record(state: (value: string) => void, file: (value: File) => void, error: (value: string) => void) {
   const session = startAudioRecording(state, file, error);
   return [session.stop, session.cancel];
@@ -360,5 +304,4 @@ function speechPlayback(listener: (enabled: boolean, owner: string, playing: boo
   };
 }
 
-export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
-  writeClipboard: copyText };
+export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame };

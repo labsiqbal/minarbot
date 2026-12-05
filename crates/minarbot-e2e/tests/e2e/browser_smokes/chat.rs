@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod computer;
+mod copy;
 mod remote;
 mod steps;
 

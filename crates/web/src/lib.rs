@@ -7,6 +7,7 @@ mod api;
 #[cfg(feature = "workspace")]
 mod app;
 mod appearance;
+mod clipboard;
 #[cfg(feature = "workspace")]
 mod automation;
 mod connected_apps;

@@ -145,7 +145,6 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "dist/pair.css",
         "package.json",
         "LICENSE",
-        "novnc.LICENSE",
         "third-party/NOTICE",
         "third-party/provenance.json",
         "shared-data-worker.py",

@@ -13,7 +13,7 @@ use minarbot_testkit::{
     prelude::*,
     protocol::sha256_hex,
     server::{server_binary, Gateway},
-    vnc::VncClient,
+    vnc::{VncClient, VncServer},
     wait::{never, until_within},
     FIXED_CLOCK,
 };
@@ -1212,69 +1212,6 @@ async fn http_control_and_user_input_enforce_origin_revision_validation_and_rate
     Ok(())
 }
 
-/// The fake VNC server behind the relay: RFB 3.8 greeting, security, init
-/// (1280x800), then every client byte is recorded.
-async fn vnc_backend(
-    socket: &Path,
-) -> Result<(
-    Arc<Mutex<Vec<u8>>>,
-    Arc<tokio::sync::Notify>,
-    tokio::task::JoinHandle<()>,
-)> {
-    let listener = tokio::net::UnixListener::bind(socket)?;
-    let received: Arc<Mutex<Vec<u8>>> = Arc::default();
-    let notify: Arc<tokio::sync::Notify> = Arc::default();
-    let (record, signal) = (received.clone(), notify.clone());
-    let task = tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let (record, signal) = (record.clone(), signal.clone());
-            tokio::spawn(async move {
-                if stream.write_all(b"RFB 003.008\n").await.is_err() {
-                    return;
-                }
-                let mut state = 0;
-                let mut buffer = [0u8; 4096];
-                while let Ok(read) = stream.read(&mut buffer).await {
-                    if read == 0 {
-                        break;
-                    }
-                    let reply: Option<Vec<u8>> = match state {
-                        0 => Some(vec![1, 1]),
-                        1 => Some(vec![0; 4]),
-                        2 => {
-                            let mut init = vec![0u8; 24];
-                            init[0..2].copy_from_slice(&1280u16.to_be_bytes());
-                            init[2..4].copy_from_slice(&800u16.to_be_bytes());
-                            Some(init)
-                        }
-                        _ => {
-                            if let Ok(mut record) = record.lock() {
-                                record.extend_from_slice(&buffer[..read]);
-                            }
-                            signal.notify_waiters();
-                            None
-                        }
-                    };
-                    state += 1;
-                    if let Some(reply) = reply {
-                        if stream.write_all(&reply).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-    });
-    Ok((received, notify, task))
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
-}
-
 #[tokio::test]
 async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_control_fencing_and_stop_cleanup(
 ) -> Result<()> {
@@ -1307,7 +1244,7 @@ async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_contr
     // Bind through the directory descriptor: the full path can exceed the
     // Unix socket length limit.
     let directory = std::fs::File::open(&x11)?;
-    let (received, notify, backend) = vnc_backend(Path::new(&format!(
+    let backend = VncServer::bind(Path::new(&format!(
         "/proc/self/fd/{}/vnc.sock",
         directory.as_raw_fd()
     )))
@@ -1440,11 +1377,7 @@ async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_contr
     never(
         "a watch viewer sends input",
         Duration::from_millis(30),
-        || async {
-            Ok(received
-                .lock()
-                .is_ok_and(|bytes| contains(&bytes, &key_down)))
-        },
+        || async { Ok(backend.has_received(&key_down)) },
     )
     .await?;
     clients.insert(0, one);
@@ -1458,35 +1391,19 @@ async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_contr
     for client in &clients {
         client.wait_closed().await?;
     }
-    let wait_key = |key: [u8; 8]| {
-        let received = received.clone();
-        let notify = notify.clone();
-        async move {
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                let notified = notify.notified();
-                if received.lock().is_ok_and(|bytes| contains(&bytes, &key)) {
-                    return Ok::<(), minarbot_testkit::Error>(());
-                }
-                if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                    return Err("key event not relayed".into());
-                }
-            }
-        }
-    };
     let mut control =
         VncClient::connect(&url(&mint("control", 1).await?), app.origin(), &[]).await?;
     control.handshake().await?;
     control.key(97, true).await?;
     control.pointer(10, 20, 1).await?;
-    wait_key(key_down).await?;
+    backend.wait_received(&key_down).await?;
     app.post(
         &format!("{path}/control"),
         json!({"id": new_id(), "revision": 1, "operation": "hand-back"}),
     )
     .await?;
     control.wait_closed().await?;
-    wait_key(key_up).await?;
+    backend.wait_received(&key_up).await?;
     let mut last = VncClient::connect(&url(&mint("watch", 2).await?), app.origin(), &[]).await?;
     last.handshake().await?;
     app.post(&format!("{path}/stop"), json!({})).await?;
@@ -1494,7 +1411,7 @@ async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_contr
     for client in clients.iter().chain([&control, &last]) {
         client.close().await;
     }
-    backend.abort();
+    drop(backend);
     Ok(())
 }
 

@@ -13,7 +13,6 @@
     "lint": "eslint . --max-warnings 0 && node lint/check.mjs && node lint/markdown-paths.mjs"
   },
   "dependencies": {
-    "@novnc/novnc": "1.7.0",
     "entities": "8.1.0",
     "marked": "18.2.0"
   },

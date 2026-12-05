@@ -1329,13 +1329,13 @@
         "readTextFromClipboard"
       ],
       "localPaths": [
-        "app/src/ui/clipboard.ts"
+        "crates/web/src/clipboard.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Reduce text Clipboard API / textarea execCommand fallback to shared native helper; also fallback on denied writes. Restore selection and focus, keep fallback inside Radix dialog focus trap, and use existing CSP-safe sr-only class. Native read errors direct to manual Paste text. No rich/custom clipboard flavors or Effect/React hook dependency.",
-      "compatibilityCheck": "app/clipboard.test.ts"
+      "adaptation": "Reduce text Clipboard API / textarea execCommand fallback to shared native helper; also fallback on denied writes. Restore selection and focus, keep fallback inside Radix dialog focus trap, and use existing CSP-safe sr-only class. Native read errors direct to manual Paste text. No rich/custom clipboard flavors or Effect/React hook dependency. Ported to Rust; the fallback joins an open native dialog, which makes the rest of the page inert.",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/browser_smokes/chat.rs"
     }
   ],
   "streamActionsSourceEntries": [

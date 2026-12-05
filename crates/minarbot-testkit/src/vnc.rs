@@ -273,3 +273,120 @@ impl VncClient {
         }
     }
 }
+
+/// Fake desktop VNC server on the Unix socket the relay connects to: RFB 3.8
+/// greeting, no security and a 1280x800 init, then it records every client
+/// byte. Dropping it stops accepting and closes every connection.
+pub struct VncServer {
+    received: Arc<(Mutex<Vec<u8>>, Notify)>,
+    accepted: Arc<Mutex<usize>>,
+    hang_up: tokio::sync::watch::Sender<u64>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl VncServer {
+    pub async fn bind(socket: &std::path::Path) -> Result<Self> {
+        use tokio::{net::UnixListener, sync::watch};
+        let listener = UnixListener::bind(socket)?;
+        let received: Arc<(Mutex<Vec<u8>>, Notify)> = Arc::default();
+        let accepted: Arc<Mutex<usize>> = Arc::default();
+        let (hang_up, generation) = watch::channel(0_u64);
+        let (record, count) = (received.clone(), accepted.clone());
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if let Ok(mut count) = count.lock() {
+                    *count += 1;
+                }
+                let record = record.clone();
+                let mut generation = generation.clone();
+                generation.mark_unchanged();
+                tokio::spawn(async move {
+                    if stream.write_all(b"RFB 003.008\n").await.is_err() {
+                        return;
+                    }
+                    let mut state = 0;
+                    let mut buffer = [0u8; 4096];
+                    loop {
+                        let read = tokio::select! {
+                            read = stream.read(&mut buffer) => read,
+                            _ = generation.changed() => break,
+                        };
+                        let Ok(read) = read else { break };
+                        if read == 0 {
+                            break;
+                        }
+                        let reply: Option<Vec<u8>> = match state {
+                            0 => Some(vec![1, 1]),
+                            1 => Some(vec![0; 4]),
+                            2 => {
+                                let mut init = vec![0u8; 24];
+                                init[0..2].copy_from_slice(&1280u16.to_be_bytes());
+                                init[2..4].copy_from_slice(&800u16.to_be_bytes());
+                                Some(init)
+                            }
+                            _ => {
+                                if let Ok(mut bytes) = record.0.lock() {
+                                    bytes.extend_from_slice(&buffer[..read]);
+                                }
+                                record.1.notify_waiters();
+                                None
+                            }
+                        };
+                        state += 1;
+                        if let Some(reply) = reply {
+                            if stream.write_all(&reply).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Ok(Self {
+            received,
+            accepted,
+            hang_up,
+            task,
+        })
+    }
+
+    /// Connections accepted so far.
+    pub fn accepted(&self) -> usize {
+        self.accepted.lock().map_or(0, |count| *count)
+    }
+
+    /// Close every open connection, as a desktop that drops its viewers.
+    pub fn hang_up(&self) {
+        self.hang_up.send_modify(|generation| *generation += 1);
+    }
+
+    /// Wait up to 5 s until the client bytes after the handshake contain
+    /// `needle`.
+    pub async fn wait_received(&self, needle: &[u8]) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let notified = self.received.1.notified();
+            if self.has_received(needle) {
+                return Ok(());
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Err(format!("VNC server never received {needle:?}").into());
+            }
+        }
+    }
+
+    /// Whether the client bytes after the handshake contain `needle`.
+    pub fn has_received(&self, needle: &[u8]) -> bool {
+        self.received
+            .0
+            .lock()
+            .is_ok_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
+    }
+}
+
+impl Drop for VncServer {
+    fn drop(&mut self) {
+        self.hang_up();
+        self.task.abort();
+    }
+}

@@ -71,6 +71,37 @@ pub fn asset(path: &str) -> bool {
         && matches!(extension, "css" | "js" | "wasm" | "woff2" | "svg")
 }
 
+/// A module of a JavaScript library vendored beside the client under a
+/// versioned directory, such as noVNC's `/_leptos/novnc-1.7.0/core/rfb.js`.
+pub fn vendor_module(path: &str) -> bool {
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    let Some((library, file)) = path
+        .strip_prefix(NAMESPACE)
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    let Some((name, version)) = library.split_once('-') else {
+        return false;
+    };
+    let mut directories = file.split('/');
+    let Some(module) = directories.next_back() else {
+        return false;
+    };
+    !name.is_empty()
+        && name.bytes().all(|byte| byte.is_ascii_lowercase())
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        && directories.all(segment)
+        && module.strip_suffix(".js").is_some_and(segment)
+}
+
 pub fn route_title(path: &str, query: &str) -> Option<&'static str> {
     if let Some(section) = SettingsRoute::from_path(path) {
         return Some(section.title());
@@ -160,6 +191,35 @@ mod tests {
     use super::*;
 
     const HTML: &str = r#"<title>__SETTINGS_TITLE__ · Minarbot</title><div id="leptos-root" data-return-to="__RETURN_TO__" data-initial="__INITIAL__"></div>"#;
+
+    #[test]
+    fn vendored_modules_are_versioned_javascript_paths() {
+        for path in [
+            "/_leptos/novnc-1.7.0/core/rfb.js",
+            "/_leptos/novnc-1.7.0/vendor/pako/lib/zlib/inflate.js",
+            "/_leptos/novnc-1.7.0/rfb.js",
+        ] {
+            assert!(vendor_module(path), "{path}");
+        }
+        for path in [
+            "/_leptos/novnc-1.7.0/LICENSE",
+            "/_leptos/novnc-1.7.0/provenance.json",
+            "/_leptos/novnc-1.7.0/core/rfb.js.gz",
+            "/_leptos/novnc-1.7.0/../app.html",
+            "/_leptos/novnc-1.7.0/core/../rfb.js",
+            "/_leptos/novnc-1.7.0//rfb.js",
+            "/_leptos/novnc-1..7/core/rfb.js",
+            "/_leptos/novnc-latest/core/rfb.js",
+            "/_leptos/noVNC-1.7.0/core/rfb.js",
+            "/_leptos/-1.7.0/core/rfb.js",
+            "/_leptos/novnc-1.7.0/",
+            "/_leptos/assets/app.0123456789abcdef.js",
+            "/_leptos/hub-assets.json",
+            "/novnc-1.7.0/core/rfb.js",
+        ] {
+            assert!(!vendor_module(path), "{path}");
+        }
+    }
 
     #[test]
     fn untitled_routes_get_the_conversation_title() {
