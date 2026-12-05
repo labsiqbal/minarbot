@@ -241,7 +241,6 @@ per_runtime!(
 
 mod context;
 mod steer;
-
 async fn native_check_receipt_prevents_a_second_verification_turn(
     runtime: &'static str,
 ) -> Result<()> {

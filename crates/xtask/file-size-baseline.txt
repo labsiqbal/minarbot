@@ -82,13 +82,13 @@
 1322 crates/minarbot-server/src/mcp/features.rs
 1025 crates/minarbot-server/src/tasks/execution.rs
 1053 crates/minarbot-server/src/tasks/recovery.rs
-976 crates/minarbot-server/src/turns/execution.rs
+962 crates/minarbot-server/src/turns/execution.rs
 962 crates/minarbot-server/src/turns/messaging.rs
 874 crates/minarbot-server/src/turns/tools.rs
 826 crates/minarbot-server/src/updates/archive.rs
 920 crates/minarbot-testkit/src/browser.rs
 1043 crates/minarbot-testkit/src/chat_connector.rs
-946 crates/minarbot-testkit/src/fake/gateway.rs
+908 crates/minarbot-testkit/src/fake/gateway.rs
 1149 crates/minarbot-testkit/src/fake/native.rs
 995 crates/minarbot-testkit/src/server.rs
 1428 crates/minarbot-testkit/tests/fakes.rs
