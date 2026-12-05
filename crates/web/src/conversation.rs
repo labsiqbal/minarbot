@@ -3,6 +3,7 @@ mod changes;
 mod composer_files;
 mod controls;
 mod files;
+mod frames;
 mod guide;
 mod header;
 mod history;

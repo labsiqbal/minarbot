@@ -10,10 +10,6 @@ import { resultTarget, type ResultTarget } from './navigation';
 import type { AttachmentFile } from './attachments';
 import { decodeHTML } from 'entities';
 import { splitMarkdownBlocks } from './ui/markdownStreamBlocks';
-import { bindHtmlReply } from './html-reply-bridge';
-import { readHtmlReply } from './html-reply';
-import { bindMcpApp } from './mcp-app-bridge';
-import { readMcpAppReference } from './mcp-app-host';
 import type RFB from '@novnc/novnc';
 import { HttpError, readJson } from './http';
 import { downloadBlob } from './hooks/downloadBlob';
@@ -132,70 +128,6 @@ async function downloadWorkspace(path: string, name: string) {
     if (error instanceof TypeError) throw 'Download interrupted. Check the connection and try again.';
     throw error instanceof Error ? error.message : 'Download failed. Try again.';
   }
-}
-
-function ask(title: string, text: string, label: string, signal: AbortSignal) {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise<boolean>(resolve => {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'conversation-dialog k-stack';
-    dialog.setAttribute('role', 'alertdialog');
-    dialog.setAttribute('aria-label', title);
-    const heading = document.createElement('h2');
-    heading.textContent = title;
-    const detail = document.createElement('pre');
-    detail.className = 'mcp-app-approval';
-    detail.textContent = text;
-    const form = document.createElement('form');
-    form.method = 'dialog';
-    form.className = 'k-row-actions';
-    for (const [name, value] of [['Cancel', 'cancel'], [label, 'approve']]) {
-      const button = document.createElement('button');
-      button.className = 'k-btn k-btn--sm ' + (value === 'approve' ? 'k-btn--primary' : 'k-btn--secondary');
-      button.value = value;
-      button.textContent = name;
-      form.append(button);
-    }
-    const abort = () => dialog.close();
-    const finish = (approved: boolean) => {
-      signal.removeEventListener('abort', abort);
-      dialog.remove();
-      resolve(approved);
-    };
-    dialog.addEventListener('close', () => finish(dialog.returnValue === 'approve' && !signal.aborted), { once: true });
-    signal.addEventListener('abort', abort, { once: true });
-    dialog.append(heading, detail, form);
-    document.body.append(dialog);
-    try { dialog.showModal(); } catch { finish(false); }
-  });
-}
-
-function frame(wrapper: HTMLElement, scope: string, raw: string, mcp: boolean, action: (raw: string) => void) {
-  const data: unknown = JSON.parse(raw);
-  const reply = mcp ? readMcpAppReference(data) : readHtmlReply(data);
-  if (!reply) return () => {};
-  const channel = crypto.randomUUID();
-  const iframe = document.createElement('iframe');
-  const path = scope + (mcp ? '/mcp-apps/' : '/html-replies/') + reply.id;
-  iframe.className = mcp ? 'html-reply mcp-app-frame' : 'html-reply';
-  iframe.title = reply.title;
-  iframe.sandbox.add('allow-scripts', 'allow-forms');
-  iframe.referrerPolicy = 'no-referrer';
-  iframe.loading = 'lazy';
-  iframe.height = String('height' in reply ? reply.height : 240);
-  const setHeight = (height: number) => { iframe.height = String(height); };
-  const status = document.createElement('p');
-  status.className = 'message-muted';
-  status.setAttribute('role', 'status');
-  status.textContent = 'Loading ' + reply.title + '…';
-  if (mcp) wrapper.append(status);
-  const dispose = mcp ? bindMcpApp(iframe, path, channel, reply.id,
-    () => async data => action(JSON.stringify(data)), ask,
-    () => { status.hidden = true; }, text => { status.textContent = text; status.hidden = false; iframe.hidden = true; }, setHeight)
-    : bindHtmlReply(iframe, { ...reply, height: Number(iframe.height) }, channel, setHeight, value => action(JSON.stringify(value)));
-  iframe.src = path + '#bridge=' + channel;
-  wrapper.append(iframe);
-  return () => { dispose(); wrapper.replaceChildren(); };
 }
 
 function mountVnc(target: HTMLElement, agent: string, revision: bigint, control: boolean, status: (raw: string) => void) {
@@ -360,5 +292,5 @@ function speechPlayback(listener: (enabled: boolean, owner: string, playing: boo
   };
 }
 
-export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountFrame: frame, mountVnc, readClipboard: readClipboardText,
+export const browserAdapter = { copyPanelFile, downloadWorkspace, findMatches, selectMatch, clearMatches, minimapPreview, bindTimelineWheel, bindTurnTabStops, postKeepalive, workLog, speechPlayback, record, messageTime, markdown, markdownBlocks, upload, mountVnc, readClipboard: readClipboardText,
   writeClipboard: copyText };

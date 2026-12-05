@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod frames;
 mod remote;
 mod steps;
 
