@@ -254,51 +254,8 @@ pub(super) fn checkpoint(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     }.into_any()
 }
 
-#[wasm_bindgen]
-extern "C" {
-    type Playback;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = speechPlayback)]
-    fn speech_playback(listener: &js_sys::Function) -> wasm_bindgen::JsValue;
-
-    #[wasm_bindgen(method)]
-    fn play(this: &Playback, owner: &str, text: &str);
-
-    #[wasm_bindgen(method)]
-    fn stop(this: &Playback, owner: &str);
-
-    #[wasm_bindgen(method)]
-    fn dispose(this: &Playback);
-}
-
-#[derive(Clone, Copy)]
-struct Voice {
-    engine: StoredValue<Playback, LocalStorage>,
-    state: RwSignal<(bool, String, bool, String)>,
-}
-
-pub(super) fn playback() {
-    let state = RwSignal::new((false, String::new(), false, String::new()));
-    let listener = Closure::<dyn FnMut(bool, String, bool, String)>::new(
-        move |enabled, owner, playing, error| {
-            state.try_set((enabled, owner, playing, error));
-        },
-    );
-    let engine = speech_playback(listener.as_ref().unchecked_ref());
-    if engine.is_null() || engine.is_undefined() {
-        return;
-    }
-    let engine = StoredValue::new_local(engine.unchecked_into::<Playback>());
-    let listener = StoredValue::new_local(listener);
-    provide_context(Voice { engine, state });
-    on_cleanup(move || {
-        engine.with_value(Playback::dispose);
-        listener.dispose();
-    });
-}
-
 pub(super) fn listen(row: RwSignal<Turn>) -> impl IntoView {
-    let Some(voice) = use_context::<Voice>() else {
+    let Some(voice) = use_context::<super::read_aloud::Voice>() else {
         return ().into_any();
     };
     let id = StoredValue::new(row.with_untracked(|turn| turn.id.clone()));

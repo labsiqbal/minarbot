@@ -14,6 +14,8 @@ mod panels;
 mod polling;
 mod protocol;
 mod queue;
+mod read_aloud;
+mod recording;
 mod remote;
 mod results;
 mod rooms;

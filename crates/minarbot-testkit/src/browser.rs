@@ -17,6 +17,8 @@
 //! own accessibility tree (`Accessibility.queryAXTree`), and clicks are real
 //! mouse events at the element's center.
 
+mod flags;
+
 use crate::{fakes, server::WAIT, wait, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rustix::process::{kill_process_group, Pid, Signal};
@@ -132,23 +134,8 @@ impl Browser {
                 "minarbot-smoke-chrome",
             ])
             .arg(&binary)
-            .args([
-                "--headless",
-                "--remote-debugging-pipe",
-                // Without a keyring, Chrome's first request waits ~25 s for
-                // the D-Bus secret service.
-                "--password-store=basic",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-gpu",
-                "--disable-dev-shm-usage",
-                "--disable-background-networking",
-                "--disable-extensions",
-                "--disable-sync",
-                "--mute-audio",
-                "--hide-scrollbars",
-                &format!("--window-size={width},{height}"),
-            ])
+            .args(flags::CHROME)
+            .arg(format!("--window-size={width},{height}"))
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg("about:blank")
             .stdin(Stdio::from(input))
