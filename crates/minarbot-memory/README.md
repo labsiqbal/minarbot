@@ -111,4 +111,4 @@ Private chats use the agent bank. Section chats use the section bank. The **Lear
 
 Standing answers are refreshed after background capture settles. Each answer records the cited evidence from the bank generation it was generated against. Edits, forgets, and capture changes invalidate earlier answers until refresh succeeds. The SQLite implementation adapts Hindsight's retrieval loop and refresh concepts. It rewrites bounded answers instead of applying document deltas.
 
-The hybrid recall index remains available through the existing history search API. See the [memory benchmark instructions](../../bench/README.md) for the reduced LongMemEval-S comparison.
+The hybrid recall index remains available through the existing history search API.
