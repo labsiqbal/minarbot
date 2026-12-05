@@ -1,14 +1,8 @@
 use crate::general::{Row, Section, Switch};
+use crate::speech::{self, key, ENABLED, VOICE};
 use leptos::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{Event, SpeechSynthesis, SpeechSynthesisUtterance, SpeechSynthesisVoice};
-
-const ENABLED: &str = "minarbot.speech.enabled.v1";
-const VOICE: &str = "minarbot.speech.voice.v1";
-
-fn key(voice: &SpeechSynthesisVoice) -> String {
-    serde_json::json!([voice.voice_uri(), voice.name(), voice.lang()]).to_string()
-}
 
 fn voices(engine: &SpeechSynthesis) -> impl Iterator<Item = SpeechSynthesisVoice> {
     engine
@@ -17,20 +11,6 @@ fn voices(engine: &SpeechSynthesis) -> impl Iterator<Item = SpeechSynthesisVoice
         .into_iter()
         .filter_map(|value| value.dyn_into::<SpeechSynthesisVoice>().ok())
         .filter(SpeechSynthesisVoice::local_service)
-}
-
-fn preference() -> Option<(bool, String)> {
-    let storage = window().local_storage().ok().flatten()?;
-    let enabled = storage
-        .get_item(ENABLED)
-        .ok()?
-        .map_or(Some(false), |raw| serde_json::from_str(&raw).ok())?;
-    let voice = storage
-        .get_item(VOICE)
-        .ok()?
-        .filter(|voice| voice.encode_utf16().count() <= 2000)
-        .unwrap_or_default();
-    Some((enabled, voice))
 }
 
 pub fn settings() -> impl IntoView {
@@ -80,7 +60,7 @@ pub fn settings() -> impl IntoView {
     };
     let sync = move || {
         stop();
-        let value = preference();
+        let value = speech::preference();
         error.set(if value.is_some() {
             ""
         } else {
@@ -112,12 +92,7 @@ pub fn settings() -> impl IntoView {
     });
 
     let save = move |key, value: &str| {
-        let saved = window()
-            .local_storage()
-            .ok()
-            .flatten()
-            .and_then(|storage| storage.set_item(key, value).ok())
-            .is_some();
+        let saved = speech::save(key, value);
         sync();
         if !saved {
             current.set((false, String::new()));

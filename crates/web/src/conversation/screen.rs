@@ -67,7 +67,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             0,
         );
     });
-    message_actions::playback();
+    read_aloud::playback();
     if config
         .agent
         .as_ref()
