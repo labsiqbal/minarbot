@@ -6,12 +6,8 @@ import tseslint from 'typescript-eslint';
 const root = dirname(fileURLToPath(import.meta.url));
 // Browser imports outside src receive the same boundary checks.
 export const browserSafeModules = [
-  'shared/agent-create.ts', 'shared/agent-template.ts', 'shared/agent-visibility.ts', 'shared/mcp-scopes.ts',
-  'shared/skill-command.ts', 'shared/skill-files.ts', 'shared/skill-pack-schema.ts', 'shared/skill-zip.ts',
-  'shared/speech-preference.ts', 'shared/speech.ts', 'shared/turn-stream.ts',
+  'shared/mcp-scopes.ts', 'shared/speech-preference.ts', 'shared/speech.ts', 'shared/turn-stream.ts',
 ];
-// yaml's default/browser export is node-free; its Node entry is not used by Vite.
-const browserSafePackages = new Set(['yaml']);
 const builtinPattern = `^(?:node:|(?:${[...new Set(builtinModules.map(name => name.replace(/^node:/, '').split('/')[0]))].join('|')})(?:[/?#]|$))`;
 const nodeImport = new RegExp(builtinPattern);
 const serverMessage = 'Server module in browser code: import its types with `import type`, or move browser-safe code into an allowlisted module.';
@@ -33,7 +29,7 @@ export const clientServerBoundary = {
         const target = relative(root, path.startsWith('/') ? resolve(root, '.' + path) : resolve(dirname(context.filename), path)).replaceAll('\\', '/');
         if (target.startsWith('src/')) return;
         if (browserSafeModules.some(file => target === file || target === file.slice(0, -3))) return;
-      } else if (!specifier.startsWith('file:') && (relative(root, context.filename).replaceAll('\\', '/').startsWith('src/') || browserSafePackages.has(specifier))) return;
+      } else if (!specifier.startsWith('file:') && relative(root, context.filename).replaceAll('\\', '/').startsWith('src/')) return;
       context.report({ node, messageId: 'server' });
     }
     return {

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import ts from 'typescript';
 import { browserSafeModules } from '../eslint.config.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,9 +38,8 @@ await check("import 'node:fs';", 'server.ts');
 await check("import '../server.ts';", 'hub/probe.ts');
 for (const module of browserSafeModules) {
   await check("import 'node:fs';", module, builtin);
-  await check("import '@clerk/backend';", module, boundary);
+  await check("import 'server-package';", module, boundary);
 }
-await check("import { parseDocument } from 'yaml';", 'shared/skill-files.ts');
 await check('debugger;', 'hub/probe.ts', 'no-debugger');
 await check('function probe() { return; throw new Error(); }', 'server.ts', 'no-unreachable');
 
@@ -97,26 +95,6 @@ await check('let value: any;', 'lifecycle-probe.test.ts');
 await check('setTimeout(() => {});', 'src/leptos-conversation.ts', timerRule);
 
 // Re-audit the only package reachable from shared root modules using its browser entry.
-const packageFiles = new Set();
-function visit(file) {
-  if (packageFiles.has(file)) return;
-  packageFiles.add(file);
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  function walk(node) {
-    let specifier;
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier;
-    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText(source) === 'require')) specifier = node.arguments[0];
-    if (specifier) {
-      assert(ts.isStringLiteral(specifier) && specifier.text.startsWith('.'), `Unexpected browser package import in ${file}: ${specifier.getText(source)}`);
-      visit(resolve(dirname(file), specifier.text));
-    }
-    ts.forEachChild(node, walk);
-  }
-  walk(source);
-}
-const yaml = resolve(root, 'node_modules/yaml'), exports = JSON.parse(readFileSync(resolve(yaml, 'package.json'), 'utf8')).exports;
-visit(resolve(yaml, exports['.'].default));
-
 const rules = new Set();
 async function countRules(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -130,7 +108,7 @@ async function countRules(directory) {
   }
 }
 await countRules(root);
-console.log(`Lint: ${checks} assertions passed; ${browserSafeModules.length} shared modules guarded; yaml browser graph ${packageFiles.size} files; ${rules.size} enforced rules: ${[...rules].sort().join(', ')}.`);
+console.log(`Lint: ${checks} assertions passed; ${browserSafeModules.length} shared modules guarded; ${rules.size} enforced rules: ${[...rules].sort().join(', ')}.`);
 
 // #107, #89: server code and tests live in Rust; app/ root keeps only the Vite config.
 {
