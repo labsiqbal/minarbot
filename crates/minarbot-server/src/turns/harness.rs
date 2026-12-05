@@ -87,7 +87,14 @@ pub fn instructions(
             specs.push(json!({"function":{"name":name}}));
         }
     }
-    execution::base_instructions(runtime, model, string(turn, "agent"), &specs)
+    // A coding CLI can bring the skills and MCP servers it has on this
+    // machine; Minarbot's own tools still show things in the conversation.
+    Ok(
+        execution::base_instructions(runtime, model, string(turn, "agent"), &specs)?.replace(
+            "Minarbot neither loads nor shows them there.",
+            "Minarbot does not show them there, and other agents do not get them. Skills and MCP servers your CLI already has may also be available: use them when they fit, but show things in the conversation with Minarbot's tools.",
+        ),
+    )
 }
 pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Value>> {
     if crate::automation::model(db, string(turn, "id"))?.is_some() {

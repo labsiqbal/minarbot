@@ -68,6 +68,7 @@ mod rg_telegram_media;
 mod sa_agent_interrupt;
 mod sa_agent_messages;
 mod sa_agent_result_files;
+mod sa_cli_extensions;
 mod sa_coordination;
 mod sa_core;
 mod sa_decision_model;
