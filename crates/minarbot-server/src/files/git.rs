@@ -5,6 +5,8 @@ use std::{
     process::Stdio,
 };
 use tokio::io::AsyncReadExt;
+#[path = "git_blobs.rs"]
+mod blobs;
 #[path = "git_snapshot.rs"]
 mod snapshot;
 #[path = "git_worktree.rs"]
@@ -45,17 +47,10 @@ async fn run(
 ) -> Result<(Vec<u8>, i32, bool)> {
     run_input(root, args, codes, cap, truncate, &[], &[]).await
 }
-async fn run_input(
-    root: &Path,
-    args: &[String],
-    codes: &[i32],
-    cap: usize,
-    truncate: bool,
-    env: &[(&str, &str)],
-    input: &[u8],
-) -> Result<(Vec<u8>, i32, bool)> {
-    use tokio::io::AsyncWriteExt;
-    let mut child = tokio::process::Command::new("/usr/bin/git")
+/// Git in `root`, without the user's configuration, hooks or prompts.
+fn git(root: &Path, args: &[String]) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("/usr/bin/git");
+    command
         .args(CONFIG)
         .args(args)
         .current_dir(root)
@@ -70,7 +65,20 @@ async fn run_input(
             ("GIT_ATTR_NOSYSTEM", "1"),
             ("GIT_OPTIONAL_LOCKS", "0"),
             ("GIT_NO_REPLACE_OBJECTS", "1"),
-        ])
+        ]);
+    command
+}
+async fn run_input(
+    root: &Path,
+    args: &[String],
+    codes: &[i32],
+    cap: usize,
+    truncate: bool,
+    env: &[(&str, &str)],
+    input: &[u8],
+) -> Result<(Vec<u8>, i32, bool)> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = git(root, args)
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

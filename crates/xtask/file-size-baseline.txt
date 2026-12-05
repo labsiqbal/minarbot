@@ -73,7 +73,7 @@
 813 crates/minarbot-server/src/data.rs
 997 crates/minarbot-server/src/data/agents.rs
 1151 crates/minarbot-server/src/data/provider_instances.rs
-1599 crates/minarbot-server/src/files/git_writes.rs
+1593 crates/minarbot-server/src/files/git_writes.rs
 933 crates/minarbot-server/src/files/writes.rs
 821 crates/minarbot-server/src/harness/process.rs
 907 crates/minarbot-server/src/hub/node.rs

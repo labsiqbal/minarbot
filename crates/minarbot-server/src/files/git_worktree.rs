@@ -1,14 +1,15 @@
 //! A worktree for a new branch, which Minarbot writes itself from the
 //! repository's objects: Git checks nothing out, so no filter, hook or other
 //! program the repository configures runs. Files are written one at a time,
-//! so a project of any size fits in memory. Links are written as links, and
-//! a submodule gets an empty folder, as a checkout without submodules has.
+//! so a project of any size fits in memory, and reach the disk together at
+//! the end. Links are written as links, and a submodule gets an empty folder,
+//! as a checkout without submodules has.
 
 use super::snapshot::LISTING;
-use super::writes::{command, folders, hash, io, publish};
+use super::writes::{command, folders, hash, io};
 use super::*;
-use rustix::fs as at;
-use std::{ffi::OsStr, fs, os::unix::ffi::OsStrExt, os::unix::fs::DirBuilderExt};
+use rustix::fs::{self as at, Mode, OFlags};
+use std::{ffi::OsStr, fs, io::Write, os::unix::ffi::OsStrExt, os::unix::fs::DirBuilderExt};
 
 /// One entry of the commit the worktree starts from.
 struct Entry {
@@ -76,6 +77,8 @@ pub(super) async fn create(repo: &Repo, data_dir: &Path, name: &str) -> Result<V
     .await?;
     io(workspace::open_directory(&location))?;
     command(&location, &args(&["read-tree", head]), &[], &[]).await?;
+    let mut blobs = super::blobs::Blobs::open(&repo.directory)?;
+    let mut written = Vec::new();
     for entry in entries {
         let (parent, file) = entry.path.rsplit_once('/').unwrap_or(("", &entry.path));
         if entry.mode == "160000" {
@@ -87,23 +90,51 @@ pub(super) async fn create(repo: &Repo, data_dir: &Path, name: &str) -> Result<V
             .copied()
             .flatten()
             .unwrap_or_default();
-        let (bytes, ..) = run(
-            &repo.directory,
-            &args(&["cat-file", "blob", &entry.hash]),
-            &[],
-            usize::try_from(size).map_err(|_| Failure::storage())?,
-            false,
-        )
-        .await?;
+        let bytes = blobs.read(&entry.hash, size).await?;
+        if entry.mode != "120000" {
+            path(&entry.path)?;
+        }
+        let directory = folders(&location, parent)?;
+        let fd = io(workspace::open_directory(&directory))?;
         if entry.mode == "120000" {
-            let fd = io(workspace::open_directory(&folders(&location, parent)?))?;
             io(at::symlinkat(OsStr::from_bytes(&bytes), &fd, file).map_err(Into::into))?;
-            io(fd.sync_all())?;
         } else {
-            publish(&location, &entry.path, &bytes, &entry.mode, false)?;
+            let permissions = if entry.mode == "100755" {
+                Mode::RWXU
+            } else {
+                Mode::RUSR | Mode::WUSR
+            };
+            let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
+            let output = io(
+                at::openat(&fd, file, flags | OFlags::CLOEXEC, permissions).map_err(Into::into)
+            )?;
+            io(fs::File::from(output).write_all(&bytes))?;
+            written.push(directory.join(file));
         }
     }
+    flush(&location, &written)?;
     Ok(json!({"created":true,"branch":name,"path":location}))
+}
+
+/// Brings the new worktree to disk once, instead of syncing file by file.
+#[cfg(target_os = "linux")]
+fn flush(location: &Path, _written: &[PathBuf]) -> Result<()> {
+    let fd = io(workspace::open_directory(location))?;
+    io(at::syncfs(&fd).map_err(Into::into))
+}
+
+/// Brings the new worktree to disk once, instead of syncing file by file.
+#[cfg(not(target_os = "linux"))]
+fn flush(location: &Path, written: &[PathBuf]) -> Result<()> {
+    let mut directories = std::collections::BTreeSet::from([location.to_owned()]);
+    for file in written {
+        io(fs::File::open(file).and_then(|file| file.sync_all()))?;
+        directories.extend(file.parent().map(Path::to_owned));
+    }
+    for directory in directories {
+        io(io(workspace::open_directory(&directory))?.sync_all())?;
+    }
+    Ok(())
 }
 
 /// Every file, link and submodule of `head`.

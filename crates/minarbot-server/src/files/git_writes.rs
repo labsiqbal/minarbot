@@ -829,6 +829,7 @@ pub async fn restore(
         if sizes.values().any(Option::is_none) {
             return Err(error(409, "Checkpoint ref changed or was pruned."));
         }
+        let mut blobs = super::blobs::Blobs::open(&repo.directory)?;
         for (file, entry) in contents {
             if let Some(entry) = entry {
                 let size = sizes
@@ -836,14 +837,7 @@ pub async fn restore(
                     .copied()
                     .flatten()
                     .unwrap_or_default();
-                let (bytes, ..) = run(
-                    &repo.directory,
-                    &args(&["cat-file", "blob", &entry.hash]),
-                    &[],
-                    usize::try_from(size).map_err(|_| Failure::storage())?,
-                    false,
-                )
-                .await?;
+                let bytes = blobs.read(&entry.hash, size).await?;
                 publish(&repo.directory, file, &bytes, &entry.mode, true)?;
             } else {
                 let (parent, name) = file.rsplit_once('/').unwrap_or(("", file));
