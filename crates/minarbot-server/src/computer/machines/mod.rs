@@ -276,6 +276,33 @@ const AGENT_CREATE_SCOPE: &str = "agents:create";
 const AGENT_SETUP_PERMISSION: &str =
     "Agent setup requires permission from both owners in Settings > Machines.";
 const PEER_PROBE_HEADER: &str = "x-minarbot-peer-probe";
+/// Routes another machine calls without a browser. Each one checks the caller itself.
+pub(crate) const PEER_ROUTES: [&str; 7] = [
+    "/api/environment",
+    "/api/pairing/redeem",
+    "/api/machines/reciprocal",
+    PEER_AGENTS,
+    PEER_AGENT_CREATE,
+    PEER_AGENT_MODELS,
+    "/api/peer/unpair",
+];
+/// Whether another machine may call `path`: its machine, MCP, update and install routes.
+pub(crate) fn peer_route(path: &str) -> bool {
+    PEER_ROUTES.contains(&path)
+        || path == "/mcp"
+        || crate::updates::transport(path)
+        || matches!(
+            path,
+            "/api/install/script" | "/api/install/release" | "/api/install/pairing-code"
+        )
+}
+/// Peer routes another machine calls before it holds a token.
+pub(crate) fn open_peer_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/environment" | "/api/pairing/redeem" | "/api/install/script"
+    )
+}
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn prior(s: &AppState, id: &str, fingerprint: &str) -> Result<Option<Value>> {

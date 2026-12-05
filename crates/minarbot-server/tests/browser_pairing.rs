@@ -75,18 +75,31 @@ async fn pairing_gates_remote_routes_without_locking_out_loopback() -> Result<()
         StatusCode::UNAUTHORIZED
     );
 
-    for path in ["/api/agents", "/api/environment", "/api/machines"] {
-        let response = client
+    for (path, browser) in [
+        ("/api/agents", false),
+        ("/api/machines", false),
+        ("/api/environment", true),
+    ] {
+        let mut request = client
             .get(format!("{local}{path}"))
-            .header(header::HOST, HOST)
-            .send()
-            .await?;
+            .header(header::HOST, HOST);
+        if browser {
+            request = request.header(header::ORIGIN, ORIGIN);
+        }
+        let response = request.send().await?;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
         assert_eq!(
             response.json::<Value>().await?["code"],
             "device_pairing_required"
         );
     }
+    // Another machine reads this machine's identity to pair with it.
+    let identity = client
+        .get(format!("{local}/api/environment"))
+        .header(header::HOST, HOST)
+        .send()
+        .await?;
+    assert_eq!(identity.status(), StatusCode::OK);
     let page = client.get(local).header(header::HOST, HOST).send().await?;
     assert_eq!(page.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(page.headers()[header::REFERRER_POLICY], "same-origin");
