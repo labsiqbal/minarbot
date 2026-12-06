@@ -22,7 +22,6 @@
 1079 crates/minarbot-e2e/tests/e2e/agent_create.rs
 1327 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
 2037 crates/minarbot-e2e/tests/e2e/cli.rs
-946 crates/minarbot-e2e/tests/e2e/fx_agents.rs
 1479 crates/minarbot-e2e/tests/e2e/fx_composio.rs
 1711 crates/minarbot-e2e/tests/e2e/fx_connectors.rs
 1403 crates/minarbot-e2e/tests/e2e/fx_delegation.rs
