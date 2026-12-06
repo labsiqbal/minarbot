@@ -681,7 +681,14 @@ async fn canonical_invitation_delivers_in_flight_outbox_after_restart() -> Resul
         format!("mail-aead/{key}"):URL_SAFE_NO_PAD.encode([7;32]),
         "mail-lookup/v1":URL_SAFE_NO_PAD.encode([9;32]),
     });
-    let app = root.start(options.clone()).await?;
+    // Without an API key the first server queues the invitation but never
+    // starts the mail worker, so only the restarted server can deliver it.
+    let mut queue_only = options.clone();
+    queue_only
+        .as_object_mut()
+        .ok_or("fixture config must be an object")?
+        .remove("mailApiKey");
+    let app = root.start(queue_only).await?;
     let actor = identity.token("fixture", json!({}))?;
     let project = id();
     let command = id();
