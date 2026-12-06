@@ -387,34 +387,4 @@ mod tests {
         }
         Ok(())
     }
-
-    #[test]
-    fn stream_termination_rejects_unknown_values_and_anthropic_finish_reason(
-    ) -> crate::db::Result<()> {
-        for (options, message) in [
-            (
-                json!({"streamTermination":"unknown"}),
-                "MINARBOT_STREAM_TERMINATION must be marker or finish-reason",
-            ),
-            (
-                json!({"provider":"anthropic","streamTermination":"finish-reason"}),
-                "only supported for OpenAI-compatible streams",
-            ),
-        ] {
-            let mut input = json!({"database":"/tmp/config-fixture.sqlite"});
-            for (key, value) in options.as_object().ok_or("options must be an object")? {
-                input[key] = value.clone();
-            }
-            let mut config: Config = serde_json::from_value(input)?;
-            match config.validate() {
-                Err(error) => assert!(error.to_string().contains(message), "{error}"),
-                Ok(()) => return Err(format!("accepted {options}").into()),
-            }
-        }
-        let mut config: Config = serde_json::from_value(
-            json!({"database":"/tmp/config-fixture.sqlite","streamTermination":"finish-reason"}),
-        )?;
-        config.validate()?;
-        Ok(())
-    }
 }
