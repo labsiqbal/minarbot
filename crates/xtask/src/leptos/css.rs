@@ -105,7 +105,7 @@ fn parse<'i>(path: &Path, code: &'i str, index: usize) -> Result<StyleSheet<'i>>
 /// each file once, at its first import, with a file's imports ahead of its own
 /// rules, and an import-free file whose content repeats an earlier one
 /// skipped. A browser would apply a repeated import at its last place instead;
-/// `conversation.css` imports `source-control.css` twice, so the orders differ.
+/// the bundle keeps the first, which the cascade was written against.
 #[derive(Default)]
 struct Imports {
     seen: HashSet<PathBuf>,
@@ -380,8 +380,8 @@ mod tests {
                 return Err("an import or relative URL survived bundling".into());
             }
         }
-        // conversation.css imports source-control.css before and after other
-        // files; its rules stay once, ahead of SpeechPlayback.css.
+        // conversation.css imports source-control.css first; its rules stay
+        // once, ahead of SpeechPlayback.css.
         let first = app
             .find(".source-control__files{")
             .ok_or("source control missing")?;

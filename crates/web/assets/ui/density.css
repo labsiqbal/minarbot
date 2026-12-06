@@ -43,7 +43,7 @@
 /* Narrow chat content wraps instead of imposing its intrinsic width on the layout. */
 .chat, .chat-row > .chat { min-width: 0; }
 .chat .transcript__col, .chat .agent-message, .chat .human-message, .chat .md { min-width: 0; overflow-wrap: anywhere; }
-.chat .md pre, .chat .md-table { max-width: 100%; }
+.chat .md pre { max-width: 100%; }
 
 @media (max-width: 767px) {
   :root { --mobile-input-size: 16px; }

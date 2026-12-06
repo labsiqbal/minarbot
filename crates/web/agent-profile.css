@@ -32,16 +32,7 @@
 }
 .leptos-workspace .agent-model-field { gap: 4px; }
 .leptos-workspace .system-dialog:has(#agent-template-export-title) > .k-dialog__foot:empty { display: none; }
-.leptos-workspace .agent-profile__runtime-select > .agent-profile__runtime-icon {
-  position: absolute;
-  display: flex;
-  inset-inline-start: 12px;
-  pointer-events: none;
-  translate: 0 -1px;
-}
-.leptos-workspace .agent-profile__runtime-select > select { padding-inline-start: 35px; padding-block-end: 2px; }
 .leptos-workspace :is(.agent-profile, [aria-labelledby="agent-folder-title"]) .connection-select > .k-select__chev { right: 12px; }
-.leptos-workspace .agent-profile .k-combobox__toggle svg,
 .leptos-workspace .agent-profile__resources .panel-row > .appearance-icon:last-child svg { width: 14px; height: 14px; }
 .leptos-workspace .agent-profile .k-collapsible__chev { display: inline-flex; }
 .leptos-workspace .agent-profile__computer .k-row__meta:empty { display: none; }
@@ -84,7 +75,6 @@
 }
 
 .leptos-workspace .agent-profile__initials > .bs-avatar { width: 100%; height: 100%; font-size: 17px; }
-.leptos-workspace .agent-profile .k-combobox > input::-webkit-calendar-picker-indicator { display: none; }
 .leptos-workspace .hidden-agents[open] .machine-group__chevron { transform: rotate(90deg); }
 .leptos-workspace .agent-hidden-avatar { width: 36px; height: 36px; font-size: 15px; }
 .leptos-workspace :is(.agent-actions + .system-menu, .sidebar-create) .k-menu__item .appearance-icon { display: contents; }
