@@ -805,9 +805,10 @@ async fn hidden_agents_finish_active_work_hold_queue_across_restart_reject_new_w
         }
         app.post_expect(&path, body, 409).await?;
     }
+    let hidden_lead = new_id();
     app.post_expect(
         &channel_path,
-        json!({"id": new_id(), "text": "Hidden lead"}),
+        json!({"id": hidden_lead, "text": "Hidden lead"}),
         202,
     )
     .await?;
@@ -852,6 +853,9 @@ async fn hidden_agents_finish_active_work_hold_queue_across_restart_reject_new_w
     );
     settle(&app, &channel_path, &channel_queued, "done").await?;
     settle(&app, &group_path, &released, "done").await?;
+    // A visible member answers the hidden lead's message. Let it finish first:
+    // the restart would interrupt it mid-run and it would never be answered.
+    settle(&app, &channel_path, &hidden_lead, "done").await?;
     app.restart().await?;
     let agents = app.get("/api/agents").await?;
     ensure!(
