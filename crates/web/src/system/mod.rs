@@ -12,7 +12,7 @@ use crate::{api, connection_ui::poll_with_backoff, routes::SettingsRoute};
 use leptos::prelude::*;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 
 pub fn panel(route: SettingsRoute) -> AnyView {
     match route {
@@ -187,50 +187,16 @@ fn valid_uuid(id: &str) -> bool {
         })
 }
 
-// Same native fallback as app/src/ui/clipboard.ts (MIT provenance in app/third-party/provenance.json).
+/// Copy for the Settings copy actions, which name a manual way out.
 async fn copy(text: &str) -> Result<(), String> {
-    let window = window();
-    if window.top().ok().flatten().is_none_or(|top| top != window) {
-        return Err("Copy is unavailable in embedded views. Open Minarbot directly.".into());
-    }
-    if let Ok(clipboard) = js_sys::Reflect::get(&window.navigator(), &"clipboard".into()) {
-        if let Ok(clipboard) = clipboard.dyn_into::<web_sys::Clipboard>() {
-            if clipboard.write_text(text).await.is_ok() {
-                return Ok(());
+    crate::clipboard::copy_text(text)
+        .await
+        .map_err(|error| match error {
+            crate::clipboard::CopyError::Failed => {
+                "Could not copy. Select the text and copy it manually.".into()
             }
-        }
-    }
-    copy_from_field(text)
-        .ok_or_else(|| "Could not copy. Select the text and copy it manually.".into())
-}
-
-fn copy_from_field(text: &str) -> Option<()> {
-    let document = document().dyn_into::<web_sys::HtmlDocument>().ok()?;
-    let active = document
-        .active_element()?
-        .dyn_into::<web_sys::HtmlElement>()
-        .ok()?;
-    let parent = active
-        .closest("dialog")
-        .ok()
-        .flatten()
-        .or_else(|| document.body().map(Into::into))?;
-    let area = document
-        .create_element("textarea")
-        .ok()?
-        .dyn_into::<web_sys::HtmlTextAreaElement>()
-        .ok()?;
-    area.set_class_name("sr-only");
-    area.set_tab_index(-1);
-    area.set_read_only(true);
-    area.set_value(text);
-    parent.append_child(&area).ok()?;
-    let _ = area.focus();
-    area.select();
-    let copied = document.exec_command("copy").unwrap_or(false);
-    area.remove();
-    let _ = active.focus();
-    copied.then_some(())
+            error => error.message().into(),
+        })
 }
 
 fn https_url(value: &str) -> Option<String> {

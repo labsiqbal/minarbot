@@ -9,6 +9,7 @@ mod app;
 mod appearance;
 #[cfg(feature = "workspace")]
 mod automation;
+mod clipboard;
 mod connected_apps;
 mod connection_ui;
 #[cfg(feature = "workspace")]
@@ -22,6 +23,8 @@ mod hub_connection;
 #[cfg(not(feature = "hub"))]
 mod lazy_view;
 mod machine_scope;
+#[cfg(feature = "workspace")]
+mod markdown;
 mod mascot;
 mod mcp_connections;
 #[cfg(not(feature = "hub"))]
@@ -50,6 +53,7 @@ mod shell;
 mod skill_files;
 mod skill_import;
 mod skills;
+mod speech;
 mod surface;
 mod system;
 mod time_zone;

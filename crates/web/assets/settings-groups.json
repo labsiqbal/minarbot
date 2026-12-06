@@ -1,0 +1,32 @@
+[
+  { "label": "Preferences", "items": [
+    {"id":"general","label":"General","icon":"SlidersHorizontal"},
+    {"id":"appearance","label":"Appearance","icon":"Palette"}
+  ] },
+  { "label": "Agents", "items": [
+    {"id":"skills","label":"Skills","icon":"BookOpen"},
+    {"id":"decisions","label":"Decision model","icon":"Sparkles"}
+  ] },
+  { "label": "Connections", "items": [
+    {"id":"providers","label":"Providers","icon":"Server"},
+    {"id":"hub","label":"minarbot.com","icon":"Link"},
+    {"id":"connected-apps","label":"Connected apps","icon":"Plug"},
+    {"id":"email","label":"Email","icon":"Mail"},
+    {"id":"mcp","label":"MCP connections","icon":"Cable"},
+    {"id":"vault","label":"Vault","icon":"KeyRound"}
+  ] },
+  { "label": "System", "items": [
+    {"id":"machines","label":"Machines","icon":"Monitor"},
+    {"id":"devices","label":"Devices","icon":"Smartphone"},
+    {"id":"computer","label":"Computer","icon":"Monitor"},
+    {"id":"updates","label":"Updates","icon":"Download"}
+  ] },
+  { "label": "Data", "items": [
+    {"id":"usage","label":"Usage","icon":"BarChart3"},
+    {"id":"data","label":"Shared data","icon":"Database"},
+    {"id":"backup","label":"Backup & restore","icon":"Archive"}
+  ] },
+  { "label": "Advanced", "items": [
+    {"id":"mcp-server","label":"External access","icon":"KeyRound"}
+  ] }
+]

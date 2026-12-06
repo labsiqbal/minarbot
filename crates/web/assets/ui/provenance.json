@@ -31,12 +31,12 @@
       "entries": [
         {
           "sourcePath": "apps/shared/src/theme-presets.ts",
-          "localPath": "app/src/ui/themes.ts",
+          "localPath": "crates/web/assets/ui/themes.json",
           "adaptation": "Five preset pairs mapped to Minarbot semantic roles. Midnight ships only dark upstream; light is an original purple-neutral derivation. Weak muted text, borders and destructive values are adjusted; source action/accent values remain intact. Midnight uses its source ring as its accent."
         },
         {
           "sourcePath": "apps/shared/src/color.ts",
-          "localPath": "app/src/ui/themes.ts",
+          "localPath": "crates/xtask/src/leptos/themes.rs",
           "adaptation": "Adapted sRGB mix, relative luminance, contrast measurement, readable foreground and ensureContrast ladder. Internal hex-only palette inputs and 0.05 rungs; targets chosen by worst contrast across all token backgrounds."
         }
       ]
@@ -49,12 +49,12 @@
       "entries": [
         {
           "sourcePath": "apps/web/src/hooks/useTheme.ts",
-          "localPath": "app/src/presentation.ts; app/src/ui/themes.ts",
+          "localPath": "app/src/presentation.ts; crates/xtask/src/leptos/themes.rs",
           "adaptation": "Independent palette and appearance preferences, guarded browser storage, native system appearance and CSS application. Existing Minarbot version-1 preferences migrate to the Minarbot palette without overwriting storage."
         },
         {
           "sourcePath": "apps/web/src/themePalette.ts; apps/web/src/vscodeThemeImport.ts",
-          "localPath": "app/src/ui/themes.ts",
+          "localPath": "crates/xtask/src/leptos/themes.rs",
           "adaptation": "Semantic role projection and minimum contrast across role surfaces adapted to Minarbot's existing tokens. Uses Hermes sRGB mixing rather than copying T3's OKLCH solver or importing VS Code theme files."
         },
         {

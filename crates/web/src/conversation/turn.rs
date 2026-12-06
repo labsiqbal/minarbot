@@ -11,7 +11,11 @@ pub(super) fn step_title(name: &str) -> String {
         "commandExecution" | "exec_command" | "Bash" | "bash" => "Run shell".into(),
         "fileChange" | "apply_patch" | "Edit" | "MultiEdit" => "Edit files".into(),
         _ => {
-            let title = name.rsplit("__").next().unwrap_or(name).replace(['_', '-'], " ");
+            let title = name
+                .rsplit("__")
+                .next()
+                .unwrap_or(name)
+                .replace(['_', '-'], " ");
             let mut letters = title.chars();
             letters.next().map_or_else(String::new, |first| {
                 format!("{}{}", first.to_uppercase(), letters.as_str())
@@ -90,7 +94,7 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
         <button type="button" class="k-icon-btn" aria-label=label on:click=move |_| {
             let text = text();
             leptos::task::spawn_local(async move {
-                match write_clipboard(&text).await {
+                match crate::clipboard::copy_text(&text).await {
                     Ok(_) => { feedback.try_set("Copied"); }
                     Err(_) => { feedback.try_set("Text could not be copied."); }
                 }
@@ -243,9 +247,8 @@ pub(super) fn turn_view(
                 return vec![(0, text.clone())];
             }
             markdown_blocks(text)
-                .iter()
+                .into_iter()
                 .enumerate()
-                .filter_map(|(index, block)| Some((index, block.as_string()?)))
                 .collect::<Vec<_>>()
         })
     });
@@ -327,10 +330,9 @@ pub(super) fn turn_view(
                     .as_str()
                     .filter(|title| !title.is_empty())
                     .map_or_else(|| step_title(name), str::to_owned);
-                if !steps
-                    .iter()
-                    .any(|(prose, text)| !prose && (text == name || *text == title || *text == step_title(name)))
-                {
+                if !steps.iter().any(|(prose, text)| {
+                    !prose && (text == name || *text == title || *text == step_title(name))
+                }) {
                     steps.push((false, title));
                 }
             }
@@ -343,7 +345,9 @@ pub(super) fn turn_view(
         chat.turns.with(|rows| {
             rows.iter()
                 .flatten()
-                .filter(|turn| turn.delivered_steer() && turn.dispatch_target.as_ref() == Some(&joined))
+                .filter(|turn| {
+                    turn.delivered_steer() && turn.dispatch_target.as_ref() == Some(&joined)
+                })
                 .map(|turn| (turn.id.clone(), turn.text.clone(), turn.created.clone()))
                 .collect::<Vec<_>>()
         })
@@ -473,7 +477,7 @@ pub(super) fn turn_view(
                                 <For each=move || blocks.get() key=|(index, block): &(usize, String)| (*index, block.clone())
                                     children=move |(_, block)| {
                                         let scope = text_base.clone();
-                                        view! { <div class="markdown" inner_html=move || markdown(&block, &scope, serde_json::to_string(&outputs.get()).ok())></div> }
+                                        view! { <div class="markdown" inner_html=move || markdown(&block, &scope, serde_json::to_string(&outputs.get()).ok().as_deref())></div> }
                                     } />
                             </div>
                             <span class="stream-caret" aria-hidden="true" hidden=move || !streaming.get()></span>

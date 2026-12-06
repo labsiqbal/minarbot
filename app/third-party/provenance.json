@@ -122,7 +122,7 @@
       "sourceSha256": "d723ccee7571f98bc1bc931a880d7d856b5c5f660703845e4f5b66d7f56310ef",
       "symbols": [],
       "localPaths": [
-        "app/src/ui/themes.ts",
+        "crates/xtask/src/leptos/themes.rs",
         "app/src/ui/chat.css",
         "app/src/ui/minarbot.css"
       ],
@@ -294,7 +294,7 @@
       "adaptation": "Worked-for duration label pattern; Minarbot computes elapsed provider-ledger bounds and preserves interrupted/not-final semantics.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "cf587ba8da847283d1aaf54d5a56d21090367f04ee02a971b06f8b4749d2e1a3",
-      "localPath": "app/src/ui/transcript.ts",
+      "localPath": "crates/web/src/conversation/turn.rs",
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
@@ -1329,13 +1329,13 @@
         "readTextFromClipboard"
       ],
       "localPaths": [
-        "app/src/ui/clipboard.ts"
+        "crates/web/src/clipboard.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Reduce text Clipboard API / textarea execCommand fallback to shared native helper; also fallback on denied writes. Restore selection and focus, keep fallback inside Radix dialog focus trap, and use existing CSP-safe sr-only class. Native read errors direct to manual Paste text. No rich/custom clipboard flavors or Effect/React hook dependency.",
-      "compatibilityCheck": "app/clipboard.test.ts"
+      "adaptation": "Reduce text Clipboard API / textarea execCommand fallback to shared native helper; also fallback on denied writes. Restore selection and focus, keep fallback inside Radix dialog focus trap, and use existing CSP-safe sr-only class. Native read errors direct to manual Paste text. No rich/custom clipboard flavors or Effect/React hook dependency. Ported to Rust; the fallback joins an open native dialog, which makes the rest of the page inert.",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/browser_smokes/chat.rs"
     }
   ],
   "streamActionsSourceEntries": [
@@ -1347,14 +1347,13 @@
         "splitMarkdownBlocks"
       ],
       "localPaths": [
-        "app/src/ui/markdownStreamBlocks.ts",
-        "app/src/Markdown.ts"
+        "crates/web/src/markdown/blocks.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Copy conservative blank-line/fence splitter and preserve whole-document fallback; memoized completed blocks retain DOM through partial/final transitions.",
-      "compatibilityCheck": "app/markdown-stream-blocks.test.ts; app/turn-stream.test.ts; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
+      "adaptation": "Port the conservative blank-line/fence splitter to Rust and preserve whole-document fallback; memoized completed blocks retain DOM through partial/final transitions.",
+      "compatibilityCheck": "crates/web/src/markdown/tests.rs; crates/minarbot-server/tests/turn_protocol/provider_stream.rs; crates/minarbot-e2e/tests/e2e/harness.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/markdownStreamBlocks.test.tsx",
@@ -1418,7 +1417,7 @@
       "localPaths": [
         "app/src/ui/TurnActivity.tsx",
         "app/src/ui/AgentConversation.tsx",
-        "app/src/ui/transcript.ts"
+        "crates/web/src/conversation/turn.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
@@ -1928,14 +1927,14 @@
         "onMouseButtonsReleased"
       ],
       "localPaths": [
-        "app/src/ui/TimelineMinimap.tsx",
-        "app/src/ui/chat.css"
+        "crates/web/src/conversation/minimap.rs",
+        "crates/web/assets/ui/chat.css"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "CSS replaces Tailwind; shared kit buttons retain previous/next tooltips. Preserve pointer fisheye, drag-selection pass-through, keyboard navigation and preview. Fine-pointer narrow gutters keep an 8px rail visible; small windows and coarse pointers hide the rail.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/timelineMinimapItems.ts",
@@ -1946,13 +1945,14 @@
         "resolveTimelineMinimapPreview"
       ],
       "localPaths": [
-        "app/src/ui/timelineMinimapItems.ts"
+        "crates/web/src/conversation/minimap.rs",
+        "crates/web/src/conversation/minimap_preview.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Minarbot turns replace T3 message rows; one tick per human room root, final room reply or current partial, no peer/subtask/routine ticks. Reuse installed marked and entities from Minarbot Markdown rather than remark; raw HTML stays inert source text as in Minarbot.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "adaptation": "Minarbot turns replace T3 message rows; one tick per human room root, final room reply or current partial, no peer/subtask/routine ticks. Read Markdown with pulldown-cmark rather than remark; raw HTML stays inert source text as in Minarbot.",
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/MessagesTimeline.logic.ts",
@@ -1966,14 +1966,13 @@
         "resolveTimelineMinimapHasPersistentGutter"
       ],
       "localPaths": [
-        "app/src/ui/timelineMinimapItems.ts",
-        "app/src/ui/TimelineMinimap.tsx"
+        "crates/web/src/conversation/minimap.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Keep minimum two turns, 8px pitch, bounded proportional pointer mapping, viewport-capped height and gutter-bounded hit strip with 8px minimum. Navigation respects the floating header scroll padding.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/MessagesTimeline.tsx",
@@ -1985,15 +1984,14 @@
         "forwardMinimapWheel"
       ],
       "localPaths": [
-        "app/src/ui/TimelineMinimap.tsx",
-        "app/src/ui/ChatPrimitives.tsx",
-        "app/src/App.tsx"
+        "crates/web/src/conversation/minimap.rs",
+        "crates/web/src/conversation/wheel.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "DOM row intersection replaces virtual-list metrics. ResizeObserver plus one animation frame refresh viewport highlights during scroll, streaming and resize. Loaded-page items reset on paging/search changes.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/timelineViewport.ts",
@@ -2004,14 +2002,13 @@
         "attachTimelineViewport"
       ],
       "localPaths": [
-        "app/src/ui/TimelineMinimap.tsx",
-        "app/src/App.tsx"
+        "crates/web/src/conversation/minimap.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Release Minarbot follow before minimap jump/wheel via existing nearBottom ref; preserve jump-to-latest and native scroll listener.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/timelineMinimapWheel.ts",
@@ -2021,13 +2018,13 @@
         "forwardWheelToTimeline"
       ],
       "localPaths": [
-        "app/src/ui/timelineMinimapWheel.ts"
+        "crates/web/src/conversation/wheel.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Retain native wheel forwarding, line/page units, precise trackpad deltas, accumulated mouse-notch glide, reduced-motion path and click/key interruption.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/index.css",
@@ -2037,13 +2034,13 @@
         "dropdown-glass"
       ],
       "localPaths": [
-        "app/src/ui/chat.css"
+        "crates/web/assets/ui/chat.css"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Preserve preview surface/elevation role and overlay stacking with Minarbot theme tokens and existing popover shadow; no added glass theme or Tailwind dependency.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/timelineMinimapItems.test.ts",
@@ -2054,13 +2051,14 @@
         "resolveTimelineMinimapPreview"
       ],
       "localPaths": [
-        "app/timeline-minimap.test.ts"
+        "crates/web/src/conversation/minimap_preview.rs",
+        "crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Port attachment-only and preview normalization coverage to node:test using Minarbot empty attachment prompts and Markdown links; add room roots, streaming, peer/routine exclusions and rail geometry.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/timelineMinimapWheel.browser.test.ts",
@@ -2070,12 +2068,14 @@
         "forwardWheelToTimeline"
       ],
       "localPaths": [
+        "crates/web/src/conversation/wheel.rs",
+        "crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Port wheel assertions to existing Playwright smoke harness; cover pixels, line/page units, accumulated mouse glide and interruption, plus rendered highlight, hover, keyboard/click jumps, narrow width and paging.",
-      "compatibilityCheck": "app/timeline-minimap.test.ts"
+      "compatibilityCheck": "crates/web/src/conversation/minimap_preview.rs; crates/web/src/conversation/wheel.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     }
   ],
   "messageFindSourceEntries": [
@@ -2087,15 +2087,15 @@
         "ThreadFindBar"
       ],
       "localPaths": [
-        "app/src/ui/MessageFind.tsx",
-        "app/src/ui/transcript.ts",
-        "app/src/ui/chat.css"
+        "crates/web/src/conversation/history.rs",
+        "crates/web/src/conversation/find_ranges.rs",
+        "crates/web/assets/ui/chat.css"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact find bar, native CSS Highlight ranges, match count, previous/next and Escape. Minarbot uses its existing history pages, Markdown DOM and kit controls; no T3 store or virtualizer.",
-      "compatibilityCheck": "app/message-find.test.ts"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     },
     {
       "sourcePath": "apps/web/src/components/chat/threadFindHighlights.ts",
@@ -2105,15 +2105,15 @@
         "collectThreadFindRanges"
       ],
       "localPaths": [
-        "app/src/ui/MessageFind.tsx",
-        "app/src/ui/transcript.ts",
-        "app/src/ui/chat.css"
+        "crates/web/src/conversation/history.rs",
+        "crates/web/src/conversation/find_ranges.rs",
+        "crates/web/assets/ui/chat.css"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact find bar, native CSS Highlight ranges, match count, previous/next and Escape. Minarbot uses its existing history pages, Markdown DOM and kit controls; no T3 store or virtualizer.",
-      "compatibilityCheck": "app/message-find.test.ts"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/browser_smokes/chat/transcript.rs"
     }
   ],
   "quickSwitcherSourceEntries": [
@@ -2348,7 +2348,7 @@
         "Route"
       ],
       "localPaths": [
-        "app/src/navigation.ts",
+        "crates/web/src/markdown/link.rs",
         "app/src/hooks/useAppRoute.ts",
         "app/server.ts"
       ],
@@ -2729,9 +2729,9 @@
         "htmlRenderFrameHeight"
       ],
       "localPaths": [
-        "app/src/html-reply.ts",
-        "app/src/HtmlReply.tsx",
-        "app/src/html-reply-bridge.ts",
+        "crates/web/src/conversation/frames.rs",
+        "crates/web/src/conversation/frames/data.rs",
+        "crates/web/src/conversation/frames/html_reply.rs",
         "crates/minarbot-server/src/files/rich_html/bootstrap.html"
       ],
       "adaptation": "Opaque iframe bootstrap, theme variables, content sizing and link forwarding. Minarbot bridge adds validated draft and context messages.",
@@ -2795,9 +2795,8 @@
         "mcpAppStyleVariables"
       ],
       "localPaths": [
-        "app/src/McpAppFrame.tsx",
-        "app/src/mcp-app-bridge.ts",
-        "app/src/mcp-app-host.ts"
+        "crates/web/src/conversation/frames/mcp_app.rs",
+        "crates/web/src/conversation/frames/mcp_bridge.rs"
       ],
       "adaptation": "Port JSON-RPC lifecycle, bounded messages, tool delivery, context and host theme.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
@@ -2813,8 +2812,8 @@
         "McpAppFrame"
       ],
       "localPaths": [
-        "app/src/McpAppFrame.tsx",
-        "app/src/mcp-app-bridge.ts"
+        "crates/web/src/conversation/frames.rs",
+        "crates/web/src/conversation/frames/mcp_bridge.rs"
       ],
       "adaptation": "Adopt frame source checks, user confirmations and host context on the Minarbot kit.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
