@@ -1,5 +1,4 @@
-//! Turn activity metadata and Stop timestamps (port of
-//! `app/transcript.test.ts`).
+//! Turn activity metadata and Stop timestamps.
 
 use minarbot_testkit::{
     control::{Answer, ControlModel},

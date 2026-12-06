@@ -1,6 +1,5 @@
 //! MCP feature tools for owner peers and agent sessions: families, scopes,
-//! isolation, receipts, secret-free listings, delegation and cursors (port
-//! of `app/mcp-feature-tools.test.ts`).
+//! isolation, receipts, secret-free listings, delegation and cursors.
 
 use crate::{
     fx_support::gated,

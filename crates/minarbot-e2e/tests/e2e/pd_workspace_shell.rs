@@ -1,4 +1,4 @@
-//! The workspace `run_shell` tool (port of `app/workspace-shell.test.ts`).
+//! The workspace `run_shell` tool.
 
 use minarbot_testkit::{
     model::{Reply, ScriptedModel},

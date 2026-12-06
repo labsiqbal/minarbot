@@ -1,12 +1,11 @@
 //! Rust device hosts driven over their test interfaces.
 //!
-//! Port of `app/test-support/rust-device-host.ts`. A [`DeviceHost`] owns a
-//! device database and keyring and talks to `minarbot-server --device-host
-//! --test-control` over JSON lines (`{id, op, ...}` -> `{id, value | error}`,
-//! plus `{phase}` connection and `{recovery}` events). Enrollment, the
-//! standalone connection process, `run-task` (optionally stopping at a crash
-//! checkpoint) and `export-recovery` run the same binary as the Node helpers
-//! did. [`provider`] serves the action provider that host actions call.
+//! A [`DeviceHost`] owns a device database and keyring and talks to
+//! `minarbot-server --device-host --test-control` over JSON lines
+//! (`{id, op, ...}` -> `{id, value | error}`, plus `{phase}` connection and
+//! `{recovery}` events). Enrollment, the standalone connection process, `run-task`
+//! (optionally stopping at a crash checkpoint) and `export-recovery` run the
+//! same binary. [`provider`] serves the action provider that host actions call.
 
 use crate::{
     relay::{Answer, Relay},

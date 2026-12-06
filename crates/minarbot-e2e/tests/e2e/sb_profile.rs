@@ -1,5 +1,5 @@
-//! `edit_profile` authority, revisions, execution snapshot and durable results
-//! (port of `app/profile-tools.test.ts`).
+//! `edit_profile` authority, revisions, execution snapshot and durable
+//! results.
 
 use crate::sb_support::{after_tool, id, last_result, reminder, settle};
 use minarbot_testkit::{

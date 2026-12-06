@@ -1,5 +1,4 @@
-//! Hosted Hub plus enrolled node servers (the Node `fixture` of
-//! `app/hub-link.test.ts`).
+//! Hosted Hub plus enrolled node servers.
 
 use crate::pr_support::send;
 use minarbot_testkit::{

@@ -1,5 +1,4 @@
-//! Routine flow graphs: validation and fan-in execution (port of
-//! `app/flows.test.ts`).
+//! Routine flow graphs: validation and fan-in execution.
 
 use minarbot_testkit::{
     control::{Answer, ControlModel, Deferred},
@@ -32,8 +31,7 @@ async fn routine(app: &Server, owner: &str) -> Result<(String, Value)> {
     Ok((id_of(&routine)?, routine["revision"].clone()))
 }
 
-/// The Node case called `validateFlow` from `app/src/flows.ts`; the Rust
-/// server validates the same graph in `POST /api/routines/{id}/flow`.
+/// The server validates the flow graph in `POST /api/routines/{id}/flow`.
 #[tokio::test]
 async fn routine_flow_graph_rejects_cycles_foreign_agents_and_disconnected_branches() -> Result<()>
 {

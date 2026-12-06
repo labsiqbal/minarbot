@@ -1,13 +1,9 @@
-//! Provider handoff keeps completed effects and question recovery (port of
-//! `app/provider-handoff.test.ts`).
+//! Provider handoff keeps completed effects and question recovery.
 //!
-//! The Node cases switched the server between provider families
-//! (openai-compatible, anthropic, gemini) across a restart while a question
-//! waited. #87 removed the families and their payload conversions (Gemini
-//! thought signatures, `geminiParts`). What carries over is the handoff
-//! itself: the agent's instance is re-pointed at a different model endpoint
-//! across a restart, and the answered question resumes there with the full
-//! scoped history, the saved artifact and no replay. One test per scope.
+//! While a question waits, the agent's instance is re-pointed at a
+//! different model endpoint across a restart, and the answered question
+//! resumes there with the full scoped history, the saved artifact and no
+//! replay. One test per scope.
 
 use crate::sb_support::{after_tool, id, settle};
 use minarbot_testkit::{

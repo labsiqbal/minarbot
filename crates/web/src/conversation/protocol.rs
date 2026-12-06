@@ -55,8 +55,8 @@ pub fn parse_snapshot(raw: &str) -> Option<Snapshot> {
     .then_some(value)
 }
 
-// Mirrors app/shared/turn-stream.ts. Snapshots replace text and a resumed
-// provider call supersedes its predecessor even if its text is shorter.
+// Snapshots replace text and a resumed provider call supersedes its
+// predecessor even if its text is shorter.
 pub fn newest(current: Option<Partial>, incoming: Partial) -> Partial {
     let Some(current) = current else {
         return incoming;

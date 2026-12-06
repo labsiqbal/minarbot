@@ -1,6 +1,5 @@
-//! Parity tests for the frame bridges: each case is what the former
-//! TypeScript bridge (`html-reply.ts`, `mcp-app-host.ts`) accepted or
-//! rejected for the same message.
+//! Tests for the frame bridges: each case is a message and whether the
+//! bridge accepts or rejects it.
 
 use serde_json::Value;
 

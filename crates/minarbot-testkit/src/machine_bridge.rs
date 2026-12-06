@@ -1,10 +1,9 @@
 //! Computer bridge for paired-machine tests.
 //!
-//! Every Node `startApp` server had a computer bridge (`app/rust-computer-test-bridge.ts`).
-//! With a bridge configured, the server asks it for the machine clock, for
-//! peer token issue/revoke/verify, and sends every peer HTTP request through
-//! `peer-http`. [`MachineBridge`] serves those operations like the Node
-//! bridge: a missing [`Issuer`] answers `null` (the server then uses its MCP
+//! With a computer bridge configured, the server asks it for the machine
+//! clock, for peer token issue/revoke/verify, and sends every peer HTTP
+//! request through `peer-http`. [`MachineBridge`] serves those operations:
+//! a missing [`Issuer`] answers `null` (the server then uses its MCP
 //! token registry), a missing manual clock answers wall-clock time, and
 //! `peer-http` fetches loopback URLs without following redirects, with a
 //! 10 s budget (300 s for peer update apply) and a 128 KiB reply cap.

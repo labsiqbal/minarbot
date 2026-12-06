@@ -1,6 +1,5 @@
 //! Slack and Telegram connector processes (`minarbot-server
-//! --connector-config` and `--connector-journal-config`), the Rust form of
-//! `app/rust-connectors-runner.ts`.
+//! --connector-config` and `--connector-journal-config`).
 
 use crate::{server::server_binary, Result};
 use serde_json::Value;

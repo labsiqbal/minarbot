@@ -1,4 +1,4 @@
-//! Sidebar sections and summaries (port of `app/sidebar.test.ts`).
+//! Sidebar sections and summaries.
 
 use minarbot_testkit::{
     backup,

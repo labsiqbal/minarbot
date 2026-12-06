@@ -1,4 +1,4 @@
-//! Agent delegation (port of `app/agent-delegation.test.ts`).
+//! Agent delegation.
 
 use crate::fx_support::{id, row, rows, tool_json};
 use minarbot_testkit::{

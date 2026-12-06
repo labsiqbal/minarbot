@@ -1,11 +1,10 @@
-//! Peer release transfer, ported from `app/peer-release-transfer.test.ts`
-//! (#89).
+//! Peer release transfer.
 //!
-//! As in Node, the servers run without a computer bridge, so the receiver
-//! downloads straight from the sender. A [`Relay`] takes over the sender's
-//! paired port and shapes each release download (throttle, cut, corrupt,
-//! oversize, revoke mid-stream); another relay in front of the receiver can
-//! lose the apply reply.
+//! The servers run without a computer bridge, so the receiver downloads
+//! straight from the sender. A [`Relay`] takes over the sender's paired port
+//! and shapes each release download (throttle, cut, corrupt, oversize, revoke
+//! mid-stream); another relay in front of the receiver can lose the apply
+//! reply.
 
 use crate::pr_support::{call, command, first_machine, pause, send_to};
 use minarbot_testkit::{

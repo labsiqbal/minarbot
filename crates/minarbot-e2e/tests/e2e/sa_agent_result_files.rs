@@ -1,5 +1,5 @@
 //! A requester reads files a teammate returned, but not private inputs or
-//! no-reply outputs (port of `app/agent-result-files.test.ts`).
+//! no-reply outputs.
 
 use crate::sa_support::{lock, pdf_fixture, tool_json, turn_tool_results, Shared};
 use minarbot_testkit::{

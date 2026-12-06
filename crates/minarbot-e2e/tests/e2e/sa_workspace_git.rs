@@ -1,5 +1,4 @@
-//! Git workspace HTTP reads, tools and checkpoints (port of
-//! `app/rust-workspace-git-http.test.ts`).
+//! Git workspace HTTP reads, tools and checkpoints.
 
 use crate::sa_support::{id, lock, offers, turn_tool_results, Shared};
 use minarbot_testkit::{

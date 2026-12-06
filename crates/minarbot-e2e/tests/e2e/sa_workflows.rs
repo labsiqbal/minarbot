@@ -1,6 +1,5 @@
 //! Workflow HTTP: versions, model and approval steps, webhooks, schedules,
-//! directory, deletion, inbox, channel outputs and run pages (port of
-//! `app/workflow-http.test.ts`).
+//! directory, deletion, inbox, channel outputs and run pages.
 
 use crate::sa_support::{api_agent, channel, id, lock, Shared};
 use minarbot_testkit::{

@@ -1,5 +1,4 @@
-//! Provider settings read and model-change snapshots (port of
-//! `app/provider-settings-tools.test.ts`).
+//! Provider settings read and model-change snapshots.
 
 use crate::sb_profile::{get, profile, run, set, tool_model, Script, Shared};
 use crate::sb_support::id;

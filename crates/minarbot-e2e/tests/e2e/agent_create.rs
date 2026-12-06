@@ -1,5 +1,5 @@
 //! Agent creation: prompt setup turns, local role receipts and canonical
-//! (hosted) creation authority (port of `app/agent-create.test.ts`).
+//! (hosted) creation authority.
 
 use minarbot_testkit::{
     model::{ModelRequest, Reply, ScriptedModel},

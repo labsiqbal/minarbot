@@ -1,8 +1,8 @@
-//! Room (Section) chat, ported from `app/room-chat.test.ts` (#89).
+//! Room (Section) chat.
 //!
-//! One server and one [`AsyncModel`] whose script each case swaps, like the
-//! Node fixture's `setRespond`. Agents bind the model with `runtime: "api"`
-//! (the gateway peer). Servers use the real clock, as the Node suite did.
+//! One server and one [`AsyncModel`] whose script each case swaps. Agents
+//! bind the model with `runtime: "api"` (the gateway peer). Servers use
+//! the real clock.
 
 use crate::pr_support::{pause, send};
 use minarbot_testkit::{

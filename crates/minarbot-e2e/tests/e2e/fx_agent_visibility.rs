@@ -1,4 +1,4 @@
-//! Agent visibility (port of `app/agent-visibility.test.ts`).
+//! Agent visibility.
 
 use crate::{
     fx_agents::create,

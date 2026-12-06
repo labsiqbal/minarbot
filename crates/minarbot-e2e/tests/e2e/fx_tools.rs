@@ -1,7 +1,5 @@
-//! Agent tools through harness turns (ports of `app/flow-tools.test.ts`,
-//! `app/routine-tools.test.ts`, `app/artifacts.test.ts`,
-//! `app/avatar-tools.test.ts`, `app/site-tools.test.ts` and
-//! `app/base-instructions-scenario.test.ts`).
+//! Agent tools through harness turns: flows, routines, artifacts, avatars,
+//! sites and the base instructions.
 
 use crate::fx_support::{api_agent, fetch, gated, id, row, rows, settle, tool_json, upload};
 use minarbot_testkit::{

@@ -1,7 +1,5 @@
 //! Harness discovery: the Hermes probe sandbox, runtime versions and
-//! advertised models, and login-shell PATH hydration for a service launch
-//! (ports of `app/rust-hermes-probe.test.ts`, `app/rust-rehearsal.test.ts`
-//! and the server cases of `app/path-hydration.test.ts`, #89 triage).
+//! advertised models, and login-shell PATH hydration for a service launch.
 
 use minarbot_testkit::{prelude::*, relay::HttpClient, server::server_binary};
 use std::{

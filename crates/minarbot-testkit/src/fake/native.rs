@@ -1,4 +1,4 @@
-//! Native Codex and Claude Code peers (port of `app/fixtures/fake-harness.mjs`).
+//! Native Codex and Claude Code peers.
 //!
 //! * Codex speaks `app-server` JSON-RPC: `initialize`, `thread/start`,
 //!   `thread/resume`, `turn/start`, `turn/steer`, `turn/interrupt`,
@@ -405,10 +405,10 @@ impl Peer {
 }
 
 impl Peer {
-    /// `ENV_PRESENT` / `ENV_ABSENT` in the latest user message (port of the
-    /// `project-integrations` fixture patch): `PROJECT_TEST_TOKEN` must be set
-    /// (and visible to a shell command, whose output is streamed as two
-    /// deltas) or must be absent; otherwise the peer exits 1.
+    /// `ENV_PRESENT` / `ENV_ABSENT` in the latest user message:
+    /// `PROJECT_TEST_TOKEN` must be set (and visible to a shell command, whose
+    /// output is streamed as two deltas) or must be absent; otherwise the peer
+    /// exits 1.
     fn project_environment(&self, prompt: &str) {
         let latest = prompt
             .rfind("\"role\":\"user\"")

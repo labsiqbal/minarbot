@@ -1,4 +1,4 @@
-//! Hostile external MCP output schemas (port of `app/mcp-isolation.test.ts`).
+//! Hostile external MCP output schemas.
 
 use minarbot_testkit::{
     mcp_server::McpServer,

@@ -1,6 +1,6 @@
 //! Agent script CLI (`minarbot-server script ...`): grants, retries with
 //! stable identity across lost replies and restarts, waits, routines,
-//! workflows, approvals and answers (port of `app/cli.test.ts`).
+//! workflows, approvals and answers.
 
 use minarbot_testkit::{
     cli::{Run, Script},

@@ -1,5 +1,5 @@
-//! PDF fixtures and a PDF parse gate (the former
-//! `app/test-support/pdf-fixture.ts` and the Node `pdfFault` option).
+//! PDF fixtures and a PDF parse gate that fails or holds the server's next
+//! parse.
 
 use crate::{
     bridge::{Bridge, PdfFuture},

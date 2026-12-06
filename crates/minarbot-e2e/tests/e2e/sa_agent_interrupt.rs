@@ -1,6 +1,5 @@
-//! Caller interruption of teammate work (port of
-//! `app/agent-interrupt.test.ts`): `interrupt_agent` cancels only the caller's
-//! own deliveries, journals a notice and leaves other work running.
+//! Caller interruption of teammate work: `interrupt_agent` cancels only the
+//! caller's own deliveries, journals a notice and leaves other work running.
 //!
 //! The caller's requests and control turns run in side threads: a harness
 //! parent holds its conversation while `send_message` waits for replies (M1),

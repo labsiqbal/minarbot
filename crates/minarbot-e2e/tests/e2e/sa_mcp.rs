@@ -1,6 +1,5 @@
 //! External MCP connections: test before save, credential and grant
-//! protection, journaled success or uncertainty without replay (port of
-//! `app/mcp.test.ts`).
+//! protection, journaled success or uncertainty without replay.
 
 use crate::sa_support::{
     api_agent, channel, id, lock, offers, turn_tool_results, RawAction, RawProvider, Shared,

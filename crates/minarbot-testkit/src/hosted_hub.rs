@@ -2,9 +2,8 @@
 //!
 //! [`HostedHub`] runs `minarbot-server --hub test-fixture` with an isolated
 //! `MINARBOT_HUB_CONFIG` and drives its stdin control channel (clock,
-//! queued posts, node withdrawals), as `app/test-support/hosted-hub.ts` did.
-//! [`HubTransport`] answers the computer bridge's `hub-*` operations for a
-//! node server (`app/rust-hub-test-bridge.ts`): manual clock, in-memory key
+//! queued posts, node withdrawals). [`HubTransport`] answers the computer
+//! bridge's `hub-*` operations for a node server: manual clock, in-memory key
 //! entries, hub HTTP with the accounts `Host`, and real WebSockets to the
 //! hub's `/node` endpoint. Tests can rewrite received frames, hold or drop
 //! sent frames, close sockets and lose one enrollment poll reply.

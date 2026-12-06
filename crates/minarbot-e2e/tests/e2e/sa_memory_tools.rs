@@ -1,5 +1,5 @@
 //! Agent memory tools: scope, user selection, atomic errors, resume receipts
-//! and ordering across delegation (port of `app/memory-tools.test.ts`).
+//! and ordering across delegation.
 
 use crate::sa_support::{api_agent, channel, count, id, lock, settle, side_thread, tool_loop};
 use minarbot_testkit::{

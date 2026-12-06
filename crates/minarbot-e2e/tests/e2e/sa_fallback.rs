@@ -1,8 +1,7 @@
 //! Model failure handling on a provider instance: failures are bounded,
-//! durable and never replayed after activity or uncertainty (port of
-//! `app/fallback.test.ts`). #87 accepts and ignores `backupModel` (owner
-//! decision), so every scenario must make exactly one attempt with the
-//! agent's model and never switch to the backup.
+//! durable and never replayed after activity or uncertainty. The server
+//! accepts and ignores `backupModel`, so every scenario must make exactly
+//! one attempt with the agent's model and never switch to the backup.
 
 use crate::sa_support::{lock, RawAction, RawProvider, Shared};
 use minarbot_testkit::{prelude::*, server::Gateway, Server};

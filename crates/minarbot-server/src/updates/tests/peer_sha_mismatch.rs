@@ -1,6 +1,6 @@
-//! `app/updates.test.ts` "peer SHA-256 mismatch rejects download before
-//! publication" (#89): the receiver hashes the complete download and
-//! refuses a corrupted archive before anything is extracted or published.
+//! A peer SHA-256 mismatch rejects the download before publication: the
+//! receiver hashes the complete download and refuses a corrupted archive
+//! before anything is extracted or published.
 use super::*;
 use axum::{body::Bytes, http::header, Router};
 

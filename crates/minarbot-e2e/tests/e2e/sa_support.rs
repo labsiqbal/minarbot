@@ -1,4 +1,4 @@
-//! Helpers shared by the `sa_*` modules (ports of the stale-a Node suites).
+//! Helpers shared by the `sa_*` modules.
 
 use minarbot_testkit::{model::ModelRequest, prelude::*, Server};
 
@@ -444,8 +444,7 @@ pub fn turn_tool_calls(request: &ModelRequest) -> Vec<String> {
         .collect()
 }
 
-/// Uncompressed one-font PDF with `text` on each of `pages` pages (port of
-/// `app/test-support/pdf-fixture.ts` with `compressed = false`).
+/// Uncompressed one-font PDF with `text` on each of `pages` pages.
 pub fn pdf_fixture(text: &str, pages: usize) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),

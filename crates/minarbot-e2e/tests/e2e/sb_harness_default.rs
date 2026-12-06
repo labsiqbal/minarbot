@@ -1,10 +1,9 @@
-//! Default harness binding, device sign-ins, instance homes and native setup
-//! (port of `app/harness-default.test.ts`).
+//! Default harness binding, device sign-ins, instance homes and native
+//! setup.
 //!
-//! #87 removed the `runtime` field and the implicit default runtime on
-//! create: a new agent is unbound until it gets a provider instance (in test
-//! mode an edit with `runtime` and `confirmRuntime` binds the runtime's
-//! default instance). Provider accounts became instances.
+//! A new agent is unbound until it gets a provider instance (in test mode
+//! an edit with `runtime` and `confirmRuntime` binds the runtime's default
+//! instance).
 
 use crate::sb_support::{id, settle};
 use minarbot_testkit::{

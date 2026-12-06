@@ -1,4 +1,4 @@
-//! Agent skill tools (port of `app/skill-tools.test.ts`).
+//! Agent skill tools.
 
 use minarbot_testkit::{
     model::ModelRequest,

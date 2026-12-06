@@ -1,6 +1,5 @@
 //! Minarbot's MCP server for peers and agent sessions: tools, scopes,
-//! credentials, browser boundaries, receipts and revocation (port of
-//! `app/mcp-server.test.ts`).
+//! credentials, browser boundaries, receipts and revocation.
 
 use crate::{
     fx_support::gated,

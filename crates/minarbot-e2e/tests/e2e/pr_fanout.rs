@@ -1,5 +1,4 @@
-//! Fan-out to a peer without apply polling, ported from
-//! `app/fanout-older-peer.test.ts` (#89).
+//! Fan-out to a peer without apply polling.
 //!
 //! The peer runs the current server with its update capabilities hidden by
 //! a relay on its paired origin, so the sender takes the synchronous apply

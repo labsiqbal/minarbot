@@ -1,5 +1,4 @@
-//! Slack artifact uploads across uncertain completion and grant recovery
-//! (port of `app/slack-output.test.ts`).
+//! Slack artifact uploads across uncertain completion and grant recovery.
 
 use crate::sb_support::{after_tool, reminder};
 use minarbot_testkit::{

@@ -1,5 +1,4 @@
-//! Teammate reply capture into new user turns (port of
-//! `app/agent-reply-capture.test.ts`).
+//! Teammate reply capture into new user turns.
 
 use minarbot_testkit::{
     db::Inspector,

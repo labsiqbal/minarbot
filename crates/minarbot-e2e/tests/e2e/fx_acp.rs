@@ -1,4 +1,4 @@
-//! ACP and Pi harness runtimes (port of `app/acp-harness.test.ts`).
+//! ACP and Pi harness runtimes.
 
 use crate::fx_support::id;
 use minarbot_testkit::{

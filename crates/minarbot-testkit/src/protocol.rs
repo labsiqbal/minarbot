@@ -1,4 +1,4 @@
-//! Command digests matching `app/shared/protocol.ts` and the server.
+//! Command digests matching the server's.
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};

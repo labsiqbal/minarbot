@@ -1,5 +1,5 @@
-//! Canonical task recovery, controls, tools and context (port of
-//! `app/task-recovery.test.ts`). The fixture is `task_bridge::TaskFixture`.
+//! Canonical task recovery, controls, tools and context. The fixture is
+//! `task_bridge::TaskFixture`.
 
 mod admission;
 mod avatar_and_sites;

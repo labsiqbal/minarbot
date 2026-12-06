@@ -1,6 +1,5 @@
-//! Update fan-out and trial admission, ported from `app/updates.test.ts`
-//! (#89). The release builder cases live in `crates/xtask/src/release_port.rs`
-//! and the peer SHA-256 case in
+//! Update fan-out and trial admission. The release builder cases live in
+//! `crates/xtask/src/release_port.rs` and the peer SHA-256 case in
 //! `crates/minarbot-server/src/updates/tests/peer_sha_mismatch.rs`.
 
 use crate::pr_support::{call, command, first_machine, leaks, pair, send_to};

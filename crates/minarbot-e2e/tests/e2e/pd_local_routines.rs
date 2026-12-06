@@ -1,4 +1,4 @@
-//! Project-scoped local routines (port of `app/local-routines.test.ts`).
+//! Project-scoped local routines.
 
 use minarbot_testkit::{
     db::Inspector,

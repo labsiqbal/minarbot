@@ -1,6 +1,6 @@
 //! Fresh and upgraded startup schemas match the frozen 85373b3 snapshot plus
-//! the Rust extensions (port of `app/schema.test.ts`; the hosted hub case is
-//! the unit test `hub::schema_tests` in `minarbot-server`).
+//! the Rust extensions. The hosted hub case is the unit test
+//! `hub::schema_tests` in `minarbot-server`.
 
 use minarbot_testkit::{
     canonical::Canonical,

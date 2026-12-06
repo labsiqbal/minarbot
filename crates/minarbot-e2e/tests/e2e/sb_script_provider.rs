@@ -1,10 +1,8 @@
-//! Script provider settings keep identity and credentials isolated (port of
-//! `app/script-provider.test.ts`).
+//! Script provider settings keep identity and credentials isolated.
 //!
-//! Provider accounts became provider instances (#87): the read lists
-//! instances instead of accounts, `script models` reads the bound instance's
-//! catalog, and `providerAccount` and `backupModel` are accepted and ignored,
-//! so the "missing account" refusal is dropped.
+//! The read lists provider instances, `script models` reads the bound
+//! instance's catalog, and `providerAccount` and `backupModel` are accepted
+//! and ignored.
 
 use crate::sb_support::id;
 use minarbot_testkit::{

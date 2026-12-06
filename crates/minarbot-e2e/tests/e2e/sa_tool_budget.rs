@@ -1,6 +1,6 @@
-//! Per-task tool budgets on provider instances (port of
-//! `app/tool-budget.test.ts`). The gateway peer enforces the budget the
-//! server passes (`MINARBOT_TOOL_BUDGET`, G8 in `docs/testing.md`).
+//! Per-task tool budgets on provider instances. The gateway peer enforces
+//! the budget the server passes (`MINARBOT_TOOL_BUDGET`, G8 in
+//! `docs/testing.md`).
 
 use crate::sa_support::{lock, Shared};
 use minarbot_testkit::{

@@ -1,6 +1,5 @@
 //! Slack connector: question answers, Socket Mode, status and stop commands,
-//! offline recovery, cooldowns, interactive decisions and shared channels
-//! (port of `app/slack.test.ts`).
+//! offline recovery, cooldowns, interactive decisions and shared channels.
 
 use crate::sa_support::{lock, RawProvider, Shared};
 use minarbot_testkit::{

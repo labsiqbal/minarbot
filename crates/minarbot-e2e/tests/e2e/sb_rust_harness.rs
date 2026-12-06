@@ -1,5 +1,4 @@
-//! Mise shims, ACP and Pi runtimes, and MCP peer features (port of
-//! `app/rust-harness.test.ts`).
+//! Mise shims, ACP and Pi runtimes, and MCP peer features.
 
 use crate::sb_support::id;
 use minarbot_testkit::{

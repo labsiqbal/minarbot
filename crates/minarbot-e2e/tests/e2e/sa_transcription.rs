@@ -1,6 +1,6 @@
-//! Audio transcription consent, isolation, uncertainty and usage (port of
-//! `app/transcription.test.ts`). The transcription provider is a direct HTTP
-//! integration (`transcriptionProvider`), not an agent harness.
+//! Audio transcription consent, isolation, uncertainty and usage. The
+//! transcription provider is a direct HTTP integration
+//! (`transcriptionProvider`), not an agent harness.
 
 use crate::sa_support::{api_agent, id, lock, RawAction, RawProvider, RawRequest, Shared};
 use minarbot_testkit::{db::Fixture, http::Method, prelude::*, Server};

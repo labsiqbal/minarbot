@@ -1,5 +1,5 @@
-//! Channel context in routing and execution prompts (port of
-//! `app/channel-context.test.ts`, one test per loop iteration).
+//! Channel context in routing and execution prompts, one test for
+//! automatic routing and one for explicit execution.
 
 use minarbot_testkit::{
     model::{ModelRequest, Reply, ScriptedModel},

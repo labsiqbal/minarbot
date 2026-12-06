@@ -1,5 +1,4 @@
-//! Side threads, concurrency limits and conversation commands
-//! (port of `app/threads.test.ts`).
+//! Side threads, concurrency limits and conversation commands.
 
 use minarbot_testkit::{
     model::{Reply, ScriptedModel},

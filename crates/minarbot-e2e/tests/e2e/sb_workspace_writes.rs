@@ -1,10 +1,8 @@
-//! Workspace write grants, recovery journal and malformed input (port of
-//! `app/rust-workspace-writes-http.test.ts`).
+//! Workspace write grants, recovery journal and malformed input.
 //!
-//! A refused write (revoked skill, read-only binding) reaches a
-//! harness turn as an MCP tool error and the turn finishes; the Node direct
-//! client failed it. Those steps assert that the tool was not offered or
-//! returned an error, and that the workspace did not change.
+//! A refused write (revoked skill, read-only binding) reaches a harness turn as
+//! an MCP tool error and the turn finishes. Those steps assert that the tool
+//! was not offered or returned an error, and that the workspace did not change.
 
 use crate::sb_support::{after_tool, id, reminder, settle};
 use minarbot_testkit::{

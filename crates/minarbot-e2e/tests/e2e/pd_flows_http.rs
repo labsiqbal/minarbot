@@ -1,4 +1,4 @@
-//! Routine flows over HTTP (port of `app/flows-http.test.ts`).
+//! Routine flows over HTTP.
 
 use minarbot_testkit::{
     db::{Fixture, Inspector},

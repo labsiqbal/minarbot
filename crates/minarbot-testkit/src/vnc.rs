@@ -1,5 +1,4 @@
-//! Binary WebSocket + RFB 3.8 test client for the VNC relay (the former
-//! `app/test-support/agent-desktop-test-client.ts`).
+//! Binary WebSocket + RFB 3.8 test client for the VNC relay.
 
 use crate::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};

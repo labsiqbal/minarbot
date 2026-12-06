@@ -1,7 +1,7 @@
-//! SIGKILL recovery without replay (port of `app/crash.test.ts`).
+//! SIGKILL recovery without replay.
 //!
-//! The Node cases started the bridge in a child process and killed it; the
-//! kit's [`minarbot_testkit::Server::crash`] sends SIGKILL to the server.
+//! The kit's [`minarbot_testkit::Server::crash`] sends SIGKILL to the
+//! server.
 
 use crate::sb_support::id;
 use minarbot_testkit::{

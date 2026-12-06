@@ -1,14 +1,10 @@
-//! Provider discovery and execution matrix against a provider instance (port
-//! of `app/provider-matrix.test.ts`).
+//! Provider discovery and execution matrix against a provider instance.
 //!
-//! The Node suite drove the removed direct HTTP client: its exact error texts
-//! per HTTP status, backup-model fallback and named provider accounts left
-//! with #87. Each subcase now runs through the test gateway instance and keeps
-//! what survives: discovery and turn failures are reported without leaking
-//! the provider key, a failed turn is never retried or replayed, a completed
-//! tool effect survives the failure and an acknowledged resume, streamed
-//! partial text is kept, and the key never reaches API responses, server
-//! output or files (`scan`).
+//! Each subcase runs through the test gateway instance: discovery and turn
+//! failures are reported without leaking the provider key, a failed turn is
+//! never retried or replayed, a completed tool effect survives the failure and
+//! an acknowledged resume, streamed partial text is kept, and the key never
+//! reaches API responses, server output or files (`scan`).
 
 use crate::sb_support::{after_tool, id, settle};
 use minarbot_testkit::{

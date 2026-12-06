@@ -1,5 +1,5 @@
 //! Signed GitHub releases through a CDN, the real launcher trial and peer
-//! fan-out transfer policy (ported from `app/github-updates.test.ts`, #89).
+//! fan-out transfer policy.
 
 use minarbot_testkit::{
     base64::{engine::general_purpose::STANDARD, Engine},

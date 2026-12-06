@@ -1,5 +1,5 @@
 //! Question cards: persistence, scoped answers and resume without repeated
-//! effects (port of `app/questions.test.ts`).
+//! effects.
 
 use minarbot_testkit::{
     model::{ModelRequest, Reply, ScriptedModel},

@@ -1,4 +1,4 @@
-//! Telegram generated-artifact delivery (port of `app/telegram-output.test.ts`).
+//! Telegram generated-artifact delivery.
 
 use crate::sa_support::{lock, Shared};
 use minarbot_testkit::{

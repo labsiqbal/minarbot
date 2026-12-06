@@ -1,5 +1,5 @@
-//! Helpers for the `sb_task_*` ports of `app/task-recovery.test.ts`
-//! (`canonicalTaskTools`, `preparedTask`, `routineTaskTools`).
+//! Helpers for the `sb_task_*` tests: start, stage and inspect canonical
+//! tasks, including routine tasks.
 
 use minarbot_testkit::{
     canonical::Account,

@@ -1,4 +1,6 @@
-//! Release builder cases ported from `app/updates.test.ts` (#89).
+//! Release builder cases: verified immutable files before feed metadata,
+//! the dirty-tree guard, desktop packaging, the CI verdict and shipped
+//! license notices.
 
 use super::{release, Result};
 use serde_json::{json, Value};

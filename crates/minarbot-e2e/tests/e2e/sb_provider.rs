@@ -1,14 +1,11 @@
 //! One explicit provider: answers, tools, resume, routing, delegation,
-//! cancellation and usage (port of `app/provider.test.ts`).
+//! cancellation and usage.
 //!
-//! The Node case drove the removed native Anthropic client (`/v1/messages`
-//! shape, `max_tokens`, `tool_choice`, catalog pagination, redirects, the
-//! `overloaded` fallback to `backupModel`, family `anthropic` on usage rows).
-//! Those are dropped with #87. The behaviour around them runs through the
-//! provider instance: replies, a durable artifact tool, failures without
-//! replay, a question that survives restart, an empty workflow output,
-//! automatic routing, delegation and transfer with coordination, cancel of a
-//! held request, and usage without the key or the provider's error text.
+//! Everything runs through the provider instance: replies, a durable artifact
+//! tool, failures without replay, a question that survives restart, an empty
+//! workflow output, automatic routing, delegation and transfer with
+//! coordination, cancel of a held request, and usage without the key or the
+//! provider's error text.
 
 use crate::sb_support::{after_tool, id, reminder, settle};
 use minarbot_testkit::{

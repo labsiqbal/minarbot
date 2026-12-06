@@ -1,5 +1,4 @@
-//! Hosted server, device fetch proxy and device hosts (the Node `fixture()`
-//! of `app/two-process.test.ts`).
+//! Hosted server, device fetch proxy and device hosts.
 
 use minarbot_testkit::{
     device_host::{DeviceHost, HostOptions},

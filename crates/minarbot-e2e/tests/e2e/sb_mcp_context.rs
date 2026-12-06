@@ -1,10 +1,9 @@
-//! MCP resources and prompts as granted, untrusted, journaled data (port of
-//! `app/mcp-context.test.ts`).
+//! MCP resources and prompts as granted, untrusted, journaled data.
 //!
 //! A refused `call_mcp_tool` (no grant, invalid arguments, catalog drift)
-//! reaches a harness turn as an MCP tool error and the turn finishes; the
-//! Node direct client failed the turn. Each such step asserts the error
-//! result and that the remote server saw no read.
+//! reaches a harness turn as an MCP tool error and the turn finishes. Each
+//! such step asserts the error result and that the remote server saw no
+//! read.
 
 use crate::sb_support::{after_tool, id, last_result, reminder, settle};
 use minarbot_testkit::{

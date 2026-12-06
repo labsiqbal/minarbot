@@ -1,5 +1,4 @@
-//! `minarbot-server restore ...` operator commands for recovery tests (port
-//! of `app/test-support/backup.ts` and `restore-identity.ts`).
+//! `minarbot-server restore ...` operator commands for recovery tests.
 //!
 //! [`run`] executes one command and checks that the JSON `exitCode` equals
 //! the process status. [`Identity`] supplies the Clerk environment and stdin

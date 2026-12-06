@@ -1,5 +1,4 @@
-//! Queue edits and queue order (ports of `app/queue-edits.test.ts` and
-//! `app/queue-order.test.ts`).
+//! Queue edits and queue order.
 
 use crate::fx_support::{api_agent, fetch, gated, id, row, rows, settle, upload};
 use minarbot_testkit::{
