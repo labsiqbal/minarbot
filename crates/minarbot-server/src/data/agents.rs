@@ -983,13 +983,13 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_and_claude_steer_a_running_turn() {
-        for runtime in ["codex", "claude", "hermes", "gemini", "kiro"] {
-            let steer = matches!(runtime, "codex" | "claude");
+    fn only_codex_and_claude_steer_a_running_turn() -> crate::db::Result<()> {
+        for (runtime, steer) in [("codex", true), ("claude", true), ("antigravity", false)] {
             assert_eq!(
                 capabilities(runtime),
                 json!({"queue": true, "restart": true, "steer": steer})
             );
         }
+        Ok(())
     }
 }

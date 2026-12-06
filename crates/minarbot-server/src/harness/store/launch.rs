@@ -2,30 +2,25 @@
 
 use super::execute::TurnContext;
 use super::prepare::Prepared;
-use super::{acp, claude, pi};
+use super::{acp, claude};
 use crate::data::{error, exists, string};
-use crate::harness::{
-    config,
-    process::{ProbeHome, Process},
-    Result,
-};
+use crate::harness::{config, process::Process, Result};
 use crate::{turns, web::Failure};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
 
-/// The harness command line, and the folder Pi loads its extension from.
+/// The harness command line.
 pub(super) fn args(
     ctx: &TurnContext<'_>,
-    executable: &Path,
     prepared: &Prepared,
     session: &str,
     launch_args: Option<Vec<String>>,
-) -> Result<(Vec<String>, Option<ProbeHome>)> {
-    let (mut args, extension_home) = match ctx.runtime {
-        "codex" => (vec!["app-server".into()], None),
-        "claude" => (claude::args(ctx, prepared, session)?, None),
-        "pi" => pi::args(ctx.judging, &prepared.instructions)?,
-        runtime => (acp::acp_args(runtime, executable), None),
+) -> Result<Vec<String>> {
+    let mut args = match ctx.runtime {
+        "codex" => vec!["app-server".into()],
+        "claude" => claude::args(ctx, prepared, session)?,
+        "antigravity" => acp::acp_args(),
+        _ => return Err(error(400, "Provider kind is not supported.")),
     };
     if let Some(extra) = launch_args {
         args.extend(extra);
@@ -45,7 +40,7 @@ pub(super) fn args(
             args.extend(["-c".into(), option]);
         }
     }
-    Ok((args, extension_home))
+    Ok(args)
 }
 
 pub(super) struct TurnProcess<'a> {

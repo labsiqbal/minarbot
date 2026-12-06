@@ -50,7 +50,6 @@ pub fn validate(state: &AppState, value: &Value, browse: bool, existing: bool) -
         std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf()),
         home.join(".ssh"),
         home.join(".claude"),
-        home.join(".hermes"),
         home.join(".config"),
         home.join(".local/share/minarbot"),
         home.join(".aws"),

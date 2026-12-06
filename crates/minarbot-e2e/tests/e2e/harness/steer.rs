@@ -144,6 +144,34 @@ async fn addressed_room_steer_joins_only_the_selected_member_and_room_stop_fence
         .await?;
     let peer_id = peer["id"].as_str().ok_or("peer id")?.to_owned();
     let folder = f.root.dir("home/room")?;
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=Harness Test",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Fixture",
+        ],
+    ] {
+        let output = std::process::Command::new("git")
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(&folder)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     let project = f
         .app
         .post(
@@ -226,7 +254,12 @@ async fn addressed_room_steer_joins_only_the_selected_member_and_room_stop_fence
             json!({"id": new_id(), "revision": approval["revision"], "decision": "allow"}),
         )
         .await?;
-    f.app.wait_status(&path, selected_id, "done").await?;
+    let completed = f.app.wait_status(&path, selected_id, "done").await?;
+    ensure!(
+        completed["checkpoint"]["restorable"] == true,
+        "checkpoint: {}",
+        completed["checkpoint"]
+    );
     let other = f
         .app
         .wait_row(&path, other_id, |row| {

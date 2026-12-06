@@ -22,38 +22,41 @@ use std::{
     time::{Duration, Instant},
 };
 pub type Result<T> = std::result::Result<T, Failure>;
-pub const RUNTIMES: [&str; 9] = [
-    "codex",
-    "claude",
-    "hermes",
-    "antigravity",
-    "grok",
-    "pi",
-    "opencode",
-    "gemini",
-    "kiro",
-];
-// Hermes can spend 20 seconds on each read and 15 on the protocol write.
+pub const RUNTIMES: [&str; 3] = ["codex", "claude", "antigravity"];
+// Shared deadline for version, sign-in and protocol checks.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(55);
 pub fn label(runtime: &str) -> &str {
     match runtime {
         "claude" => "Claude Code",
         "codex" => "Codex",
-        "hermes" => "Hermes",
         "antigravity" => "Antigravity",
-        "grok" => "Grok",
-        "pi" => "Pi",
-        "opencode" => "OpenCode",
-        "gemini" => "Gemini",
-        "kiro" => "Kiro",
         _ => runtime,
     }
 }
 pub fn capabilities(runtime: &str) -> Value {
-    json!({"steer":store::steers(runtime),"interrupt":true,"resume":runtime!="pi","images":false,"mcp":true,"approvals":true})
+    json!({"steer":store::steers(runtime),"interrupt":true,"resume":true,"images":false,"mcp":true,"approvals":true})
 }
 pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
-    db.execute_batch(include_str!("schema.sql"))?;
+    let retired = ["hermes", "grok", "pi", "opencode", "gemini", "kiro", "acp"];
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(include_str!("schema.sql"))?;
+    tx.execute(
+        "UPDATE agents SET provider_instance='' WHERE provider_instance IN (
+            SELECT id FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5,?6,?7)
+        )",
+        retired,
+    )?;
+    tx.execute(
+        "DELETE FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5,?6,?7)",
+        retired,
+    )?;
+    for table in ["harness_models", "harness_catalog", "harness_sessions"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE runtime IN (?1,?2,?3,?4,?5,?6,?7)"),
+            retired,
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 pub async fn hydrate(config: &mut config::Config) {
@@ -120,6 +123,9 @@ pub fn path(state: &AppState) -> String {
         .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default())
 }
 pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
+    if !RUNTIMES.contains(&runtime) {
+        return None;
+    }
     if let Some(path) = state
         .config
         .harness
@@ -130,9 +136,7 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
         return Some(path.into());
     }
     let names: &[&str] = match runtime {
-        "hermes" => &["hermes-acp", "hermes"],
         "antigravity" => &["agy", "antigravity"],
-        "kiro" => &["kiro-cli"],
         _ => std::slice::from_ref(&runtime),
     };
     for name in names {
@@ -173,7 +177,7 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
     };
     let version = tokio::time::timeout_at(
         deadline,
-        process::probe(&path, &["--version"], runtime, &self::path(state)),
+        process::probe(&path, &["--version"], &self::path(state)),
     )
     .await
     .ok()
@@ -195,7 +199,7 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
     if runtime == "antigravity"
         && tokio::time::timeout_at(
             deadline,
-            process::probe(&path, &["--help"], runtime, &self::path(state)),
+            process::probe(&path, &["--help"], &self::path(state)),
         )
         .await
         .ok()
@@ -214,14 +218,13 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
         .flatten();
         (true, signed.map_or(Value::Null, Value::Bool), json!([]))
     } else {
-        tokio::time::timeout_at(
-            deadline,
-            protocol::probe(&path, runtime, &self::path(state)),
-        )
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or((false, Value::Null, json!([])))
+        let (available, models) =
+            tokio::time::timeout_at(deadline, protocol::probe(&path, &self::path(state)))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or((false, json!([])));
+        (available, Value::Null, models)
     };
     json!({"runtime":runtime,"available":available,"signedIn":signed,"models":models,"version":version,"reason":if available{Value::Null}else{json!("Installed command did not pass the harness protocol check. Check its ACP support and host login.")}})
 }
@@ -347,4 +350,77 @@ pub async fn approve(
     token: &str,
 ) -> Result<bool> {
     store::approve(state, turn, kind, command, description, input, token).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_unbinds_removed_providers_and_preserves_supported_sessions() -> crate::db::Result<()>
+    {
+        let home = process::ProbeHome::new()?;
+        let path = home.0.join("state.sqlite");
+        let supported = ["codex", "claude", "antigravity"];
+        let removed = ["hermes", "grok", "pi", "opencode", "gemini", "kiro", "acp"];
+        {
+            let database = crate::db::open(&path, false, 0)?;
+            let db = &database.connection;
+            crate::files::init(db)?;
+            data::initialize(&database)?;
+            db.execute_batch(include_str!("schema.sql"))?;
+            for kind in supported.into_iter().chain(removed) {
+                let instance = format!("work-{kind}");
+                db.execute(
+                    "INSERT INTO provider_instances(id,kind,display_name) VALUES(?1,?2,?1)",
+                    [instance.as_str(), kind],
+                )?;
+                db.execute(
+                    "INSERT INTO agents(id,name,model,instructions,provider_instance) VALUES(?1,?1,'model','Work.',?2)",
+                    [kind, instance.as_str()],
+                )?;
+                db.execute("INSERT INTO harness_models VALUES(?1,?1,'model')", [kind])?;
+                db.execute("INSERT INTO harness_catalog VALUES(?,'[]')", [kind])?;
+                db.execute(
+                    "INSERT INTO harness_sessions VALUES(?1,'direct',?1,'/workspace',?1)",
+                    [kind],
+                )?;
+            }
+        }
+
+        for _ in 0..2 {
+            let database = crate::db::open(&path, false, 0)?;
+            data::initialize(&database)?;
+            let db = &database.connection;
+            initialize(db).map_err(|failure| failure.message)?;
+
+            for (table, column) in [
+                ("provider_instances", "kind"),
+                ("harness_models", "runtime"),
+                ("harness_catalog", "runtime"),
+                ("harness_sessions", "runtime"),
+            ] {
+                let values = db
+                    .prepare(&format!("SELECT {column} FROM {table} ORDER BY {column}"))?
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert_eq!(values, ["antigravity", "claude", "codex"], "{table}");
+            }
+            for kind in supported.into_iter().chain(removed) {
+                let (binding, model, instructions): (String, String, String) = db.query_row(
+                    "SELECT provider_instance,model,instructions FROM agents WHERE id=?",
+                    [kind],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                if supported.contains(&kind) {
+                    assert_eq!(binding, format!("work-{kind}"));
+                } else {
+                    assert!(binding.is_empty(), "{kind} still bound to {binding}");
+                }
+                assert_eq!(model, "model");
+                assert_eq!(instructions, "Work.");
+            }
+        }
+        Ok(())
+    }
 }

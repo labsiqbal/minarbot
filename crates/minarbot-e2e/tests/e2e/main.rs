@@ -5,7 +5,6 @@
 mod agent_create;
 mod browser_smokes;
 mod cli;
-mod fx_acp;
 mod fx_agent_visibility;
 mod fx_agents;
 mod fx_composio;

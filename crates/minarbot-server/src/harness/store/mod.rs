@@ -8,7 +8,6 @@ mod codex;
 mod execute;
 mod home;
 mod launch;
-mod pi;
 mod prepare;
 mod rpc;
 mod run;

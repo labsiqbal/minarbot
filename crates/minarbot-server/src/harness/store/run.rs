@@ -518,9 +518,6 @@ fn session_environment(
         env.insert("MINARBOT_MCP_TOKEN".into(), token.to_owned());
         env.insert("MINARBOT_MCP_URL".into(), crate::mcp::url(state));
     }
-    if runtime == "hermes" {
-        env.extend(process::HERMES_ENV.map(|(key, value)| (key.into(), value.into())));
-    }
     if mise {
         // mise records trust in its state dir. A turn on the owner's HOME keeps
         // that HOME, where device sign-ins such as Claude's live, and gets a

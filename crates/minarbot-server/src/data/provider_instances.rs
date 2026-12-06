@@ -12,17 +12,7 @@ use std::{
 };
 use tokio::process::Command;
 
-const KINDS: &[&str] = &[
-    "codex",
-    "claude",
-    "hermes",
-    "antigravity",
-    "grok",
-    "pi",
-    "opencode",
-    "gemini",
-    "kiro",
-];
+const KINDS: &[&str] = &harness::RUNTIMES;
 const SELECT: &str = "SELECT id,kind,display_name,enabled,binary_path,home_path,shadow_home_path,launch_args,environment,accent_color,revision,created,updated FROM provider_instances";
 pub(crate) type LaunchConfig = (
     String,
@@ -651,7 +641,7 @@ fn save(state: &AppState, body: &Value, id: &str, previous: Option<Value>) -> Re
         64,
         previous.as_ref().map_or("", |v| string(v, "kind")),
     )?;
-    if !KINDS.contains(&kind.as_str()) && kind != "acp" {
+    if !KINDS.contains(&kind.as_str()) {
         return Err(error(400, "Field kind is not supported."));
     }
     let default_display_name = previous.as_ref().map_or_else(
@@ -874,13 +864,7 @@ fn kind_name(kind: &str) -> &'static str {
     match kind {
         "codex" => "Codex",
         "claude" => "Claude",
-        "hermes" => "Hermes",
         "antigravity" => "Antigravity",
-        "grok" => "Grok",
-        "pi" => "Pi",
-        "opencode" => "OpenCode",
-        "gemini" => "Gemini",
-        "kiro" => "Kiro",
         _ => "Provider",
     }
 }
