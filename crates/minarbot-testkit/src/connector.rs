@@ -89,7 +89,7 @@ impl Connector {
         }
     }
 
-    /// SIGTERM and wait; returns the exit status (the Node `abort`).
+    /// SIGTERM and wait; returns the exit status.
     pub async fn stop(&mut self) -> Result<ExitStatus> {
         if let Some(status) = self.exited()? {
             return Ok(status);

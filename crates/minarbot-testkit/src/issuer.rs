@@ -1,4 +1,4 @@
-//! Recording MCP session issuer (the Node `harness.issuer` option).
+//! Recording MCP session issuer (the `harness.issuer` test option).
 //!
 //! With [`crate::ServerConfig::issuer`], the server asks this loopback bridge
 //! to mint and revoke the MCP session of every harness turn instead of its

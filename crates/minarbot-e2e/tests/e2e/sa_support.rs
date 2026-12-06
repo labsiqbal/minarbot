@@ -106,7 +106,7 @@ pub struct ToolLoop {
     pub result: Value,
     /// System context of the last first step.
     pub initial: String,
-    /// Requests that did not offer `tool` (the Node provider asserted it).
+    /// Requests that did not offer `tool`; tests require none.
     pub missing: usize,
 }
 

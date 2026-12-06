@@ -8,11 +8,8 @@ use minarbot_testkit::{
 
 use crate::sb_support::{is_time as timestamp, iso_millis};
 
-/// #87 removed the backup-model fallback (`activity.fallback_model`) and the
-/// direct provider client, so the first step no longer fails over: each turn
-/// is a `remember_memory` tool step and a final answer through the instance,
-/// recorded as one harness provider call (the Node case counted three HTTP
-/// requests: the failed primary, the backup tool step and the answer).
+/// Each turn is a `remember_memory` tool step and a final answer through the
+/// provider instance, recorded as one harness provider call.
 #[tokio::test]
 async fn turn_list_exposes_scoped_read_only_activity_metadata_in_direct_thread_and_channel_views(
 ) -> Result<()> {
@@ -140,7 +137,7 @@ async fn turn_list_exposes_scoped_read_only_activity_metadata_in_direct_thread_a
 }
 
 /// Stop timestamps need server time to advance, so this case runs on the
-/// real clock like the Node case did.
+/// real clock.
 #[tokio::test]
 async fn stop_timestamps_survive_repeated_cancellation_and_server_restart() -> Result<()> {
     let model = ControlModel::start().await?;

@@ -32,7 +32,7 @@ fn with(base: &Value, fields: Value) -> Value {
 }
 
 /// Write `value` as JSON; a new file is created private (0600), an existing
-/// file keeps its mode, as Node's `writeFileSync(..., {mode})` did.
+/// file keeps its mode.
 fn write(path: &Path, value: &Value) -> Result<()> {
     write_text(path, &value.to_string())
 }
@@ -991,8 +991,7 @@ async fn activation_requires_current_schema_owner_session_and_fresh_infrastructu
     // Short-lived evidence: the case waits for it to expire.
     let evidence = f.signed(&request, json!({"expiresAt": restore::now() + 5_000}));
     // Recovery accepts the baseline (v6) through the current schema (v7).
-    // The Node case deleted v6, then the newest; removing v6 and v7 leaves the
-    // database below the baseline.
+    // Removing v6 and v7 leaves the database below the baseline.
     let removed = f.db()?.rows(
         "SELECT * FROM schema_migrations WHERE version>=6 ORDER BY version",
         [],

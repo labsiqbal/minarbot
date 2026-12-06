@@ -169,12 +169,12 @@ pub(super) fn preview_text(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Replies and their preview text as the TypeScript minimap produced them before the port.
+    /// Replies and the preview text the minimap shows for each.
     const PARITY: &str = include_str!("fixtures/minimap_preview.json");
 
-    /// Where CommonMark and the earlier marked lexer disagree: a table whose rows have no outer
-    /// pipes does not interrupt a paragraph, references without a semicolon stay as written,
-    /// and code decodes numeric references and only the common named ones.
+    /// Where CommonMark and the `marked` lexer that recorded `PARITY` disagree: a table whose rows
+    /// have no outer pipes does not interrupt a paragraph, references without a semicolon stay as
+    /// written, and code decodes numeric references and only the common named ones.
     const DIFFERENCES: [(&str, &str); 2] = [
         (
             "A table without leading pipes\nx | y\n- | -\n1 | 2",

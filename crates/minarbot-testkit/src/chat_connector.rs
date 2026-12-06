@@ -623,8 +623,8 @@ fn terminate(child: &mut Child) -> Result<()> {
     Ok(())
 }
 
-/// Run a connector to completion with `options` (the Node
-/// `runRustConnector`), stopping it with SIGTERM when `stop` resolves.
+/// Run a connector to completion with `options`, stopping it with SIGTERM
+/// when `stop` resolves.
 /// Returns `Err` with the connector's error output when it fails.
 pub async fn run(
     options: &Value,

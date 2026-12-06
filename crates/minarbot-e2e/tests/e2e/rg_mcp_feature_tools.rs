@@ -28,7 +28,7 @@ fn id_of(value: &Value) -> Result<String> {
 }
 
 /// Composio accounts (with secret canaries) and a tool-less external MCP
-/// server, on one loopback stub (the Node provider served both).
+/// server, on one loopback stub.
 async fn remote() -> Result<Stub> {
     Stub::start(|request| {
         if request.path().contains("connected_accounts") {
@@ -58,8 +58,8 @@ async fn remote() -> Result<Stub> {
     .await
 }
 
-/// The Node `fixture()`: agents A and B in their own projects, a held turn
-/// of A in its side conversation, owner peer tokens and A's session.
+/// Agents A and B in their own projects, a held turn of A in its side
+/// conversation, owner peer tokens and A's session.
 struct Fixture {
     _root: TestRoot,
     app: Server,

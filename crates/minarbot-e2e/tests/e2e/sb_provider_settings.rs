@@ -87,8 +87,7 @@ async fn provider_settings_read_stays_private_and_excludes_endpoint_and_credenti
         "arguments: {}",
         last(&script)?
     );
-    // Harness turns get the refused tool as an MCP error and finish; the
-    // Node direct client failed the turn.
+    // Harness turns get the refused tool as an MCP error and finish.
     set(&script, |script| script.args = json!({}))?;
     run(
         &app,
@@ -114,12 +113,10 @@ async fn provider_settings_read_stays_private_and_excludes_endpoint_and_credenti
     Ok(())
 }
 
-/// The Node case drove `set_provider_model`, which #87 removed with backup
-/// models and provider fallback. The model now changes only through the
-/// profile edit; what carries over is the execution snapshot (a running turn
-/// keeps the model it started with, a resumed turn uses the current one),
-/// scope (only this agent changes), cancellation before an effect and
-/// restart.
+/// The model changes only through the profile edit. The test covers the
+/// execution snapshot (a running turn keeps the model it started with, a
+/// resumed turn uses the current one), scope (only this agent changes),
+/// cancellation before an effect and restart.
 #[tokio::test]
 async fn model_changes_preserve_execution_snapshot_scope_and_journal_across_restart() -> Result<()>
 {

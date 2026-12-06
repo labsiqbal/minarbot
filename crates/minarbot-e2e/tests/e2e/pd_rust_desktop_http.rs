@@ -81,7 +81,7 @@ fn commands_contain(desktop: &DesktopFixture, needle: &str) -> bool {
 }
 
 /// A live MCP session for `turn` with `scopes`, stored as the server stores
-/// minted sessions (the Node test called `mcpServer.mintAgentSession`).
+/// minted sessions.
 fn mint_session(app: &Server, agent: &str, turn: &str, scopes: &[&str]) -> Result<String> {
     let token = format!("{}{}", new_id().replace('-', ""), new_id().replace('-', ""));
     Fixture::open(app.database())?.execute(
@@ -197,8 +197,8 @@ async fn harness_stdio_mcp_bridge_delivers_computer_images_input_scoped_access_a
     let denied = limited
         .call(&cwd, "computer_click", json!({"x": 1, "y": 1}))
         .await?;
-    // The Rust stdio bridge reports the refusal as JSON-RPC -32603
-    // "MCP request failed." (the Node bridge said "Minarbot MCP request failed.").
+    // The stdio bridge reports the refusal as JSON-RPC -32603
+    // "MCP request failed."
     ensure!(
         denied["isError"] == true
             && denied["structuredContent"]["status"] == -32603

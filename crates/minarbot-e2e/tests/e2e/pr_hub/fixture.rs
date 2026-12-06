@@ -51,7 +51,7 @@ pub fn has_tool(body: &Value) -> bool {
         .is_some_and(|messages| messages.iter().any(|message| message["role"] == "tool"))
 }
 
-/// Poll `check` until it holds, for the Node suite's 12 s.
+/// Poll `check` until it holds, for up to 12 s.
 pub async fn until<F, Fut>(label: &str, mut check: F) -> Result<()>
 where
     F: FnMut() -> Fut,
@@ -369,7 +369,7 @@ impl Hub {
             .collect()
     }
 
-    /// The Node `browser` helper: `host` selects the hub virtual host.
+    /// Browser request to the hub: `host` selects the hub virtual host.
     pub async fn browser(
         &self,
         host: &str,
@@ -442,7 +442,7 @@ impl Hub {
         })
     }
 
-    /// Raw request to the hub listener (the Node `request`).
+    /// Raw request to the hub listener.
     pub async fn request(
         &self,
         path: &str,
@@ -872,7 +872,7 @@ impl Hub {
         Ok(node)
     }
 
-    /// Policy for `node` in `target` (the Node `participate` policy).
+    /// Participation policy for `node` in `target`.
     pub async fn policy(
         &self,
         node: &Node,
@@ -940,7 +940,7 @@ impl Hub {
     }
 }
 
-/// Hub link status of any node server (the Node `hubLink.status()`).
+/// Hub link status of any node server, read from its database.
 pub fn runtime_status(app: &Server) -> Result<Value> {
     let row = Inspector::open(app.database())?
         .rows("SELECT value FROM hub_link_runtime WHERE id=1", [])?;
@@ -1020,7 +1020,7 @@ impl Node {
         Ok((status, response.json().await.unwrap_or(Value::Null)))
     }
 
-    /// Close the hub link (the Node `hubLink.close()`).
+    /// Close the hub link.
     pub async fn close_link(&self) -> Result<()> {
         let (status, body) = self.command("close", json!({})).await?;
         ensure!((200..300).contains(&status), "close: {status} {body}");
@@ -1040,14 +1040,14 @@ impl Node {
         .await
     }
 
-    /// Stop the server and close its hub transport (the Node `app.close()`).
+    /// Stop the server and close its hub transport.
     pub async fn stop(&mut self) -> Result<()> {
         self.app.shutdown().await?;
         self.transport.close_all();
         Ok(())
     }
 
-    /// SIGKILL the server and close its transport (the Node `app.crash()`).
+    /// SIGKILL the server and close its transport.
     pub async fn crash(&mut self) -> Result<()> {
         self.app.crash().await?;
         self.transport.close_all();
@@ -1066,7 +1066,7 @@ impl Node {
     }
 }
 
-/// Browser call that must answer `status` (the Node `api`).
+/// Browser call that must answer `status`.
 pub async fn call(app: &Server, path: &str, body: Option<Value>, status: u16) -> Result<Value> {
     let (got, value) = send(app, path, body.as_ref(), None, true).await?;
     ensure!(
@@ -1121,7 +1121,7 @@ pub fn hub_error(error: &minarbot_testkit::Error, code: Option<&str>) -> bool {
         .is_some_and(|error| code.is_none_or(|code| error.code == code))
 }
 
-/// Node signature envelope (`signedNodeMessage`) with `key`.
+/// Signed node message envelope for `body`, signed with `key` for `direction`.
 pub fn signed(body: &Value, key: &Ed25519KeyPair, direction: &str) -> Value {
     use minarbot_testkit::base64::Engine;
     let message = format!(

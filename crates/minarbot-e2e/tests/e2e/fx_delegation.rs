@@ -25,8 +25,8 @@ fn wake(request: &ModelRequest) -> bool {
         .starts_with("Delegated task completed")
 }
 
-/// One server and model per case (the Node `fixture`): concurrency 12,
-/// optional agent limits, agents named after their model.
+/// One server and model per case: concurrency 12, optional agent limits, agents
+/// named after their model.
 struct Fixture {
     app: Server,
     model: GatedModel,
@@ -347,8 +347,7 @@ async fn durable_task_wait(mode: WaitMode) -> Result<()> {
                 rows.first().is_some_and(|row| row["status"] == "running")
             })
             .await?;
-            // The harness asks the model a moment after the turn starts; the
-            // Node API runtime had sent that request by then.
+            // The harness asks the model a moment after the turn starts.
             until("child model request", || async {
                 Ok((child_calls.load(Ordering::SeqCst) == 1).then_some(()))
             })

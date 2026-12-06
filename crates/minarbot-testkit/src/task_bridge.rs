@@ -111,7 +111,7 @@ impl Envelope {
         }
     }
 
-    /// Require a refusal with `code` (the Node `assert.throws(..., code(x))`).
+    /// Require a refusal with `code`.
     pub fn expect_code(&self, code: &str) -> Result<()> {
         if !self.ok() && self.code() == Some(code) {
             Ok(())
@@ -373,8 +373,8 @@ impl TaskFixture {
         .await
     }
 
-    /// Raw canonical request (Node `request`). Requests are paced 51 ms
-    /// apart to stay below the device proof limiter, like the Node bridge.
+    /// Raw canonical request. Requests are paced 51 ms apart to stay below
+    /// the device proof limiter.
     pub async fn request(
         &self,
         method: Method,
@@ -474,8 +474,8 @@ impl TaskFixture {
     }
 
     /// Open the device event stream, wait for its `connected` frame and send
-    /// the first heartbeat (Node `devices.connect`). The stream stays open
-    /// until the returned value is dropped.
+    /// the first heartbeat. The stream stays open until the returned value is
+    /// dropped.
     pub async fn connect(&self, zone: &str, zone_revision: i64) -> Result<DeviceStream> {
         let path = format!("/api/devices/{}/stream", self.principal.device_id);
         let mut response = self
@@ -520,7 +520,7 @@ impl TaskFixture {
         })
     }
 
-    // Task routes (Node `tasks.*`).
+    // Task routes.
 
     pub async fn admit(&self, actor: &Account, body: &Value) -> Result<Envelope> {
         self.human(Method::POST, "/api/tasks", Some(body.clone()), actor)
@@ -725,14 +725,15 @@ impl TaskFixture {
     }
 }
 
-/// 32 random bytes, base64url (Node `randomBytes(32).toString('base64url')`).
+/// 32 random bytes, base64url without padding.
 pub fn random_token() -> Result<String> {
     let mut bytes = [0u8; 32];
     ring::rand::SecureRandom::fill(&SystemRandom::new(), &mut bytes).map_err(|_| "random")?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// The lock proof the Node fixtures sent with a first acquire.
+/// A lock proof for a first acquire: the previous owner stopped and nothing
+/// is reconciled yet.
 pub fn lock_proof() -> Value {
     json!({"bootId": new_id(), "processId": 1234, "processStart": "999", "lockId": new_id(),
         "previousOwnerStopped": true, "reconciledThrough": 0, "journalDigest": sha256_hex("journal")})

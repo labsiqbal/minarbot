@@ -1,4 +1,4 @@
-//! Helpers shared by the `sb_*` modules (stale-b ports of #89).
+//! Helpers shared by the `sb_*` modules.
 
 use minarbot_testkit::{prelude::*, Server};
 

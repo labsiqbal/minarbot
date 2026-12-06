@@ -1,9 +1,9 @@
 //! Fake harness peers (library side of the `fake-*` binaries).
 //!
-//! Each peer is a faithful Rust port of a former Node fixture and keeps its
-//! wire behaviour, prompt keywords, assertions and log files. The behaviour
-//! checklist lives in `docs/testing.md`; `tests/fakes.rs` proves each item by
-//! driving the binaries directly over stdio.
+//! Each peer speaks its harness's wire protocol, answers by prompt keyword,
+//! asserts what the server sends and writes log files the tests read. The
+//! behaviour checklist lives in `docs/testing.md`; `tests/fakes.rs` proves
+//! each item by driving the binaries directly over stdio.
 
 pub mod acp;
 pub mod gateway;
@@ -20,8 +20,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Failure inside a fake. The binaries print it and exit with status 1, the
-/// way an assertion failure crashed the Node fixtures.
+/// Failure inside a fake. The binaries print it and exit with status 1, so
+/// the server sees the peer crash.
 pub type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 /// Fail with `message` unless `condition` holds.
@@ -92,8 +92,8 @@ pub fn log(file: &str, value: &Value) {
     }
 }
 
-/// Command-line access with the Node fixtures' `arg(flag)` semantics:
-/// `--flag value` first, then `--flag=value`.
+/// Command-line access: `arg(flag)` reads `--flag value` first, then
+/// `--flag=value`.
 #[derive(Clone, Debug)]
 pub struct Args(pub Vec<String>);
 
@@ -142,8 +142,8 @@ pub fn spawn_idle_child(stubborn: bool, detached: bool) -> std::io::Result<u32> 
 
 static TASKS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Spawn peer work that keeps the process alive after stdin closes, the way
-/// pending timers and requests kept the Node fixtures alive.
+/// Spawn peer work that keeps the process alive after stdin closes, until
+/// its pending timers and requests finish.
 pub fn spawn(
     task: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> tokio::task::AbortHandle {

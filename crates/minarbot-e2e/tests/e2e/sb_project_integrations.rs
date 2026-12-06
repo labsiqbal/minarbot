@@ -593,8 +593,8 @@ async fn project_apps_and_mcp_separate_oauth_identities_offered_tools_approvals_
     .await?;
     let a = id(&f.agent("Member", &new_id()).await?)?;
     let foreign = id(&f.agent("Nonmember", &new_id()).await?)?;
-    // Since #87 every turn runs in a harness, which needs a workspace, so
-    // these projects get a folder (the Node API runtime did not need one).
+    // Every turn runs in a harness, which needs a workspace, so these
+    // projects get a folder.
     let p = f.project(&a, "Apps A", true).await?;
     let b = f.project(&a, "Apps B", true).await?;
     let (p_id, b_id) = (id(&p)?, id(&b)?);
@@ -869,8 +869,7 @@ async fn project_apps_and_mcp_separate_oauth_identities_offered_tools_approvals_
             .is_some_and(|reply| reply.contains("REDACTED")),
         "MCP output redaction"
     );
-    // A foreign project's connection is refused as an MCP error (Node: the
-    // direct client failed the turn).
+    // A foreign project's connection is refused as an MCP error.
     let blocked = f.run(&yp, "Call foreign MCP", None).await?;
     ensure!(
         blocked["reply"]

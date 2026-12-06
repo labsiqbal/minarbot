@@ -25,9 +25,9 @@ impl Drop for DirGuard {
     }
 }
 
-/// Desktop runtime fixture answered through the computer bridge (the
-/// Node `desktop.runtime`): launches succeed, input counts as an effect
-/// and can be held, capture returns an empty frame.
+/// Desktop runtime fixture answered through the computer bridge: launches
+/// succeed, input counts as an effect and can be held, capture returns an empty
+/// frame.
 fn desktop(effects: Arc<AtomicUsize>, hold: Arc<AtomicBool>, release: Gate) -> Extra {
     let exited: Arc<Mutex<std::collections::HashMap<String, bool>>> = Arc::default();
     Arc::new(move |operation: &str, args: &Value| {
@@ -94,7 +94,7 @@ async fn computer_input_requires_local_approval_and_action_lease_revoke_leaves_u
     )
     .await?;
     // The lease directory holds a Unix socket; keep its path under the
-    // 108-byte socket limit, as the Node suite's short temporary folder did.
+    // 108-byte socket limit with a short temporary folder.
     let short = std::env::temp_dir().join(format!("mb-hub-{}", &new_id()[..8]));
     std::fs::create_dir_all(&short)?;
     let _lease_guard = DirGuard(short.clone());

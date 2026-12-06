@@ -2,10 +2,9 @@
 //!
 //! [`crate::model::ScriptedModel`] answers synchronously. Peer suites need
 //! scripts that wait (a remote agent's reply is held until the test
-//! releases it) or that poll the test's own state before answering, as the
-//! Node fixtures' `async body => ...` providers did. [`AsyncModel`] runs the
-//! script per request and records every request body. A script error
-//! answers HTTP 500, like the Node fixtures' `catch`.
+//! releases it) or that poll the test's own state before answering.
+//! [`AsyncModel`] runs the script per request and records every request
+//! body. A script error answers HTTP 500.
 
 use crate::Result;
 use axum::{
@@ -36,7 +35,7 @@ pub enum Step {
     /// One `tool_calls` entry sent verbatim (may be malformed on purpose).
     RawTool(Value),
     /// Server-sent events: one content delta, then the final frame after
-    /// `delay`, whatever the request asked for (the Node `streamText`).
+    /// `delay`, whatever the request asked for.
     Stream(String, std::time::Duration),
 }
 

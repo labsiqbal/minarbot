@@ -96,9 +96,9 @@ pub const HUB_LINK_OPTIONS: &[&str] = &[
 ];
 
 /// OpenAI-compatible endpoint that the Codex gateway peer (`fake-gateway`)
-/// calls for every model step. `ServerConfig::gateway` mirrors the Node
-/// bridge: it sets the top-level `baseURL` family of options, seeds
-/// `harness.testGateway` and points the `codex` executable at the gateway.
+/// calls for every model step. `ServerConfig::gateway` sets the top-level
+/// `baseURL` family of options, seeds `harness.testGateway` and points the
+/// `codex` executable at the gateway.
 #[derive(Clone, Debug, Default)]
 pub struct Gateway {
     pub base_url: String,
@@ -152,7 +152,7 @@ impl ServerConfig {
         Self::default()
     }
 
-    /// Any supported option by its Node bridge name (see [`SUPPORTED_OPTIONS`]).
+    /// Any supported option by its `--test-config` key (see [`SUPPORTED_OPTIONS`]).
     pub fn option(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
         self.options.insert(name.into(), value.into());
         self
@@ -241,7 +241,7 @@ impl ServerConfig {
     }
 
     /// Record MCP session mints and revocations through `issuer` instead of
-    /// the server's own issuer (the Node `harness.issuer` option).
+    /// the server's own issuer (the `harness.issuer` option).
     pub fn issuer(mut self, issuer: &SessionIssuer) -> Self {
         self.issuer = Some(issuer.clone());
         self
@@ -309,7 +309,7 @@ impl ServerConfig {
         self.bridge("testCanonicalBridge", config, bridge)
     }
 
-    /// PDF fault bridge (`testPdfBridge`, the Node `pdfFault` option).
+    /// PDF fault bridge (`testPdfBridge`).
     pub fn pdf_bridge(self, bridge: &Bridge) -> Self {
         let config = bridge.config();
         self.bridge("testPdfBridge", config, bridge)
@@ -336,7 +336,7 @@ impl ServerConfig {
         self
     }
 
-    /// Final JSON for `--test-config`, exactly as the Node bridge serialized it.
+    /// Final JSON for `--test-config`. Unsupported options are refused.
     pub fn to_json(&self, database: &Path) -> Result<Value> {
         for name in self.options.keys() {
             if !SUPPORTED_OPTIONS.contains(&name.as_str()) {
@@ -823,7 +823,7 @@ impl Server {
         Ok(find_row(&self.get(list_path).await?, id))
     }
 
-    /// SIGTERM, wait up to 5 s, then SIGKILL (the Node bridge's `close`).
+    /// SIGTERM, wait up to 5 s, then SIGKILL.
     pub async fn shutdown(&mut self) -> Result<Option<ExitStatus>> {
         let Some(mut process) = self.process.take() else {
             return Ok(None);
@@ -852,7 +852,7 @@ impl Server {
         Ok(Some(status))
     }
 
-    /// SIGKILL without cleanup (the Node bridge's `crash`).
+    /// SIGKILL without cleanup.
     pub async fn crash(&mut self) -> Result<()> {
         let mut process = self.process.take().ok_or("server is not running")?;
         if process.child.try_wait()?.is_some() {
@@ -886,7 +886,7 @@ impl Server {
     }
 
     /// Run `edit` against the database while the server is stopped, then
-    /// start it again (the Node harness fixture's `editDatabase`).
+    /// start it again.
     pub async fn edit_database<T>(
         &mut self,
         edit: impl FnOnce(&crate::db::Fixture) -> Result<T>,
@@ -901,8 +901,7 @@ impl Server {
         value
     }
 
-    /// Re-run machine health checks now (the Node `refreshMachines`); needs
-    /// [`ServerConfig::computer_bridge`].
+    /// Re-run machine health checks now; needs [`ServerConfig::computer_bridge`].
     pub async fn refresh_machines(&self) -> Result<Value> {
         let token = self
             .config

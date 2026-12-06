@@ -361,7 +361,7 @@ pub(super) fn rows(
 mod tests {
     use super::*;
 
-    /// Cases and their rows as the TypeScript `turnActivitySteps` produced them before the port.
+    /// Turns and the work log rows each one shows.
     const PARITY: &str = include_str!("fixtures/work_log.json");
 
     #[test]

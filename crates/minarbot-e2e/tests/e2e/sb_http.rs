@@ -48,7 +48,7 @@ fn assign(input: &Value, name: &str) -> Value {
     json!({"action": "assign", "recipient": member})
 }
 
-/// Last message text of every model request, in order (Node `calls`).
+/// Last message text of every model request, in order.
 fn calls(model: &ControlModel) -> Vec<String> {
     model
         .requests()
@@ -99,8 +99,8 @@ async fn http_persistence_idempotent_fifo_turns_isolation_failure_and_interrupte
     let model = ControlModel::start().await?;
     model.respond(respond);
     let root = TestRoot::new()?;
-    // The Node bridge served the built web client; a minimal Leptos shell is
-    // enough to check the static page and its headers.
+    // A minimal Leptos shell is enough to check the static page and its
+    // headers.
     let dist = root.dir("dist")?;
     let assets = root.dir("dist/_leptos/assets")?;
     std::fs::write(assets.join("app.0123456789abcdef.js"), "export {};")?;
@@ -983,7 +983,7 @@ async fn http_persistence_idempotent_fifo_turns_isolation_failure_and_interrupte
     )
     .await?;
 
-    // Restart without the gateway configuration (Node: `configured: false`).
+    // Restart without the gateway configuration.
     app.restart_with(config.clone().without("baseURL").without("harness"))
         .await?;
     ensure!(len(&app.get("/api/channels").await?) == 4, "channels");

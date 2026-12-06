@@ -321,7 +321,7 @@ mod tests {
         Ok(())
     }
 
-    /// The Node server read one provider account from these keys. A config
+    /// Older releases read one provider account from these keys. A config
     /// that still holds them, valid or not, loads and ignores them.
     #[test]
     fn node_provider_keys_still_load_and_are_ignored() -> crate::db::Result<()> {

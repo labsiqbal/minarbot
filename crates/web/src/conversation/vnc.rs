@@ -392,7 +392,6 @@ mod tests {
         }
     }
 
-    // Cases from the TypeScript mountVnc this module replaced.
     #[test]
     fn close_codes_name_the_reason() -> Result {
         check(close_status(4408), "Viewer limit reached.")?;

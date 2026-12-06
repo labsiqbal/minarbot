@@ -19,7 +19,7 @@ use std::{
 
 const SCRIPT_TOKEN: &str = "connector-artifact-test-token-0123456789";
 
-/// The Node `localScript` client: bearer requests to the app's discovery file.
+/// Local script client: bearer requests to the app's discovery file.
 struct Script {
     directory: PathBuf,
 }
@@ -1418,8 +1418,7 @@ async fn runner(kind: Kind, mode: &'static str) -> Result<()> {
         Kind::Telegram => options["token"] = json!(minarbot_testkit::platform::TELEGRAM_TOKEN),
     }
     let mut process = connector::Connector::start(&options).await?;
-    // The Node controller aborted 100 ms after the last expected delivery,
-    // or after 12 s.
+    // Stop 100 ms after the last expected delivery, or after 12 s.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
     while !runner_lock(&state).abort && tokio::time::Instant::now() < deadline {
         if let Some(status) = process.exited()? {
@@ -1541,8 +1540,7 @@ fn runner_remote(
             runner.problems.push("uploaded document bytes".into());
         }
         runner.deliveries += 1;
-        // The Node fixture stopped 100 ms after the document and relied on
-        // the text reply arriving first; stop once both were delivered.
+        // Stop once both the text reply and the document were delivered.
         if kind == Kind::Telegram && runner.deliveries >= 2 {
             runner.abort = true;
         }

@@ -298,8 +298,8 @@ pub async fn prepared(f: &TaskFixture) -> Result<Prepared> {
     })
 }
 
-/// Canonical workspace backup of the fixture database into `file` (the Node
-/// `workspaceSnapshot(db, owner)` for a canonical schema).
+/// Canonical workspace backup of the fixture database into `file`, owned by
+/// `owner`.
 pub fn canonical_snapshot(f: &TaskFixture, file: &std::path::Path, owner: &str) -> Result<()> {
     f.db().execute("VACUUM INTO ?", [file.to_string_lossy()])?;
     let snapshot = minarbot_testkit::db::Fixture::open(file)?;

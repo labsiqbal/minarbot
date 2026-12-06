@@ -1,6 +1,5 @@
-//! Helpers shared by the `pr_*` peer and multi-server modules (#89 peers
-//! slice). They only send requests and read files; every assertion stays
-//! in the test that ports the Node case.
+//! Helpers shared by the `pr_*` peer and multi-server modules. They only
+//! send requests and read files; every assertion stays in the test.
 
 use minarbot_testkit::{http::Method, prelude::*, relay::HttpClient};
 use std::{
@@ -8,9 +7,9 @@ use std::{
     time::Duration,
 };
 
-/// Send `path` like the Node peer suites' `call`/`api` helpers: POST JSON
-/// when `body` is given, otherwise GET; `browser` adds the same-origin
-/// `Origin` header; `bearer` adds `Authorization`. Returns status and JSON.
+/// Send `path`: POST JSON when `body` is given, otherwise GET; `browser` adds
+/// the same-origin `Origin` header; `bearer` adds `Authorization`. Returns
+/// status and JSON.
 pub async fn send(
     app: &Server,
     path: &str,
@@ -177,13 +176,13 @@ pub fn leaks(directory: &Path, secrets: &[String]) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// Sleep (only for fixed observation windows the Node case also waited).
+/// Sleep (only for fixed observation windows).
 pub async fn pause(millis: u64) {
     tokio::time::sleep(Duration::from_millis(millis)).await;
 }
 
-/// Browser call with its own time budget, for replies the Node suites
-/// waited on longer than the kit's 30 s client timeout (slow peer applies).
+/// Browser call with its own time budget, for replies that take longer than
+/// the kit's 30 s client timeout (slow peer applies).
 pub async fn call_within(
     app: &Server,
     path: &str,

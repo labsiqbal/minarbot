@@ -35,8 +35,7 @@ async fn connected(connection: &Connection) -> Result<()> {
     .await
 }
 
-/// The Node `protectedWaitFixture`: an enrolled home, a task waiting on a
-/// protected `ready` event.
+/// An enrolled home and a task waiting on a protected `ready` event.
 pub async fn protected_wait() -> Result<ProtectedWait> {
     let tp = Tp::start().await?;
     let runtime = tp.device("event-home.sqlite")?;

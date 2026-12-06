@@ -1,7 +1,6 @@
-//! Shared pieces of the Slack and Telegram media ports (`rg_slack_media`,
+//! Shared pieces of the Slack and Telegram media tests (`rg_slack_media`,
 //! `rg_telegram_media`): a recorder between the connector's script proxy
-//! and Minarbot (the Node fixture's `requests`), the PDF fault switch, and
-//! journal polling.
+//! and Minarbot, the PDF fault switch, and journal polling.
 
 use minarbot_testkit::{
     bridge::Bridge,

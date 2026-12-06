@@ -479,9 +479,8 @@ async fn mcp_resources_and_prompts_require_exact_grants_and_remain_untrusted_jou
         script.chosen = resource_name.clone();
         script.args = json!({});
     })?;
-    // A lost MCP reply is uncertain: the harness turn fails like the Node
-    // turn did, and the acknowledged resume returns the uncertain result
-    // without reading again.
+    // A lost MCP reply is uncertain: the harness turn fails, and the
+    // acknowledged resume returns the uncertain result without reading again.
     flag(&state, |remote| remote.lost = true)?;
     let failed = f.run_until(&a, false, "failed").await?;
     ensure!(reads(&state)? == 3, "lost read count: {}", reads(&state)?);

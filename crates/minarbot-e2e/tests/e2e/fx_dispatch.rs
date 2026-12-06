@@ -12,7 +12,7 @@ use minarbot_testkit::{
 use std::collections::HashMap;
 
 /// The first `LOOP:`/`HOLD:`/`PARTIAL:` user message not yet answered with
-/// assistant text (the Node fixture's `source`).
+/// assistant text.
 fn source(request: &ModelRequest) -> Option<String> {
     let messages = request.messages();
     messages
@@ -108,8 +108,7 @@ fn responder(request: &ModelRequest) -> Answer {
         if tools == 0 {
             return Answer::Park;
         }
-        // Partial text, then the stream stays open (the Node `res.end()` was
-        // never reached before the restart command).
+        // Partial text, then the stream stays open until the restart.
         return Answer::Stream(
             vec![
                 Chunk::Text("Partial answer before restart.".into()),
@@ -124,7 +123,7 @@ fn responder(request: &ModelRequest) -> Answer {
     Answer::text(format!("Answer: {last}"))
 }
 
-/// One dispatch server (the Node `fixture`).
+/// One dispatch server.
 struct Fixture {
     app: Server,
     model: GatedModel,

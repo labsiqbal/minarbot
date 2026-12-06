@@ -29,7 +29,7 @@ pub fn locked<T>(state: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     }
 }
 
-/// Poll until `check` holds (the Node `until`, 30 s by default).
+/// Poll until `check` holds, for up to `limit`.
 pub async fn until<F, Fut>(label: &str, limit: Duration, mut check: F) -> Result<()>
 where
     F: FnMut() -> Fut,
@@ -44,8 +44,7 @@ where
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// What the device fetch proxy does with one request (the Node suites'
-/// `globalThis.fetch` patches, which wrapped the proxy's upstream fetch).
+/// What the device fetch proxy does with one request on its way upstream.
 pub enum Fault {
     /// Forward unchanged.
     Pass,
@@ -171,7 +170,7 @@ impl Tp {
         self.app.token(subject)
     }
 
-    /// Owner request (the Node `f.send(path, body)`).
+    /// Request as the owner.
     pub async fn send(&self, path: &str, body: Option<Value>) -> Result<(u16, Value)> {
         self.app.send(path, body.as_ref(), "user_owner", None).await
     }
@@ -231,8 +230,7 @@ async fn forward(exchange: &Exchange, origin: &str) -> Result<Answer> {
     }
 }
 
-/// Reply passed through without length or encoding headers, as the Node
-/// proxy wrote it.
+/// Reply passed through without length or encoding headers.
 fn relayed(upstream: Upstream) -> Answer {
     let status = upstream.status;
     let headers: Vec<(String, String)> = relay::without_length(upstream.headers.clone())
@@ -242,13 +240,13 @@ fn relayed(upstream: Upstream) -> Answer {
     Answer::stream(status, headers, upstream.stream())
 }
 
-/// `digestCommand` of the Node protocol module.
+/// Canonical command digest, as the server computes it.
 pub fn digest(value: &Value) -> String {
     minarbot_testkit::protocol::digest_command(value)
 }
 
 /// Copy the running canonical database into a backup snapshot file with the
-/// backup marker tables (the Node `workspaceSnapshot`). Returns its path.
+/// backup marker tables. Returns its path.
 pub fn workspace_snapshot(tp: &Tp, owner: Option<&str>) -> Result<PathBuf> {
     let file = tp.dir().join(format!("snapshot-{}.sqlite", &new_id()[..8]));
     let source = minarbot_testkit::db::Fixture::open(tp.database())?;
@@ -490,7 +488,7 @@ impl Home {
             .await
     }
 
-    /// Wait until recovery acknowledged `action` (15 s, as in Node).
+    /// Wait up to 15 s until recovery acknowledged `action`.
     pub async fn acknowledged(&self, action: &str) -> Result<()> {
         until(
             "action recovery acknowledged",

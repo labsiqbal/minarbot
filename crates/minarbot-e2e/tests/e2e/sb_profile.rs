@@ -235,8 +235,7 @@ async fn profile_tool_preserves_authority_revision_conflicts_execution_snapshot_
         );
     }
 
-    // Harness turns get the refused tool as an MCP error and finish; the
-    // Node direct client failed the turn.
+    // Harness turns get the refused tool as an MCP error and finish.
     set(&script, |script| {
         script.args = json!({"revision": 3, "instructions": "Channel cannot edit"});
         script.results.clear();
@@ -349,7 +348,7 @@ async fn profile_tool_preserves_authority_revision_conflicts_execution_snapshot_
     })
     .await?;
     // The rolled-back edit reaches the harness model as a tool error, so the
-    // turn finishes; the Node direct client failed the turn.
+    // turn finishes.
     set(&script, |script| {
         script.args = json!({"revision": 5, "name": "Rolled back"})
     })?;
