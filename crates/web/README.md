@@ -111,8 +111,17 @@ and its Back button.
 | Hosted Hub | Accounts and project hosts, `/`, `/login`, `/invite`, `/join`, `/nodes/link` | `hub.html` |
 
 Unknown workspace paths return HTTP 404. The hosted listener reads
-`web.distPath` from its configuration. See the [Hub boundary](../../docs/hub-boundary.md)
-and [test ledger](../../docs/test-ledger.md#67-ui-coverage-ledger).
+`web.distPath` from its configuration. See the [Hub boundary](../../docs/hub-boundary.md).
+
+## Polling
+
+Screens that read on a timer use `connection_ui::poll` or
+`poll_with_backoff`. A poll pauses while the tab is hidden, runs again when the
+tab becomes visible or the window regains focus, and after a failed read waits
+twice as long each time, up to 60 s. Chat polls its history and active work in
+`conversation/polling.rs`. A held queue edit expires after 30 s, so its editor
+renews the lease every 10 s, or about every 20 s while hidden or after a failed
+renewal. Server-sent event streams keep the browser's own reconnect.
 
 ## Verify
 

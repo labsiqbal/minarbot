@@ -7,8 +7,7 @@ restarts and multi-step server flows. Agent-turn tests use the kit's fake
 peers and scripted model only for agent replies, tool calls, waits, resume,
 streaming and approvals. UI smokes cover browser journeys.
 
-All tests are Rust; integration tests use `crates/minarbot-testkit`. Do not
-add Node tests (`app/*.test.ts`) or Node fixtures (`app/fixtures/*.mjs`).
+All tests are Rust; integration tests use `crates/minarbot-testkit`.
 
 ## Build and run
 
@@ -52,7 +51,7 @@ one module per area.
 
 | Module | Use it for |
 | --- | --- |
-| `server` | `TestRoot` (one temp dir and database). `ServerConfig` takes every option `app/rust-test-server.ts` accepted (unknown names fail with `not ported: option X`). Builders: `fixed_clock` (on by default), `real_clock`, `model`, `gateway`, `executable`, `issuer`, `workspace`, `script_directory`, `concurrency`, `path_prefix`, `sync_key`, `computer_bridge`, `canonical_bridge`, `pdf_bridge` and `composio`. `Server` has `get`, `post`, `post_expect`, `get_expect`, `call`, `wait_get`, `wait_row`, `wait_status`, `restart`, `restart_with`, `shutdown`, `crash`, `start_stopped`, `edit_database`, `refresh_machines` and `output`. `TestRoot::start_error_beside` runs a failing start on the caller's slot; `server::start_pair` starts two servers on both slots at once. |
+| `server` | `TestRoot` (one temp dir and database). `ServerConfig` accepts only the server test options the kit knows (others fail with `not ported: option X`). Builders: `fixed_clock` (on by default), `real_clock`, `model`, `gateway`, `executable`, `issuer`, `workspace`, `script_directory`, `concurrency`, `path_prefix`, `sync_key`, `computer_bridge`, `canonical_bridge`, `pdf_bridge` and `composio`. `Server` has `get`, `post`, `post_expect`, `get_expect`, `call`, `wait_get`, `wait_row`, `wait_status`, `restart`, `restart_with`, `shutdown`, `crash`, `start_stopped`, `edit_database`, `refresh_machines` and `output`. `TestRoot::start_error_beside` runs a failing start on the caller's slot; `server::start_pair` starts two servers on both slots at once. |
 | `http` | `Reply` (status and JSON), `SseReader`, and `SplitRequest` for a request whose last body bytes are held back. |
 | `wait` | `until`, `until_within`, `until_value` (the timeout shows the last value) and `never`. |
 | `db` | `Inspector` (read-only, works while the server runs) and `Fixture` (writable, only for seeding the API cannot do and for fault triggers). |
@@ -88,10 +87,10 @@ one module per area.
 | `signing`, `noise` | `hmac_sha256_hex` for signed event deliveries; `noise_png` for large generated images. |
 
 Configuring a model (`ServerConfig::model` or `gateway`) makes `fake-gateway`
-the Codex executable, as the Node bridge did, so native Codex tests configure
-no model. Agents created with `"runtime": "api"` then use the gateway peer. Since #87, `runtime` on create is otherwise ignored, so bind an
-agent to an instance with `AgentSpec::instance` (or edit with
-`runtime`/`confirmRuntime` in test mode).
+the Codex executable, so native Codex tests configure no model. Agents
+created with `"runtime": "api"` then use the gateway peer. Otherwise `runtime`
+on create is ignored, so bind an agent to an instance with
+`AgentSpec::instance` (or edit with `runtime`/`confirmRuntime` in test mode).
 
 ## Worked example
 
@@ -166,15 +165,15 @@ overrides the directory).
 
 ## Fake peers
 
-The peers are faithful Rust ports of the former Node fixtures; their prompt
-keywords, log files and assertions are unchanged. Each one fails (exit 1,
-message on stderr) when the server breaks a contract it checks. The kit sets
+The fake peers stand in for Codex, Claude Code, ACP engines and the model
+gateway. Tests script them with the prompt keywords below. Each one fails
+(exit 1, message on stderr) when the server breaks a contract it checks. The kit sets
 `MINARBOT_HARNESS_CANARY` in every server environment: the native peers fail
 when it reaches them, and `fake-acp` logs it. Every item below is implemented
 and proven by `crates/minarbot-testkit/tests/fakes.rs` (the ID is in the test
 name) and, where listed, end to end by an e2e module.
 
-| ID | `fake-codex` / `fake-claude` (from `fake-harness.mjs`) | E2E |
+| ID | `fake-codex` / `fake-claude` | E2E |
 | --- | --- | --- |
 | N1 | `--version` prints `fake-harness 1.0.0`. | `harness::runtime_changes...` |
 | N2 | `login status` / `auth status` exit 0 only with `auth.json` / `.credentials.json` in `CODEX_HOME` / `CLAUDE_CONFIG_DIR`. | - |
@@ -206,7 +205,7 @@ name) and, where listed, end to end by an e2e module.
 | N28 | Codex `turn/steer` naming `fake-turn` while a turn runs answers `{turnId}` and logs `{steer, taken: true}`; after `turn/completed`, or in a `STEER_LATE` turn, it answers `-32600` "no active turn to steer". Proven end to end only. | `harness::steer::*::codex` |
 | N29 | Claude `user` input with a `uuid` while a reply runs: `command_lifecycle` `started` for it and a logged steer. Otherwise, or in a `STEER_LATE` turn, it starts the next reply once the current one sent its `result`. Proven end to end only. | `harness::steer::*::claude` |
 
-| ID | `fake-acp` (from `fake-acp.mjs` and the goal-judge script) | E2E |
+| ID | `fake-acp` | E2E |
 | --- | --- | --- |
 | A1 | `--help`, `--version`. | - |
 | A2 | `initialize` with auth methods, `loadSession`, HTTP MCP and models. | goals |
@@ -223,7 +222,7 @@ name) and, where listed, end to end by an e2e module.
 | A13 | Pi RPC: `prompt` and `extension_ui_response` flow, `get_state` and models; `--append-system-prompt` without `--extension` fails. | - |
 | A14 | Judge mode (`fs.readTextFile: false`): session `judge`, no MCP servers allowed, `met` verdict. Work prompts with `ACP_READY` answer `ACP_READY`. | `goals::acp_work_and_judge...` |
 
-| ID | `fake-gateway` (from `fake-gateway-harness.mjs`) | E2E |
+| ID | `fake-gateway` | E2E |
 | --- | --- | --- |
 | G1 | `--version`. | - |
 | G2 | `thread/start` and `thread/resume` take the MCP URL, token variable, cwd, thread ID and model. | threads, cli |
@@ -239,15 +238,15 @@ name) and, where listed, end to end by an e2e module.
 | G12 | `Initial name:` turns offer only `ask_user` and `edit_profile`. | agent_create |
 | G13 | `wait_task` timeouts are clamped to 1-30 s; `delegate_task {wait: true}` waits with `wait_task` unless Minarbot answered `status: waiting` (it then resumes the turn itself); `send_message` fans out to recipients. | - |
 | G14 | Image tool results are forwarded as an `image_url` user message. | - |
-| G15 | Without an MCP session (goal judges, routing, compaction), no tools are offered. The Node fixture crashed here. | goals |
-| G16 | `model/list` returns the provider's `GET /models` as one page. The Node fixture had none. | cli |
+| G15 | Without an MCP session (goal judges, routing, compaction), no tools are offered. | goals |
+| G16 | `model/list` returns the provider's `GET /models` as one page. | cli |
 | G17 | Provider requests carry `MINARBOT_PROVIDER_KEY` as a bearer token and the thread's model. | goals |
 | G18 | `fake-gateway-log.jsonl`: method, ID, thread and run stage (`tools`, `provider`, `error`). | - |
 | G19 | Every extra `mcp_servers.<name>` entry with a `command` (CodeGraph) is mounted as a stdio MCP server: its tools are offered and called next to Minarbot's. Proven end to end only. | `pd_local_projects::built_in_codegraph...` |
 | G20 | `turn/steer` input joins the conversation as a user message before the next provider request; a final answer with input still unread asks the provider once more before `turn/completed`. `STEER_LATE` refuses steers as N28. Proven end to end only. | `fx_dispatch::steer_joins...`, `fx_dispatch::steer_during...` |
 
 When stdin closes, a peer finishes its pending work (timers, gates,
-requests) before it exits, as the Node fixtures did.
+requests) before it exits.
 
 ## Seams
 
@@ -261,5 +260,20 @@ only temporary directories and loopback ports. Servers get a hermetic `PATH`
 
 A failing test means a product bug or a named removed behaviour. Skipped,
 ignored or loosened tests count as failures. When a test hits a product bug,
-fix the bug, or leave that assertion out and record the bug with the exact
-assertion in `docs/test-ledger.md`. Never use `#[ignore]`.
+fix the bug. If the fix cannot land with the test, open an issue that quotes
+the exact assertion, leave that assertion out, and name the issue in a comment
+where the assertion was.
+
+Never use `#[ignore]` to hide a failure. The only ignored tests are opt-in
+checks that need a download or host programs beyond the build and test tools.
+Each says why in `#[ignore = "..."]` and runs with the command below:
+
+| Test | Needs | Run it with |
+| --- | --- | --- |
+| `minarbot-memory` `model_benchmark` | Downloads the pinned models and measures release-build inference | The command in [crates/minarbot-memory/README.md](../crates/minarbot-memory/README.md#checks) |
+| `minarbot-server` `container_desktop_proxy_profile_and_idle` | A container runtime and the Computer image | `scripts/test-computer-image.sh` |
+| `minarbot-server` `chrome_fills_only_the_original_focused_field` | Installed Google Chrome | `cargo test -p minarbot-server chrome_fills_only_the_original_focused_field -- --ignored` |
+| `minarbot-server` `browser_computer` | Chrome, XFCE, Xvnc and unprivileged `bwrap` | `cargo test -p minarbot-server --test browser_computer -- --ignored` |
+
+Add a test here only when the CI runner cannot provide what it needs, and
+keep this table in step with the `#[ignore]` attributes in the code.

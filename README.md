@@ -55,7 +55,7 @@ To install and pair, copy the command from **Machines > Add machine > Install Mi
 
 For Linux desktop, download the `Minarbot-Tauri-*-linux-*.AppImage` for your architecture, mark it executable, and open it. If FUSE mounting fails, launch it with `APPIMAGE_EXTRACT_AND_RUN=1 ./Minarbot-Tauri-<version>-linux-<arch>.AppImage`. For macOS, open the `Minarbot-Tauri-*-darwin-*.dmg` and drag the app into Applications. If macOS blocks first launch, choose **System Settings > Privacy & Security > Open Anyway**. [Releases](https://github.com/labsiqbal/minarbot/releases/latest)
 
-On first launch, Minarbot Desktop imports the server list, active server and usable window bounds from the previous Electron app. On Linux, it reads `$XDG_CONFIG_HOME/minarbot-desktop/settings.json`, with `~/.config` as the default config directory.
+On first launch, Minarbot Desktop imports the server list, active server and window bounds saved by an earlier Minarbot Desktop. On Linux, it reads `$XDG_CONFIG_HOME/minarbot-desktop/settings.json`, with `~/.config` as the default config directory.
 
 ### Windows 11
 
@@ -71,7 +71,7 @@ For the desktop app, run the `Minarbot-Tauri-*-windows-x86_64.exe` installer. If
 
 Open <http://127.0.0.1:4317>. Add a provider in **Settings > Providers**, sign in, and choose it for your first agent. Use **Settings > Updates** for server updates.
 
-If your data directory was created by Minarbot 0.14.0 or earlier, move it aside before installing. This release requires a fresh data directory.
+If your data directory was created by Minarbot 0.14.0 or earlier, move it aside before installing. Current releases refuse its database and start only with a fresh data directory.
 
 > **Security:** the local server has no login. Anyone who can reach its port can use your agents, files and provider accounts. Keep it on `127.0.0.1` or a private network such as Tailscale. Add extra origins with `MINARBOT_ALLOWED_ORIGINS` in `launcher.env`.
 
