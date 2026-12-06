@@ -81,13 +81,21 @@ pub fn path(fake: Fake) -> Result<PathBuf> {
     }
 }
 
-/// Copy a fake into `directory` under `name`, so a test can delete or
-/// replace that executable without touching the build output.
+/// Link a fake into `directory` under `name`, so a test can delete that
+/// executable without touching the build output. To replace it, remove it
+/// first: writing through the link would change the build output.
+///
+/// A debug fake is over 100 MB. Copying one for every test floods the disk
+/// with writeback, and each concurrent server's synchronous SQLite commit
+/// then waits seconds for its `fsync`, so a hard link is used where the file
+/// system allows one, and a copy otherwise.
 pub fn install(fake: Fake, directory: impl AsRef<Path>, name: &str) -> Result<PathBuf> {
     let source = path(fake)?;
     let target = directory.as_ref().join(name);
-    fs::copy(&source, &target)?;
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
+    if fs::hard_link(&source, &target).is_err() {
+        fs::copy(&source, &target)?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
+    }
     Ok(target)
 }
 
