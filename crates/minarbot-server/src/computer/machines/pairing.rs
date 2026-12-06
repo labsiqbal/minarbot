@@ -10,7 +10,7 @@ use super::{
     roster::{agents, cache_provider_report, provider_report},
     row,
     ssh_routes::{remove_ssh, ssh_route},
-    tx, visible, with_db, PEER_AGENTS,
+    tx, visible, with_db, PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH, PEER_AGENTS,
 };
 use crate::computer::{error, ssh, Result};
 use crate::files::{one, text};
@@ -408,23 +408,22 @@ pub(super) async fn unpair_remote(s: &AppState, v: &Value, header: Option<&str>)
     Ok(json!({"ok":true}))
 }
 
+/// Maps random bytes to pairing-code letters. 256 byte values split evenly over the
+/// 32 letters, so every byte is used and each letter is equally likely.
+pub(super) fn code_from(bytes: [u8; PAIRING_CODE_LENGTH]) -> String {
+    bytes
+        .iter()
+        .map(|b| char::from(PAIRING_CODE_ALPHABET[usize::from(*b) % PAIRING_CODE_ALPHABET.len()]))
+        .collect()
+}
+
 pub(crate) fn pairing_code(
     db: &Connection,
     id: &str,
     now: i64,
     commit: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<Value> {
-    let mut code = String::new();
-    while code.len() < 12 {
-        for b in random::<12>()? {
-            if b < 248 {
-                code.push(b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ"[(b as usize) % 31] as char);
-                if code.len() == 12 {
-                    break;
-                }
-            }
-        }
-    }
+    let code = code_from(random::<PAIRING_CODE_LENGTH>()?);
     let expires = now + 600000;
     crate::computer::transaction(db, |db| {
         if one(db, "SELECT 1 FROM pairing_codes WHERE id=?", [&id])?.is_some() {

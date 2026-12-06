@@ -316,7 +316,7 @@
         "generatePairingToken",
         "PAIRING_TOKEN_REJECTION_LIMIT"
       ],
-      "adaptation": "Translate Effect SecureRandom generator to node:crypto rejection sampling; retain unbiased 12-character codes and one-time TTL semantics.",
+      "adaptation": "Translate Effect SecureRandom generator to one random byte per letter; the 32-letter alphabet makes the upstream rejection limit 256, so no byte is rejected and codes stay unbiased; retain 12-character codes and one-time TTL semantics.",
       "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
       "sourceSha256": "89f0e9dc63afe6d32369cb563eb54816a01504118aa10a398c84b975821825df",
       "localPath": "crates/minarbot-server/src/computer/machines/pairing.rs",
