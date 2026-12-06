@@ -90,7 +90,6 @@ pub fn info(releases: &Path, id: &str, version: &str, commit: &str, notes: &str)
         "version": version,
         "commit": commit,
         "created": "2026-11-19T09:00:00.000Z",
-        "node": "rust",
         "notes": notes,
         "files": manifest(&releases.join(id))?,
     }))

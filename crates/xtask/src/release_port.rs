@@ -149,6 +149,23 @@ fn release_builder_publishes_verified_immutable_files_before_feed_metadata_and_r
     if info.files.contains_key("release.json") {
         return Err("release.json is listed in its own manifest".into());
     }
+    let written = [
+        releases.join(&info.id).join("release.json"),
+        releases.join("feed/latest.json"),
+    ];
+    for path in &written {
+        let value: Value = serde_json::from_slice(&fs::read(path)?)?;
+        if value.get("node").is_some() {
+            return Err(format!("{} still names a Node runtime", path.display()).into());
+        }
+    }
+    // Releases built before Rust replaced Node carry "node"; they still verify.
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&written[0])?)?;
+    legacy["node"] = json!("rust");
+    fs::write(&written[0], legacy.to_string())?;
+    if release::verify(&releases, &info.id)?.id != info.id {
+        return Err("a release written with \"node\" no longer verifies".into());
+    }
     let repository = dir.0.join("dirty-repository");
     fs::create_dir_all(&repository)?;
     commit_repository(&repository)?;
@@ -319,6 +336,30 @@ fn desktop_fixture(
         .to_string(),
     )?;
     Ok(names)
+}
+
+#[test]
+fn ci_release_metadata_lists_identity_and_files_without_a_node_runtime() -> Result<()> {
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let identity = release::Identity {
+        version: "1.0.0".into(),
+        id: "1.0.0-01234567".into(),
+        commit: commit.into(),
+        notes: "CI fixture".into(),
+        created: "2026-12-01T09:00:00.000Z".into(),
+    };
+    let files = [("bin/minarbot-server".to_owned(), "a".repeat(64))].into();
+    let value = release::ci_metadata(identity, files)?;
+    let keys = value
+        .as_object()
+        .ok_or("CI metadata is not an object")?
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if keys != ["version", "id", "commit", "notes", "created", "files"] {
+        return Err(format!("CI metadata keys: {keys:?}").into());
+    }
+    Ok(())
 }
 
 #[test]

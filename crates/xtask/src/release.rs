@@ -3,7 +3,7 @@ use crate::{leptos, provenance};
 use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{collections::BTreeSet, sync::LazyLock};
 
 static VERSION: LazyLock<Regex> =
@@ -26,7 +26,6 @@ pub struct Info {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issues: Option<Vec<u64>>,
     pub created: String,
-    pub node: String,
     pub notes: String,
     pub files: BTreeMap<String, String>,
     #[serde(rename = "computerImage", skip_serializing_if = "Option::is_none")]
@@ -439,12 +438,8 @@ fn build_desktop(
     Ok(tauri)
 }
 
-fn metadata(path: &Path, info: &Info, pretty: bool) -> Result<()> {
-    let mut bytes = if pretty {
-        serde_json::to_vec_pretty(info)?
-    } else {
-        serde_json::to_vec(info)?
-    };
+fn metadata(path: &Path, info: &Info) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(info)?;
     bytes.push(b'\n');
     durable(path, &bytes, 0o644)
 }
@@ -499,11 +494,7 @@ pub fn pack_ci(root: &Path, binaries: &Path, directory: &Path, notes: String) ->
     stage_runtime(&source, stage.path())?;
     native_runtime(root, binaries, stage.path())?;
     machine(root, stage.path(), true)?;
-    // CI metadata historically serializes identity before runtime metadata.
-    let mut value = serde_json::to_value(identity)?;
-    value["node"] = json!("rust");
-    value["files"] = serde_json::to_value(files::manifest(stage.path())?)?;
-    validate(&serde_json::from_value(value.clone())?)?;
+    let value = ci_metadata(identity, files::manifest(stage.path())?)?;
     let mut bytes = serde_json::to_vec(&value)?;
     bytes.push(b'\n');
     durable(&stage.path().join("release.json"), &bytes, 0o644)?;
@@ -517,6 +508,14 @@ pub fn pack_ci(root: &Path, binaries: &Path, directory: &Path, notes: String) ->
     fs::rename(temporary.path().join(&name), directory.join(&name))?;
     println!("{}", directory.join(name).display());
     Ok(())
+}
+
+/// The `release.json` of a CI archive: identity fields, then the file manifest.
+pub(crate) fn ci_metadata(identity: Identity, files: BTreeMap<String, String>) -> Result<Value> {
+    let mut value = serde_json::to_value(identity)?;
+    value["files"] = serde_json::to_value(files)?;
+    validate(&serde_json::from_value(value.clone())?)?;
+    Ok(value)
 }
 
 fn machine(root: &Path, stage: &Path, ci: bool) -> Result<()> {
@@ -613,7 +612,6 @@ impl Local<'_> {
             issues: Some(issues.clone()),
             created: DateTime::<Utc>::from(std::time::SystemTime::now())
                 .to_rfc3339_opts(SecondsFormat::Millis, true),
-            node: "rust".into(),
             notes: match notes {
                 Some(notes) => (*notes).to_owned(),
                 None => git(root, &["log", "-5", "--pretty=%s"])?,
@@ -622,11 +620,11 @@ impl Local<'_> {
             computer_image,
         };
         validate(&info)?;
-        metadata(&stage.path().join("release.json"), &info, true)?;
+        metadata(&stage.path().join("release.json"), &info)?;
         fs::rename(stage.path(), &target)?;
         files::sync_dir(releases)?;
         files::mkdir(&releases.join("feed"))?;
-        metadata(&releases.join("feed/latest.json"), &info, true)?;
+        metadata(&releases.join("feed/latest.json"), &info)?;
         Ok(info)
     }
 }

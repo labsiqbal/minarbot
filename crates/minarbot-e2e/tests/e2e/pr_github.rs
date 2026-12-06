@@ -82,7 +82,7 @@ fn release(root: &Path, version: &str, binary: Option<&str>) -> Result<Value> {
         json!({"version": version}).to_string(),
     )?;
     let info = json!({"id": id, "version": version, "commit": COMMIT, "created": CREATED,
-        "notes": "Signed fixture", "node": "rust", "files": release_fixture::manifest(&directory)?});
+        "notes": "Signed fixture", "files": release_fixture::manifest(&directory)?});
     fs::write(directory.join("release.json"), info.to_string())?;
     Ok(info)
 }
