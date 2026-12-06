@@ -287,6 +287,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    crate::mcp::validate::integers(&mut args);
     let decl = declarations(state, &caller)
         .await?
         .into_iter()

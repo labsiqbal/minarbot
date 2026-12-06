@@ -2,6 +2,27 @@ use serde_json::Value;
 pub fn valid(schema: &Value, value: &Value) -> bool {
     check(schema, schema, value, 0)
 }
+/// Rewrites every integral float in MCP tool arguments, such as a model's
+/// `"timeoutSeconds": 30.0`, as an integer. JSON has one number type and the
+/// schema check accepts `30.0` as an integer, but tool handlers read integers
+/// with `as_u64`/`as_i64`, which return `None` for a float, so the call would
+/// silently run with the handler's default instead of the caller's value.
+pub fn integers(value: &mut Value) {
+    // Beyond 2^53 a float no longer holds an exact integer; leave it as sent.
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match value {
+        Value::Number(number) => {
+            if let Some(float) = number.as_f64().filter(|_| number.is_f64()) {
+                if float.fract() == 0.0 && float.abs() < EXACT {
+                    *value = Value::from(float as i64);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(integers),
+        Value::Object(map) => map.values_mut().for_each(integers),
+        _ => {}
+    }
+}
 fn check(root: &Value, schema: &Value, value: &Value, depth: usize) -> bool {
     if depth > 64 || schema == &Value::Bool(false) {
         return false;
@@ -168,5 +189,18 @@ mod tests {
         assert!(valid(&s, &json!({"id":1})));
         assert!(!valid(&s, &json!({"id":0})));
         assert!(!valid(&s, &json!({"id":1,"extra":true})));
+    }
+    #[test]
+    fn integral_floats_become_integers() {
+        let mut args = json!({"timeoutSeconds":30.0,"limit":-2.0,"ratio":0.5,
+            "nested":{"items":[1.0,2.5,"3.0"]},"huge":1e300,"count":7});
+        assert_eq!(args["timeoutSeconds"].as_u64(), None);
+        integers(&mut args);
+        assert_eq!(args["timeoutSeconds"].as_u64(), Some(30));
+        assert_eq!(args["limit"].as_i64(), Some(-2));
+        assert_eq!(args["count"].as_u64(), Some(7));
+        assert_eq!(args["ratio"], json!(0.5));
+        assert_eq!(args["nested"], json!({"items":[1,2.5,"3.0"]}));
+        assert_eq!(args["huge"], json!(1e300));
     }
 }
