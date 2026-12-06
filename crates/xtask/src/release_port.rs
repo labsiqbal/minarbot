@@ -1,7 +1,6 @@
 //! Release builder cases ported from `app/updates.test.ts` (#89).
 //!
-//! The Node suite reached this code through the `app_fixture` runner; these
-//! tests call the same functions directly. Release gates still run the
+//! These tests call the release builder directly. Release gates still run the
 //! package scripts through `npm`, which is what the product does, so the
 //! fixture scripts are plain shell commands instead of `node -e`.
 
