@@ -598,7 +598,12 @@ fn control(
                 "UPDATE queue_edits SET state='cancelled' WHERE turn=? AND state='held'",
                 [id],
             )?;
-            db.execute("UPDATE turns SET status='cancelled',paused=0,revision=revision+1,error=? WHERE id=? AND status IN ('queued','running','failed','interrupted')",[if t["status"]=="running"{"Stopped. Provider may have accepted the request; usage may still be counted."}else{"Cancelled. Steps already sent to the provider may still be counted."},id])?;
+            let cancelled = db.execute("UPDATE turns SET status='cancelled',paused=0,revision=revision+1,error=? WHERE id=? AND status IN ('queued','running','failed','interrupted')",[if t["status"]=="running"{"Stopped. Provider may have accepted the request; usage may still be counted."}else{"Cancelled. Steps already sent to the provider may still be counted."},id])? > 0;
+            // A harness that received the message keeps it in its session,
+            // and the run may still record its reply before it stops.
+            if cancelled && exists(db, "SELECT 1 FROM provider_calls WHERE turn=?", [id])? {
+                dispatch::forget_session(db, &t)?;
+            }
             state.turns.cancel(id);
         }
     } else if ["pause", "resume", "reassign"].contains(&action) {
