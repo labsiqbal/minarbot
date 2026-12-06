@@ -52,7 +52,6 @@ struct Remote {
     sessions: Mutex<Vec<Value>>,
     sent: Mutex<Vec<Sent>>,
     callbacks: Mutex<Vec<Value>>,
-    prompts: Mutex<Vec<Value>>,
     sequence: AtomicU64,
     message: AtomicU64,
     heartbeats: AtomicU64,
@@ -206,7 +205,6 @@ impl Fixture {
             sessions: Mutex::default(),
             sent: Mutex::default(),
             callbacks: Mutex::default(),
-            prompts: Mutex::default(),
             sequence: AtomicU64::new(2),
             message: AtomicU64::new(10000),
             heartbeats: AtomicU64::new(0),
@@ -231,15 +229,6 @@ impl Fixture {
                 assert!(!request.headers().contains_key("authorization"));
                 "Exact inbound attachment"
             }))
-            .route("/v1/chat/completions",post(|State(remote):State<Arc<Remote>>, axum::Json(body):axum::Json<Value>| async move {
-                let raw=body.to_string();
-                assert!(!raw.contains(TOKEN));
-                if let Ok(mut prompts) = remote.prompts.lock() { prompts.push(body); }
-                if raw.contains("Exact inbound attachment") && !raw.contains("outbound.txt") {
-                    return axum::Json(json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"id":"make-file","type":"function","function":{"name":"create_text_file","arguments":json!({"name":"outbound.txt","text":"Exact outbound file"}).to_string()}}]}}]}));
-                }
-                axum::Json(json!({"choices":[{"finish_reason":"stop","message":{"content":"Fixture agent reply"}}]}))
-            }))
             .with_state(remote.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -247,7 +236,6 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("minarbot-discord-{}", runner::new_id()));
         let mut config: crate::config::Config = serde_json::from_value(json!({
             "database":root.join("state.sqlite"),"discordTestOrigin":origin,
-            "baseURL":format!("{origin}/v1"),"defaultModel":"fixture","apiKey":"fake-provider-key",
         }))?;
         config.data.validate()?;
         let database = crate::db::open(&config.database, false, config.now())?;
@@ -259,6 +247,9 @@ impl Fixture {
         check(crate::harness::initialize(&database.connection))?;
         check(crate::mcp::initialize(&database.connection))?;
         crate::computer::initialize(&database.connection)?;
+        // Admission needs an installed instance; no turn runner starts, so the
+        // tests settle turns themselves the way a harness run would.
+        database.connection.execute("INSERT INTO provider_instances(id,kind,display_name,binary_path) VALUES('codex','codex','Codex','/fixture/codex') ON CONFLICT(id) DO UPDATE SET binary_path=excluded.binary_path,enabled=1",[])?;
         database.connection.execute("INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES(?,'Fixture','fixture','Reply to messages','codex','{}')",[AGENT])?;
         database.connection.execute(
             "INSERT INTO channels(id,name,instructions,lead) VALUES(?,'General','',?)",
@@ -282,14 +273,13 @@ impl Fixture {
             turns: crate::turns::Runtime::default(),
             trial_pending: Arc::new(AtomicBool::new(false)),
         };
-        let turns = check(crate::turns::start(state.clone()))?;
         let automation = crate::automation::start(state.clone());
         let discord = start(state.clone());
         Ok(Self {
             state,
             remote,
             root,
-            tasks: vec![task, turns, automation, discord],
+            tasks: vec![task, automation, discord],
         })
     }
 
@@ -386,6 +376,51 @@ impl Fixture {
         .await
     }
 
+    /// Completes the queued turn whose text contains `text`, as an agent run
+    /// would: an optional generated text file, then the final reply.
+    async fn finish_turn(
+        &self,
+        text: &str,
+        reply: &str,
+        file: Option<(&str, &str)>,
+    ) -> TestResult<()> {
+        let pattern = format!("%{text}%");
+        let turn = until(|| {
+            let guard = lock(&self.state).ok()?;
+            one(
+                &guard.connection,
+                "SELECT id,thread FROM turns WHERE text LIKE ? AND status='queued'",
+                [&pattern],
+            )
+            .ok()
+            .flatten()
+        })
+        .await?;
+        let guard = check(lock(&self.state))?;
+        let db = &guard.connection;
+        if let Some((name, content)) = file {
+            let id = runner::new_id();
+            db.execute(
+                "INSERT INTO files(id,scope,name,digest,bytes,created) VALUES(?,?,?,'',?,'')",
+                params![
+                    id,
+                    format!("threads:{}", string(&turn, "thread")),
+                    name,
+                    content.as_bytes()
+                ],
+            )?;
+            db.execute(
+                "INSERT INTO generated_files(turn,file,call_id,call,after_action) VALUES(?,?,'make-file','{}',0)",
+                [string(&turn, "id"), &id],
+            )?;
+        }
+        db.execute(
+            "UPDATE turns SET status='done',reply=? WHERE id=?",
+            [reply, string(&turn, "id")],
+        )?;
+        Ok(())
+    }
+
     fn workflow(&self, trigger: &str, out: &str, approval: bool) -> TestResult<()> {
         let guard = check(lock(&self.state))?;
         let db = &guard.connection;
@@ -444,4 +479,208 @@ fn click(id: &str, notice: &Sent, user: &str, index: usize) -> Value {
     json!({"id":id,"type":3,"token":"fixture-interaction","channel_id":notice.channel,
         "member":{"user":{"id":user}},"message":{"id":notice.id,"author":{"id":BOT},"channel_id":notice.channel},
         "data":{"component_type":2,"custom_id":custom}})
+}
+
+#[tokio::test]
+async fn discord_routes_dm_and_thread_to_agent_and_section_and_moves_files() -> TestResult<()> {
+    let f = Fixture::new().await?;
+    let generation = f.connect().await?;
+    f.route(&generation, "101", "agent", AGENT).await?;
+    f.route(&generation, "102", "section", SECTION).await?;
+    f.ready().await?;
+    let mut media = message("301", "101", REQUESTER, "Process attachment");
+    media["attachments"] = json!([{"id":"789","filename":"text.txt","size":24,"url":format!("{}/attachments/123/789/text.txt",f.remote.origin)}]);
+    f.event("MESSAGE_CREATE", media.clone())?;
+    f.event("MESSAGE_CREATE", media)?;
+    f.event(
+        "MESSAGE_CREATE",
+        message("302", "102", REQUESTER, "Project section task"),
+    )?;
+    f.event(
+        "MESSAGE_CREATE",
+        message("303", "102", "9999", "Blocked user"),
+    )?;
+    f.event(
+        "MESSAGE_CREATE",
+        message("304", "103", REQUESTER, "Unmapped thread"),
+    )?;
+    let mut oversized = message("305", "101", REQUESTER, "Oversized file");
+    oversized["attachments"] = json!([{"id":"790","filename":"big.txt","size":MAX_FILE+1,"url":format!("{}/attachments/123/789/text.txt",f.remote.origin)}]);
+    f.event("MESSAGE_CREATE", oversized)?;
+    f.finish_turn(
+        "Process attachment",
+        "Fixture agent reply",
+        Some(("outbound.txt", "Exact outbound file")),
+    )
+    .await?;
+    f.finish_turn("Project section task", "Fixture section reply", None)
+        .await?;
+    until(|| {
+        f.snapshot()
+            .into_iter()
+            .find(|r| r.multipart.contains("Exact outbound file"))
+    })
+    .await?;
+    let sent = until(|| {
+        let sent = f.snapshot();
+        (sent.len() >= 4 && sent.iter().any(|r| r.channel == "102")).then_some(sent)
+    })
+    .await?;
+    assert_eq!(sent.len(), 4);
+    assert!(sent.iter().any(|r| r.channel == "101"
+        && r.body["message_reference"]["message_id"] == "301"
+        && r.body["content"] == "Fixture agent reply"));
+    assert!(sent.iter().any(|r| r.channel == "102"
+        && r.body["message_reference"]["message_id"] == "302"
+        && r.body["content"] == "Fixture section reply"));
+    assert!(sent.iter().any(|r| r.channel == "101"
+        && r.body["message_reference"]["message_id"] == "305"
+        && string(&r.body, "content").contains("could not be used")));
+    assert!(sent.iter().any(|r| r.channel == "101"
+        && r.multipart.contains("outbound.txt")
+        && r.multipart.contains("\"message_id\":\"301\"")));
+    let guard = check(lock(&f.state))?;
+    let turns = check(all(
+        &guard.connection,
+        "SELECT channel,thread,text,attachments FROM turns ORDER BY seq",
+        [],
+    ))?;
+    assert_eq!(turns.len(), 2);
+    assert!(!format!("{turns:?}").contains(TOKEN));
+    let inbound = turns
+        .iter()
+        .find(|r| string(r, "text").contains("Process attachment"))
+        .ok_or("missing attachment turn")?;
+    let attachments = check(crate::data::json(&inbound["attachments"]))?;
+    let file = attachments[0]
+        .as_str()
+        .ok_or("missing inbound attachment")?;
+    let bytes: Vec<u8> =
+        guard
+            .connection
+            .query_row("SELECT bytes FROM files WHERE id=?", [file], |r| r.get(0))?;
+    assert_eq!(bytes, b"Exact inbound attachment");
+    assert!(turns
+        .iter()
+        .any(|r| r["channel"] == SECTION && string(r, "text").contains("Project section task")));
+    assert!(turns
+        .iter()
+        .any(|r| r["thread"].is_string() && string(r, "text").contains("Process attachment")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn discord_resumes_and_only_requester_can_approve_triggered_workflow() -> TestResult<()> {
+    let f = Fixture::new().await?;
+    let generation = f.connect().await?;
+    f.route(&generation, "101", "agent", AGENT).await?;
+    f.workflow("101", "101", true)?;
+    f.ready().await?;
+    let sequence = f.event(
+        "MESSAGE_CREATE",
+        message("401", "101", REQUESTER, "Approved result"),
+    )?;
+    let notice = until(|| {
+        f.snapshot()
+            .into_iter()
+            .find(|r| r.body["components"].is_array())
+    })
+    .await?;
+    until(|| (f.remote.commands.receiver_count() > 0).then_some(())).await?;
+    f.remote
+        .commands
+        .send(json!({"op":7,"d":null}))
+        .map_err(|_| "Gateway unavailable")?;
+    let resume = until(|| {
+        f.remote
+            .sessions
+            .lock()
+            .ok()?
+            .iter()
+            .find(|s| s["op"] == 6)
+            .cloned()
+    })
+    .await?;
+    assert_eq!(resume["d"]["seq"], sequence);
+    assert_eq!(resume["d"]["session_id"], "fixture-session");
+    f.ready().await?;
+    f.event("INTERACTION_CREATE", click("501", &notice, OTHER, 0))?;
+    let denied = until(|| f.remote.callbacks.lock().ok()?.first().cloned()).await?;
+    assert_eq!(denied["data"]["flags"], 64);
+    assert_eq!(
+        denied["data"]["content"],
+        "Only the original requester can choose."
+    );
+    assert_eq!(f.snapshot().len(), 1);
+    f.event("INTERACTION_CREATE", click("502", &notice, REQUESTER, 0))?;
+    f.event("INTERACTION_CREATE", click("503", &notice, REQUESTER, 1))?;
+    let output = until(|| {
+        f.snapshot()
+            .into_iter()
+            .find(|r| r.body["content"] == "Approved result")
+    })
+    .await?;
+    assert_eq!(output.body["message_reference"]["message_id"], "401");
+    assert_eq!(output.channel, "101");
+    until(|| {
+        f.remote
+            .callbacks
+            .lock()
+            .ok()?
+            .iter()
+            .any(|r| r["data"]["content"] == "A choice was already recorded.")
+            .then_some(())
+    })
+    .await?;
+    assert_eq!(f.snapshot().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn discord_observes_rate_limits_and_reports_unknown_partial_send_without_retry(
+) -> TestResult<()> {
+    let f = Fixture::new().await?;
+    let generation = f.connect().await?;
+    f.route(&generation, "101", "agent", AGENT).await?;
+    f.workflow("101", "101", false)?;
+    f.ready().await?;
+    f.event(
+        "MESSAGE_CREATE",
+        message("601", "101", REQUESTER, "Rate check"),
+    )?;
+    until(|| (f.snapshot().len() >= 2).then_some(())).await?;
+    let sent = f.snapshot();
+    assert!(sent[1].at.duration_since(sent[0].at) >= Duration::from_millis(500));
+    f.event(
+        "MESSAGE_CREATE",
+        message("602", "101", REQUESTER, "Bucket first"),
+    )?;
+    f.event(
+        "MESSAGE_CREATE",
+        message("603", "101", REQUESTER, "Bucket second"),
+    )?;
+    until(|| (f.snapshot().len() >= 4).then_some(())).await?;
+    let sent = f.snapshot();
+    assert!(sent[3].at.duration_since(sent[2].at) >= Duration::from_millis(500));
+    let content = "X".repeat(2000) + "TAIL";
+    f.event("MESSAGE_CREATE", message("604", "101", REQUESTER, &content))?;
+    let failed = until(|| {
+        let guard = lock(&f.state).ok()?;
+        one(
+            &guard.connection,
+            "SELECT error FROM workflow_runs WHERE status='failed'",
+            [],
+        )
+        .ok()
+        .flatten()
+    })
+    .await?;
+    assert!(string(&failed, "error").contains("1 of 2 parts confirmed"));
+    let status = f.settings("", None, 200).await?;
+    assert_eq!(status["deliveries"][0]["status"], "uncertain");
+    assert_eq!(status["deliveries"][0]["part"], 1);
+    sleep(Duration::from_millis(350)).await;
+    assert_eq!(f.remote.partial.load(Ordering::SeqCst), 1);
+    assert_eq!(f.snapshot().len(), 6);
+    Ok(())
 }
