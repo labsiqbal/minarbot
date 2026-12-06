@@ -1,5 +1,4 @@
-// Adapted from app/src/updateEverything{.logic,Run}.ts and useUpdateEverything.ts.
-// The upstream MIT notice is recorded in app/third-party/provenance.json.
+// Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 #[cfg(feature = "workspace")]
 use super::date;
 use super::{api, discard, kit::*, machines, restore, save, uuid, Query};

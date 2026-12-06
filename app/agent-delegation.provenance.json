@@ -122,7 +122,7 @@
         "symbols": [
           "BotLoopGuard"
         ],
-        "adaptation": "TypeScript per-peer/per-agent durable sliding windows; transport and runtime omitted."
+        "adaptation": "Per-peer/per-agent durable sliding windows; transport and runtime omitted."
       },
       {
         "path": "tools/bot_relay.py",
@@ -134,7 +134,7 @@
         "adaptation": "Durable Minarbot MCP request journal with bounded polling and uncertain-send fence."
       }
     ],
-    "localPath": "app/remote-agents.ts",
+    "localPath": "crates/minarbot-server/src/computer/remote.rs",
     "license": "MIT; notice in agent-delegation.LICENSE",
     "repository": "https://github.com/NousResearch/hermes-agent",
     "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8"
@@ -173,14 +173,11 @@
       }
     ],
     "localPaths": [
-      "app/harness-store.ts",
-      "app/harness.ts",
-      "app/server.ts",
+      "crates/minarbot-server/src/harness/snapshot.rs",
+      "crates/minarbot-server/src/data/history.rs",
       "crates/web/src/conversation/protocol.rs",
-      "crates/web/src/conversation/work_log.rs",
-      "app/src/ui/TurnActivity.tsx",
-      "app/src/ui/AgentConversation.tsx"
+      "crates/web/src/conversation/work_log.rs"
     ],
-    "adaptation": "Minarbot-owned TypeScript snapshot writer and SQLite delivery seam. Latest admitted provider call, ordered segments, provisional/final reconciliation and isolated display failures. Hermes remains read-only logic evidence; no runtime, UI, reasoning, platform transport or quota copied."
+    "adaptation": "Minarbot-owned snapshot writer and SQLite delivery seam. Latest admitted provider call, ordered segments, provisional/final reconciliation and isolated display failures. Hermes remains read-only logic evidence; no runtime, UI, reasoning, platform transport or quota copied."
   }
 }

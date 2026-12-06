@@ -1,3 +1,4 @@
+// Adapted from MIT-licensed code; notice and source in app/composio.provenance.json.
 use crate::{
     connection_ui::*,
     settings_recovery::{Command, Journal, Recovery, UUID},

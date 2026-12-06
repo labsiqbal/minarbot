@@ -1,7 +1,7 @@
+// Adapted from MIT-licensed code; notice and source in app/composio.provenance.json.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-
 const UNCERTAIN:&str="Connected app result is uncertain. Check the target app before starting another task. This action will not be repeated.";
 fn num(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
