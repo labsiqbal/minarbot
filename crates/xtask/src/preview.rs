@@ -72,10 +72,6 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
 }
 
 fn build(root: &Path) -> Result<()> {
-    let app = root.join("app");
-    if !app.join("node_modules").is_dir() {
-        run(Command::new("npm").current_dir(&app).arg("ci"))?;
-    }
     // Previews favour build speed: the dev web client and an incremental,
     // lightly optimized server. Releases build both fully optimized.
     leptos::build_dev(root)?;

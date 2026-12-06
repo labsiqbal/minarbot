@@ -16,6 +16,7 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 axum = "0.8"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["into_owned", "visitor"] }
 minarbot-launcher = { path = "../minarbot-launcher" }
 nix = { version = "0.31", features = ["fs", "signal", "process"] }
 regex = "1"

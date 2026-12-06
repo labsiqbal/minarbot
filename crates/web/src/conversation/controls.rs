@@ -1,113 +1,12 @@
-use super::composer_files::{self, Picks};
+use super::composer_files;
+use super::recording::recording_control;
 use super::*;
 use serde_json::json;
 use web_sys::HtmlFormElement;
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation)]
-    fn record(
-        state: &js_sys::Function,
-        file: &js_sys::Function,
-        error: &js_sys::Function,
-    ) -> js_sys::Array;
-}
-
 pub(super) fn dialog_open(dialog: NodeRef<leptos::html::Dialog>) {
     if let Some(dialog) = dialog.get_untracked() {
         let _ = dialog.show_modal();
-    }
-}
-
-type Recording = (
-    js_sys::Array,
-    Closure<dyn FnMut(String)>,
-    Closure<dyn FnMut(web_sys::File)>,
-    Closure<dyn FnMut(String)>,
-);
-
-fn recording_control(
-    chat: Chat,
-    recording: RwSignal<&'static str>,
-    uploading: RwSignal<bool>,
-    file_names: Picks,
-) -> impl IntoView {
-    let icons = use_context::<Icons>().unwrap_or_default();
-    let session = StoredValue::new_local(None::<Recording>);
-    let started = RwSignal::new(0.0f64);
-    let elapsed = RwSignal::new(0u64);
-    let invoke = move |index| {
-        session.with_value(|session| {
-            if let Some((actions, _, _, _)) = session {
-                if let Ok(action) = actions.get(index).dyn_into::<js_sys::Function>() {
-                    let _ = action.call0(&wasm_bindgen::JsValue::NULL);
-                }
-            }
-        });
-    };
-    let unload = window_event_listener(leptos::ev::pagehide, move |_| invoke(1));
-    on_cleanup(move || {
-        unload.remove();
-        invoke(1);
-    });
-    Effect::new(move |_| {
-        if recording.get() != "recording" {
-            return;
-        }
-        let timer = set_interval_with_handle(
-            move || {
-                elapsed.set(
-                    ((js_sys::Date::now() - started.get_untracked()) / 1000.0).max(0.0) as u64,
-                );
-            },
-            Duration::from_millis(250),
-        )
-        .ok();
-        on_cleanup(move || {
-            if let Some(timer) = timer {
-                timer.clear();
-            }
-        });
-    });
-    view! {
-        <span class="voice-input">
-            <button type="button" class="k-icon-btn" aria-label="Record audio" title="Record audio"
-                hidden=move || recording.get() != "idle" || chat.locked() || uploading.get() || chat.files.with(|files| files.len() >= MAX_FILES)
-                on:click=move |_| {
-                    if recording.get_untracked() != "idle" || chat.locked() || uploading.get_untracked() { return }
-                    elapsed.set(0);
-                    let state = Closure::<dyn FnMut(String)>::new(move |state: String| {
-                        let state = match state.as_str() {
-                            "requesting" => "requesting",
-                            "recording" => { started.try_set(js_sys::Date::now()); "recording" }
-                            "stopping" => "stopping",
-                            _ => "idle",
-                        };
-                        recording.try_set(state);
-                    });
-                    let file = Closure::<dyn FnMut(web_sys::File)>::new(move |file| {
-                        if !chat.files.is_disposed() { composer_files::upload_files(chat, vec![file], uploading, file_names); }
-                    });
-                    let error = Closure::<dyn FnMut(String)>::new(move |error| { chat.error.try_set(error); });
-                    let actions = record(state.as_ref().unchecked_ref(), file.as_ref().unchecked_ref(), error.as_ref().unchecked_ref());
-                    session.set_value(Some((actions, state, file, error)));
-                }><span class="appearance-icon" inner_html=icons.mic></span></button>
-            <span class="voice-input__pill" role="group" aria-label="Audio recording" hidden=move || recording.get() == "idle">
-                <span class="voice-input__dot" aria-hidden="true" hidden=move || recording.get() != "recording"></span>
-                <span class="voice-input__timer" role="timer" aria-label="Recording duration">
-                    {move || match recording.get() {
-                        "recording" => { let seconds = elapsed.get(); format!("{}:{:02}", seconds / 60, seconds % 60) }
-                        "requesting" => "Connecting…".into(),
-                        _ => "Finishing…".into(),
-                    }}
-                </span>
-                <button type="button" class="k-icon-btn" aria-label="Stop recording" hidden=move || recording.get() != "recording"
-                    on:click=move |_| invoke(0)><span class="appearance-icon" inner_html=icons.stop></span></button>
-                <button type="button" class="k-icon-btn" aria-label="Cancel recording" on:click=move |_| invoke(1)>
-                    <span class="appearance-icon" inner_html=icons.close></span>
-                </button>
-            </span>
-        </span>
     }
 }
 
