@@ -367,7 +367,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                 }))}
                 {header(chat, config, search_dialog, memory_open, summary_open)}
             </main>
-            {panels::right_panel(chat)}
+            {details_panel::right_panel(chat)}
         </div>
         {history::search_all(chat, search_dialog)}
         {room_settings}
