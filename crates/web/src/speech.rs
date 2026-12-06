@@ -9,6 +9,10 @@ use web_sys::SpeechSynthesisVoice;
 pub const ENABLED: &str = "minarbot.speech.enabled.v1";
 /// The chosen local voice, as [`voice_key`].
 pub const VOICE: &str = "minarbot.speech.voice.v1";
+/// Fired on the window after [`save`] changes a preference: `storage`
+/// events reach only other tabs, and an open conversation must follow
+/// Settings > General in this one.
+pub const SAVED: &str = "minarbot:speech-saved";
 /// Longest saved voice key Minarbot accepts, in UTF-16 code units.
 const MAX_VOICE: usize = 2000;
 /// Longest answer read aloud, in UTF-16 code units.
@@ -80,14 +84,22 @@ pub fn preference() -> Option<(bool, String)> {
     Some((enabled, voice))
 }
 
-/// Saves one preference; `false` when storage refused it.
+/// Saves one preference and announces it with [`SAVED`]; `false` when
+/// storage refused it.
 pub fn save(key: &str, value: &str) -> bool {
-    window()
+    let window = window();
+    let saved = window
         .local_storage()
         .ok()
         .flatten()
         .and_then(|storage| storage.set_item(key, value).ok())
-        .is_some()
+        .is_some();
+    if saved {
+        if let Ok(event) = web_sys::Event::new(SAVED) {
+            let _ = window.dispatch_event(&event);
+        }
+    }
+    saved
 }
 
 #[cfg(test)]
