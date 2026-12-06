@@ -28,7 +28,7 @@ jobs:
       - name: Install test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev libsqlite3-dev poppler-utils libwebkit2gtk-4.1-dev
+          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils libwebkit2gtk-4.1-dev
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       - run: cargo fmt --check
@@ -67,7 +67,7 @@ jobs:
       - name: Install test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev libsqlite3-dev poppler-utils
+          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       # Workspace-wide builds keep dependency features identical to the cached ones.
