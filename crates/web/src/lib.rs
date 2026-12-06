@@ -29,7 +29,6 @@ mod mascot;
 mod mcp_connections;
 #[cfg(not(feature = "hub"))]
 mod memory;
-mod messaging_connections;
 mod onboarding;
 mod pairing;
 mod panel_resize;

@@ -264,7 +264,6 @@ mod tests {
             auth: None,
             events: crate::events::Hub::new(),
             turns: crate::turns::Runtime::default(),
-            whatsapp: Default::default(),
             trial_pending: Arc::default(),
         };
         Ok((scratch, state))

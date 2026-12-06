@@ -30,7 +30,6 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 **Automation**
 - Routines: run an agent once, daily, on weekdays, weekly, every N minutes or on a cron schedule, bound to a project, with results posted to a section or a chat.
 - Workflows: a graph editor with agent, model, condition, approval, wait, parallel and output steps, plus an inbox and webhooks.
-- Slack and Telegram integrations.
 - A run inspector, and a "Needs you" list with notifications for agents waiting on you.
 
 **Machines**
@@ -118,7 +117,6 @@ Choose **Routines** → **New from template**. Register the URL from **Webhook s
 
 | Template | Source configuration |
 | --- | --- |
-| Slack message | Events API message subscriptions. Save the app’s signing secret in Minarbot before registering the URL. Bot messages are ignored. |
 | Linear issue | Issue webhooks and their signing secret. |
 | Sentry alert | Internal integration issue alert action and the integration’s client secret. |
 | GitHub issue | Repository webhook with content type \`application/json\` and the Issues event. Use the same secret on both sides. |

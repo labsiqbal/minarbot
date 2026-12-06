@@ -385,7 +385,6 @@ fn overview(project: Project) -> impl IntoView {
     let mcp_first_page = StoredValue::new(None);
     let apps_catalog = StoredValue::new(None);
     let environment_data = StoredValue::new(None);
-    let messaging = RwSignal::new(false);
     let items = if archived {
         vec![management::restore_item(commands, project.get_value())]
     } else {
@@ -397,22 +396,8 @@ fn overview(project: Project) -> impl IntoView {
                     edit(false);
                 }),
             ),
-            MenuItem::new(
-                "Discord and WhatsApp",
-                UiAction::new(move |()| messaging.set(true)),
-            ),
             management::archive_item(commands, project.get_value(), "Archive project"),
         ]
-    };
-    let messaging_dialog = move || {
-        messaging.get().then(|| {
-            view! {
-                <ui::Modal title="Discord and WhatsApp".into() size="lg" close=UiAction::new(move |()| messaging.set(false))>
-                    {crate::messaging_connections::discord()}
-                    {crate::messaging_connections::whatsapp()}
-                </ui::Modal>
-            }
-        })
     };
     view! {
         <div class="page legacy is-wide"><div class="k-page bs-root project-home">
@@ -422,7 +407,6 @@ fn overview(project: Project) -> impl IntoView {
                     <Menu label="Project menu" disabled=move || commands.journal.locked() items=items />
                 </div>
             </header>
-            {messaging_dialog}
             {commands.recovery()}
             <div class="k-tabs">
                 <div class="k-tabs__list" role="tablist" aria-label="Project sections"

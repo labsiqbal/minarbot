@@ -81,7 +81,6 @@ fn app(home: &ProbeHome, origin: &str) -> db::Result<AppState> {
         auth: None,
         events: crate::events::Hub::new(),
         turns: super::super::Runtime::default(),
-        whatsapp: Default::default(),
         trial_pending: Arc::default(),
     })
 }

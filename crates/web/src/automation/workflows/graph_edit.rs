@@ -113,18 +113,12 @@ pub(super) fn complete_graph(graph: &Value) -> bool {
                     "output" => {
                         node.get("channel")
                             .is_none_or(|value| valid_id(text(value)))
-                            && node.get("discordChannel").is_none_or(|value| {
-                                text(value).parse::<u64>().is_ok_and(|id| id > 0)
-                            })
+                            && node.get("discordChannel").is_none()
                     }
                     _ => true,
                 }
         })
-        && graph.get("trigger").is_none_or(|trigger| {
-            text(&trigger["channel"])
-                .parse::<u64>()
-                .is_ok_and(|id| id > 0)
-        })
+        && graph.get("trigger").is_none()
 }
 
 pub(super) fn focus_node(attribute: &str, id: &str) {

@@ -53,7 +53,6 @@ pub(crate) struct AppState {
     auth: Option<auth::Auth>,
     events: events::Hub,
     turns: turns::Runtime,
-    whatsapp: Arc<connectors::whatsapp::Runtime>,
     computer: Arc<computer::Manager>,
     pub(crate) trial_pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -624,12 +623,6 @@ async fn main() -> db::Result<()> {
         }
         return computer::devices::host::run().await;
     }
-    if std::env::args().nth(1).as_deref() == Some("--connector-journal-config") {
-        return connectors::runner::journal();
-    }
-    if std::env::args().nth(1).as_deref() == Some("--connector-config") {
-        return connectors::runner::run().await;
-    }
     if std::env::args().nth(1).as_deref() == Some("mail-keyring") {
         return connectors::mail::keyring_command(&std::env::args().skip(2).collect::<Vec<_>>());
     }
@@ -693,6 +686,7 @@ async fn main() -> db::Result<()> {
             files::init_canonical(&guard.connection)?;
             automation::project::initialize(&guard.connection).map_err(|e| e.message)?;
         }
+        connectors::remove_retired_keys(&config.database);
         data::agent_folders::warn_unknown_bindings(&config, &guard.connection)
             .map_err(|e| e.message)?;
         events.watch(&guard.connection);
@@ -727,7 +721,6 @@ async fn main() -> db::Result<()> {
         events,
         trial_pending,
         turns: turns::Runtime::new()?,
-        whatsapp: Default::default(),
         computer: computer.clone(),
     };
     if state.auth.is_none() {
@@ -775,9 +768,7 @@ async fn main() -> db::Result<()> {
         }
     });
     let shutdown_state = state.clone();
-    let discord_task = connectors::discord::start(state.clone());
     let connector_maintenance = connectors::mail::start(state.clone());
-    let whatsapp_maintenance = connectors::whatsapp::start(state.clone());
     let router = Router::new()
         .merge(computer::routes())
         .merge(harness::routes())
@@ -872,8 +863,6 @@ async fn main() -> db::Result<()> {
     conversation_maintenance.abort();
     codegraph_task.abort();
     connector_maintenance.abort();
-    discord_task.abort();
-    whatsapp_maintenance.abort();
     for task in computer_maintenance {
         task.abort();
     }

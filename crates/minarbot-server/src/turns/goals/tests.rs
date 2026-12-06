@@ -46,7 +46,6 @@ impl Fixture {
                 auth: None,
                 events: crate::events::Hub::new(),
                 turns: Runtime::default(),
-                whatsapp: Default::default(),
                 trial_pending: Default::default(),
                 computer,
             },

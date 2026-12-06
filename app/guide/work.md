@@ -1,6 +1,6 @@
 # Routines
 
-Open [[routines]] and choose **New routine**, or **New from template** (Slack message, Linear issue, Sentry alert, GitHub issue or Schedule). Select the owner agent, which cannot change later, enter the task, and choose a trigger:
+Open [[routines]] and choose **New routine**, or **New from template** (Linear issue, Sentry alert, GitHub issue or Schedule). Select the owner agent, which cannot change later, enter the task, and choose a trigger:
 
 - **Schedule**: once, every day, weekdays, weekly, every N hours or minutes, or custom cron. It uses the General time zone unless the routine sets its own.
 - **Manual**: on demand with **Run now**.
@@ -16,9 +16,11 @@ Open [[workflows]] and create a workflow from a **Starting agent**. Add steps (u
 - Agent and Model steps do the work. A Parallel step runs 2-8 branches.
 - A Condition step matches text or asks a model.
 - Approval steps wait for the user, and Wait for event steps wait for a signed event.
-- Output sends the result to the workflow inbox, a project section or Discord.
+- Output sends the result to the workflow inbox or a project section.
 
-The trigger is Manual or a Discord message. **Step limit** stops loops. The draft autosaves. Use **Import graph** or **Export graph** for JSON.
+**Step limit** stops loops. The draft autosaves. Use **Import graph** or **Export graph** for JSON.
+
+Workflows that used a removed chat app still open in the editor. Remove the old trigger or choose a new output destination to run the workflow again. Minarbot turns off affected schedules and keeps the results of unfinished runs, which it marks as failed. Save the workflow before turning its schedule back on. Routines that used a removed chat app webhook are disabled until you configure a trigger and enable them.
 
 A saved workflow runs with **Workflow input**. The run graph has **Retry failed step**, **Approve step** or **Reject step**, and **Cancel workflow**. A workflow can also have a schedule, a webhook (events during an active run are skipped) and saved versions to restore. **Results inbox** collects outputs.
 
@@ -39,6 +41,6 @@ Project tabs:
 - **Environment**: secret variables used in project runs, optionally exposed to the agent computer.
 - **MCP**: MCP connections only this project uses.
 
-The project menu has Edit project, **Discord and WhatsApp**, and Archive project. Archiving makes sections and conversations read-only, and **Restore project** reverses it.
+The project menu has Edit project and Archive project. Archiving makes sections and conversations read-only, and **Restore project** reverses it.
 
 Guide can propose a project, a member or a section with `create_project`, `add_project_member` and `add_project_section`. Pick members with `list_guide_agents`; find project IDs and revisions with `list_projects` and `read_project`. The card lists each member's access, and Apply confirms it.

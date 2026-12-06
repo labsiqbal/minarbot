@@ -214,6 +214,21 @@ const NOT_CREATED: &[&str] = &[
     "web_search_settings",
 ];
 
+const RETIRED_CHAT_TABLES: &[&str] = &[
+    "discord_bot",
+    "discord_choices",
+    "discord_events",
+    "discord_jobs",
+    "discord_outbox",
+    "discord_routes",
+    "whatsapp_chats",
+    "whatsapp_inbox",
+    "whatsapp_link",
+    "whatsapp_outbox",
+    "whatsapp_prompts",
+    "whatsapp_session",
+];
+
 fn diff(actual: &Value, expected: &Value) -> String {
     let names = |value: &Value| -> Vec<String> {
         value["objects"]
@@ -232,8 +247,8 @@ fn diff(actual: &Value, expected: &Value) -> String {
 
 async fn fresh_startup_extends_the_schema_and_reopens_its_data_unchanged(mode: Mode) -> Result<()> {
     let (frozen, full) = expected(mode)?;
-    let current = without(&full, NOT_CREATED);
-    let upgraded_current = without(&full, DROPPED_BY_UPGRADE);
+    let current = without(&without(&full, NOT_CREATED), RETIRED_CHAT_TABLES);
+    let upgraded_current = without(&without(&full, DROPPED_BY_UPGRADE), RETIRED_CHAT_TABLES);
     let fresh = TestRoot::new()?;
     start_and_close(&fresh, mode).await?;
     {

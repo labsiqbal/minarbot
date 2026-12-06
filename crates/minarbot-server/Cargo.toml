@@ -28,7 +28,7 @@ base64 = "0.22"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }
 rusqlite = { workspace = true, features = ["functions", "backup", "hooks"] }
-reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls", "multipart", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls", "stream"] }
 sha1 = "0.10"
 sha2 = "0.10"
 url = "2"
@@ -51,7 +51,6 @@ idna = "1"
 moxcms = "0.8"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"
-whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }

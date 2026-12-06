@@ -6,13 +6,6 @@ Open [[settings.providers]] and choose **Add provider**: Codex, Claude, Hermes, 
 
 Open [[settings.connected-apps]] to set up Composio, choose an app, and sign in to it. Finish sign-in in the browser. An app's detail has **Accounts** (**Disconnect**), **Agent access** (a switch per agent) and **Allowed actions**, the saved "Always allow" approvals, each with **Ask next time**. **Replace key** in Integration setup resets accounts, access and saved approvals. Projects have their own **Connected apps** tab.
 
-# Discord and WhatsApp
-
-Both live in [[settings.connected-apps]] and in a project's menu under **Discord and WhatsApp**.
-
-- Discord: enter a **Bot token** and **Connect Discord**. The bot needs Message Content Intent. **Add route** sends a channel, thread or DM, from allowed user IDs, to an agent or a project section. Workflows can start from and post to Discord.
-- WhatsApp: **Link WhatsApp** shows a QR code to scan in WhatsApp → Linked devices. It is an unofficial WhatsApp Web link, and WhatsApp can ban the number. **Chat mappings** send each chat to an agent or section, with optional **Transcribe voice notes**.
-
 # MCP connections
 
 Open [[settings.mcp]] and choose **Add connection** to add a remote MCP server. It needs an HTTPS URL (or loopback HTTP) and an optional bearer token, entered separately from the URL. Test and save it, then grant each agent the specific tools, resources and prompts it may use. A project's **MCP** tab adds connections that only that project's conversations use. Local stdio servers need an HTTP bridge first. Agents reach granted MCP tools through `list_mcp_tools` and `call_mcp_tool`. MCP servers added to a provider's own config (`.mcp.json`, `~/.claude`, Codex `config.toml`) are not managed by Minarbot.

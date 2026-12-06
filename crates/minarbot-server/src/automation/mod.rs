@@ -5,6 +5,8 @@ pub(crate) mod project;
 mod routines;
 pub(crate) mod schedule;
 pub mod scripts;
+#[cfg(test)]
+mod upgrade_tests;
 mod webhooks;
 pub(crate) mod workflows;
 
@@ -73,7 +75,15 @@ pub fn initialize(db: &Connection) -> Result<()> {
         db.execute_batch("ALTER TABLE routine_runs ADD COLUMN source TEXT NOT NULL DEFAULT 'scheduled'; UPDATE routine_runs SET source='test' WHERE scheduled_at IS NULL;")?;
     }
     db.execute_batch("WITH missing AS MATERIALIZED (SELECT DISTINCT run,parallel_group FROM workflow_steps s WHERE parallel_group IS NOT NULL AND NOT EXISTS(SELECT 1 FROM workflow_parallel_members m WHERE m.run=s.run AND m.group_seq=s.parallel_group)) INSERT INTO workflow_parallel_members SELECT s.run,s.parallel_group,row_number() OVER(PARTITION BY s.run,s.parallel_group ORDER BY s.seq),s.seq FROM workflow_steps s JOIN missing ON missing.run=s.run AND missing.parallel_group=s.parallel_group;")?;
-    Ok(())
+    transaction(db, || {
+        db.execute_batch(include_str!("retired-chat-automation.sql"))?;
+        db.execute(
+            "UPDATE workflow_steps SET status='failed',detail=? WHERE status IN('waiting','approval')
+             AND run IN (SELECT id FROM workflow_runs WHERE status='failed' AND error=?)",
+            [workflows::validation::REMOVED_CONNECTION; 2],
+        )?;
+        Ok(())
+    })
 }
 
 /// Run conversations used to end in a UTC timestamp
@@ -325,29 +335,6 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
     };
     Ok(crate::json_response(status, value))
 }
-pub(crate) fn connector_workflow_command(
-    state: &AppState,
-    path: &str,
-    value: &Value,
-) -> Result<()> {
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let db = &guard.connection;
-    let parts: Vec<_> = path.split('/').skip(1).collect();
-    transaction(db, || {
-        workflows::route(
-            state,
-            db,
-            path,
-            &parts,
-            &Method::POST,
-            &[],
-            &HeaderMap::new(),
-            value,
-        )?;
-        Ok(())
-    })
-}
-
 pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut events = state.events.subscribe();

@@ -241,7 +241,6 @@ fn app(icons: &Icons, groups: &[SettingsGroup], colors: Value) -> Result<Value> 
         ("calendar", "CalendarDays"),
         ("undo", "Undo2"),
         ("redo", "Redo2"),
-        ("slack", "Hash"),
         ("linear", "ListTodo"),
         ("sentry", "Siren"),
         ("github", "CircleDot"),

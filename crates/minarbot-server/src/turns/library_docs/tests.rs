@@ -131,7 +131,6 @@ fn app(home: &ProbeHome) -> db::Result<(AppState, Value)> {
         auth: None,
         events: crate::events::Hub::new(),
         turns: super::super::Runtime::default(),
-        whatsapp: Default::default(),
         trial_pending: Arc::default(),
     };
     let turn = json!({"id":"turn", "agent":AGENT, "thread":"thread"});

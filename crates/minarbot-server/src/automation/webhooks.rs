@@ -323,9 +323,6 @@ pub async fn incoming(state: &AppState, request: Request) -> Result<Response> {
         let event = if let Some(source) = source {
             match native::receive(state, &h, source, &headers, &bytes)? {
                 native::Delivery::Event(event) => event,
-                native::Delivery::Challenge(challenge) => {
-                    return Ok((200, json!({"challenge":challenge})))
-                }
                 native::Delivery::Ignore => {
                     return Ok((
                         202,
