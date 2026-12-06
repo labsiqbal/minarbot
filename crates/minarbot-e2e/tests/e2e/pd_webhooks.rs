@@ -1,4 +1,4 @@
-//! Routine webhooks (port of `app/webhooks.test.ts`).
+//! Routine webhooks.
 
 use minarbot_testkit::{
     http::{Method, Reply as Exchange},

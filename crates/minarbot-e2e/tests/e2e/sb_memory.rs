@@ -1,5 +1,5 @@
-//! Scoped recall, history, reflection, standing answers and the Memory model
-//! (port of `app/memory-reflect.test.ts`).
+//! Scoped recall, history, reflection, standing answers and the Memory
+//! model.
 
 use crate::sb_support::{after_tool, id, last_result, reminder, settle};
 use minarbot_testkit::{

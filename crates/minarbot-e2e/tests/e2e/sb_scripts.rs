@@ -1,5 +1,4 @@
-//! Local script token, agent grants, payloads and retry identity (port of
-//! `app/scripts.test.ts`).
+//! Local script token, agent grants, payloads and retry identity.
 
 use crate::sb_support::id;
 use minarbot_testkit::{

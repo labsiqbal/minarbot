@@ -1,4 +1,4 @@
-//! Event waits (port of `app/turn-waits.test.ts`).
+//! Event waits.
 
 use crate::fx_support::{api_agent, gated, id, row, rows, settle, tool_json};
 use minarbot_testkit::{

@@ -1,7 +1,6 @@
 //! Telegram documents: one upload in the requester's thread, retried lost
 //! uploads and turns with the original bytes, script file scope, revoked
-//! uploads, archived threads and PDF faults (port of
-//! `app/telegram-media.test.ts`).
+//! uploads, archived threads and PDF faults.
 
 use crate::rg_media::{
     arm_faults, capture, expected_failure, journal_row, pdf_switch, settle, Recorder,

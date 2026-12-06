@@ -1,5 +1,5 @@
 //! Goals and loops: judging, pauses, limits, routine occurrences and ACP
-//! judge isolation (port of `app/goals.test.ts`).
+//! judge isolation.
 
 use minarbot_testkit::{
     fakes::{self, Fake},

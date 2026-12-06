@@ -1,5 +1,4 @@
-//! Local projects: folders, members, sections and migrations (port of
-//! `app/local-projects.test.ts`).
+//! Local projects: folders, members, sections and migrations.
 
 use minarbot_testkit::{
     backup,

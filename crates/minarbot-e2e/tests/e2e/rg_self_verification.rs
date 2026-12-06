@@ -1,5 +1,5 @@
 //! The done check: one verification nudge, checks before the final answer,
-//! evidence kept out of the reply (port of `app/self-verification.test.ts`).
+//! evidence kept out of the reply.
 
 use crate::sa_support::{lock, tool_json, Shared};
 use minarbot_testkit::{

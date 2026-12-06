@@ -1,7 +1,6 @@
 //! Turn input and workspace tools: attachment-only messages in direct chats,
 //! side threads and rooms, and workspace file tools bound to the agent's
-//! folder (ports of `app/attachment-only.test.ts` and the tool cases of
-//! `app/workspace-files.test.ts`, #89 triage).
+//! folder.
 
 use minarbot_testkit::{
     http::Method,

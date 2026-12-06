@@ -1,5 +1,4 @@
-//! Agent deletion (port of `app/agent-delete.test.ts`). Visibility is in
-//! [`crate::fx_agent_visibility`].
+//! Agent deletion. Visibility is in [`crate::fx_agent_visibility`].
 
 use crate::fx_support::{api_agent, gated, id, settle};
 use minarbot_testkit::{

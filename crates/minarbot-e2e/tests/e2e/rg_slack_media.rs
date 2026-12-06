@@ -1,6 +1,5 @@
 //! Slack file shares: exact byte snapshots, retried uploads and turns
-//! without duplicate work, refusals, captions with commands, PDF faults
-//! (port of `app/slack-media.test.ts`).
+//! without duplicate work, refusals, captions with commands, PDF faults.
 
 use crate::rg_media::{
     arm_faults, capture, expected_failure, journal, journal_row, pdf_switch, settle, Recorder,

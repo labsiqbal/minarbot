@@ -1,5 +1,4 @@
-//! Conversation output files, panel requests and owner deletion (port of
-//! `app/rust-file-output-panel.test.ts`).
+//! Conversation output files, panel requests and owner deletion.
 
 use crate::sa_support::{id, lock, offers, raw, tool_json, turn_tool_results, Shared};
 use minarbot_testkit::{

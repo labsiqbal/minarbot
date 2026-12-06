@@ -1,13 +1,7 @@
 //! Streaming, tool recovery, models and cancellation through one provider
-//! instance (port of `app/gemini.test.ts`).
-//!
-//! #87 removed the Gemini API client: `x-goog-api-key`, `generateContent`
-//! payloads, `thoughtSignature` replay, `maxOutputTokens` and the
-//! `MAX_TOKENS` finish rule are gone. The behaviour the case wrapped around
-//! them carries over against the instance: the model catalog, a tool
-//! artifact, a held tool step that resumes after restart without running the
-//! tool again, cancellation of a held request, and streamed and unary
-//! answers.
+//! instance: the model catalog, a tool artifact, a held tool step that
+//! resumes after restart without running the tool again, cancellation of a
+//! held request, and streamed and unary answers.
 
 use crate::sb_support::{after_tool, id, reminder, settle};
 use minarbot_testkit::{

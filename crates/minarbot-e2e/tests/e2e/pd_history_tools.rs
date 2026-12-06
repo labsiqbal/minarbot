@@ -1,4 +1,4 @@
-//! Agent history tools (port of `app/history-tools.test.ts`).
+//! Agent history tools.
 
 use minarbot_testkit::{
     db::Fixture,

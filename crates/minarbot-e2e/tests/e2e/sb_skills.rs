@@ -1,5 +1,4 @@
-//! Skill folders: validation, revisions and pinned file tools (port of
-//! `app/skill-files.test.ts`).
+//! Skill folders: validation, revisions and pinned file tools.
 
 use crate::sb_support::{after_tool, id, last_result, settle};
 use minarbot_testkit::{
@@ -26,12 +25,10 @@ fn with(extra: Value) -> Value {
     files
 }
 
-/// The Node case called the TypeScript parser (`app/shared/skill-files.ts`).
-/// The Rust server validates the same folder in `crates/shared/skill_files.rs`
-/// behind `POST /api/skills`, so each input is checked there; a rejected
-/// folder stores nothing. The export-bundle and draft-restore checks tested
-/// browser modules (`exportedSkillFiles`, `restoreSkillCommand`) that the
-/// Leptos importer (`crates/web/src/skill_import.rs`) replaced.
+/// The server validates each folder in `crates/shared/skill_files.rs`
+/// behind `POST /api/skills`; a rejected folder stores nothing. Export
+/// bundles and draft restores belong to the web client's importer
+/// (`crates/web/src/skill_import.rs`).
 #[tokio::test]
 async fn skill_folders_preserve_exact_files_and_reject_invalid_or_unsupported_inputs_as_a_whole(
 ) -> Result<()> {

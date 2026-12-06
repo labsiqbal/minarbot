@@ -1,6 +1,5 @@
-//! Signed infrastructure fence for canonical restore activation (port of
-//! `app/restore-fence.test.ts`). Each test drives the real
-//! `minarbot-server restore ...` operator commands.
+//! Signed infrastructure fence for canonical restore activation. Each test
+//! drives the real `minarbot-server restore ...` operator commands.
 
 use minarbot_testkit::{
     canonical::Canonical,

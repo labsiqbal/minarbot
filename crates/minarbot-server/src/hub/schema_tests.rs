@@ -1,5 +1,5 @@
-//! Port of `app/schema.test.ts` "fresh Rust hub startup preserves the 85373b3
-//! schema and applies extensions".
+//! A fresh hosted hub starts with the frozen 85373b3 schema and applies the
+//! Rust extensions.
 
 use super::*;
 use std::{fs, os::unix::fs::DirBuilderExt};

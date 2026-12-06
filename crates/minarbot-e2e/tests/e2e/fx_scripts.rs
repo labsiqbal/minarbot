@@ -1,5 +1,4 @@
-//! Script discovery and script messages (ports of
-//! `app/script-discovery.test.ts` and `app/script-messages.test.ts`).
+//! Script discovery and script messages.
 
 use crate::fx_support::{api_agent, gated, id, statuses, terminal};
 use minarbot_testkit::{

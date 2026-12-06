@@ -1,11 +1,10 @@
-//! Paired machines, ported from `app/machines.test.ts` (#89).
+//! Paired machines.
 //!
-//! Every Node server had a computer bridge; tests that need
-//! `refreshMachines`, a fake peer token issuer or the manual machine clock
-//! start one with [`MachineBridge`]. Peer HTTP then flows through the
-//! bridge's `peer-http` operation exactly as before. Tests without those
-//! needs talk peer to peer directly, which exercises the product's own
-//! HTTP client. Servers use the real clock, as the Node suite did.
+//! Tests that need `refreshMachines`, a fake peer token issuer or the
+//! manual machine clock start a computer bridge with [`MachineBridge`];
+//! peer HTTP then flows through the bridge's `peer-http` operation. Tests
+//! without those needs talk peer to peer directly, which exercises the
+//! product's own HTTP client. Servers use the real clock.
 
 use crate::pr_support::{
     call, command, first_machine, leaks, machines, pair, pause, peer_call, port, restart_same_port,

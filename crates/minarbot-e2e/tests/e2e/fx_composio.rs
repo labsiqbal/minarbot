@@ -1,5 +1,5 @@
-//! Connected apps through Composio (ports of `app/composio.test.ts` and the
-//! Composio case of `app/rust-connectors.test.ts`).
+//! Connected apps through Composio: catalog, accounts, keys, grants,
+//! approvals and fenced uncertain writes.
 
 use crate::fx_support::{id, row, tool_json};
 use minarbot_testkit::{
@@ -21,7 +21,7 @@ use std::sync::{
 
 const CANARY: &str = "COMPOSIO_CANARY_6vR9pX8m7Q4b";
 
-/// `composioToolName` from `app/test-support/composio-tool-name.ts`.
+/// The tool name the server gives Composio action `slug`.
 pub fn tool_name(slug: &str) -> String {
     format!("composio__{}", &sha256_hex(json!(slug).to_string())[..24])
 }

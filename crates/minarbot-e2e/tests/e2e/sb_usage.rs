@@ -1,5 +1,4 @@
-//! Usage totals and per-call provider accounting (port of
-//! `app/usage.test.ts`).
+//! Usage totals and per-call provider accounting.
 
 use crate::sb_support::{after_tool, id, settle};
 use minarbot_testkit::{

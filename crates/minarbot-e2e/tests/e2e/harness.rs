@@ -1,6 +1,6 @@
 //! Native Codex and Claude Code harness turns: streaming segments, MCP
-//! session lifetime, approvals, crashes, cancellation and resume (port of
-//! `app/harness.test.ts`). Every runtime case runs once per runtime.
+//! session lifetime, approvals, crashes, cancellation and resume. Every
+//! runtime case runs once per runtime.
 
 use minarbot_testkit::{
     fakes::{self, Fake},

@@ -1,12 +1,10 @@
 //! Agents bound to isolated provider instances across channels, side threads,
-//! edits and restart (port of `app/provider-accounts.test.ts`).
+//! edits and restart.
 //!
-//! #87 replaced provider accounts with provider instances. Each Node account
-//! becomes a Codex instance created through `/api/provider-instances`: the
-//! kit's gateway peer as binary, its own scripted model as
-//! `MINARBOT_GATEWAY_BASE_URL` and its own key as the secret
-//! `MINARBOT_PROVIDER_KEY`. Provider families (`x-api-key`,
-//! `x-goog-api-key`) and `/api/models?account=` left with the accounts.
+//! Each agent's instance is a Codex instance created through
+//! `/api/provider-instances`: the kit's gateway peer as binary, its own
+//! scripted model as `MINARBOT_GATEWAY_BASE_URL` and its own key as the
+//! secret `MINARBOT_PROVIDER_KEY`.
 
 use crate::sb_support::{after_tool, id, settle};
 use minarbot_testkit::{

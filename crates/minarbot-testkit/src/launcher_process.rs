@@ -1,5 +1,4 @@
-//! The real `minarbot-launcher` as a child process (the Node
-//! `launcherCommand` spawn in `app/github-updates.test.ts`).
+//! The real `minarbot-launcher` as a child process.
 
 use crate::Result;
 use std::{

@@ -1,5 +1,5 @@
 //! HTTP persistence, idempotent FIFO turns, channel routing, archive and
-//! interrupted recovery (port of the legacy suite `app/test.ts`).
+//! interrupted recovery.
 
 use crate::sb_support::id;
 use minarbot_testkit::{

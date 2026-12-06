@@ -1,6 +1,5 @@
 //! Built-in Craft Anything tools over an agent session and their approval
-//! cards (port of `app/craft-anything.test.ts`; the opt-in live release
-//! case is not a default runtime case).
+//! cards. The opt-in live release case is not a default runtime case.
 
 use crate::{
     fx_support::gated,

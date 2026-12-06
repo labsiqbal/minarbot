@@ -1,4 +1,4 @@
-//! Conversation files and text attachments (port of `app/files.test.ts`).
+//! Conversation files and text attachments.
 
 use minarbot_testkit::{
     http::SplitRequest,

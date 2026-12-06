@@ -1,4 +1,4 @@
-//! Codex `app-server` gateway peer (port of `app/fixtures/fake-gateway-harness.mjs`).
+//! Codex `app-server` gateway peer.
 //!
 //! The server seeds the `codex-test-gateway` provider instance with this
 //! binary when a test configures a gateway ([`crate::ServerConfig::gateway`]).

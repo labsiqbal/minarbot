@@ -1,5 +1,4 @@
-//! External MCP server that accepts an effect and loses its result (the Node
-//! `uncertain-effect` fixture in `app/dispatch.test.ts`).
+//! External MCP server that accepts an effect and loses its result.
 
 use minarbot_testkit::prelude::*;
 use std::sync::{

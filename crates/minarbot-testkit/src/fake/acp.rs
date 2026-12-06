@@ -1,5 +1,4 @@
-//! Agent Client Protocol peer (port of `app/fixtures/fake-acp.mjs`, plus the
-//! inline goal-judge fixture of `app/goals.test.ts`).
+//! Agent Client Protocol peer, which also plays the goal judge.
 //!
 //! JSON-RPC 2.0 over stdio: `initialize`, `authenticate`, `session/new`,
 //! `session/load` (replays one historic chunk that must not reach the

@@ -1,7 +1,6 @@
 //! Model discovery validates the catalog and keeps provider secrets out of
-//! errors (port of `app/models.test.ts`). Since #87 the catalog comes from the
-//! agent's provider instance: the server asks the harness (`model/list`),
-//! which reads the provider's `GET /models`.
+//! errors. The catalog comes from the agent's provider instance: the server
+//! asks the harness (`model/list`), which reads the provider's `GET /models`.
 
 use crate::sa_support::{lock, RawProvider, Shared};
 use minarbot_testkit::{prelude::*, server::Gateway};

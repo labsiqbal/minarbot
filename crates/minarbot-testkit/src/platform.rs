@@ -1,5 +1,4 @@
-//! Fake Slack and Telegram for connector tests (port of
-//! `app/test-support/rust-connector-fixture.ts`).
+//! Fake Slack and Telegram for connector tests.
 //!
 //! [`ConnectorFixture::start`] runs:
 //!

@@ -1,5 +1,5 @@
 //! Telegram connector: question buttons, offline recovery, the side-thread
-//! bridge and the runner (port of `app/telegram.test.ts`).
+//! bridge and the runner.
 
 use crate::sa_support::{lock, RawProvider, Shared};
 use minarbot_testkit::{

@@ -1,5 +1,4 @@
-//! Manual and scheduled routine runs, the routine hub and deletion (port of
-//! `app/routines.test.ts`).
+//! Manual and scheduled routine runs, the routine hub and deletion.
 
 use crate::sa_support::{api_agent, id, lock, offers, web_dist, Shared, DIST_ICON};
 use minarbot_testkit::{

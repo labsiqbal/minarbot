@@ -1,5 +1,4 @@
-//! Memory CRUD, retry receipts, scoped search, bounded context and capacity
-//! (port of `app/memory.test.ts`).
+//! Memory CRUD, retry receipts, scoped search, bounded context and capacity.
 
 use crate::sa_support::{
     after_tool, api_agent, channel, count, id, last_tool_result, offers, settle, side_thread,

@@ -1,5 +1,5 @@
 //! Durable delegation, transfer, cancellation, rejection and recovery in
-//! channels (port of `app/coordination.test.ts`).
+//! channels.
 
 use crate::sa_support::{after_tool, last_tool_result, lock, Shared};
 use minarbot_testkit::{

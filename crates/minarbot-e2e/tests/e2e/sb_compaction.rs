@@ -1,13 +1,11 @@
-//! Incremental history compaction and its fences (port of
-//! `app/compaction.test.ts`).
+//! Incremental history compaction and its fences.
 //!
-//! Since #87 the summary request runs through the agent's provider instance
+//! The summary request runs through the agent's provider instance
 //! (`harness::run` with phase `compaction`); the gateway peer hands the
-//! server's messages to the model unchanged, so the model sees the same
-//! `Summarize conversation history` request the Node provider saw. The Node
-//! check that the summary request carried no `tools` was a direct-client
-//! property: a harness CLI always exposes its MCP server, and the request's
-//! system message forbids tool use.
+//! server's messages to the model unchanged, so the model sees the server's
+//! `Summarize conversation history` request. A harness CLI always exposes its
+//! MCP server, so the request may carry `tools`; its system message forbids
+//! tool use.
 
 use crate::sb_support::{id, settle};
 use minarbot_testkit::{

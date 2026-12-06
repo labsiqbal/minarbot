@@ -1,4 +1,4 @@
-//! Room stream delivery (port of `app/turn-stream.test.ts`, runtime case).
+//! Room stream delivery.
 
 use crate::fx_support::rows;
 use minarbot_testkit::{
@@ -11,8 +11,8 @@ use minarbot_testkit::{
 };
 use std::sync::{Arc, Mutex};
 
-/// `streamWork` from `app/src/ui/transcript.ts`: unfinished stream segments
-/// that are tools or text not still shown as the live partial.
+/// Unfinished stream segments that are tools, or text not still shown as
+/// the live partial.
 fn stream_work(turn: &Value) -> Vec<(String, String)> {
     turn["activity"]["stream"]
         .as_array()

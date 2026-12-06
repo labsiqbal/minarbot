@@ -1,5 +1,5 @@
 //! Shared SQL through `query_data`: schema ownership, host restrictions and
-//! bounded results (port of `app/shared-data.test.ts`).
+//! bounded results.
 
 use crate::sa_support::{after_tool, api_agent, id, lock, Shared};
 use minarbot_testkit::{

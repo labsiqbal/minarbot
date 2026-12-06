@@ -1,6 +1,5 @@
 //! Image attachments: scope, exact bytes, retry identity and bounded
-//! rereading (port of `app/image-attachment.test.ts`, openai-compatible case;
-//! #87 removed the Anthropic and Gemini wire formats).
+//! rereading.
 
 use crate::sa_support::{lock, Shared};
 use minarbot_testkit::{

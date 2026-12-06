@@ -1,5 +1,5 @@
 //! Teammate messages: grouped requests, isolated context, durable receipts
-//! and bounded delivery (port of `app/agent-messages.test.ts`).
+//! and bounded delivery.
 
 use crate::sa_support::{lock, offers, tool_json, turn_tool_results, Shared};
 use minarbot_testkit::{

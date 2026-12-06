@@ -1,6 +1,5 @@
 //! Workspace backups through `POST /api/backup` and restores through
-//! `minarbot-server restore workspace` (the former
-//! `app/test-support/backup.ts` `restoreWorkspace`).
+//! `minarbot-server restore workspace`.
 
 use crate::{server::server_binary, Result, Server, TestRoot};
 use serde_json::{json, Value};

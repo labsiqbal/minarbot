@@ -1,6 +1,5 @@
-//! Slack and Telegram connectors (ports of `app/connector-task-files.test.ts`,
-//! `app/workflow-files.test.ts` and the journal and runner cases of
-//! `app/rust-connectors.test.ts`).
+//! Slack and Telegram connectors: task and workflow files, the connector
+//! journal and the connector runner.
 
 use crate::fx_support::{id, rows};
 use minarbot_testkit::{

@@ -1,5 +1,4 @@
-//! Shared data tables over agent tools and HTTP (port of
-//! `app/shared-data-http.test.ts`).
+//! Shared data tables over agent tools and HTTP.
 
 use minarbot_testkit::{
     backup,

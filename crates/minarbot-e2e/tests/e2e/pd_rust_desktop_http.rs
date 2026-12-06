@@ -1,4 +1,4 @@
-//! Agent Computer over MCP and HTTP (port of `app/rust-desktop-http.test.ts`).
+//! Agent Computer over MCP and HTTP.
 
 use minarbot_testkit::{
     base64::{engine::general_purpose::STANDARD, Engine},

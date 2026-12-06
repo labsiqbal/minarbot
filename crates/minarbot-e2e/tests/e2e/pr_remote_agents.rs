@@ -1,12 +1,10 @@
-//! Remote agents across two paired servers, ported from
-//! `app/remote-agents.test.ts` (#89).
+//! Remote agents across two paired servers.
 //!
-//! Both servers ask one [`AsyncModel`], like the Node fixture's shared
-//! provider; agents bind it with `runtime: "api"` (the gateway peer). Each
-//! server has a [`MachineBridge`], as every Node server did, so peer HTTP
-//! (including the remote MCP calls) flows through the bridge. The Node
-//! cases that patched `globalThis.fetch` hook the same requests with a
-//! bridge [`Extra`] operation.
+//! Both servers ask one shared [`AsyncModel`]; agents bind it with
+//! `runtime: "api"` (the gateway peer). Each server has a
+//! [`MachineBridge`], so peer HTTP (including the remote MCP calls) flows
+//! through the bridge, and cases that intercept peer requests hook them
+//! with a bridge [`Extra`] operation.
 
 use crate::pr_support::{call, command, first_machine, leaks, pause, restart_same_port};
 use minarbot_testkit::{

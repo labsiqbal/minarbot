@@ -1,6 +1,4 @@
-//! Telegram and Slack connector fixture (port of
-//! `app/test-support/rust-connector-fixture.ts`, `rust-connectors-runner.ts`
-//! and `connector-journal-command.ts`).
+//! Telegram and Slack connector fixture.
 //!
 //! [`Connector`] runs `minarbot-server --connector-config` against two
 //! loopback servers it owns:

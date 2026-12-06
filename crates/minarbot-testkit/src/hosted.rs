@@ -1,13 +1,11 @@
 //! Fresh hosted (canonical) server with Clerk session tokens.
 //!
-//! Port of the `fixture()` of `app/two-process.test.ts` and
-//! `startCanonicalApp`: a canonical-mode server on a fixed loopback port
-//! (its public origin must match the Clerk `azp`), a canonical bridge for
-//! routine webhook keys (in memory, with fault switches) and Clerk lookups
-//! (unavailable, as the Node fixture's offline Clerk client was), and RS256
-//! session tokens signed with the kit's test-only key. Unlike
-//! [`crate::canonical::Canonical`], the database starts empty and accounts
-//! are provisioned by the server on first use.
+//! A canonical-mode server on a fixed loopback port (its public origin must
+//! match the Clerk `azp`), a canonical bridge for routine webhook keys (in
+//! memory, with fault switches) and Clerk lookups (always unavailable, as for
+//! an offline Clerk client), and RS256 session tokens signed with the kit's
+//! test-only key. Unlike [`crate::canonical::Canonical`], the database starts
+//! empty and accounts are provisioned by the server on first use.
 
 use crate::{
     bridge::{Bridge, BridgeError},

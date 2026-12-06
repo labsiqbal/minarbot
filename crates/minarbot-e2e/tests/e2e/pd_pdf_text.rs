@@ -1,4 +1,4 @@
-//! PDF text extraction in previews and messages (port of `app/pdf-text.test.ts`).
+//! PDF text extraction in previews and messages.
 
 use minarbot_testkit::{
     http::Method,

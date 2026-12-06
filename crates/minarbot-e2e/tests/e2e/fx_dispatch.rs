@@ -1,5 +1,4 @@
-//! Dispatch: steer, restart, fork and queued dispatch (port of
-//! `app/dispatch.test.ts`).
+//! Dispatch: steer, restart, fork and queued dispatch.
 
 use crate::fx_support::{id, row, rows};
 use minarbot_testkit::{

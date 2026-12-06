@@ -1,5 +1,4 @@
-//! Static serving, local boundary errors and test-server option checks (port
-//! of `app/rust-core.test.ts`).
+//! Static serving, local boundary errors and test-server option checks.
 
 use crate::sa_support::{web_dist, DIST_SCRIPT, DIST_SCRIPT_BYTES};
 use minarbot_testkit::{http::Method, prelude::*};

@@ -1,4 +1,4 @@
-//! Parallel workflow blocks (port of `app/workflow-parallel.test.ts`).
+//! Parallel workflow blocks.
 
 use minarbot_testkit::{
     parked::{Answer, ParkedModel, Route},

@@ -1,5 +1,4 @@
-//! Slack connector fixture (port of `app/test-support/rust-connector-fixture.ts`
-//! for Slack, and of `app/rust-connectors-runner.ts`).
+//! Slack connector fixture.
 //!
 //! [`SlackFixture`] serves a fake Slack Web API (`/api/<method>`) and a Socket
 //! Mode WebSocket (`/socket`), writes the connector's `connection.json` for a

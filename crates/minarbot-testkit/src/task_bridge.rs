@@ -1,5 +1,4 @@
-//! Canonical task protocol fixture (replaces the removed `app/rust-task-test-bridge.ts`
-//! and the `fixture()` helper of `app/task-recovery.test.ts`).
+//! Canonical task protocol fixture.
 //!
 //! [`TaskFixture::new`] installs the canonical schema, adds owner, member and
 //! foreign accounts, starts a canonical server, links one home device with

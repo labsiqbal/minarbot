@@ -41,8 +41,8 @@ pub const HARNESS_CANARY: &str = "never-inherit-this-canary";
 /// installations on the host can never be discovered by a test server.
 pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 
-/// Every option `app/rust-test-server.ts` accepted. Options outside this list
-/// are rejected before the server starts, like the Node bridge did.
+/// Every option a test server accepts. Options outside this list are
+/// rejected before the server starts.
 pub const SUPPORTED_OPTIONS: &[&str] = &[
     "testMemoryExtraction",
     "testPathPrefix",
@@ -87,7 +87,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "maxTokens",
 ];
 
-/// `hubLink` fields `app/rust-test-server.ts` accepted.
+/// `hubLink` fields a test server accepts.
 pub const HUB_LINK_OPTIONS: &[&str] = &[
     "origin",
     "hubSigningPublicKey",

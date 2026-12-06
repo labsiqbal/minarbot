@@ -1,4 +1,4 @@
-//! Image generation (port of `app/image-generation.test.ts`).
+//! Image generation.
 
 use minarbot_testkit::{
     base64::{engine::general_purpose::STANDARD, Engine},

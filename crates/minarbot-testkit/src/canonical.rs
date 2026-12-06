@@ -1,9 +1,8 @@
 //! Canonical (hosted, Clerk-authenticated) servers.
 //!
-//! Port of `app/test-support/canonical-http.ts`: the database starts from the
-//! canonical schema fixture, accounts are inserted directly, and requests
-//! carry an RS256 session token signed with the test-only key in
-//! `fixtures/clerk-test-key.pem` (see `fixtures/README.md`).
+//! The database starts from the canonical schema fixture, accounts are inserted
+//! directly, and requests carry an RS256 session token signed with the
+//! test-only key in `fixtures/clerk-test-key.pem` (see `fixtures/README.md`).
 
 use crate::{
     db::Fixture,

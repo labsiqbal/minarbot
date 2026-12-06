@@ -1,5 +1,4 @@
-//! Project environment, project apps and project MCP (port of
-//! `app/project-integrations.test.ts`).
+//! Project environment, project apps and project MCP.
 
 use crate::sb_support::{after_tool, id, reminder, settle};
 use minarbot_testkit::{

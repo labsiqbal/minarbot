@@ -1,4 +1,4 @@
-//! History paging and search (port of `app/history.test.ts`).
+//! History paging and search.
 
 use minarbot_testkit::{
     http::Method,

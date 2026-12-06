@@ -1,5 +1,4 @@
-//! Automatic memory selection through `select_memory` (port of
-//! `app/memory-selection.test.ts`).
+//! Automatic memory selection through `select_memory`.
 
 use crate::sa_support::{api_agent, channel, id, lock, settle, tool_loop};
 use minarbot_testkit::{model::ScriptedModel, prelude::*, Server};

@@ -1,4 +1,4 @@
-//! Guide infrastructure setup (port of `app/guide-infra.test.ts`).
+//! Guide infrastructure setup.
 
 use minarbot_testkit::{
     base64::{
