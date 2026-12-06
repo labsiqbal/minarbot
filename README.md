@@ -20,6 +20,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 - An agent picks a provider, one of its models, and model options such as reasoning effort.
 - Shared base instructions and a self-check before an agent reports a task as done.
 - Web fetch for every agent; web search comes from the agent's own brain, such as Codex or Claude Code.
+- Engines run unmodified on your own sign-in. [How Minarbot uses AI engines](docs/engines.md) says how each one is started and what Minarbot does with your sign-in.
 
 **Tools**
 - **Computer:** an optional per-agent Linux desktop with its own Chrome profile, a live viewer and takeover. See [Computer setup](#computer-optional).
