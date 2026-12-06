@@ -2,7 +2,6 @@ const status = document.getElementById('appearance-startup');
 const fallback = document.getElementById('appearance-fallback');
 const title = fallback.querySelector('h1')?.textContent ?? 'Conversation';
 let glue;
-__PRELUDE__
 
 for (const cache of ['default', 'reload']) {
   try {

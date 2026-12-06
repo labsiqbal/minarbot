@@ -10,7 +10,6 @@ node bench/run.mjs --dry-run
 node --test bench/bench.test.mjs
 
 # Build from the checkout you want to benchmark. On NUC, use the shared Cargo slot.
-npm --prefix app ci
 ~/.cache/minarbot-cargo-slot.sh cargo xtask leptos
 ~/.cache/minarbot-cargo-slot.sh cargo build --workspace --release --locked
 
@@ -22,7 +21,7 @@ node bench/run.mjs --tasks counter-app,cart-bug --runtime codex,claude --repeat 
 
 Use `--model` with a single native runtime to pin the model across benchmark runs.
 
-Requires Linux, Node matching `app/package.json`, `bwrap`, Git, and Chrome for HTML checks. Build the app and release binaries before a live run. Pass a release binary with `--binary`, defaulting to `target/release/minarbot-server`. Each attempt uses a random port, private temporary data, disposable workspace and disposable harness home. The release server uses its fixture configuration to expose the synthetic site to Computer with the normal sandbox and approval policies. It records status, turns, known and complete token counts, wall time, interventions, checker result, and binary/suite hashes in `bench/results/<version>/<timestamp>/`. Approval, question, Computer takeover, and recognized prose clarification requests fail a row. The runner stops at the time limit and checks reported usage as it arrives. A harness can exceed its token budget before reporting usage. Unknown totals cannot pass the token gate. Missing Computer support records a skip with its reason. Unknown provider billing stays unavailable.
+Requires Linux, Node.js 22.23.4 or later, `bwrap`, Git, and Chrome for HTML checks. Build the app and release binaries before a live run. Pass a release binary with `--binary`, defaulting to `target/release/minarbot-server`. Each attempt uses a random port, private temporary data, disposable workspace and disposable harness home. The release server uses its fixture configuration to expose the synthetic site to Computer with the normal sandbox and approval policies. It records status, turns, known and complete token counts, wall time, interventions, checker result, and binary/suite hashes in `bench/results/<version>/<timestamp>/`. Approval, question, Computer takeover, and recognized prose clarification requests fail a row. The runner stops at the time limit and checks reported usage as it arrives. A harness can exceed its token budget before reporting usage. Unknown totals cannot pass the token gate. Missing Computer support records a skip with its reason. Unknown provider billing stays unavailable.
 
 Research checkers verify exact claims and attributed URLs. The `pgx-row-docs` task uses the module version in its `go.mod` and the public versioned API reference. Submitted outputs are checked through no-network `bwrap` sandboxes. Only live runs consume provider usage. Use `--results /path/to/output` for development receipts.
 

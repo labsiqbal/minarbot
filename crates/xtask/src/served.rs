@@ -118,7 +118,7 @@ fn check(args: &[String]) -> Result<bool> {
         &mut report,
     )?;
     let mut assets = Vec::new();
-    // ponytail: Vite emits static tags. Use an HTML parser if it emits dynamic markup.
+    // ponytail: cargo xtask leptos writes static tags. Use an HTML parser if it writes dynamic markup.
     for tag in TAGS.captures_iter(&COMMENTS.replace_all(&html, "")) {
         let attribute = if tag[1].eq_ignore_ascii_case("script") {
             "src"

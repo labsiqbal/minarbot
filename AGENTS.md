@@ -16,14 +16,13 @@ Merge through a pull request once the owner accepts the preview, then remove the
 
 ## App
 
-From the repository root, install dependencies, lint, type-check, and build the web client.
+From the repository root, build the web client. It needs Rust, `curl`, `tar` and `gzip`; `cargo xtask leptos` downloads its pinned wasm-bindgen and Binaryen tools.
 
 ```sh
-npm ci --prefix app
-npm run lint --prefix app
-npm run build --prefix app
 cargo xtask leptos
 ```
+
+`app/package.json` holds only Minarbot's version, which releases and the update check read. Bump the version by editing it.
 
 Write integration tests with `minarbot-testkit` as described in `docs/testing.md`. Build the server, the launcher, the kit's fake peers and, for the UI smokes, the Leptos client (`cargo xtask leptos`) before running them:
 
@@ -52,7 +51,7 @@ Run the tests for the area you changed; the full workspace suite belongs to CI a
 
 ## Release tooling
 
-Run `cargo xtask release` from the repository root. Run `npm ci --prefix app` before the release gate. For `--desktop`, follow the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Pass `--issues <numbers>`; the ancestry gate checks each claimed branch locally, or through the head of its merged pull request once the branch is removed.
+Run `cargo xtask release` from the repository root. For `--desktop`, follow the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Pass `--issues <numbers>`; the ancestry gate checks each claimed branch locally, or through the head of its merged pull request once the branch is removed.
 
 For artifact verification, run `cargo xtask leptos` and build the release binaries first. Run `cargo xtask release --dry-run --releases <temporary-directory> --notes <notes>`. Pass `--desktop` to include the fixture-signed Tauri AppImage and updater metadata. See the README for retry, CI and smoke commands.
 
