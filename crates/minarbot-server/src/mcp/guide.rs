@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::Result;
 use super::{features, guide_infra, validate};
 use crate::{
@@ -93,14 +91,6 @@ pub fn inherit_connection(_state: &AppState, db: &Connection) -> Result<()> {
             break;
         }
     }
-    Ok(())
-}
-
-pub fn detach_connection(db: &Connection, binding: &str) -> Result<()> {
-    db.execute(
-        "UPDATE agents SET model='',provider_instance='',revision=revision+1 WHERE id=? AND provider_instance=?",
-        [ID, binding],
-    )?;
     Ok(())
 }
 
@@ -672,7 +662,6 @@ fn record_apply(state: &AppState, id: &str, result: &Result<Value>) -> Result<&'
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn guide_pages_link_only_known_screens() -> Result<()> {
@@ -754,31 +743,5 @@ mod tests {
             "Settings sections the Guide does not describe: {missing:?}"
         );
         Ok(())
-    }
-
-    struct Scratch(PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    async fn review(
-        state: &AppState,
-        proposal: &Value,
-        action: &str,
-        change: Value,
-    ) -> crate::db::Result<u16> {
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(format!("/api/guide/changes/{}", string(proposal, "id")))
-            .header("origin", &state.origin)
-            .header("sec-fetch-site", "same-origin")
-            .header("content-type", "application/json")
-            .body(json!({"action":action,"change":change}).to_string().into())?;
-        Ok(match local(state, request).await {
-            Ok(response) => response.status().as_u16(),
-            Err(error) => error.status,
-        })
     }
 }

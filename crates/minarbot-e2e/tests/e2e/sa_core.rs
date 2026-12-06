@@ -158,7 +158,7 @@ async fn rust_test_bridge_rejects_unported_options_before_starting_a_process() -
             .start_error(ServerConfig::new().concurrency(concurrency.clone()))
             .await?;
         ensure!(
-            error.contains("MINARBOT_CONCURRENCY must be 1..32"),
+            error.contains("Concurrency must be an integer from 1 to 32"),
             "concurrency {concurrency}: {error}"
         );
     }

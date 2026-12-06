@@ -351,7 +351,7 @@ async fn configured_concurrency_limits_side_threads_and_validates_before_opening
             .start_error(ServerConfig::new().concurrency(concurrency.clone()))
             .await?;
         ensure!(
-            error.contains("CONCURRENCY"),
+            error.contains("Concurrency must be an integer from 1 to 32"),
             "concurrency {concurrency}: {error}"
         );
     }

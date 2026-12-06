@@ -637,7 +637,6 @@ async fn main() -> db::Result<()> {
         return mcp::stdio().await;
     }
     if std::env::args().nth(1).as_deref() == Some("--hub") {
-        appearance::log_retired_selector();
         return hub::run().await;
     }
     if let Some(command @ ("script" | "restore")) = std::env::args().nth(1).as_deref() {
@@ -669,7 +668,6 @@ async fn main() -> db::Result<()> {
         println!("{}", restore::read_only(source.as_ref(), target.as_ref())?);
         return Ok(());
     }
-    appearance::log_retired_selector();
     let mut config = Config::read()?;
     harness::hydrate(&mut config.harness).await;
     let _script_discovery = automation::scripts::open(&config)?;

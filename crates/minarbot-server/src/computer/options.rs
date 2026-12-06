@@ -1,7 +1,6 @@
 use serde::Deserialize;
 use std::path::PathBuf;
 
-#[allow(dead_code)]
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
@@ -11,7 +10,6 @@ pub struct Options {
 }
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[allow(dead_code)]
 pub struct DesktopOptions {
     pub data_dir: Option<PathBuf>,
     #[serde(default)]

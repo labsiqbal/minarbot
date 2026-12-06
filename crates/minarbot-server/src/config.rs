@@ -321,11 +321,29 @@ mod tests {
         Ok(())
     }
 
+    /// The Node server read one provider account from these keys. A config
+    /// that still holds them, valid or not, loads and ignores them.
     #[test]
-    fn shared_config_normalizes_accounts_and_preserves_workspace_errors() -> crate::db::Result<()> {
+    fn node_provider_keys_still_load_and_are_ignored() -> crate::db::Result<()> {
+        let config: Config = serde_json::from_value(json!({
+            "database": "/tmp/config-fixture.sqlite",
+            "baseURL": "http://foreign.example/v1",
+            "apiKey": "fixture-key",
+            "provider": 1,
+            "accounts": [{"id":"fixture","baseURL":"not a URL","streamTermination":1}],
+            "stream": "yes",
+            "streamTermination": "invalid",
+            "maxTokens": 0,
+        }))?;
+        config.data.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn shared_config_keeps_workspace_and_concurrency_errors() -> crate::db::Result<()> {
         let directory = env::temp_dir();
         let agent = uuid::Uuid::new_v4().to_string();
-        let base = json!({"database":directory.join("config-test.sqlite"),"workspaces":[{"agent":agent,"directory":directory,"write":true}],"accounts":[{"id":"fixture","name":" Fixture ","baseURL":"http://127.0.0.1:1234"}]});
+        let base = json!({"database":directory.join("config-test.sqlite"),"workspaces":[{"agent":agent,"directory":directory,"write":true}]});
         let mut config: Config = serde_json::from_value(base.clone())?;
         config.validate()?;
         assert_eq!(config.workspaces.len(), 1);
@@ -352,24 +370,9 @@ mod tests {
                 "Invalid workspace binding",
             ),
             (
-                "accounts",
-                json!(null),
-                "Provider accounts must be an array of at most 32 entries",
-            ),
-            (
-                "accounts",
-                json!([{"id":"fixture","name":"Fixture","baseURL":"http://foreign.example"}]),
-                "Invalid provider account URL",
-            ),
-            (
-                "accounts",
-                json!([{"id":"fixture","name":"Fixture","baseURL":"https://example.test","provider":1}]),
-                "MINARBOT_PROVIDER must be openai-compatible, anthropic or gemini",
-            ),
-            (
-                "accounts",
-                json!([{"id":"fixture","name":"Fixture","baseURL":"https://example.test","streamTermination":1}]),
-                "MINARBOT_STREAM_TERMINATION must be marker or finish-reason",
+                "concurrency",
+                json!(33),
+                "Concurrency must be an integer from 1 to 32",
             ),
         ] {
             let mut input = base.clone();

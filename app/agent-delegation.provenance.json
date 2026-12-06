@@ -179,8 +179,7 @@
       "crates/web/src/conversation/protocol.rs",
       "crates/web/src/conversation/work_log.rs",
       "app/src/ui/TurnActivity.tsx",
-      "app/src/ui/AgentConversation.tsx",
-      "crates/minarbot-server/src/turns/stream.rs"
+      "app/src/ui/AgentConversation.tsx"
     ],
     "adaptation": "Minarbot-owned TypeScript snapshot writer and SQLite delivery seam. Latest admitted provider call, ordered segments, provisional/final reconciliation and isolated display failures. Hermes remains read-only logic evidence; no runtime, UI, reasoning, platform transport or quota copied."
   }

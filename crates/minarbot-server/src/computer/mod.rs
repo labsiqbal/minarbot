@@ -1,8 +1,6 @@
-#[allow(dead_code)]
 pub mod actions;
 mod browser_actions;
 mod browser_pipe;
-#[allow(dead_code)]
 pub mod control;
 pub(crate) mod craft;
 mod desktop;
@@ -12,13 +10,10 @@ pub mod devices;
 pub mod host_metrics;
 pub mod hub;
 pub mod hub_config;
-#[allow(dead_code)]
 pub mod machines;
 pub(crate) use machines::{agent_access_gate, Forwarded};
 pub mod options;
-#[allow(dead_code)]
 pub mod remote;
-#[allow(dead_code)]
 pub mod resources;
 mod runtime;
 mod setup;

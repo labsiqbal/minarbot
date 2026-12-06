@@ -89,21 +89,13 @@ async fn step(state: &AppState) -> Result<bool> {
         (false, "prompt") => "memory_consolidate_prompt",
         (false, _) => "memory_consolidate_reply",
     };
-    let result = provider::call(
-        state,
-        string(work.source(), "id"),
-        &model,
-        &messages,
-        &[],
-        phase,
-    )
-    .await;
+    let result = provider::call(state, string(work.source(), "id"), &model, &messages, phase).await;
     if pending(state) {
         return Ok(true);
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let store = Store::new(&guard.connection);
-    if let Ok(provider::Answer::Text(answer)) = result {
+    if let Ok(answer) = result {
         let answer = crate::mcp::secrets::redact(&answer, &secrets, false);
         if store.apply_work(&work, &answer).is_ok() {
             return Ok(true);

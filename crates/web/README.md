@@ -8,7 +8,7 @@ from source or reinstall the current release and reload. Restart hosted Hub
 after rebuilding its assets. Pairing can proceed with the native form.
 
 Old launcher files may still contain `MINARBOT_APPEARANCE_CLIENT`. The server
-logs once at startup that it ignores the setting. The `ui` query has no effect.
+ignores it, and the `ui` query has no effect.
 The browser still reads preferences from `minarbot-presentation-v1` on the same
 origin. Conversation, workflow, and Memory journals keep their existing formats.
 

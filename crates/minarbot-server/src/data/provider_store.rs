@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::Result;
 use crate::{operator_file, web::Failure, AppState};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};

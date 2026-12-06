@@ -278,7 +278,7 @@ pub(super) async fn reflect(
             let secrets = &secrets;
             let model = model.clone();
             async move {
-                match provider::call(
+                let text = provider::call(
                     state,
                     turn,
                     &model,
@@ -286,17 +286,11 @@ pub(super) async fn reflect(
                         json!({"role":"system","content":system}),
                         json!({"role":"user","content":input}),
                     ],
-                    &[],
                     phase,
                 )
                 .await
-                .map_err(|e| e.message)?
-                {
-                    provider::Answer::Text(text) => {
-                        Ok(crate::mcp::secrets::redact(&text, secrets, false))
-                    }
-                    provider::Answer::Tool(_) => Err("Memory model returned a tool call".into()),
-                }
+                .map_err(|e| e.message)?;
+                Ok(crate::mcp::secrets::redact(&text, secrets, false))
             }
         },
     )

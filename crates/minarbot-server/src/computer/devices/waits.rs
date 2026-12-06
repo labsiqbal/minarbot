@@ -167,11 +167,9 @@ pub(super) fn disconnect(device: &str) {
         sent.remove(device);
     }
 }
-#[allow(dead_code)]
 pub fn connection(db: &Connection, device: &str, generation: i64, now: i64) -> bool {
     runtime().is_ok_and(|rt| connected(db, &rt, device, generation, now).is_ok())
 }
-#[allow(dead_code)]
 pub fn provision(db: &Connection, value: &Value, now: i64) -> Result<bool> {
     let rt = runtime()?;
     let Ok(stream) = connected(
@@ -297,7 +295,6 @@ fn enqueue(
     }
     Ok((job_id, rx))
 }
-#[allow(dead_code)]
 pub async fn request(state: &AppState, value: &Value, body: Option<&[u8]>) -> Result<Value> {
     let (job_id, rx) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;

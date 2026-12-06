@@ -426,11 +426,6 @@ pub async fn open_result(s: &AppState, agent: &str, v: &Value) -> Result<Value> 
         .await?;
     Ok(json!({"status":"done"}))
 }
-pub struct Outcome {
-    pub result: Value,
-    pub image: Option<Vec<u8>>,
-    pub paused: bool,
-}
 pub async fn action(
     s: &AppState,
     agent: &str,
@@ -439,7 +434,7 @@ pub async fn action(
     args: &Value,
     after_output: i64,
     after_action: i64,
-) -> Result<Outcome> {
+) -> Result<Value> {
     let gate = s.computer.control_gate(agent)?;
     let guard = gate.lock_owned().await;
     assert_enabled(s, agent)?;
@@ -461,11 +456,7 @@ pub async fn action(
         tx(s, |c| {
             journal(c, turn, call, &result, after_output, after_action)
         })?;
-        return Ok(Outcome {
-            result,
-            image: None,
-            paused: false,
-        });
+        return Ok(result);
     }
     let current = db(s, |c| control(c, agent, s.config.now()))?;
     let secret_request = if name == "computer_request_secret" && current["mode"] == "agent" {
@@ -507,11 +498,7 @@ pub async fn action(
         if let Some(wait) = wait {
             wait.keep_paused();
         }
-        return Ok(Outcome {
-            result,
-            image: None,
-            paused: true,
-        });
+        return Ok(result);
     }
     if name == "computer_screenshot" && s.computer.screenshots_hidden(agent)? {
         return Err(error(409, "Screenshots are hidden after secure fill. Ask the owner to check Computer or restart it to start a new session."));
@@ -553,11 +540,7 @@ pub async fn action(
             .await?;
         let result = secret_result(entry, field, filled, false);
         tx(s, |c| complete_secret(c, turn, text(call, "id"), &result))?;
-        return Ok(Outcome {
-            result,
-            image: None,
-            paused: false,
-        });
+        return Ok(result);
     }
     let environment = if browser.is_none() {
         db(s, |c| {
@@ -631,11 +614,7 @@ pub async fn action(
         )?;
         Ok(())
     })?;
-    Ok(Outcome {
-        result,
-        image,
-        paused: false,
-    })
+    Ok(result)
 }
 
 /// After the action is journaled as uncertain, any failure means its effect

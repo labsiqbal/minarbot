@@ -11,7 +11,6 @@ pub struct Options {
     pub hub_signing_public_key: String,
     #[serde(default)]
     pub development: bool,
-    #[allow(dead_code)]
     pub reconnect_ms: Option<u64>,
 }
 impl Config {
