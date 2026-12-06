@@ -533,16 +533,6 @@ impl TaskFixture {
             .await
     }
 
-    pub async fn lookup_after(&self, actor: &Account, task: &str, after: i64) -> Result<Envelope> {
-        self.human(
-            Method::GET,
-            &format!("/api/tasks/{task}?afterResultSequence={after}"),
-            None,
-            actor,
-        )
-        .await
-    }
-
     pub async fn control(&self, actor: &Account, task: &str, body: Value) -> Result<Envelope> {
         self.human(
             Method::POST,
