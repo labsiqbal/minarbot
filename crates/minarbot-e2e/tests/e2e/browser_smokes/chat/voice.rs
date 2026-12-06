@@ -40,7 +40,8 @@ async fn agent(app: &Server) -> Result<String> {
 }
 
 /// **Listen** asks for a voice until Settings > General has one, reads the
-/// reply in chunks with that voice, and **Stop** ends it.
+/// reply in chunks with that voice, and **Stop** ends it. A voice picked in
+/// Settings over the open chat takes effect without a reload.
 #[tokio::test]
 async fn listen_reads_a_reply_with_the_chosen_voice_and_stops() -> Result<()> {
     let root = TestRoot::new()?;
@@ -71,7 +72,7 @@ async fn listen_reads_a_reply_with_the_chosen_voice_and_stops() -> Result<()> {
         page.wait_text("Pick a voice in Settings > General.").await?;
         ensure!(spoken(page).await? == json!([]), "spoke without a voice");
 
-        page.goto(&app.url("/settings/general")).await?;
+        page.click("link", "Settings").await?;
         page.select("Voice", "Stub Voice (en-US)").await?;
         let saved = page
             .evaluate("[localStorage.getItem('minarbot.speech.enabled.v1'), localStorage.getItem('minarbot.speech.voice.v1')]")
@@ -80,7 +81,7 @@ async fn listen_reads_a_reply_with_the_chosen_voice_and_stops() -> Result<()> {
             saved == json!(["true", r#"["stub-voice","Stub Voice","en-US"]"#]),
             "saved preference: {saved}"
         );
-        page.goto(&chat).await?;
+        page.click("button", "Close settings").await?;
         page.click("button", "Listen").await?;
         page.find("button", "Stop").await?;
         page.wait_no_text("Pick a voice").await?;

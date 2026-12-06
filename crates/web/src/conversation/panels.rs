@@ -943,22 +943,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
     }
 }
 
-pub fn right_panel(chat: Chat) -> impl IntoView {
-    let visited =
-        Memo::new(move |previous| chat.details.get() || previous.copied().unwrap_or(false));
-    view! {
-        <Show when=move || visited.get()>
-            {move || crate::lazy_view::load("details panel", move || right_panel_chunk(chat))}
-        </Show>
-    }
-}
-
-#[leptos::wasm_split::wasm_split(details_panel, wasm_split_path = leptos::wasm_split, fallible)]
-fn right_panel_chunk(chat: Chat) -> crate::lazy_view::ChunkView {
-    Ok(right_panel_impl(chat).into_any())
-}
-
-fn right_panel_impl(chat: Chat) -> impl IntoView {
+pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     let context = RwSignal::new(None::<Result<files::Context, String>>);
     let files_page = RwSignal::new(None::<Result<Vec<files::PanelFile>, String>>);
     let git = RwSignal::new(None::<Result<changes::Status, String>>);
@@ -1216,7 +1201,7 @@ fn right_panel_impl(chat: Chat) -> impl IntoView {
     }
 }
 
-fn details_overlay() -> bool {
+pub(super) fn details_overlay() -> bool {
     window()
         .match_media("(max-width: 767px)")
         .ok()

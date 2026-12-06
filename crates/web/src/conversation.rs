@@ -2,6 +2,7 @@ mod cards;
 mod changes;
 mod composer_files;
 mod controls;
+mod details_panel;
 mod files;
 mod find_ranges;
 mod frames;

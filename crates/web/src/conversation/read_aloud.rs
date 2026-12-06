@@ -335,12 +335,27 @@ pub(super) fn playback() {
             playback.report();
         }
     }));
-    // Another tab changed the switch or the voice: stop reading.
+    // The switch or the voice changed: stop reading and show the new state.
     let sync = Rc::downgrade(&playback);
-    let storage = window_event_listener(leptos::ev::storage, move |event| {
+    let refresh = move || {
         let Some(playback) = sync.upgrade() else {
             return;
         };
+        let next = speech::preference();
+        if *playback.preference.borrow() == next {
+            return;
+        }
+        *playback.preference.borrow_mut() = next;
+        playback.player.stop(None);
+        playback.report();
+    };
+    // Settings > General in this tab, open over the conversation.
+    let saved = window_event_listener(leptos::ev::Custom::<web_sys::Event>::new(speech::SAVED), {
+        let refresh = refresh.clone();
+        move |_| refresh()
+    });
+    // Another tab.
+    let storage = window_event_listener(leptos::ev::storage, move |event| {
         if event
             .key()
             .is_some_and(|key| key != speech::ENABLED && key != speech::VOICE)
@@ -352,13 +367,7 @@ pub(super) fn playback() {
                 return;
             }
         }
-        let next = speech::preference();
-        if *playback.preference.borrow() == next {
-            return;
-        }
-        *playback.preference.borrow_mut() = next;
-        playback.player.stop(None);
-        playback.report();
+        refresh();
     });
     let hide = Rc::downgrade(&player);
     let pagehide = window_event_listener(leptos::ev::pagehide, move |_| {
@@ -370,6 +379,7 @@ pub(super) fn playback() {
     let engine = StoredValue::new_local(playback);
     provide_context(Voice { engine, state });
     on_cleanup(move || {
+        saved.remove();
         storage.remove();
         pagehide.remove();
         engine.try_with_value(|playback| {
