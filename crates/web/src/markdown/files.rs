@@ -119,7 +119,8 @@ impl<'p> Files<'p> {
     }
 
     /// Writes a link to `href` around `label`, or only the label where the
-    /// link may not go. With attachments, links open in the result panel.
+    /// link may not go. With attachments, a plain click opens the link in
+    /// the result panel.
     fn link(&mut self, href: &str, label: &str, file: Option<usize>, name: &str) -> String {
         let Self {
             files,
@@ -191,11 +192,19 @@ impl<'p> Files<'p> {
         let Some(route) = page.urls.with_param(page.href, "result", &result.json()) else {
             return label.to_owned();
         };
-        format!(
-            "<a href=\"{}\" data-minarbot-result title=\"{}\">{label}</a>",
-            escape(&route),
-            escape(&target.href)
-        )
+        let href = escape(&target.href);
+        let route = escape(&route);
+        if target.external {
+            // The link goes to the site itself, so every way the browser
+            // opens a link elsewhere (Ctrl/Cmd+click, middle-click, the
+            // context menu, copying its address) reaches the site. A plain
+            // click previews it in the result panel through the route kept
+            // here.
+            return format!(
+                "<a href=\"{href}\" target=\"_blank\" rel=\"noopener noreferrer\" data-minarbot-result=\"{route}\" title=\"{href}\">{label}</a>"
+            );
+        }
+        format!("<a href=\"{route}\" data-minarbot-result title=\"{href}\">{label}</a>")
     }
 
     /// Links to the attachments the text never named, in one paragraph.

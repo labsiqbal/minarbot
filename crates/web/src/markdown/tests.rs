@@ -159,6 +159,44 @@ fn workflow_results_render_as_before() -> Result {
     Ok(())
 }
 
+/// A web link in a transcript points at the site itself and opens in a new
+/// tab, so Ctrl+click, middle-click, the context menu and "Copy link address"
+/// all reach the site; the result route it previews in on a plain click rides
+/// along in `data-minarbot-result`.
+#[test]
+fn transcript_web_links_go_to_the_site_and_carry_their_preview_route() -> Result {
+    let fixture = fixture()?;
+    let page = Page {
+        origin: fixture["origin"].as_str().ok_or("origin")?,
+        href: fixture["href"].as_str().ok_or("href")?,
+        urls: &Native,
+    };
+    let scope = fixture["scope"].as_str().ok_or("scope")?;
+    let site = "/sites/0b7a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
+    let html = render(
+        &format!("[docs](https://example.com/a?b=1&c=2) and [site]({site})"),
+        scope,
+        Some("[]"),
+        &page,
+    );
+    let route = |path: &str, name: &str| -> Result<String> {
+        let result = serde_json::json!({"view": "url", "path": path, "name": name}).to_string();
+        let route = Native
+            .with_param(page.href, "result", &result)
+            .ok_or("route")?;
+        Ok(route.replace('&', "&amp;"))
+    };
+    let docs = "https://example.com/a?b=1&amp;c=2";
+    let expected = format!(
+        "<p><a href=\"{docs}\" target=\"_blank\" rel=\"noopener noreferrer\" data-minarbot-result=\"{}\" title=\"{docs}\">docs</a> \
+         and <a href=\"{site}\" target=\"_blank\" rel=\"noopener noreferrer\" data-minarbot-result=\"{}\" title=\"{site}\">site</a></p>\n",
+        route("https://example.com/a?b=1&c=2", "https://example.com/a?b=1&c=2")?,
+        route(&format!("{}{site}", page.origin), site)?,
+    );
+    assert_eq!(html, expected, "{}", difference(&expected, &html));
+    Ok(())
+}
+
 #[test]
 fn streaming_replies_split_into_the_same_blocks() -> Result {
     for case in fixture()?["blocks"].as_array().ok_or("blocks")? {
