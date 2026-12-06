@@ -1,30 +1,14 @@
 /references
-/work/
 /notes/
-/backlog.md
-/context.md
-/MAP.md
-/PRODUCT.md
-/docs/
 /.impeccable/
-/app/DESIGN.md
-/app/README.md
-/app/src/README.md
-/app/src/ui/KIT.md
-/app/third-party/README.md
-/crates/PORTING.md
-/deploy/searxng/README.md
-/desktop/README.md
 /codegraph.json
 /target/
 /node_modules/
 /crates/web/target/
-/crates/web/dist/
 
 # Local credentials and runtime data
 .env
 .env.*
-!.env.example
 !.env.*.example
 *.key
 *.pem
