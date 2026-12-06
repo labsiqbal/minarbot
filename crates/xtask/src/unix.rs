@@ -176,6 +176,9 @@ fn execute(args: &[String], public_key: &[u8]) -> Result<()> {
             "stage-runtime" if args.len() == 2 => {
                 return release::stage_runtime(Path::new(&args[0]), Path::new(&args[1]))
             }
+            "notices" if args.len() == 1 => {
+                return provenance::stage(&root, Path::new(&args[0]))
+            }
             "native-dependencies" if args.len() == 1 => {
                 return release::native_dependencies(Path::new(&args[0]))
             }
@@ -183,7 +186,7 @@ fn execute(args: &[String], public_key: &[u8]) -> Result<()> {
             _ => return Err(format!("Unknown xtask command or arguments: {command}").into()),
         }
     }
-    println!("cargo xtask <release|preview|desktop|android|leptos|check-served|install-smoke|file-size|resource-gate|production-env-gate|test-port>");
+    println!("cargo xtask <release|preview|desktop|android|leptos|check-served|install-smoke|file-size|notices|resource-gate|production-env-gate|test-port>");
     Ok(())
 }
 

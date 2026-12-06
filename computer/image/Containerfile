@@ -15,7 +15,8 @@ RUN apt-get update \
     && mkdir -p /home/desktop/chrome /run/minarbot /run/minarbot-proxy /usr/share/doc/minarbot
 
 COPY minarbot-server /minarbot-server
-COPY LICENSE agent-delegation.LICENSE NOTICE whatsapp-rust.LICENSE /usr/share/doc/minarbot/
+COPY LICENSE /usr/share/doc/minarbot/
+COPY notices /usr/share/doc/minarbot/notices/
 WORKDIR /home/desktop
 ENV HOME=/home/desktop USER=minarbot LANG=C.UTF-8 \
     XDG_CONFIG_HOME=/home/desktop/.config XDG_CACHE_HOME=/home/desktop/.cache

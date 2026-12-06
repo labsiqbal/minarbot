@@ -24,6 +24,9 @@ mod preview;
 #[cfg(unix)]
 mod release;
 
+#[cfg(unix)]
+mod provenance;
+
 #[cfg(all(unix, test))]
 mod release_port;
 

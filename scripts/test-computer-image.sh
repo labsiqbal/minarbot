@@ -25,6 +25,7 @@ trap 'runtime image rm "$tag" >/dev/null 2>&1 || true; rm -rf "$stage"' EXIT
 "$slot" cargo build -p minarbot-server --bin minarbot-server
 cp "${CARGO_TARGET_DIR:-target}/debug/minarbot-server" "$stage/"
 cp computer/image/Containerfile "$stage/"
-cp app/LICENSE app/agent-delegation.LICENSE app/third-party/NOTICE crates/minarbot-server/whatsapp-rust.LICENSE "$stage/"
+cp app/LICENSE "$stage/"
+"$slot" cargo xtask notices "$stage/notices"
 runtime build --platform linux/amd64 -f "$stage/Containerfile" -t "$tag" "$stage"
 MINARBOT_TEST_COMPUTER_IMAGE="$tag" "$slot" cargo test -p minarbot-server container_desktop_proxy_profile_and_idle -- --ignored

@@ -49,15 +49,10 @@ pub fn publish_image(
     for (source, name) in [
         ("computer/image/Containerfile", "Containerfile"),
         ("app/LICENSE", "LICENSE"),
-        ("app/agent-delegation.LICENSE", "agent-delegation.LICENSE"),
-        ("app/third-party/NOTICE", "NOTICE"),
-        (
-            "crates/minarbot-server/whatsapp-rust.LICENSE",
-            "whatsapp-rust.LICENSE",
-        ),
     ] {
         copy(&root.join(source), &context.join(name))?;
     }
+    crate::provenance::stage(root, &context.join("notices"))?;
     copy(binary, &context.join("minarbot-server"))?;
     let command = |runtime: &str| {
         let mut command = Command::new(runtime);

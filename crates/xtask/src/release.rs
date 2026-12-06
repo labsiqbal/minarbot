@@ -1,5 +1,5 @@
 use super::*;
-use crate::leptos;
+use crate::{leptos, provenance};
 use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -145,8 +145,6 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "dist/pair.css",
         "package.json",
         "LICENSE",
-        "third-party/NOTICE",
-        "third-party/provenance.json",
         "shared-data-worker.py",
     ] {
         let from = source.join(name);
@@ -201,23 +199,7 @@ fn native_runtime(root: &Path, binaries: &Path, stage: &Path) -> Result<()> {
             native_dependencies(&destination)?;
         }
     }
-    for (from, to) in [
-        (
-            "crates/minarbot-launcher/provenance.json",
-            "launcher-provenance.json",
-        ),
-        ("crates/minarbot-launcher/NOTICE", "launcher.NOTICE"),
-        ("crates/minarbot-server/provenance.json", "provenance.json"),
-        ("app/LICENSE", "LICENSE"),
-        ("app/agent-delegation.LICENSE", "agent-delegation.LICENSE"),
-    ] {
-        copy(&root.join(from), &bin.join(to))?;
-    }
-    let whatsapp = root.join("crates/minarbot-server/whatsapp-rust.LICENSE");
-    if whatsapp.exists() {
-        copy(&whatsapp, &bin.join("whatsapp-rust.LICENSE"))?;
-    }
-    Ok(())
+    provenance::stage(root, &stage.join("notices"))
 }
 
 fn parse_issues(value: Option<&String>) -> Result<Vec<u64>> {

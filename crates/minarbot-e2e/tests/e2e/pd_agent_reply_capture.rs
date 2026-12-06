@@ -395,7 +395,12 @@ async fn new_user_turns_capture_only_ready_same_scope_group_replies_once_across_
     let cancel_group = submit(&app, &path, "start group", json!({})).await?;
     app.wait_row(&path, &cancel_group, has_done_message).await?;
     let withdrawn = submit(&app, &path, "WITHDRAWN_REQUEST_DO_NOT_EXECUTE", json!({})).await?;
-    app.wait_status(&path, &withdrawn, "running").await?;
+    // Cancel once the harness has sent the request: its session then holds
+    // the withdrawn text, and the held reply is released right after.
+    until("withdrawn request at the model", || async {
+        Ok(model.parked("withdrawn").then_some(()))
+    })
+    .await?;
     app.post(
         &format!("{path}/{withdrawn}/cancel"),
         json!({"id": new_id()}),
