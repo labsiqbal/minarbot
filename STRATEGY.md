@@ -2,7 +2,7 @@
 
 ## Vision
 
-<!-- vision: author-approved 2026-12-04 -->
+<!-- vision: author-approved 2026-12-07 -->
 
 `Minarbot` exists so that one person can hand real work to a team of AI agents and get it done, on their own machines, without depending on any single agent product.
 It serves its owner first, and the people the owner invites.
@@ -26,7 +26,7 @@ This is what makes a Minarbot agent more than the coding CLI underneath it.
 ### One workspace across the owner's machines
 
 Agents, projects and context follow the owner across every machine they control, and agents work together across them.
-The desktop and mobile apps are the main way in; chat apps such as WhatsApp or Telegram are optional doors.
+The desktop and mobile apps are the way in; Minarbot does not connect to chat apps.
 Setup happens in place and the interface explains itself through familiar patterns, not hint text.
 
 ### The owner chooses the brains
@@ -45,7 +45,7 @@ There is no public signup, no billing and no paid tier; Minarbot is free and ope
 
 Minarbot is not an AI model, a model router or an agent engine of its own.
 It is not a coding IDE.
-It is not a messaging bot; chat apps are doors into the agents, not the product.
+It is not a messaging bot and has no chat app connections.
 It is not a public hosted service.
 
 A change aligns when it lets agents finish more real work on their own, makes the workspace easier to use every day from the desktop or mobile app, or lets the owner choose an engine, a model or an update without giving up anything.
