@@ -84,7 +84,7 @@ async fn owner_update_api_validates_request_and_replays_launcher_id() -> Result<
     let manifest = files::manifest(&release).map_err(|error| error.to_string())?;
     let metadata = json!({
         "id":"1.0.1-12345678","version":"1.0.1","commit":"1234567812345678123456781234567812345678",
-        "created":"2026-01-01T00:00:00Z","node":"fixture","notes":"Fixture 1.0.1","files":manifest
+        "created":"2026-01-01T00:00:00Z","notes":"Fixture 1.0.1","files":manifest
     });
     let metadata = serde_json::to_vec(&metadata)?;
     fs::write(release.join("release.json"), &metadata)?;

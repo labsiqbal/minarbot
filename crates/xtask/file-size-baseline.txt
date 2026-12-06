@@ -54,7 +54,7 @@
 2102 crates/minarbot-e2e/tests/e2e/sa_workflows.rs
 1160 crates/minarbot-e2e/tests/e2e/sb_http.rs
 972 crates/minarbot-e2e/tests/e2e/sb_project_integrations.rs
-846 crates/minarbot-launcher/tests/launcher.rs
+845 crates/minarbot-launcher/tests/launcher.rs
 1041 crates/minarbot-server/src/automation/project/tests/routines.rs
 1314 crates/minarbot-server/src/automation/project/tests/workflows.rs
 809 crates/minarbot-server/src/automation/project/workflows.rs
@@ -102,5 +102,5 @@
 890 crates/web/src/system/machines.rs
 1359 crates/web/src/system/updates.rs
 825 crates/xtask/src/github.rs
-881 crates/xtask/src/release.rs
+879 crates/xtask/src/release.rs
 812 desktop/tauri/src/main.rs

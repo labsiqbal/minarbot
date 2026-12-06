@@ -123,8 +123,8 @@ mod tests {
         })
     }
 
-    /// Releases built before Rust replaced Node still carry `"node"`; newer
-    /// ones may leave it out. Both load.
+    /// Releases leave `"node"` out. A feed written before Rust replaced Node
+    /// still carries it, and loads too.
     #[test]
     fn metadata_loads_with_or_without_the_node_field() -> Result<(), Failure> {
         let mut value = metadata();

@@ -668,7 +668,6 @@ async fn apply_native(f: &Fixture, release: &Release) -> Result<String> {
     let mut feed = files::json(&release.path.join("release.json"))?;
     feed["commit"] = json!("1234567812345678123456781234567812345678");
     feed["created"] = json!("2026-01-01T00:00:00Z");
-    feed["node"] = json!("fixture");
     feed["notes"] = json!("Native launcher trial");
     fs::create_dir_all(f.releases.join("feed"))?;
     fs::write(

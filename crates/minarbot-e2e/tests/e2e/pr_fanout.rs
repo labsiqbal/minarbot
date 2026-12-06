@@ -56,7 +56,7 @@ async fn fan_out_serves_one_verified_executable_archive_to_a_peer_without_apply_
     }
     let info = json!({"id": id, "version": "0.11.0",
         "commit": format!("7d5216a6{}", "0".repeat(32)), "created": "2026-11-18T00:00:00Z",
-        "node": "rust", "notes": "Fixture", "files": release_fixture::manifest(&release)?});
+        "notes": "Fixture", "files": release_fixture::manifest(&release)?});
     release_fixture::write_metadata(&releases, &info, true)?;
 
     let switches = Arc::new(Switches {
