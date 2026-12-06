@@ -7,7 +7,11 @@
 //! checked.
 //!
 //! A release carries the same records under `notices/`, so the binaries and
-//! web client it ships keep the license notices of the code adapted into them.
+//! web client it ships keep the license notices of the code adapted into them,
+//! along with the notices of the third-party crates they link
+//! ([`dependencies`]).
+
+mod dependencies;
 
 use super::*;
 use serde_json::Value;
@@ -97,12 +101,13 @@ pub fn shipped(root: &Path) -> Result<BTreeSet<String>> {
     Ok(files)
 }
 
-/// Copies every [`shipped`] file into `directory` at its repository path.
+/// Copies every [`shipped`] file into `directory` at its repository path, and
+/// writes the notice of the third-party crates the release links.
 pub fn stage(root: &Path, directory: &Path) -> Result<()> {
     for path in shipped(root)? {
         copy(&root.join(&path), &directory.join(&path))?;
     }
-    Ok(())
+    dependencies::stage(root, directory)
 }
 
 #[cfg(test)]
