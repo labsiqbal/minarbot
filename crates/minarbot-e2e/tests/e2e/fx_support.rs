@@ -1,5 +1,4 @@
-//! Helpers shared by the `fx_*` modules (ports of the fixture-slice Node
-//! suites, `docs/test-ledger.md`).
+//! Helpers shared by the `fx_*` modules.
 
 use minarbot_testkit::{gated::GatedModel, http::Method, prelude::*, server::Gateway, Server};
 

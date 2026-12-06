@@ -10,11 +10,11 @@
 - `push-fcm-test-key.pem` / `push-fcm-test-key.pub.pem`: RSA key pair generated
   for tests only, standing in for a Firebase service-account key. Neither push
   key protects anything; never use them outside tests.
-- `canonical-pre-collapse.sql`: canonical-mode schema fixture, copied from
-  `app/test-support/fixtures/canonical-pre-collapse.sql` for #89.
-- `local-pre-collapse.sql`: local-mode schema at 85373b3, copied from
-  `app/test-support/fixtures/local-pre-collapse.sql` for #89.
+- `canonical-pre-collapse.sql`: the frozen canonical-mode schema that
+  `canonical::Canonical` sets up and the `sa_schema` tests upgrade from.
+- `local-pre-collapse.sql`: the frozen local-mode schema at 85373b3, which
+  the `sa_schema` tests upgrade from.
 - `device-journal-v3/`: a frozen current-format device database (`device.sql`)
   with its synthetic identity, keyring and journal samples
-  (`synthetic.json`), moved from `app/test-support/fixtures/` for #89. The
+  (`synthetic.json`), for the device journal export test in `pr_tp`. The
   keys are synthetic and protect nothing.

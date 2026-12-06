@@ -1113,8 +1113,8 @@ fn run_workspace_shell(raw_config: &str) -> Result<()> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(format!("{request}\n").as_bytes())?;
     }
-    // Node allowed 5 s. A test-mode approval (B8 in docs/test-ledger.md)
-    // can hold the call while the test answers it, so wait up to 30 s.
+    // A command that needs approval holds the call while the test answers
+    // it, so wait up to 30 s.
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let status = loop {
         if let Some(status) = child.try_wait()? {

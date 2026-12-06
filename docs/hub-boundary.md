@@ -51,27 +51,9 @@ and recover stale writer locks with the listener stopped.
 - `crates/web/src/hub.rs` and `crates/web/src/hub/` own the hosted Leptos UI.
   The hosted process serves the packaged browser assets from its Leptos
   allowlist. A missing or invalid web bundle returns the recovery page.
-- `app/hub-link.test.ts`, the hosted gateway suites, and native Hub tests cover
-  authentication, tenant scope, grants, replay, session and database recovery.
-  See the [test ledger](test-ledger.md#67-hosted-hub-test-migration).
+- `crates/minarbot-e2e/tests/e2e/pr_hub/` and the Hub unit tests in
+  `crates/minarbot-server/src/hub/` cover enrollment, authentication, tenant
+  scope, grants, effect fences, replay, session and database recovery.
 - `deploy/email-routing/worker.mjs` runs in Cloudflare Email Routing.
-  `app/third-party/pi-harness-extension.mjs` runs in the Pi host for MCP registration
-  and local tool approval. Electron packaging stays in use pending #66.
-
-## Stage B consumer check
-
-Repository-wide searches covered source imports and executable invocations in
-`app/`, `crates/xtask/`, Electron and Tauri under `desktop/`, install scripts,
-workflows, `deploy/`, and the docs. The Node Hub entrypoint and its exported
-`transferOwner`, `archiveSection`, and `deleteProject` had no mounted product
-route or package consumer. Remaining authority tests exercise current Rust
-handlers and persisted schema constraints.
-
-`@clerk/react`, `@napi-rs/keyring`, `@anthropic-ai/claude-agent-sdk`, and
-`sanitize-html` had no import consumers. The removed sanitizer reference in
-Vite only named a chunk. `@types/sanitize-html` had no type consumer.
-`@clerk/backend` still feeds canonical fixtures. MCP SDK and `ws` remain in
-transport and connector suites. The Anthropic SDK entry in the third-party provenance
-describes historical adapter source. Native `minarbot-server skills`,
-`script`, and `restore` replace the npm CLI aliases. Release staging drops
-their shell shim and retains the Python shared-data worker and notices.
+  `app/third-party/pi-harness-extension.mjs` runs in the Pi host for MCP
+  registration and local tool approval.
