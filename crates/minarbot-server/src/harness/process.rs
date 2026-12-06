@@ -493,7 +493,9 @@ impl Drop for ProbeHome {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-pub async fn probe(path: &Path, args: &[&str], hydrated_path: &str) -> Option<String> {
+/// Runs the program to its end. Returns its standard output and the tail of
+/// its standard error, or nothing when it fails or prints too much.
+async fn outputs(path: &Path, args: &[&str], hydrated_path: &str) -> Option<(String, String)> {
     use tokio::io::AsyncReadExt;
     let home = ProbeHome::new().ok()?;
     let mut process = home.launch(
@@ -512,13 +514,29 @@ pub async fn probe(path: &Path, args: &[&str], hydrated_path: &str) -> Option<St
         if bytes.len() > 64000 || !process.child.wait().await.ok()?.success() {
             return None;
         }
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        (&mut process.stderr_reader).await.ok()?;
+        let stderr = process.stderr.lock().ok()?.clone();
+        Some((
+            String::from_utf8_lossy(&bytes).into_owned(),
+            String::from_utf8_lossy(&stderr).into_owned(),
+        ))
     })
     .await
     .ok()
     .flatten();
     drop(process);
     result
+}
+pub async fn probe(path: &Path, args: &[&str], hydrated_path: &str) -> Option<String> {
+    outputs(path, args, hydrated_path)
+        .await
+        .map(|(stdout, _)| stdout)
+}
+/// The program's `--help` text. Some CLIs print it on standard error.
+pub async fn help(path: &Path, hydrated_path: &str) -> Option<String> {
+    outputs(path, &["--help"], hydrated_path)
+        .await
+        .map(|(stdout, stderr)| format!("{stdout}\n{stderr}"))
 }
 pub async fn capture(
     path: &std::path::Path,
@@ -692,6 +710,22 @@ mod tests {
             }
         }
         assert!(failure.is_some_and(|m| m.contains("output line over 64 MiB")));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn outputs_keep_standard_error_apart_from_standard_output() -> crate::db::Result<()> {
+        let shell = std::path::Path::new("/bin/sh");
+        let path = "/usr/bin:/bin";
+        let both = ["-c", "printf out; printf err >&2"];
+        assert_eq!(
+            outputs(shell, &both, path).await,
+            Some(("out".into(), "err".into()))
+        );
+        assert_eq!(probe(shell, &both, path).await.as_deref(), Some("out"));
+        assert_eq!(
+            outputs(shell, &["-c", "printf err >&2; exit 3"], path).await,
+            None
+        );
         Ok(())
     }
     #[tokio::test]

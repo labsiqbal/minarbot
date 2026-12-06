@@ -170,6 +170,11 @@ pub(crate) fn mise_environment(
         process::configure_mise(env);
     }
 }
+/// Whether a CLI's help text lists an `acp` subcommand.
+fn lists_acp(help: &str) -> bool {
+    help.lines()
+        .any(|line| line.split_whitespace().next() == Some("acp"))
+}
 async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::Instant) -> Value {
     let missing = || json!({"runtime":runtime,"available":false,"version":null,"signedIn":null,"models":[],"reason":format!("{} is missing from PATH. Install it and sign in on this host.",label(runtime))});
     let Some(path) = executable(state, runtime) else {
@@ -197,14 +202,11 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
         return v;
     };
     if runtime == "antigravity"
-        && tokio::time::timeout_at(
-            deadline,
-            process::probe(&path, &["--help"], &self::path(state)),
-        )
-        .await
-        .ok()
-        .flatten()
-        .is_none_or(|v| !v.lines().any(|l| l.trim().starts_with("acp")))
+        && tokio::time::timeout_at(deadline, process::help(&path, &self::path(state)))
+            .await
+            .ok()
+            .flatten()
+            .is_none_or(|help| !lists_acp(&help))
     {
         return json!({"runtime":runtime,"available":false,"signedIn":null,"models":[],"version":version,"reason":"Installed Antigravity command has no ACP server. Install the standalone agy ACP CLI."});
     }
@@ -355,6 +357,16 @@ pub async fn approve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_text_lists_the_acp_subcommand() {
+        let agy = "Usage of agy:\n  --add-dir   Add a directory\n\nAvailable subcommands:\n  acp             Start the Agent Client Protocol (ACP) stdio server\n  agent           List available agents\n";
+        assert!(lists_acp(agy));
+        assert!(!lists_acp(
+            "Usage: antigravity [options]\n  --accept  Accept the license\n"
+        ));
+        assert!(!lists_acp(""));
+    }
 
     #[test]
     fn startup_unbinds_removed_providers_and_preserves_supported_sessions() -> crate::db::Result<()>
