@@ -127,14 +127,7 @@ pub(super) fn restart(
     )?;
     cancel(db, source, "Stopped for restart. Provider effects may already have happened; uncertain operations were not replayed.")?;
     db.execute("INSERT INTO queue_positions VALUES(?,?) ON CONFLICT(turn) DO UPDATE SET position=excluded.position",params![id,history::position(db,active)?])?;
-    let conversation = active["channel"]
-        .as_str()
-        .or(active["thread"].as_str())
-        .unwrap_or("direct");
-    db.execute(
-        "DELETE FROM harness_sessions WHERE agent=? AND conversation=?",
-        params![string(active, "agent"), conversation],
-    )?;
+    forget_session(db, active)?;
     let label = if mode == "steer" {
         "Runtime cannot steer; restarted from interrupted turn"
     } else {
@@ -143,6 +136,21 @@ pub(super) fn restart(
     db.execute(
         "UPDATE turns SET dispatch_mode='restart',dispatch_target=?,dispatch_label=? WHERE id=?",
         params![source, label, id],
+    )?;
+    Ok(())
+}
+/// Forgets the saved harness session of `turn`'s conversation. The session
+/// keeps every request the harness received, and a stopped run may still
+/// record its reply, so the next turn starts a new session from Minarbot's
+/// transcript, which leaves out stopped and cancelled turns.
+pub(super) fn forget_session(db: &Connection, turn: &Value) -> Result<()> {
+    let conversation = turn["channel"]
+        .as_str()
+        .or(turn["thread"].as_str())
+        .unwrap_or("direct");
+    db.execute(
+        "DELETE FROM harness_sessions WHERE agent=? AND conversation=?",
+        params![string(turn, "agent"), conversation],
     )?;
     Ok(())
 }
