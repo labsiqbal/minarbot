@@ -51,23 +51,12 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             .await;
     crate::computer::hub::finish_effect(state, resumed, "unknown").await?;
     result?;
-    let (connector_turn, codegraph_project) = {
+    let connector_turn = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let turn = one(&guard.connection, "SELECT * FROM turns WHERE id=?", [id])?
             .ok_or_else(Failure::storage)?;
         let setup = super::profile::setup(&guard.connection, &turn)?;
-        let codegraph = if !setup
-            && crate::automation::model(&guard.connection, id)?.is_none()
-            && exists(
-                &guard.connection,
-                "SELECT 1 FROM agents WHERE id=? AND provider_instance<>''",
-                [string(&turn, "agent")],
-            )? {
-            crate::mcp::codegraph::project(state, &guard.connection, &turn)?
-        } else {
-            None
-        };
-        let connector = if turn["agent"] != crate::mcp::guide::ID
+        if turn["agent"] != crate::mcp::guide::ID
             && (super::messaging::channel(&guard.connection, id)?.is_none()
                 || tools::project_context(&guard.connection, &turn)?.is_some())
             && !setup
@@ -75,8 +64,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             Some(turn)
         } else {
             None
-        };
-        (connector, codegraph)
+        }
     };
     let connector_tools = if let Some(turn) = connector_turn {
         crate::connectors::composio::tools(state, &turn).await?
@@ -85,16 +73,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     };
     super::decisions::choose_reply(state, id).await;
     let compacted = super::compaction::run(state, id).await?;
-    let codegraph = match codegraph_project {
-        Some(project) => match crate::mcp::codegraph::Bridge::open(project).await {
-            Ok(bridge) => Some(bridge),
-            Err(e) => {
-                eprintln!("[server] {}", e.message);
-                None
-            }
-        },
-        None => None,
-    };
     let (turn, profile, mut messages) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
@@ -104,9 +82,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let profile = data::agents::read(db, string(&turn, "agent"))?;
         let mut tools = tools::offered(state, db, &turn)?;
         tools.extend(crate::connectors::composio::specs(&connector_tools));
-        if let Some(bridge) = &codegraph {
-            tools.extend(bridge.specs());
-        }
         let early_replies = super::messaging::capture(db, id)?;
         room::admit(db, id)?;
         let runtime = one(

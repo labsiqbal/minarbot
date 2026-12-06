@@ -1,7 +1,6 @@
 use super::*;
-use crate::{files::workspace::open_directory, harness::process::Process, turns};
+use crate::{files::workspace::open_directory, turns};
 use std::{
-    collections::HashMap,
     fs::{self, DirBuilder, File},
     io::{BufRead, Read, Write},
     os::{
@@ -340,12 +339,6 @@ impl Server {
     }
 }
 
-pub struct Bridge {
-    process: Process,
-    _server: Server,
-    sequence: u64,
-}
-
 /// One client connection per Minarbot turn, including a fresh dedup ledger.
 pub fn codegraph_command(args: &[String]) -> crate::db::Result<()> {
     let [mode, root, database] = args else {
@@ -463,68 +456,6 @@ fn reply(output: &mut impl Write, value: &Value) -> crate::db::Result<()> {
     output.write_all(b"\n")?;
     output.flush()?;
     Ok(())
-}
-
-impl Bridge {
-    pub async fn open(project: Project) -> Result<Self> {
-        let server = project.prepare().await?;
-        let process = Process::launch(
-            Path::new(SHELL),
-            &server.args,
-            Path::new("/"),
-            &HashMap::new(),
-        )
-        .map_err(|_| unavailable())?;
-        let mut bridge = Self {
-            process,
-            _server: server,
-            sequence: 0,
-        };
-        let response = bridge.rpc("initialize", json!({"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"minarbot","version":"0.1.0"}})).await?;
-        if !response["capabilities"]["tools"].is_object() {
-            return Err(unavailable());
-        }
-        bridge
-            .process
-            .send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-            .await
-            .map_err(|_| unavailable())?;
-        Ok(bridge)
-    }
-
-    pub fn specs(&self) -> impl Iterator<Item = Value> {
-        catalogue().map(|tool| json!({
-            "type":"function",
-            "function":{"name":tool["name"],"description":tool["description"],"parameters":tool["inputSchema"]}
-        }))
-    }
-
-    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.sequence += 1;
-        let id = self.sequence;
-        let result = tokio::time::timeout(Duration::from_secs(20), async {
-            self.process
-                .send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-                .await?;
-            loop {
-                let response = self.process.next().await?;
-                if response["id"] == id && response.get("method").is_none() {
-                    let result = &response["result"];
-                    if response["jsonrpc"] != "2.0"
-                        || !result.is_object()
-                        || result.to_string().len() > 256 * 1024
-                    {
-                        return Err(unavailable());
-                    }
-                    return Ok(result.clone());
-                }
-            }
-        })
-        .await;
-        result
-            .map_err(|_| unavailable())?
-            .map_err(|_| unavailable())
-    }
 }
 
 #[cfg(test)]

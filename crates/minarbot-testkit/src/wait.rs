@@ -8,8 +8,16 @@ use crate::{server::WAIT, Error, Result};
 use std::{fmt::Debug, future::Future, time::Duration};
 use tokio::time::{sleep, Instant};
 
-/// Poll interval for kit waits.
+/// Shortest pause between two checks of a kit wait.
 pub const INTERVAL: Duration = Duration::from_millis(15);
+
+/// Pause after a check that took `check`: at least [`INTERVAL`], and at least
+/// as long as the check itself. A check that reads the server (a turn list)
+/// holds its database while it runs, so polling back to back would give the
+/// test most of the server's time and starve the work it waits for.
+fn pause(check: Duration) -> Duration {
+    check.max(INTERVAL)
+}
 
 /// Poll `check` until it returns `Some`, for up to [`WAIT`].
 pub async fn until<T, F, Fut>(label: impl Into<String>, check: F) -> Result<T>
@@ -33,13 +41,14 @@ where
     let label = label.into();
     let deadline = Instant::now() + limit;
     loop {
+        let started = Instant::now();
         if let Some(value) = check().await? {
             return Ok(value);
         }
         if Instant::now() >= deadline {
             return Err(format!("timed out after {limit:?} waiting for {label}").into());
         }
-        sleep(INTERVAL).await;
+        sleep(pause(started.elapsed())).await;
     }
 }
 
@@ -54,6 +63,7 @@ where
     let label = label.into();
     let deadline = Instant::now() + WAIT;
     loop {
+        let started = Instant::now();
         let value = read().await?;
         if done(&value) {
             return Ok(value);
@@ -63,7 +73,7 @@ where
                 "timed out after {WAIT:?} waiting for {label}; last value: {value:?}"
             )));
         }
-        sleep(INTERVAL).await;
+        sleep(pause(started.elapsed())).await;
     }
 }
 
