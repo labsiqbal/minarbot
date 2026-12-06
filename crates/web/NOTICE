@@ -6,7 +6,7 @@ wasm-bindgen 0.2.130 - MIT OR Apache-2.0 - https://github.com/wasm-bindgen/wasm-
 web-sys 0.3.107 - MIT OR Apache-2.0 - https://crates.io/crates/web-sys/0.3.107
 js-sys 0.3.107 and wasm-bindgen-futures 0.4.80 - MIT OR Apache-2.0 - https://github.com/wasm-bindgen/wasm-bindgen
 serde and serde_json - MIT OR Apache-2.0 - https://github.com/serde-rs/serde and https://github.com/serde-rs/json
-Marked 18.2.0 - MIT - https://github.com/markedjs/marked
+pulldown-cmark 0.13.6 - MIT - https://github.com/raphlinus/pulldown-cmark
 noVNC 1.7.0 - MPL-2.0 (pako: MIT) - https://github.com/novnc/noVNC - vendored unchanged in
   vendor/novnc-1.7.0 with its LICENSE and provenance.json
 Binaryen 133 - Apache-2.0 - https://github.com/WebAssembly/binaryen/releases/tag/version_133
@@ -19,6 +19,6 @@ from @fontsource-variable/inter 5.3.0 (SIL Open Font License 1.1).
 Base64 0.22 - MIT OR Apache-2.0 - https://github.com/marshallpierce/rust-base64
 crc32fast 1 - MIT OR Apache-2.0 - https://github.com/srijs/rust-crc32fast
 Serde YAML 0.9 - MIT OR Apache-2.0 - https://github.com/dtolnay/serde-yaml
-Zip 7.4.0 - MIT - https://github.com/zip-rs/zip2
+Zip 9.0.5 - MIT - https://github.com/zip-rs/zip2
 flate2 - MIT OR Apache-2.0 - https://github.com/rust-lang/flate2-rs
 zlib-rs - Zlib - https://github.com/trifectatechfoundation/zlib-rs

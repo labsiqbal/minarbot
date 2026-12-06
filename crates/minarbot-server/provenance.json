@@ -2,7 +2,6 @@
   "scope": "SQLite schema, provider snapshot delivery, persisted delegation/room history, silence filtering, fork context and workspace Git carried from Minarbot existing adaptations; canonical invitation encryption/mailbox verification, application sync cursors and visibility schedule fences",
   "manifest": "app/agent-delegation.provenance.json",
   "localPaths": [
-    "crates/minarbot-server/build.rs",
     "crates/minarbot-server/src/db.rs",
     "crates/minarbot-server/src/events.rs",
     "crates/minarbot-server/src/files/git.rs",
@@ -57,7 +56,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/workspace-git.test.ts",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
       "via": "app/workspace-git.ts"
     },
     {
@@ -74,7 +73,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/workspace-git.test.ts",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
       "via": "app/workspace-git.ts"
     },
     {
@@ -91,7 +90,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "app/workspace-git.test.ts",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
       "via": "app/workspace-git.ts"
     }
   ],

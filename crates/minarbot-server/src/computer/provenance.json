@@ -1,5 +1,9 @@
 {
   "scope": "Rust translation of Minarbot machine pairing, MCP peer credentials and Computer action validation, Computer runtime and remote-agent delivery",
+  "manifests": [
+    "app/agent-desktop.provenance.json",
+    "app/agent-delegation.provenance.json"
+  ],
   "via": [
     "app/machines.ts",
     "app/third-party/mcp-session-registry.ts",

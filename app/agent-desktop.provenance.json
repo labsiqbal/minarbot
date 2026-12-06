@@ -1,5 +1,5 @@
 {
-  "adapted": "Hermes Agent Bot Desktop runtime, lease/lock, display allocation and thumbnail concepts; rewritten in TypeScript for Minarbot.",
+  "adapted": "Hermes Agent Bot Desktop runtime, lease/lock, display allocation and thumbnail concepts; rewritten for Minarbot in TypeScript, then translated to Rust.",
   "repository": "https://github.com/NousResearch/hermes-agent",
   "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
   "sources": [
@@ -12,6 +12,10 @@
     "tui_gateway/contracts/display.py",
     "plugins/computer_use/"
   ],
+  "localPaths": [
+    "crates/minarbot-server/src/computer/desktop.rs",
+    "crates/minarbot-server/src/computer/runtime.rs"
+  ],
   "license": "MIT; notice in agent-desktop.LICENSE",
   "takeover": {
     "adapted_from": [
@@ -20,14 +24,16 @@
       "tui_gateway/methods_display_watch.py"
     ],
     "revision": "d923a5eb487a17c0a68801bba9ef0f56c81040a8",
-    "logic": "Hermes single-holder lease, persistent holder/since/epoch, request reason, and tool-level human-control fence translated into TypeScript. Minarbot uses SQLite revisions, its own durable turn pause/resume journal, screenshot hand-back note, authenticated noVNC RFB relay and three-viewer cap; no Hermes runtime or UI copied."
+    "localPath": "crates/minarbot-server/src/computer/control.rs",
+    "logic": "Hermes single-holder lease, persistent holder/since/epoch, request reason, and tool-level human-control fence translated into TypeScript and then into Rust. Minarbot uses SQLite revisions, its own durable turn pause/resume journal, screenshot hand-back note, authenticated noVNC RFB relay and three-viewer cap; no Hermes runtime or UI copied."
   },
   "vnc_relay": {
     "repository": "https://github.com/nickvasilescu/bot-hq",
     "revision": "decf9a215cddd8792a5f20f4a11a87d4dffa6d15",
     "source": "server/src/vnc.ts",
+    "localPath": "crates/minarbot-server/src/computer/vnc.rs",
     "adaptation": "RFB message framing and server-side watch-mode input filtering rewritten for Minarbot; no Bot HQ runtime or assets used.",
-    "license": "MIT; notice in app/src/ui/NOTICE"
+    "license": "MIT; notice in crates/web/assets/ui/NOTICE"
   },
   "dependencies": [
     {
