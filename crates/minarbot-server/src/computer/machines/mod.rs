@@ -94,13 +94,13 @@ fn token_syntax(s: &str) -> bool {
 fn invalid() -> Failure {
     error(400, "Pairing request is invalid or expired.")
 }
+/// Pairing codes are 12 letters from these 32, which leave out 0, 1, I and O so a
+/// code read aloud or typed from another screen is not misread.
+const PAIRING_CODE_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const PAIRING_CODE_LENGTH: usize = 12;
 fn code(v: &Value) -> Result<String> {
     let s = v.as_str().unwrap_or("").to_ascii_uppercase();
-    if s.len() != 12
-        || !s
-            .bytes()
-            .all(|b| b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ".contains(&b))
-    {
+    if s.len() != PAIRING_CODE_LENGTH || !s.bytes().all(|b| PAIRING_CODE_ALPHABET.contains(&b)) {
         return Err(invalid());
     }
     Ok(s)
