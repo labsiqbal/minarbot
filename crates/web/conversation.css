@@ -11,9 +11,7 @@
 @import "./assets/computer-viewer.css";
 @import "./assets/goal-mode.css";
 @import "./assets/attachments.css";
-@import "./assets/ui/source-control.css";
 @import "./assets/Routines.css";
-@import "./assets/ui/machines.css";
 
 .conversation-startup { padding: 24px; }
 .conversation-route { display: contents; }
@@ -34,7 +32,6 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .conversation-layout .chat-pilot-menu.turn-task-controls:not([hidden]) { display: inline-block; position: relative; }
 .turn-task-controls [hidden] { display: none; }
 .task-actions { position: absolute; z-index: 6; bottom: calc(100% + 4px); left: 0; min-width: 140px; }
-.conversation-find { position: absolute; z-index: 5; top: 60px; inset-inline: 16px; }
 .conversation-layout .turn-activity { position: relative; }
 .conversation-inspect { position: absolute; inset: 0 4px auto auto; opacity: 0; }
 .turn-activity:hover .conversation-inspect, .turn-activity:focus-within .conversation-inspect { opacity: 1; }
@@ -47,8 +44,7 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .right-panel.conversation-panel .details__identity { padding-inline: 20px; }
 .right-panel.conversation-panel .details__identity + .details__sections { padding-block-start: 28px; }
 .conversation-layout .conversation-panel .right-panel__body { overflow: auto; min-height: 0; }
-.conversation-card { padding: 12px; margin: 8px 0; }
-.conversation-card pre, .conversation-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation-dialog {
   max-width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto;
   color: var(--color-text-primary); background: var(--color-bg-pane);
@@ -173,5 +169,3 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 @media (max-width: 767px) {
   .workflow-step-conversation .chat-pilot-menu > .chat__pill { gap: 4px; }
 }
-.leptos-workspace__outlet > .lazy-route-mount { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.lazy-route-mount:empty { display: none; }

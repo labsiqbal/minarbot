@@ -23,7 +23,6 @@
 
 .bs-root.updates-page .updates-notes { margin-bottom: 12px; }
 .bs-root.updates-page .updates-release { padding: 0 14px 14px; }
-.bs-root .updates-table-scroll { max-width: 100%; min-width: 0; }
 .bs-root .machine-install .machines-form-actions { flex-wrap: wrap; }
 
 .bs-root.set4-tooltip { display: block; max-width: min(320px, calc(100vw - 40px)); white-space: normal; overflow-wrap: anywhere; }

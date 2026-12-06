@@ -16,7 +16,6 @@
 .machines-page .k-card > .k-row > .k-row__main { flex-basis: 100%; }
 .machines-page .k-row__trailing { width: 100%; padding: 0 12px 10px 54px; box-sizing: border-box; }
 .machines-page .k-row__trailing > .k-stack { width: 100%; }
-.machines-page .k-check__desc { max-width: 64ch; }
 dialog[aria-labelledby="machines-ssh-title"]:modal { overscroll-behavior: contain; }
 dialog[aria-labelledby="machines-ssh-title"]::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .machines-tailnet-pair { display: flex; align-items: center; gap: 16px; padding: 16px; }
