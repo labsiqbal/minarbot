@@ -1,9 +1,6 @@
-#![allow(dead_code)]
-
 use super::*;
-use crate::harness::model_catalog::MemoryPricing;
-use serde::Deserialize;
-use std::{collections::BTreeMap, time::Duration};
+use serde::{de::IgnoredAny, Deserialize};
+use std::time::Duration;
 
 const DEFAULT_TURN_IDLE_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 const DEFAULT_TURN_MAX_MS: u64 = 60 * 60 * 1000;
@@ -13,13 +10,6 @@ const MAX_TURN_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
-    #[serde(rename = "baseURL")]
-    pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub provider: Option<String>,
-    #[serde(default)]
-    #[serde(deserialize_with = "account_values")]
-    pub accounts: Option<Value>,
     pub default_model: Option<String>,
     pub timeout: Option<u64>,
     #[serde(skip)]
@@ -28,15 +18,17 @@ pub struct Options {
     pub turn_max_ms: Option<u64>,
     pub concurrency: Option<Value>,
     pub project_root: Option<String>,
-    pub stream: Option<bool>,
-    pub stream_termination: Option<String>,
-    pub max_tokens: Option<Value>,
-}
-
-fn account_values<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> std::result::Result<Option<Value>, D::Error> {
-    Value::deserialize(input).map(Some)
+    /// Settings from the Node server's single provider account. Models are
+    /// reached only through provider instances now, so these keys are
+    /// accepted and ignored: a config that still holds them keeps loading.
+    #[serde(rename = "baseURL")]
+    _base_url: Option<IgnoredAny>,
+    _api_key: Option<IgnoredAny>,
+    _provider: Option<IgnoredAny>,
+    _accounts: Option<IgnoredAny>,
+    _stream: Option<IgnoredAny>,
+    _stream_termination: Option<IgnoredAny>,
+    _max_tokens: Option<IgnoredAny>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -51,10 +43,6 @@ pub struct Account {
     pub termination: String,
     pub max_tokens: u64,
     pub source: &'static str,
-}
-
-pub(crate) fn supported_family(value: &str) -> bool {
-    matches!(value, "openai-compatible" | "anthropic" | "gemini")
 }
 
 pub fn address(base: &str) -> crate::db::Result<url::Url> {
@@ -99,82 +87,25 @@ impl Options {
 
     pub fn environment() -> crate::db::Result<Self> {
         Ok(Self {
-            base_url: None,
-            api_key: None,
-            provider: None,
-            accounts: None,
             default_model: std::env::var("MINARBOT_MODEL").ok(),
             timeout: std::env::var("MINARBOT_TIMEOUT")
                 .ok()
                 .and_then(|value| value.parse().ok()),
             concurrency: None,
             project_root: std::env::var("MINARBOT_PROJECT_ROOT").ok(),
-            stream: None,
-            stream_termination: None,
-            max_tokens: None,
             turn_idle_timeout_ms: timeout_environment("MINARBOT_TURN_IDLE_TIMEOUT_MS")?,
             turn_max_ms: timeout_environment("MINARBOT_TURN_MAX_MS")?,
+            ..Self::default()
         })
     }
 
-    pub fn validate(&mut self) -> crate::db::Result<()> {
-        if let Some(values) = &self.accounts {
-            let values = values
-                .as_array()
-                .filter(|values| values.len() <= 32)
-                .ok_or_else(|| {
-                    "Provider accounts must be an array of at most 32 entries".to_owned()
-                })?;
-            for value in values {
-                let base = value["baseURL"]
-                    .as_str()
-                    .ok_or_else(|| "Invalid provider account URL".to_owned())?;
-                address(base).map_err(|_| "Invalid provider account URL".to_owned())?;
-                if value
-                    .get("provider")
-                    .is_some_and(|provider| provider.as_str().is_none())
-                {
-                    return Err(
-                        "MINARBOT_PROVIDER must be openai-compatible, anthropic or gemini".into(),
-                    );
-                }
-                if value
-                    .get("streamTermination")
-                    .is_some_and(|termination| termination.as_str().is_none())
-                {
-                    return Err(
-                        "MINARBOT_STREAM_TERMINATION must be marker or finish-reason".into(),
-                    );
-                }
-            }
-        }
+    pub fn validate(&self) -> crate::db::Result<()> {
         if self
             .concurrency
             .as_ref()
             .is_some_and(|value| !integer(value, 1, 32))
         {
-            return Err("MINARBOT_CONCURRENCY must be 1..32".into());
-        }
-        if self
-            .max_tokens
-            .as_ref()
-            .is_some_and(|value| !integer(value, 1, 64000))
-        {
-            return Err("MINARBOT_MAX_TOKENS must be 1..64000".into());
-        }
-        if self
-            .stream_termination
-            .as_ref()
-            .is_some_and(|value| !["marker", "finish-reason"].contains(&value.as_str()))
-        {
-            return Err("MINARBOT_STREAM_TERMINATION must be marker or finish-reason".into());
-        }
-        if self.provider.as_deref() == Some("anthropic")
-            && self.stream_termination.as_deref() == Some("finish-reason")
-        {
-            return Err(
-                "finish-reason termination is only supported for OpenAI-compatible streams".into(),
-            );
+            return Err("Concurrency must be an integer from 1 to 32".into());
         }
         Ok(())
     }
@@ -185,11 +116,6 @@ pub(crate) fn valid_model_id(id: &str) -> bool {
         && id.trim() == id
         && id.encode_utf16().count() <= 160
         && !id.chars().any(|c| c < ' ' || c == '\u{7f}')
-}
-
-pub fn accounts(state: &AppState) -> Result<Vec<Account>> {
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    accounts_at(&guard.connection)
 }
 
 pub(crate) fn accounts_at(db: &Connection) -> Result<Vec<Account>> {
@@ -214,52 +140,12 @@ pub(crate) fn accounts_at(db: &Connection) -> Result<Vec<Account>> {
     .collect())
 }
 
-pub(crate) fn metadata(accounts: &[Account]) -> (Value, bool) {
-    let values = accounts
-        .iter()
-        .filter(|account| !account.id.is_empty())
-        .map(|account| {
-            json!({
-                "id": account.id,
-                "name": account.name,
-                "provider": account.family,
-                "host": url::Url::parse(&account.base)
-                    .ok()
-                    .and_then(|url| url.host_str().map(str::to_owned))
-                    .unwrap_or_default(),
-                "defaultModel": account.model
-            })
-        })
-        .collect::<Vec<_>>();
-    (json!(values), true)
-}
-
 pub(crate) fn validate_metadata(value: &Value) -> Result<()> {
     if value.as_array().is_some_and(|values| values.len() <= 64) {
         Ok(())
     } else {
         Err(error(400, "Invalid provider instance metadata."))
     }
-}
-
-pub async fn models(_state: &AppState, _q: &[(String, String)]) -> Result<Value> {
-    Err(error(404, "Use a provider instance model catalog."))
-}
-
-pub(crate) async fn api_models(_state: &AppState, _account: &Account) -> Result<Value> {
-    Err(error(404, "Use a provider instance model catalog."))
-}
-
-pub(crate) async fn discover(_account: &Account, _paginate: bool) -> Result<Vec<String>> {
-    Ok(Vec::new())
-}
-
-pub(crate) async fn discover_catalog_with_timeout(
-    _state: &AppState,
-    _account: &Account,
-    _paginate: bool,
-) -> Result<BTreeMap<String, Option<MemoryPricing>>> {
-    Ok(BTreeMap::new())
 }
 
 pub fn usage(db: &Connection, q: &[(String, String)]) -> Result<Value> {

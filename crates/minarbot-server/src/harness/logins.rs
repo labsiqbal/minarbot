@@ -1,18 +1,11 @@
-#![allow(dead_code)]
-
 use crate::{harness, AppState};
 use std::{
-    fs::File,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 use tokio::process::Command;
 
-pub(crate) const PREFIX: &str = "login:";
-pub(crate) const DEVICE: &str = "device";
-pub(crate) const DEVICE_RUNTIME_ONLY: &str =
-    "This machine's sign-in works only with Codex or Claude Code.";
 pub(crate) const CODEX_CONFIG: &[u8] = b"cli_auth_credentials_store = \"file\"\n";
 
 pub(crate) fn device_runtime(runtime: &str) -> bool {
@@ -53,22 +46,12 @@ pub(crate) fn device_environment(runtime: &str) -> Vec<(&'static str, PathBuf)> 
         .unwrap_or_default()
 }
 
-pub(crate) fn device_credentials(runtime: &str) -> Option<Vec<u8>> {
-    let name = credential_name(runtime);
-    let file = File::open(device_folder(runtime)?.join(name)).ok()?;
-    crate::operator_file::bounded_read(file, 1024 * 1024).ok()
-}
-
 pub(crate) fn credential_name(runtime: &str) -> &'static str {
     if runtime == "codex" {
         "auth.json"
     } else {
         ".credentials.json"
     }
-}
-
-pub(crate) fn secrets(_runtime: &str, _bytes: &[u8]) -> Vec<String> {
-    Vec::new()
 }
 
 pub(crate) fn device_process_environment(
@@ -119,29 +102,4 @@ pub(crate) async fn device_signed_in(
         },
         _ => None,
     }
-}
-
-pub(crate) fn blocked_reason(
-    _runtime: &str,
-    _profile: Option<&serde_json::Value>,
-) -> Option<&'static str> {
-    Some("Choose a provider instance.")
-}
-
-pub(crate) fn bound(
-    _db: &rusqlite::Connection,
-    _binding: &str,
-) -> crate::data::Result<Option<serde_json::Value>> {
-    Ok(None)
-}
-
-pub(crate) fn credentials(
-    _state: &AppState,
-    _profile: &serde_json::Value,
-) -> crate::data::Result<Option<Vec<u8>>> {
-    Ok(None)
-}
-
-pub(crate) fn codex_config(_state: &AppState, _profile: &serde_json::Value) -> Option<Vec<u8>> {
-    None
 }

@@ -12,7 +12,6 @@ mod snapshot;
 #[path = "git_worktree.rs"]
 mod worktree;
 #[path = "git_writes.rs"]
-#[allow(dead_code)]
 pub(crate) mod writes;
 const CONFIG: [&str; 22] = [
     "-c",

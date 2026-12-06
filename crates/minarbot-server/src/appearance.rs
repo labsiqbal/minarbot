@@ -17,12 +17,6 @@ pub const APP_DOCUMENT: &str = "_leptos/app.html";
 /// The document title when the route names none (chat, results, Computer).
 pub const DEFAULT_TITLE: &str = "Conversation";
 
-pub fn log_retired_selector() {
-    if std::env::var_os("MINARBOT_APPEARANCE_CLIENT").is_some() {
-        eprintln!("Ignoring deprecated MINARBOT_APPEARANCE_CLIENT. Minarbot uses Leptos.");
-    }
-}
-
 pub fn recovery_page() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,

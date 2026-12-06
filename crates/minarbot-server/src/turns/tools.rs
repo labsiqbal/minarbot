@@ -408,7 +408,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
                 )?,
             )
         };
-        let outcome = crate::computer::control::action(
+        return crate::computer::control::action(
             state,
             string(turn, "agent"),
             string(turn, "id"),
@@ -417,8 +417,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
             outputs,
             actions,
         )
-        .await?;
-        return Ok(outcome.result);
+        .await;
     }
     data::avatar::run(state, |db, avatar| {
     let result = transaction(db, || {

@@ -1369,7 +1369,8 @@ async fn open_stream(state: &AppState, p: Principal) -> Result<Response> {
     )
         .into_response())
 }
-#[allow(dead_code)]
+/// Queue a frame on a device stream; tests use it to fill the stream.
+#[cfg(test)]
 pub fn send(device: &str, generation: i64, frame: String) -> Result<bool> {
     let rt = runtime()?;
     Ok(rt
@@ -1465,42 +1466,6 @@ fn close_stream(device: &str) -> Result<()> {
     runtime()?.streams.remove(device);
     waits::disconnect(device);
     Ok(())
-}
-
-#[allow(dead_code)]
-pub fn enrollment_descriptor(
-    state: &AppState,
-    actor: &Actor,
-    device: &str,
-    generation: i64,
-) -> Result<Value> {
-    state
-        .auth
-        .as_ref()
-        .ok_or_else(Failure::storage)?
-        .require_current(&state.database, actor, state.config.now())?;
-    id(&json!(device))?;
-    revision(&json!(generation), 1)?;
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let db = &guard.connection;
-    if one(db, "SELECT 1 FROM authority_state WHERE id=1 AND serving_state IN('active','read_only_recovery')", [])?.is_none() {
-        let mut e = fail(503, "authority_unavailable", "Authority is not available yet.");
-        e.retryable = true;
-        return Err(e);
-    }
-    if one(
-        db,
-        "SELECT 1 FROM devices WHERE id=? AND account=?",
-        [device, &actor.account],
-    )?
-    .is_none()
-    {
-        return Err(missing());
-    }
-    let row = one(db, "SELECT result_json FROM receipts WHERE actor=? AND scope IN('device_enrollment','device_enrollment_evidence') AND json_extract(result_json,'$.data.deviceId')=? AND json_extract(result_json,'$.data.generation')=? ORDER BY created LIMIT 1", params![actor.account,device,generation])?.ok_or_else(missing)?;
-    let result: Value =
-        serde_json::from_str(text(&row, "result_json")).map_err(|_| Failure::storage())?;
-    descriptor(&result["data"]["descriptor"], true)
 }
 
 #[cfg(test)]

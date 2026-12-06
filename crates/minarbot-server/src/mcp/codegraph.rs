@@ -341,7 +341,6 @@ impl Server {
 }
 
 pub struct Bridge {
-    project: Project,
     process: Process,
     _server: Server,
     sequence: u64,
@@ -477,7 +476,6 @@ impl Bridge {
         )
         .map_err(|_| unavailable())?;
         let mut bridge = Self {
-            project,
             process,
             _server: server,
             sequence: 0,
@@ -499,56 +497,6 @@ impl Bridge {
             "type":"function",
             "function":{"name":tool["name"],"description":tool["description"],"parameters":tool["inputSchema"]}
         }))
-    }
-
-    pub async fn call(&mut self, state: &AppState, turn: &Value, call: &Value) -> Result<Value> {
-        {
-            let guard = state.database.lock().map_err(|_| Failure::storage())?;
-            self.check_access(state, &guard.connection, turn)?;
-        }
-        let name = string(&call["function"], "name");
-        let tool = catalogue()
-            .find(|tool| tool["name"] == name)
-            .ok_or_else(|| error(400, "Unknown CodeGraph tool."))?;
-        let raw = string(&call["function"], "arguments");
-        if raw.len() > 32_000 {
-            return Err(error(400, "CodeGraph arguments exceed the size limit."));
-        }
-        let args: Value =
-            serde_json::from_str(raw).map_err(|_| error(400, "Invalid CodeGraph arguments."))?;
-        if args.get("projectPath").is_some() || !super::validate::valid(&tool["inputSchema"], &args)
-        {
-            return Err(error(
-                400,
-                "CodeGraph arguments must match the current project's tool schema.",
-            ));
-        }
-        let result = match self
-            .rpc("tools/call", json!({"name":name,"arguments":args}))
-            .await
-        {
-            Ok(result) => result,
-            Err(e) => json!({"error":e.message,"status":e.status}),
-        };
-        let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let db = &guard.connection;
-        self.check_access(state, db, turn)?;
-        turns::tools::journal(db, turn, call, &result)?;
-        Ok(result)
-    }
-
-    fn check_access(&self, state: &AppState, db: &Connection, turn: &Value) -> Result<()> {
-        if turns::pending(state)
-            || !data::exists(
-                db,
-                "SELECT 1 FROM turns WHERE id=? AND status='running' AND paused=0",
-                [string(turn, "id")],
-            )?
-            || project(state, db, turn)?.as_ref() != Some(&self.project)
-        {
-            return Err(error(403, "CodeGraph access changed."));
-        }
-        Ok(())
     }
 
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {

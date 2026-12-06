@@ -16,7 +16,6 @@ pub struct Home {
     pub path: PathBuf,
     pub environment: HashMap<String, String>,
     pub fingerprint: String,
-    pub login_id: Option<String>,
 }
 impl Drop for Home {
     fn drop(&mut self) {
@@ -68,7 +67,6 @@ pub(in crate::harness) fn home(
             ),
         ]),
         fingerprint,
-        login_id: login.map(|(id, _)| id.to_owned()),
     };
     if let (Some(folder), "codex") = (device, runtime) {
         // The device sign-in lives in Codex's own folder. Point Codex at it and

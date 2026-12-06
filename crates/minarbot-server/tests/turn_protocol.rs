@@ -229,11 +229,11 @@ async fn fixture_reaps_server_and_releases_private_root_and_ports() -> Result<()
     let directory = root.path().to_owned();
     assert_eq!(directory.metadata()?.permissions().mode() & 0o777, 0o700);
     let failed = root
-        .start(json!({"streamTermination":"invalid"}))
+        .start(json!({"concurrency":0}))
         .await
         .err()
         .ok_or("invalid config started")?;
-    assert!(failed.to_string().contains("MINARBOT_STREAM_TERMINATION"));
+    assert!(failed.to_string().contains("Concurrency must be"));
     assert!(!root.database().exists());
 
     let provider = Loopback::start(Router::new()).await?;

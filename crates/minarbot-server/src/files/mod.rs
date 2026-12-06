@@ -11,7 +11,6 @@ pub(crate) mod skills;
 pub(crate) mod surfaces;
 pub(crate) mod workspace;
 // ponytail: turns lane connects workspace tool calls; HTTP routes do not expose host writes.
-#[allow(dead_code)]
 pub(crate) mod writes;
 pub use workspace::validate_bindings as validate_workspaces;
 

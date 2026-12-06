@@ -352,7 +352,6 @@ pub fn production_command(root: &Path, args: &[String]) -> Result<()> {
         files::mkdir(&data)?;
         files::mkdir(&workspace)?;
         let port = free_port()?;
-        let provider = format!("http://127.0.0.1:{}/v1", free_port()?);
         let workspaces = json!([{"agent": "00000000-0000-4000-8000-000000000001", "directory": workspace, "write": true}]).to_string();
         let shared = [
             (
@@ -372,13 +371,8 @@ pub fn production_command(root: &Path, args: &[String]) -> Result<()> {
         if shape == "NUC" {
             launcher
                 .envs(shared)
-                .env("OPENAI_BASE_URL", provider)
-                .env("OPENAI_API_KEY", "dummy-production-gate")
-                .env("OPENAI_MODEL", "fixture")
                 .env("MINARBOT_DATA_DIR", &data)
                 .env("PORT", port.to_string())
-                .env("MINARBOT_STREAM", "1")
-                .env("MINARBOT_STREAM_TERMINATION", "finish-reason")
                 .env("MINARBOT_AGENT_DESKTOP", "1");
         } else {
             let env = home.join("launcher.env");
