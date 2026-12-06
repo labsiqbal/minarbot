@@ -594,7 +594,7 @@ fn bounded(v: &str, max: usize, truncated: &mut bool) -> usize {
 }
 pub fn transcript(db: &Connection, kind: &str, id: &str, cutoff: i64) -> Result<String> {
     let rows=all(db,&format!("SELECT id,agent,text,coalesce(reply,(SELECT s.text FROM provider_streams s JOIN provider_calls c ON c.seq=s.call WHERE c.turn=turns.id AND s.text<>'' ORDER BY c.seq DESC LIMIT 1)) AS reply,status,created FROM turns WHERE {} AND seq<=? AND status IN('done','failed','cancelled','interrupted') ORDER BY seq DESC LIMIT 41",clause(kind)),rusqlite::params![id,cutoff])?;
-    let mut truncated = rows.len() > 40;
+    let truncated = rows.len() > 40;
     let mut turns = rows.into_iter().take(40).collect::<Vec<_>>();
     turns.reverse();
     for t in &mut turns {
@@ -630,43 +630,53 @@ pub fn transcript(db: &Connection, kind: &str, id: &str, cutoff: i64) -> Result<
     let inherited = inherited
         .map(|v| v["transcript"].clone())
         .unwrap_or(Value::Null);
-    loop {
-        let mut snapshot =
-            json!({"summary":summary,"inherited":inherited,"turns":turns,"truncated":truncated});
-        let mut ranges = Vec::new();
-        for turn in snapshot["turns"].as_array().into_iter().flatten() {
-            for (key, max) in [("text", 16000), ("reply", 24000), ("guidance", 16000)] {
-                if let Some(text) = turn[key].as_str() {
-                    ranges.push(bounded(text, max, &mut truncated));
-                }
-            }
+    Ok(fit(&turns, &summary, &inherited, truncated))
+}
+/// Encodes the transcript snapshot of `turns` (oldest first, the cutoff turn
+/// last): each text is bounded, then the oldest turns are left out until the
+/// snapshot fits in 128 KiB. The cutoff turn always stays.
+fn fit(turns: &[Value], summary: &Value, inherited: &Value, mut truncated: bool) -> String {
+    // Bound each text once: leaving out older turns never changes a bound.
+    const LIMITS: [(&str, usize); 3] = [("text", 16000), ("reply", 24000), ("guidance", 16000)];
+    let mut bounds = Vec::new();
+    for turn in turns {
+        let mut lengths = [None; 3];
+        for (length, (key, max)) in lengths.iter_mut().zip(LIMITS) {
+            *length = turn[key]
+                .as_str()
+                .map(|text| bounded(text, max, &mut truncated));
         }
-        if let Some(text) = snapshot["inherited"].as_str() {
-            ranges.push(bounded(text, 24000, &mut truncated));
-        }
-        snapshot["truncated"] = json!(truncated);
-        let mut ranges = ranges.into_iter();
-        let mut rules = Vec::new();
-        for turn in snapshot["turns"].as_array().into_iter().flatten() {
-            for key in ["text", "reply", "guidance"] {
-                if turn[key].is_string() {
-                    rules.push((&turn[key], 0..ranges.next().ok_or_else(Failure::storage)?));
-                }
-            }
-        }
-        if snapshot["inherited"].is_string() {
-            rules.push((
-                &snapshot["inherited"],
-                0..ranges.next().ok_or_else(Failure::storage)?,
-            ));
-        }
-        let encoded = super::wire::json(&snapshot, &rules);
-        if encoded.len() <= 128 * 1024 || turns.len() <= 1 {
-            return Ok(encoded);
-        }
-        turns.remove(0);
-        truncated = true;
+        bounds.push(lengths);
     }
+    let inherited_length = inherited
+        .as_str()
+        .map(|text| bounded(text, 24000, &mut truncated));
+    // The snapshot without the turns before `start`.
+    let encode = |start: usize| {
+        let snapshot = json!({"summary":summary,"inherited":inherited,"turns":turns[start..],"truncated":truncated || start > 0});
+        let mut rules = Vec::new();
+        for (turn, lengths) in snapshot["turns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .zip(&bounds[start..])
+        {
+            for ((key, _), length) in LIMITS.iter().zip(lengths) {
+                if let Some(length) = length {
+                    rules.push((&turn[*key], 0..*length));
+                }
+            }
+        }
+        if let Some(length) = inherited_length {
+            rules.push((&snapshot["inherited"], 0..length));
+        }
+        super::wire::json(&snapshot, &rules)
+    };
+    // Each left-out turn shortens the snapshot, so a binary search finds the
+    // first start that fits instead of encoding every shorter snapshot.
+    let starts = (0..turns.len().saturating_sub(1)).collect::<Vec<_>>();
+    let start = starts.partition_point(|&start| encode(start).len() > 128 * 1024);
+    encode(start)
 }
 pub fn requested(db: &Connection, turn: &str) -> Result<Value> {
     let turns=all(db,"WITH RECURSIVE results(id) AS(SELECT turns.id FROM turns JOIN threads ON threads.id=turns.thread AND threads.deleted=0 WHERE turns.id=? UNION SELECT child.id FROM results JOIN agent_requests request ON request.turn=results.id AND request.expects_reply=1 JOIN agent_deliveries delivery ON delivery.request=request.id JOIN turns child ON child.id=delivery.turn JOIN threads ON threads.id=child.thread AND threads.deleted=0) SELECT id FROM results",[turn])?;
@@ -692,6 +702,77 @@ mod tests {
             assert!(silence(text)?, "{text}");
         }
         assert!(!silence("No useful answer yet")?);
+        Ok(())
+    }
+
+    /// Leaves out the oldest turn one at a time, bounding every text again
+    /// each time, as `fit` did before it searched.
+    fn fit_one_at_a_time(turns: &[Value], summary: &Value, inherited: &Value) -> String {
+        let (mut turns, mut truncated) = (turns.to_vec(), false);
+        loop {
+            let mut snapshot = json!({"summary":summary,"inherited":inherited,"turns":turns,"truncated":truncated});
+            let mut ranges = Vec::new();
+            for turn in snapshot["turns"].as_array().into_iter().flatten() {
+                for (key, max) in [("text", 16000), ("reply", 24000), ("guidance", 16000)] {
+                    if let Some(text) = turn[key].as_str() {
+                        ranges.push(bounded(text, max, &mut truncated));
+                    }
+                }
+            }
+            if let Some(text) = snapshot["inherited"].as_str() {
+                ranges.push(bounded(text, 24000, &mut truncated));
+            }
+            snapshot["truncated"] = json!(truncated);
+            let mut ranges = ranges.into_iter();
+            let mut rules = Vec::new();
+            for turn in snapshot["turns"].as_array().into_iter().flatten() {
+                for key in ["text", "reply", "guidance"] {
+                    if turn[key].is_string() {
+                        rules.push((&turn[key], 0..ranges.next().unwrap_or_default()));
+                    }
+                }
+            }
+            if snapshot["inherited"].is_string() {
+                rules.push((&snapshot["inherited"], 0..ranges.next().unwrap_or_default()));
+            }
+            let encoded = super::super::wire::json(&snapshot, &rules);
+            if encoded.len() <= 128 * 1024 || turns.len() <= 1 {
+                return encoded;
+            }
+            turns.remove(0);
+            truncated = true;
+        }
+    }
+
+    #[test]
+    fn fit_keeps_the_most_recent_turns_that_fit() -> std::result::Result<(), serde_json::Error> {
+        let turn = |index: usize, text: usize, reply: usize| {
+            json!({"id": format!("turn-{index}"), "text": format!("Ask {index} {}", "漢".repeat(text)),
+                "reply": "r".repeat(reply), "guidance": "[]", "status": "done"})
+        };
+        let inherited = json!("i".repeat(30000));
+        let mut left_out = 0;
+        for turns in [
+            Vec::new(),
+            vec![turn(0, 20, 20)],
+            vec![turn(0, 60000, 90000)],
+            (0..40).map(|i| turn(i, 2000, 9000)).collect(),
+            (0..40)
+                .map(|i| turn(i, [10, 2000, 9000][i % 3], [50, 40000, 3000, 900][i % 4]))
+                .collect(),
+            (0..12).map(|i| turn(i, 100, 2000)).collect(),
+        ] {
+            for inherited in [&Value::Null, &inherited] {
+                let summary = json!("Earlier work.");
+                let fitted = fit(&turns, &summary, inherited, false);
+                assert_eq!(fitted, fit_one_at_a_time(&turns, &summary, inherited));
+                let kept = serde_json::from_str::<Value>(&fitted)?["turns"].clone();
+                let kept = kept.as_array().map_or(0, Vec::len);
+                assert!(kept <= 1 || fitted.len() <= 128 * 1024, "{kept} turns");
+                left_out += turns.len() - kept;
+            }
+        }
+        assert!(left_out > 0, "no case left out a turn");
         Ok(())
     }
 }
