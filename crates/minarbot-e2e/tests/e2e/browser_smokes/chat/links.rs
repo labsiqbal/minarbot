@@ -35,6 +35,9 @@ async fn reply_web_link_opens_the_site_in_a_new_tab_and_previews_on_click() -> R
         let composer = page.find("textbox", "Message Smoke Agent").await?;
         page.fill_element(composer, "Where is the guide?").await?;
         page.key("Enter").await?;
+        // The finished turn's summary row moves the reply, so the clicks
+        // below wait for it to land where they aim.
+        page.wait_text("Worked for").await?;
         let link = page.find("link", "the guide").await?;
         let chat_url = page.url().await?;
         // Ctrl+click and middle-click each open the site in a new tab and
