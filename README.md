@@ -127,19 +127,16 @@ External services need a reachable HTTPS endpoint. Use a relay or reverse proxy 
 
 ## Run from source
 
-You need Node.js 22.23.4 or later, npm, and a Rust toolchain.
+You need a Rust toolchain, `curl`, `tar` and `gzip`. `cargo xtask leptos` downloads its pinned wasm-bindgen and Binaryen tools.
 
 ```sh
 git clone https://github.com/labsiqbal/minarbot.git
-cd minarbot/app
-npm ci
-npm run build
-cd ..
+cd minarbot
 cargo xtask leptos
 cargo run --release -p minarbot-server
 ```
 
-Open <http://127.0.0.1:4317>. Set `PORT` to use another port and `MINARBOT_DATA_DIR` to keep data somewhere other than `~/.local/share/minarbot/new-app`. Rebuild the web client with `cargo xtask leptos` from the repository root. `npm run build` in `app/` type-checks the browser adapter code and leaves `app/dist` intact.
+Open <http://127.0.0.1:4317>. Set `PORT` to use another port and `MINARBOT_DATA_DIR` to keep data somewhere other than `~/.local/share/minarbot/new-app`. Rebuild the web client with `cargo xtask leptos` from the repository root.
 
 To try a branch beside an installed Minarbot without a release, run `cargo xtask preview` from the checkout. It builds the checkout, stages it under `~/.local/share/minarbot-preview` with its own data, and runs it as the `minarbot-preview` systemd user service on port 4327 (`--port` to change). With Tailscale it also serves the port over tailnet HTTPS and prints the URL. Run it again after each change; `--stop` stops it. It skips the release gates and builds for speed: the web client with `cargo xtask leptos --dev` (incremental, unoptimized for size) and the server with the incremental `preview` profile.
 
@@ -153,7 +150,6 @@ current release, then reload the page. Restart the hosted Hub after rebuilding.
 |---|---|
 | `crates/minarbot-server` | Rust server (Tokio, Axum, SQLite): agents, turns, engines, tools, automation, machines |
 | `crates/minarbot-launcher` | Rust launcher that starts the server, installs updates and rolls back |
-| `app/src` | TypeScript browser adapters |
 | `crates/web` | Leptos app and hosted Hub clients, WASM bootstrap and assets |
 | `crates/minarbot-e2e`, `crates/minarbot-testkit` | Rust end-to-end tests and the kit that runs the server against fake peers |
 | `desktop/tauri` | Tauri desktop app (AppImage, DMG, NSIS) |
@@ -162,14 +158,14 @@ current release, then reload the page. Restart the hosted Hub after rebuilding.
 
 ## Release tooling
 
-Run from a clean checkout at the release commit. Install web dependencies with `npm ci --prefix app`. For `--desktop`, install the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Keep local branches named in the shipped issues' claim comments until after the release.
+Run from a clean checkout at the release commit, whose `app/package.json` holds the release version. For `--desktop`, install the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Keep local branches named in the shipped issues' claim comments until after the release.
 
 ```sh
 cargo xtask release --releases ~/.local/share/minarbot-build/releases \
   --issues 58 --desktop --no-image --notes "User-facing release notes"
 ```
 
-Release reads the GitHub checks of the release commit. When the CI `linux` job passed, it skips the checks CI ran (app lint and TypeScript checks, Cargo format, Clippy and tests) and runs the Leptos build and the locked release build before the resource and production environment gates. It stops if CI failed, is still running or never ran. Pass `--local-gates` to run every gate locally instead, for example during a GitHub Actions outage. A dirty-tree build always runs them locally. Use `--no-github` for the local feed. Omit `--no-image` and set `MINARBOT_GHCR_USER` and `MINARBOT_GHCR_TOKEN` to publish the Computer image with the release.
+Release reads the GitHub checks of the release commit. When the CI `linux` job passed, it skips the checks CI ran (Cargo format, Clippy and tests) and runs the Leptos build and the locked release build before the resource and production environment gates. It stops if CI failed, is still running or never ran. Pass `--local-gates` to run every gate locally instead, for example during a GitHub Actions outage. A dirty-tree build always runs them locally. Use `--no-github` for the local feed. Omit `--no-image` and set `MINARBOT_GHCR_USER` and `MINARBOT_GHCR_TOKEN` to publish the Computer image with the release.
 
 Retry a completed local build with `cargo xtask release --github-only <release-id> --releases <directory>`. CI packages runtimes with `--pack-ci <binary-directory> --output <directory> --notes <notes>` and uploads a draft with `--draft-ci <directory> --notes <notes>`. Finalize that draft using `cargo xtask release --sign-ci <version>`. Signing uses `--signing-key`, `MINARBOT_RELEASE_SIGNING_KEY`, or the default `~/.config/minarbot-release/signing-ed25519.pem`.
 

@@ -2,7 +2,7 @@ use super::*;
 use graph::{edges, id, step_label, Graph, KINDS};
 use schedule::{format, merge};
 use std::cell::RefCell;
-use wasm_bindgen::{prelude::wasm_bindgen, JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue};
 
 mod detail;
 mod editor;
@@ -26,34 +26,15 @@ thread_local! {
     static LIBRARY_PAGE: RefCell<Option<(String, Value)>> = const { RefCell::new(None) };
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(catch, js_name = minarbotWorkflowMarkdown)]
-    fn render_markdown(text: &str, scope: &str) -> Result<js_sys::Promise, JsValue>;
-}
-
+/// A run's result or step detail as Markdown; links resolve in the run.
 fn result_markdown(value: String, run: &str) -> impl IntoView {
-    let html = RwSignal::new(None::<String>);
-    let rendered = if value.is_empty() {
-        None
+    let body = if value.is_empty() {
+        view! { <p class="automation-result"></p> }.into_any()
     } else {
-        render_markdown(&value, &format!("/api/workflow-runs/{run}")).ok()
+        let html = crate::markdown::markdown(&value, &format!("/api/workflow-runs/{run}"), None);
+        view! { <div class="markdown" inner_html=html></div> }.into_any()
     };
-    if let Some(rendered) = rendered {
-        spawn_local(async move {
-            if let Ok(result) = wasm_bindgen_futures::JsFuture::from(rendered).await {
-                html.try_set(result.as_string());
-            }
-        });
-    }
-    view! {
-        <div class="legacy automation-markdown">
-            {move || html.get().map_or_else(
-                || view! { <p class="automation-result">{value.clone()}</p> }.into_any(),
-                |html| view! { <div class="markdown" inner_html=html></div> }.into_any(),
-            )}
-        </div>
-    }
+    view! { <div class="legacy automation-markdown">{body}</div> }
 }
 
 fn badge_tone(value: &str) -> &'static str {

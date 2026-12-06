@@ -3,6 +3,8 @@ mod changes;
 mod composer_files;
 mod controls;
 mod files;
+mod find_ranges;
+mod frames;
 mod guide;
 mod header;
 mod history;
@@ -10,10 +12,13 @@ mod inbox;
 mod input;
 mod message_actions;
 mod minimap;
+mod minimap_preview;
 mod panels;
 mod polling;
 mod protocol;
 mod queue;
+mod read_aloud;
+mod recording;
 mod remote;
 mod results;
 mod rooms;
@@ -21,11 +26,19 @@ mod routes;
 mod routines;
 mod screen;
 mod state;
+mod tab_stops;
+mod transfer;
 mod turn;
+mod vnc;
+mod wheel;
+mod work_log;
 
 use std::{collections::HashMap, time::Duration};
 
-use crate::memory;
+use crate::{
+    markdown::{markdown, markdown_blocks},
+    memory,
+};
 
 use gloo_net::http::{Request, Response};
 use leptos::{leptos_dom::helpers::set_timeout, prelude::*};
@@ -36,6 +49,7 @@ use wasm_bindgen::{closure::Closure, prelude::wasm_bindgen, JsCast};
 use web_sys::{EventSource, MessageEvent, Storage};
 
 use header::avatar;
+use transfer::post_keepalive;
 use turn::{activity_label, answer_actions, attachment, body};
 
 pub(crate) use routes::workflow_step;
@@ -70,6 +84,17 @@ fn date_format(date: &js_sys::Date, locales: &js_sys::Array, fields: &[(&str, &s
         .ok()
         .and_then(|value| value.as_string())
         .unwrap_or_default()
+}
+
+/// A message's clock time, such as `09:41 AM`, in the viewer's time zone.
+fn message_time(value: &str) -> String {
+    let options = js_sys::Object::new();
+    for key in ["hour", "minute"] {
+        let _ = js_sys::Reflect::set(&options, &key.into(), &"2-digit".into());
+    }
+    js_sys::Date::new(&value.into())
+        .to_locale_time_string_with_options("en-US", &options)
+        .into()
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -272,7 +297,9 @@ impl Turn {
 
     /// A steer the running turn took. It shows inside the turn it joined.
     fn delivered_steer(&self) -> bool {
-        self.dispatch_mode.as_deref() == Some("steer") && self.status == "done" && self.reply.is_none()
+        self.dispatch_mode.as_deref() == Some("steer")
+            && self.status == "done"
+            && self.reply.is_none()
     }
 
     fn needs_you(&self) -> bool {
@@ -465,25 +492,4 @@ struct Chat {
 struct DispatchPoll {
     busy: RwSignal<bool>,
     retry: RwSignal<(f64, u32)>,
-}
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation)]
-    fn markdown(text: &str, scope: &str, files: Option<String>) -> String;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = messageTime)]
-    fn message_time(value: &str) -> String;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
-    async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = markdownBlocks)]
-    fn markdown_blocks(text: &str) -> js_sys::Array;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = bindTurnTabStops)]
-    fn bind_turn_tab_stops(transcript: &web_sys::HtmlElement) -> js_sys::Function;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = postKeepalive)]
-    fn post_keepalive(path: &str, body: &str);
 }

@@ -19,129 +19,6 @@ pub(super) struct ComponentNode {
     pub(super) data: String,
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = mountFrame)]
-    fn mount_frame(
-        wrapper: &web_sys::HtmlElement,
-        scope: &str,
-        reference: &str,
-        mcp: bool,
-        action: &js_sys::Function,
-    ) -> js_sys::Function;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = mountVnc)]
-    fn mount_vnc(
-        target: &web_sys::HtmlElement,
-        agent: &str,
-        revision: u64,
-        control: bool,
-        status: &js_sys::Function,
-    ) -> js_sys::Function;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = readClipboard)]
-    async fn read_clipboard() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, catch, js_name = writeClipboard)]
-    async fn write_clipboard(text: &str) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-}
-
-type Mount = (js_sys::Function, Closure<dyn FnMut(String)>);
-
-fn dom_mount(
-    node: NodeRef<leptos::html::Div>,
-    mount: impl Fn(web_sys::HtmlElement) -> Option<Mount> + 'static,
-) {
-    let handle = StoredValue::new_local(None::<Mount>);
-    Effect::new(move |_| {
-        let next = node.get().and_then(|node| {
-            handle.update_value(|slot| {
-                if let Some((dispose, _)) = slot.take() {
-                    let _ = dispose.call0(&wasm_bindgen::JsValue::NULL);
-                }
-            });
-            mount(node.unchecked_into())
-        });
-        handle.set_value(next);
-    });
-    on_cleanup(move || {
-        handle.update_value(|slot| {
-            if let Some((dispose, _)) = slot.take() {
-                let _ = dispose.call0(&wasm_bindgen::JsValue::NULL);
-            }
-        })
-    });
-}
-
-pub(super) fn rich_frame(chat: Chat, reply: Reply, mcp: bool) -> impl IntoView {
-    let reference =
-        json!({"id": reply.id, "title": reply.title, "height": reply.height.unwrap_or(240)})
-            .to_string();
-    let scope = chat.base();
-    let node = NodeRef::<leptos::html::Div>::new();
-    dom_mount(node, move |node| {
-        let callback = Closure::<dyn FnMut(String)>::new(move |raw: String| {
-            if chat.locked() {
-                return;
-            }
-            let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-                return;
-            };
-            match value["kind"].as_str() {
-                Some("message") => {
-                    if let Some(text) = value["text"].as_str() {
-                        chat.send_from_app(text);
-                    }
-                }
-                Some("draft") => {
-                    if let Some(text) = value["text"]
-                        .as_str()
-                        .filter(|text| !text.trim().is_empty())
-                    {
-                        let old = chat.draft.get_untracked();
-                        let text = if old.trim().is_empty() {
-                            text.to_owned()
-                        } else {
-                            format!("{old}\n\n{text}")
-                        };
-                        if text.encode_utf16().count() <= MAX_MESSAGE {
-                            chat.draft(text);
-                        } else {
-                            chat.error.set(
-                                "Free up space in your draft before adding this reply.".into(),
-                            );
-                        }
-                    }
-                }
-                Some("context") => {
-                    let context = if value["context"].is_object() {
-                        value["context"].clone()
-                    } else {
-                        json!({"renderId": value["id"], "data": value["data"]})
-                    };
-                    if context["data"] == "" {
-                        chat.context.set(None);
-                    } else if let Ok(context) = serde_json::from_value::<ReplyContext>(context) {
-                        if context.valid() {
-                            chat.context.set(Some(context));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        });
-        let dispose = mount_frame(
-            &node,
-            &scope,
-            &reference,
-            mcp,
-            callback.as_ref().unchecked_ref(),
-        );
-        Some((dispose, callback))
-    });
-    view! { <div node_ref=node></div> }
-}
-
 pub(super) fn component_data(kind: String, title: String, data: Value) -> AnyView {
     match kind.as_str() {
         "metric" => view! { <strong class="component-metric">{data["value"].as_str().map(str::to_owned).unwrap_or_else(|| data["value"].to_string())}</strong><p class="component-detail">{data["detail"].as_str().map(str::to_owned)}</p> }.into_any(),
@@ -168,9 +45,9 @@ fn rich_reply(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     let components = Memo::new(move |_| row.with(|turn| turn.components.clone()));
     view! {
         <For each=move || html.get().into_iter().take(4) key=|reply| reply.id.clone()
-            children=move |reply| rich_frame(chat, reply, false) />
+            children=move |reply| frames::rich_frame(chat, reply, false) />
         <For each=move || apps.get().into_iter().take(4) key=|reply| reply.id.clone()
-            children=move |reply| rich_frame(chat, reply, true) />
+            children=move |reply| frames::rich_frame(chat, reply, true) />
         {move || components.get().into_iter().map(|value| cards::component(chat, value)).collect_view()}
     }
 }
@@ -747,7 +624,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
             status.with(|s| s.as_ref().map_or(0, |s| s.control.revision)),
         )
     });
-    dom_mount(screen, move |node| {
+    vnc::mount_screen(screen, move |node| {
         reconnect.track();
         clipboard.set(String::new());
         connection.set(String::new());
@@ -755,24 +632,16 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
         if !running || !visible || locked {
             return None;
         }
-        let callback = Closure::<dyn FnMut(String)>::new(move |raw: String| {
-            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
-                if let Some(text) = value["clipboard"].as_str() {
-                    clipboard.set(text.into());
-                }
-                if let Some(text) = value["status"].as_str() {
-                    connection.set(text.into());
-                }
-            }
-        });
-        let dispose = mount_vnc(
-            &node,
-            &agent,
+        vnc::VncScreen::mount(
+            node,
+            agent.clone(),
             revision,
             user,
-            callback.as_ref().unchecked_ref(),
-        );
-        Some((dispose, callback))
+            move |update| match update {
+                vnc::Update::Clipboard(text) => clipboard.set(text),
+                vnc::Update::Status(text) => connection.set(text.into()),
+            },
+        )
     });
     let control = move |operation: Option<&str>| {
         controls.submit(operation.map(|operation| (operation, None)))
@@ -869,7 +738,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
         }
         let revision = status.with_untracked(|s| s.as_ref().map(|s| s.control.revision));
         leptos::task::spawn_local(async move {
-            let result = read_clipboard().await;
+            let result = crate::clipboard::read_text().await;
             if busy.is_disposed()
                 || locked()
                 || !running()
@@ -878,7 +747,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
             {
                 return;
             }
-            let Some(text) = result.ok().and_then(|value| value.as_string()) else {
+            let Ok(text) = result else {
                 error.set("Clipboard could not be read.".into());
                 return;
             };
@@ -941,7 +810,7 @@ fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" hidden=move || !user() || clipboard.with(String::is_empty)
                         on:click=move |_| {
                             let text = clipboard.get_untracked();
-                            leptos::task::spawn_local(async move { if write_clipboard(&text).await.is_err() { error.try_set("Clipboard could not be written.".into()); } });
+                            leptos::task::spawn_local(async move { if crate::clipboard::copy_text(&text).await.is_err() { error.try_set("Clipboard could not be written.".into()); } });
                         }>"Copy clipboard"</button>
                     <button type="button" class="k-btn k-btn--sm k-btn--primary" disabled=locked hidden=user
                         on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { let _ = dialog.show_modal(); } }>"Take control"</button>

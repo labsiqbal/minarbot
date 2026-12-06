@@ -1,4 +1,5 @@
 use super::*;
+use find_ranges::{clear_matches, find_matches, select_match};
 
 pub(super) fn focus_element(selector: &str) {
     if let Some(node) = document()
@@ -239,18 +240,6 @@ pub(super) async fn all_turns(
     Ok(turns)
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = findMatches)]
-    fn find_matches(viewport: &web_sys::HtmlElement, query: &str) -> js_sys::Array;
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = selectMatch)]
-    fn select_match(viewport: &web_sys::HtmlElement, range: &wasm_bindgen::JsValue, scroll: bool);
-
-    #[wasm_bindgen(js_namespace = MinarbotConversation, js_name = clearMatches)]
-    fn clear_matches();
-}
-
 pub(super) fn find(
     chat: Chat,
     viewport: NodeRef<leptos::html::Section>,
@@ -258,7 +247,7 @@ pub(super) fn find(
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
     let input = NodeRef::<leptos::html::Input>::new();
-    let ranges = StoredValue::new_local(js_sys::Array::new());
+    let ranges = StoredValue::new_local(Vec::<web_sys::Range>::new());
     let position = RwSignal::new((0_u32, 0_u32));
     let select = move |offset: i32, scroll: bool| {
         let Some(view) = viewport.get_untracked() else {
@@ -266,13 +255,13 @@ pub(super) fn find(
         };
         let index = position.get_untracked().0;
         ranges.with_value(|ranges| {
-            let count = ranges.length();
+            let count = ranges.len() as u32;
             let index = if count == 0 {
                 0
             } else {
                 (i64::from(index) + i64::from(offset)).rem_euclid(i64::from(count)) as u32
             };
-            select_match(&view, &ranges.get(index), scroll);
+            select_match(&view, ranges.get(index as usize), scroll);
             position.set((index, count));
         });
     };
@@ -310,9 +299,9 @@ pub(super) fn find(
                 if reset {
                     0
                 } else {
-                    index.min(matches.length().saturating_sub(1))
+                    index.min((matches.len() as u32).saturating_sub(1))
                 },
-                matches.length(),
+                matches.len() as u32,
             ));
             previous.set_value(query);
             ranges.set_value(matches);

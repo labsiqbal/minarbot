@@ -176,8 +176,8 @@
       "app/harness-store.ts",
       "app/harness.ts",
       "app/server.ts",
-      "app/shared/turn-stream.ts",
-      "app/src/ui/transcript.ts",
+      "crates/web/src/conversation/protocol.rs",
+      "crates/web/src/conversation/work_log.rs",
       "app/src/ui/TurnActivity.tsx",
       "app/src/ui/AgentConversation.tsx",
       "crates/minarbot-server/src/turns/stream.rs"

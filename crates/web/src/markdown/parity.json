@@ -1,0 +1,3035 @@
+{
+ "origin": "http://127.0.0.1:4317",
+ "href": "http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2",
+ "scope": "/api/agents/00000000-0000-4000-8000-0000000000a1",
+ "cases": [
+  {
+   "name": "empty",
+   "text": "",
+   "html": ""
+  },
+  {
+   "name": "plain",
+   "text": "Hello world",
+   "html": "<p>Hello world</p>\n"
+  },
+  {
+   "name": "two paragraphs",
+   "text": "First paragraph.\n\nSecond paragraph.",
+   "html": "<p>First paragraph.</p>\n<p>Second paragraph.</p>\n"
+  },
+  {
+   "name": "soft break",
+   "text": "line one\nline two\nline three",
+   "html": "<p>line one\nline two\nline three</p>\n"
+  },
+  {
+   "name": "hard break spaces",
+   "text": "line one  \nline two",
+   "html": "<p>line one<br>line two</p>\n"
+  },
+  {
+   "name": "hard break backslash",
+   "text": "line one\\\nline two",
+   "html": "<p>line one<br>line two</p>\n"
+  },
+  {
+   "name": "trailing spaces",
+   "text": "text   ",
+   "html": "<p>text   </p>\n"
+  },
+  {
+   "name": "leading spaces",
+   "text": "   indented three",
+   "html": "<p>   indented three</p>\n"
+  },
+  {
+   "name": "headings atx",
+   "text": "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6",
+   "html": "<h1>H1</h1>\n<h2>H2</h2>\n<h3>H3</h3>\n<h4>H4</h4>\n<h5>H5</h5>\n<h6>H6</h6>\n"
+  },
+  {
+   "name": "heading closing hashes",
+   "text": "## Title ##\n### Other ###   ",
+   "html": "<h2>Title</h2>\n<h3>Other</h3>\n"
+  },
+  {
+   "name": "heading inline",
+   "text": "# The **bold** `code` [link](https://example.com)",
+   "html": "<h1>The <strong>bold</strong> <code>code</code> <a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">link</a></h1>\n"
+  },
+  {
+   "name": "heading no space",
+   "text": "#hashtag is not a heading",
+   "html": "<p>#hashtag is not a heading</p>\n"
+  },
+  {
+   "name": "heading seven",
+   "text": "####### seven",
+   "html": "<p>####### seven</p>\n"
+  },
+  {
+   "name": "heading empty",
+   "text": "#\n\n## ",
+   "html": "<h1></h1>\n<h2></h2>\n"
+  },
+  {
+   "name": "setext",
+   "text": "Title\n=====\n\nSub\n---",
+   "html": "<h1>Title</h1>\n<h2>Sub</h2>\n"
+  },
+  {
+   "name": "setext multi line",
+   "text": "Line one\nline two\n====",
+   "html": "<h1>Line one\nline two</h1>\n"
+  },
+  {
+   "name": "emphasis",
+   "text": "*em* _em_ **strong** __strong__ ***both*** ___both___",
+   "html": "<p><em>em</em> <em>em</em> <strong>strong</strong> <strong>strong</strong> <em><strong>both</strong></em> <em><strong>both</strong></em></p>\n"
+  },
+  {
+   "name": "nested emphasis",
+   "text": "**bold with *italic* inside** and *italic with **bold** inside*",
+   "html": "<p><strong>bold with <em>italic</em> inside</strong> and <em>italic with <strong>bold</strong> inside</em></p>\n"
+  },
+  {
+   "name": "intraword underscore",
+   "text": "snake_case_name and __init__ and file_name.py",
+   "html": "<p>snake_case_name and <strong>init</strong> and file_name.py</p>\n"
+  },
+  {
+   "name": "intraword star",
+   "text": "a*b*c and 2*3*4 = 24",
+   "html": "<p>a<em>b</em>c and 2<em>3</em>4 = 24</p>\n"
+  },
+  {
+   "name": "unbalanced emphasis",
+   "text": "*open only and **double open",
+   "html": "<p>*open only and **double open</p>\n"
+  },
+  {
+   "name": "strikethrough",
+   "text": "~~gone~~ and ~single~ and ~~~triple~~~",
+   "html": "<p><del>gone</del> and <del>single</del> and ~~~triple~~~</p>\n"
+  },
+  {
+   "name": "strikethrough nested",
+   "text": "~~**bold strike**~~ and **~~strike bold~~**",
+   "html": "<p><del><strong>bold strike</strong></del> and <strong><del>strike bold</del></strong></p>\n"
+  },
+  {
+   "name": "inline code",
+   "text": "Use `npm install` and `cargo build --release`.",
+   "html": "<p>Use <code>npm install</code> and <code>cargo build --release</code>.</p>\n"
+  },
+  {
+   "name": "inline code html",
+   "text": "Tag `<div class=\"a\">` & `a && b`",
+   "html": "<p>Tag <code>&lt;div class=&quot;a&quot;&gt;</code> &amp; <code>a &amp;&amp; b</code></p>\n"
+  },
+  {
+   "name": "inline code backticks",
+   "text": "Double ``code with ` tick`` and ` spaced `",
+   "html": "<p>Double <code>code with ` tick</code> and <code>spaced</code></p>\n"
+  },
+  {
+   "name": "inline code multiline",
+   "text": "Code `spans\nlines` here",
+   "html": "<p>Code <code>spans lines</code> here</p>\n"
+  },
+  {
+   "name": "inline code unclosed",
+   "text": "An `unclosed span",
+   "html": "<p>An `unclosed span</p>\n"
+  },
+  {
+   "name": "fence plain",
+   "text": "```\nplain code\n```",
+   "html": "<pre><code>plain code\n</code></pre>\n"
+  },
+  {
+   "name": "fence lang",
+   "text": "```rust\nfn main() {\n    println!(\"hi\");\n}\n```",
+   "html": "<pre><code class=\"language-rust\">fn main() {\n    println!(&quot;hi&quot;);\n}\n</code></pre>\n"
+  },
+  {
+   "name": "fence info words",
+   "text": "```js title=\"x.js\"\nconst a = 1;\n```",
+   "html": "<pre><code class=\"language-js\">const a = 1;\n</code></pre>\n"
+  },
+  {
+   "name": "fence tilde",
+   "text": "~~~python\nprint(\"x\")\n~~~",
+   "html": "<pre><code class=\"language-python\">print(&quot;x&quot;)\n</code></pre>\n"
+  },
+  {
+   "name": "fence html chars",
+   "text": "```html\n<div class=\"x\">&amp; 'q'</div>\n```",
+   "html": "<pre><code class=\"language-html\">&lt;div class=&quot;x&quot;&gt;&amp;amp; &#39;q&#39;&lt;/div&gt;\n</code></pre>\n"
+  },
+  {
+   "name": "fence unclosed",
+   "text": "```ts\nconst a = 1;\nstill code",
+   "html": "<pre><code class=\"language-ts\">const a = 1;\nstill code\n</code></pre>\n"
+  },
+  {
+   "name": "fence long",
+   "text": "````md\n```\ninner\n```\n````",
+   "html": "<pre><code class=\"language-md\">```\ninner\n```\n</code></pre>\n"
+  },
+  {
+   "name": "fence empty",
+   "text": "```\n```",
+   "html": "<pre><code></code></pre>\n"
+  },
+  {
+   "name": "fence lang special",
+   "text": "```c++\nint x;\n```\n\n```objective-c\n@end\n```",
+   "html": "<pre><code class=\"language-c++\">int x;\n</code></pre>\n<pre><code class=\"language-objective-c\">@end\n</code></pre>\n"
+  },
+  {
+   "name": "fence indented",
+   "text": "  ```\n  indented fence\n    more\n  ```",
+   "html": "<pre><code>indented fence\n  more\n</code></pre>\n"
+  },
+  {
+   "name": "fence blank lines",
+   "text": "```\na\n\n\nb\n```",
+   "html": "<pre><code>a\n\n\nb\n</code></pre>\n"
+  },
+  {
+   "name": "indented code",
+   "text": "Paragraph\n\n    code block\n    more code\n\nAfter",
+   "html": "<p>Paragraph</p>\n<pre><code>code block\nmore code\n</code></pre>\n<p>After</p>\n"
+  },
+  {
+   "name": "unordered list",
+   "text": "- one\n- two\n- three",
+   "html": "<ul>\n<li>one</li>\n<li>two</li>\n<li>three</li>\n</ul>\n"
+  },
+  {
+   "name": "unordered star plus",
+   "text": "* star\n* list\n\n+ plus\n+ list",
+   "html": "<ul>\n<li>star</li>\n<li>list</li>\n</ul>\n<ul>\n<li>plus</li>\n<li>list</li>\n</ul>\n"
+  },
+  {
+   "name": "ordered list",
+   "text": "1. one\n2. two\n3. three",
+   "html": "<ol>\n<li>one</li>\n<li>two</li>\n<li>three</li>\n</ol>\n"
+  },
+  {
+   "name": "ordered paren",
+   "text": "1) one\n2) two",
+   "html": "<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n"
+  },
+  {
+   "name": "ordered start",
+   "text": "3. three\n4. four",
+   "html": "<ol start=\"3\">\n<li>three</li>\n<li>four</li>\n</ol>\n"
+  },
+  {
+   "name": "ordered zero",
+   "text": "0. zero\n1. one",
+   "html": "<ol start=\"0\">\n<li>zero</li>\n<li>one</li>\n</ol>\n"
+  },
+  {
+   "name": "nested list two",
+   "text": "- parent\n  - child\n    - grandchild\n- sibling",
+   "html": "<ul>\n<li>parent<ul>\n<li>child<ul>\n<li>grandchild</li>\n</ul>\n</li>\n</ul>\n</li>\n<li>sibling</li>\n</ul>\n"
+  },
+  {
+   "name": "nested list four",
+   "text": "1. Step one\n    - detail a\n    - detail b\n2. Step two",
+   "html": "<ol>\n<li>Step one<ul>\n<li>detail a</li>\n<li>detail b</li>\n</ul>\n</li>\n<li>Step two</li>\n</ol>\n"
+  },
+  {
+   "name": "nested ordered in unordered",
+   "text": "- item\n  1. first\n  2. second",
+   "html": "<ul>\n<li>item<ol>\n<li>first</li>\n<li>second</li>\n</ol>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "loose list",
+   "text": "- one\n\n- two\n\n- three",
+   "html": "<ul>\n<li><p>one</p>\n</li>\n<li><p>two</p>\n</li>\n<li><p>three</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "mixed loose",
+   "text": "- one\n- two\n\n- three",
+   "html": "<ul>\n<li><p>one</p>\n</li>\n<li><p>two</p>\n</li>\n<li><p>three</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "list paragraphs",
+   "text": "- first item\n\n  continued paragraph\n- second item",
+   "html": "<ul>\n<li><p>first item</p>\n<p>continued paragraph</p>\n</li>\n<li><p>second item</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "list with code",
+   "text": "- item\n\n  ```sh\n  ls -la\n  ```\n- next",
+   "html": "<ul>\n<li><p>item</p>\n<pre><code class=\"language-sh\">ls -la\n</code></pre>\n</li>\n<li><p>next</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "list with fence tight",
+   "text": "1. Run:\n   ```bash\n   cargo test\n   ```\n2. Done",
+   "html": "<ol>\n<li>Run:<pre><code class=\"language-bash\">cargo test\n</code></pre>\n</li>\n<li>Done</li>\n</ol>\n"
+  },
+  {
+   "name": "task list",
+   "text": "- [x] done\n- [ ] todo\n- [X] upper",
+   "html": "<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>\n<li><input disabled=\"\" type=\"checkbox\"> todo</li>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> upper</li>\n</ul>\n"
+  },
+  {
+   "name": "task list nested",
+   "text": "- [ ] parent\n  - [x] child\n  - [ ] child two",
+   "html": "<ul>\n<li><input disabled=\"\" type=\"checkbox\"> parent<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> child</li>\n<li><input disabled=\"\" type=\"checkbox\"> child two</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "task list ordered",
+   "text": "1. [x] first\n2. [ ] second",
+   "html": "<ol>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> first</li>\n<li><input disabled=\"\" type=\"checkbox\"> second</li>\n</ol>\n"
+  },
+  {
+   "name": "task not task",
+   "text": "- [x]\n- [ ]no space\n- [y] other",
+   "html": "<ul>\n<li>[x]</li>\n<li>[ ]no space</li>\n<li>[y] other</li>\n</ul>\n"
+  },
+  {
+   "name": "task loose",
+   "text": "- [x] done\n\n- [ ] todo",
+   "html": "<ul>\n<li><p><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</p>\n</li>\n<li><p><input disabled=\"\" type=\"checkbox\"> todo</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "task marker then newline",
+   "text": "- [x]\n  next line",
+   "html": "<ul>\n<li>[x]\nnext line</li>\n</ul>\n"
+  },
+  {
+   "name": "task marker trailing space",
+   "text": "- [ ]   \n- [x] \tok",
+   "html": "<ul>\n<li>[ ]   </li>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> ok</li>\n</ul>\n"
+  },
+  {
+   "name": "image escaped alt",
+   "text": "![a \\[b\\] c](x.png)",
+   "html": "<p>[Image: a [b] c]</p>\n"
+  },
+  {
+   "name": "link escaped label",
+   "text": "[a \\[b\\]](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">a [b]</a></p>\n"
+  },
+  {
+   "name": "link entity relative",
+   "text": "[x](/settings/general?from=/agents&amp;x=1)",
+   "html": "<p>x</p>\n"
+  },
+  {
+   "name": "link numeric entity",
+   "text": "[x](https://example.com/&#97;b)",
+   "html": "<p><a href=\"https://example.com/ab\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "table escaped pipe",
+   "text": "| a | b |\n| - | - |\n| x \\| y | `c|d` |",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>x | y</td>\n<td>`c</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table inline",
+   "text": "| **a** | [l](https://example.com) |\n| :-: | - |\n| ~~s~~ | `c` |",
+   "html": "<table>\n<thead>\n<tr>\n<th align=\"center\"><strong>a</strong></th>\n<th><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">l</a></th>\n</tr>\n</thead>\n<tbody><tr>\n<td align=\"center\"><del>s</del></td>\n<td><code>c</code></td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "list after paragraph",
+   "text": "Steps:\n- one\n- two",
+   "html": "<p>Steps:</p>\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n"
+  },
+  {
+   "name": "ordered after paragraph",
+   "text": "Steps:\n1. one\n2. two",
+   "html": "<p>Steps:</p>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n"
+  },
+  {
+   "name": "ordered two after paragraph",
+   "text": "The year\n2. not a list",
+   "html": "<p>The year\n2. not a list</p>\n"
+  },
+  {
+   "name": "list then paragraph",
+   "text": "- one\n- two\n\nAfter list.",
+   "html": "<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n<p>After list.</p>\n"
+  },
+  {
+   "name": "list lazy continuation",
+   "text": "- item one\ncontinued lazily\n- item two",
+   "html": "<ul>\n<li>item one\ncontinued lazily</li>\n<li>item two</li>\n</ul>\n"
+  },
+  {
+   "name": "list change marker",
+   "text": "- dash\n* star\n+ plus",
+   "html": "<ul>\n<li>dash</li>\n</ul>\n<ul>\n<li>star</li>\n</ul>\n<ul>\n<li>plus</li>\n</ul>\n"
+  },
+  {
+   "name": "list heading inside",
+   "text": "- # heading in item\n- text",
+   "html": "<ul>\n<li><h1>heading in item</h1>\n</li>\n<li>text</li>\n</ul>\n"
+  },
+  {
+   "name": "list empty item",
+   "text": "-\n- after empty\n-",
+   "html": "<ul>\n<li></li>\n<li>after empty</li>\n<li></li>\n</ul>\n"
+  },
+  {
+   "name": "list blockquote inside",
+   "text": "- quote:\n  > quoted\n- next",
+   "html": "<ul>\n<li>quote:<blockquote>\n<p>quoted</p>\n</blockquote>\n</li>\n<li>next</li>\n</ul>\n"
+  },
+  {
+   "name": "deep nesting",
+   "text": "- a\n  - b\n    - c\n      - d\n        - e",
+   "html": "<ul>\n<li>a<ul>\n<li>b<ul>\n<li>c<ul>\n<li>d<ul>\n<li>e</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "table basic",
+   "text": "| Name | Value |\n| --- | --- |\n| a | 1 |\n| b | 2 |",
+   "html": "<table>\n<thead>\n<tr>\n<th>Name</th>\n<th>Value</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>a</td>\n<td>1</td>\n</tr>\n<tr>\n<td>b</td>\n<td>2</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table align",
+   "text": "| Left | Center | Right | None |\n|:-----|:------:|------:|------|\n| l | c | r | n |",
+   "html": "<table>\n<thead>\n<tr>\n<th align=\"left\">Left</th>\n<th align=\"center\">Center</th>\n<th align=\"right\">Right</th>\n<th>None</th>\n</tr>\n</thead>\n<tbody><tr>\n<td align=\"left\">l</td>\n<td align=\"center\">c</td>\n<td align=\"right\">r</td>\n<td>n</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table inline",
+   "text": "| Code | Link |\n|---|---|\n| `x \\| y` | [site](https://example.com) |\n| **bold** | ~~del~~ |",
+   "html": "<table>\n<thead>\n<tr>\n<th>Code</th>\n<th>Link</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>x | y</code></td>\n<td><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">site</a></td>\n</tr>\n<tr>\n<td><strong>bold</strong></td>\n<td><del>del</del></td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table no outer pipes",
+   "text": "a | b\n--|--\n1 | 2",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table missing cells",
+   "text": "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n<th>c</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td></td>\n<td></td>\n</tr>\n<tr>\n<td>1</td>\n<td>2</td>\n<td>3</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table header only",
+   "text": "| a | b |\n|---|---|",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n"
+  },
+  {
+   "name": "table after paragraph",
+   "text": "Results:\n| a | b |\n|---|---|\n| 1 | 2 |",
+   "html": "<p>Results:</p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table then paragraph",
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter table.",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n<p>After table.</p>\n"
+  },
+  {
+   "name": "table lazy row",
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |\nlazy text",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n<tr>\n<td>lazy text</td>\n<td></td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table mismatch",
+   "text": "| a | b |\n|---|\n| 1 | 2 |",
+   "html": "<p>| a | b |\n|---|\n| 1 | 2 |</p>\n"
+  },
+  {
+   "name": "table escaped pipe",
+   "text": "| a \\| b | c |\n|---|---|\n| 1 | 2 |",
+   "html": "<table>\n<thead>\n<tr>\n<th>a | b</th>\n<th>c</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table empty cells",
+   "text": "| a | |\n|---|---|\n| | 2 |",
+   "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th></th>\n</tr>\n</thead>\n<tbody><tr>\n<td></td>\n<td>2</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table html",
+   "text": "| <b>x</b> | y |\n|---|---|\n| <br> | z |",
+   "html": "<table>\n<thead>\n<tr>\n<th>&lt;b&gt;x&lt;/b&gt;</th>\n<th>y</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>&lt;br&gt;</td>\n<td>z</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "name": "table in list",
+   "text": "- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |",
+   "html": "<ul>\n<li><p>item</p>\n<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody></table>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "blockquote",
+   "text": "> quoted text\n> more",
+   "html": "<blockquote>\n<p>quoted text\nmore</p>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote paragraphs",
+   "text": "> first\n>\n> second",
+   "html": "<blockquote>\n<p>first</p>\n<p>second</p>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote nested",
+   "text": "> outer\n>> inner\n> back",
+   "html": "<blockquote>\n<p>outer</p>\n<blockquote>\n<p>inner\nback</p>\n</blockquote>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote list",
+   "text": "> - a\n> - b",
+   "html": "<blockquote>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote code",
+   "text": "> ```js\n> x()\n> ```",
+   "html": "<blockquote>\n<pre><code class=\"language-js\">x()\n</code></pre>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote lazy",
+   "text": "> quoted\nlazy line",
+   "html": "<blockquote>\n<p>quoted\nlazy line</p>\n</blockquote>\n"
+  },
+  {
+   "name": "blockquote heading",
+   "text": "> ## Note\n> body",
+   "html": "<blockquote>\n<h2>Note</h2>\n<p>body</p>\n</blockquote>\n"
+  },
+  {
+   "name": "hr variants",
+   "text": "a\n\n---\n\nb\n\n***\n\nc\n\n___\n\n- - -\n\nd",
+   "html": "<p>a</p>\n<hr>\n<p>b</p>\n<hr>\n<p>c</p>\n<hr>\n<hr>\n<p>d</p>\n"
+  },
+  {
+   "name": "hr after paragraph",
+   "text": "text\n***\nmore",
+   "html": "<p>text</p>\n<hr>\n<p>more</p>\n"
+  },
+  {
+   "name": "link inline",
+   "text": "[Example](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">Example</a></p>\n"
+  },
+  {
+   "name": "link title",
+   "text": "[Example](https://example.com \"Title here\")",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">Example</a></p>\n"
+  },
+  {
+   "name": "link angle",
+   "text": "[Angle](<https://example.com/a b>)",
+   "html": "<p>Angle</p>\n"
+  },
+  {
+   "name": "link relative",
+   "text": "[rel](./docs/readme.md) and [abs](/docs/readme.md)",
+   "html": "<p>rel and abs</p>\n"
+  },
+  {
+   "name": "link same origin route",
+   "text": "[chat](http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1)",
+   "html": "<p>chat</p>\n"
+  },
+  {
+   "name": "link route result",
+   "text": "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)",
+   "html": "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D\">res</a></p>\n"
+  },
+  {
+   "name": "link route result invalid",
+   "text": "[bad](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%7D)",
+   "html": "<p>bad</p>\n"
+  },
+  {
+   "name": "link workspace file",
+   "text": "[file](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "html": "<p><a href=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\" download>file</a></p>\n"
+  },
+  {
+   "name": "link workspace file other scope",
+   "text": "[file](/api/agents/00000000-0000-4000-8000-000000000999/files/11111111-1111-4111-8111-111111111111)",
+   "html": "<p>file</p>\n"
+  },
+  {
+   "name": "link site",
+   "text": "[site](/sites/55555555-5555-4555-9555-555555555555)",
+   "html": "<p><a href=\"/sites/55555555-5555-4555-9555-555555555555\" target=\"_blank\" rel=\"noopener noreferrer\">site</a></p>\n"
+  },
+  {
+   "name": "link javascript",
+   "text": "[x](javascript:alert(1))",
+   "html": "<p>x</p>\n"
+  },
+  {
+   "name": "link mailto",
+   "text": "[mail](mailto:a@example.com)",
+   "html": "<p>mail</p>\n"
+  },
+  {
+   "name": "link credentials",
+   "text": "[x](https://user:pass@example.com/)",
+   "html": "<p>x</p>\n"
+  },
+  {
+   "name": "link entity href",
+   "text": "[x](https://example.com/?a=1&amp;b=2)",
+   "html": "<p><a href=\"https://example.com/?a=1&amp;b=2\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link space href",
+   "text": "[x](https://example.com/a%20b)",
+   "html": "<p><a href=\"https://example.com/a%20b\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link backslash href",
+   "text": "[x](https://example.com/a\\\\b)",
+   "html": "<p>x</p>\n"
+  },
+  {
+   "name": "link label formatting",
+   "text": "[**bold** and `code`](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\"><strong>bold</strong> and <code>code</code></a></p>\n"
+  },
+  {
+   "name": "link empty label",
+   "text": "[](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\"></a></p>\n"
+  },
+  {
+   "name": "link nested brackets",
+   "text": "[a [b] c](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">a [b] c</a></p>\n"
+  },
+  {
+   "name": "link reference",
+   "text": "See [the docs][docs] and [Docs].\n\n[docs]: https://example.com/docs \"Docs\"",
+   "html": "<p>See <a href=\"https://example.com/docs\" target=\"_blank\" rel=\"noopener noreferrer\">the docs</a> and <a href=\"https://example.com/docs\" target=\"_blank\" rel=\"noopener noreferrer\">Docs</a>.</p>\n"
+  },
+  {
+   "name": "link reference collapsed",
+   "text": "[foo][]\n\n[foo]: https://example.com/foo",
+   "html": "<p><a href=\"https://example.com/foo\" target=\"_blank\" rel=\"noopener noreferrer\">foo</a></p>\n"
+  },
+  {
+   "name": "link missing reference",
+   "text": "[nothing][here]",
+   "html": "<p>[nothing][here]</p>\n"
+  },
+  {
+   "name": "link parens in url",
+   "text": "[wiki](https://en.wikipedia.org/wiki/Rust_(programming_language))",
+   "html": "<p><a href=\"https://en.wikipedia.org/wiki/Rust_(programming_language)\" target=\"_blank\" rel=\"noopener noreferrer\">wiki</a></p>\n"
+  },
+  {
+   "name": "link uppercase scheme",
+   "text": "[x](HTTPS://EXAMPLE.COM/Path)",
+   "html": "<p><a href=\"https://example.com/Path\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link unicode host",
+   "text": "[x](https://bücher.example/)",
+   "html": "<p><a href=\"https://xn--bcher-kva.example/\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link unicode path",
+   "text": "[x](https://example.com/ü?q=é#ä)",
+   "html": "<p><a href=\"https://example.com/%C3%BC?q=%C3%A9#%C3%A4\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link port",
+   "text": "[x](https://example.com:443/a) [y](http://example.com:8080/b)",
+   "html": "<p><a href=\"https://example.com/a\" target=\"_blank\" rel=\"noopener noreferrer\">x</a> <a href=\"http://example.com:8080/b\" target=\"_blank\" rel=\"noopener noreferrer\">y</a></p>\n"
+  },
+  {
+   "name": "link dot segments",
+   "text": "[x](https://example.com/a/../b/./c)",
+   "html": "<p><a href=\"https://example.com/b/c\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>\n"
+  },
+  {
+   "name": "link query only",
+   "text": "[x](?q=1) [y](#frag)",
+   "html": "<p>x y</p>\n"
+  },
+  {
+   "name": "link protocol relative",
+   "text": "[x](//example.com/a)",
+   "html": "<p>x</p>\n"
+  },
+  {
+   "name": "autolink angle",
+   "text": "<https://example.com/path?x=1>",
+   "html": "<p><a href=\"https://example.com/path?x=1\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/path?x=1</a></p>\n"
+  },
+  {
+   "name": "autolink angle email",
+   "text": "<user@example.com>",
+   "html": "<p>user@example.com</p>\n"
+  },
+  {
+   "name": "bare url",
+   "text": "Visit https://example.com/path today",
+   "html": "<p>Visit <a href=\"https://example.com/path\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/path</a> today</p>\n"
+  },
+  {
+   "name": "bare url http",
+   "text": "Plain http://example.com.",
+   "html": "<p>Plain <a href=\"http://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">http://example.com</a>.</p>\n"
+  },
+  {
+   "name": "bare url trailing punct",
+   "text": "See https://example.com/a, and https://example.com/b. Also (https://example.com/c).",
+   "html": "<p>See <a href=\"https://example.com/a\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/a</a>, and <a href=\"https://example.com/b\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/b</a>. Also (<a href=\"https://example.com/c\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/c</a>).</p>\n"
+  },
+  {
+   "name": "bare url parens",
+   "text": "Wiki https://en.wikipedia.org/wiki/Rust_(language) here",
+   "html": "<p>Wiki <a href=\"https://en.wikipedia.org/wiki/Rust_(language)\" target=\"_blank\" rel=\"noopener noreferrer\">https://en.wikipedia.org/wiki/Rust_(language)</a> here</p>\n"
+  },
+  {
+   "name": "bare url query",
+   "text": "Search https://example.com/s?q=a&b=c#top end",
+   "html": "<p>Search <a href=\"https://example.com/s?q=a&amp;b=c#top\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/s?q=a&amp;b=c#top</a> end</p>\n"
+  },
+  {
+   "name": "bare url trailing entity",
+   "text": "Link https://example.com/a&amp; end",
+   "html": "<p>Link <a href=\"https://example.com/a\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/a</a>&amp; end</p>\n"
+  },
+  {
+   "name": "bare www",
+   "text": "Go to www.example.com/page now",
+   "html": "<p>Go to <a href=\"http://www.example.com/page\" target=\"_blank\" rel=\"noopener noreferrer\">www.example.com/page</a> now</p>\n"
+  },
+  {
+   "name": "bare www trailing",
+   "text": "Go to www.example.com.",
+   "html": "<p>Go to <a href=\"http://www.example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">www.example.com</a>.</p>\n"
+  },
+  {
+   "name": "bare email",
+   "text": "Mail me at user.name+tag@example.co.uk please",
+   "html": "<p>Mail me at user.name+tag@example.co.uk please</p>\n"
+  },
+  {
+   "name": "bare url in code",
+   "text": "`https://example.com` stays code",
+   "html": "<p><code>https://example.com</code> stays code</p>\n"
+  },
+  {
+   "name": "bare url emphasis",
+   "text": "*https://example.com* and **www.example.com**",
+   "html": "<p><em><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com</a></em> and <strong><a href=\"http://www.example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">www.example.com</a></strong></p>\n"
+  },
+  {
+   "name": "bare url underscore",
+   "text": "https://example.com/a_b_c and https://example.com/_x_",
+   "html": "<p><a href=\"https://example.com/a_b_c\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/a_b_c</a> and <a href=\"https://example.com/_x\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/_x</a>_</p>\n"
+  },
+  {
+   "name": "bare url tilde",
+   "text": "https://example.com/~user/path",
+   "html": "<p><a href=\"https://example.com/~user/path\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com/~user/path</a></p>\n"
+  },
+  {
+   "name": "bare url same origin",
+   "text": "Open http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 now",
+   "html": "<p>Open http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 now</p>\n"
+  },
+  {
+   "name": "bare url credentials",
+   "text": "https://user:pw@example.com/",
+   "html": "<p>https://user:pw@example.com/</p>\n"
+  },
+  {
+   "name": "bare ftp",
+   "text": "ftp://example.com/file not linked",
+   "html": "<p>ftp://example.com/file not linked</p>\n"
+  },
+  {
+   "name": "image",
+   "text": "![A cat](https://example.com/cat.png)",
+   "html": "<p>[Image: A cat]</p>\n"
+  },
+  {
+   "name": "image empty alt",
+   "text": "![](https://example.com/x.png)",
+   "html": "<p>[Image]</p>\n"
+  },
+  {
+   "name": "image formatted alt",
+   "text": "![a *b* `c`](x.png)",
+   "html": "<p>[Image: a *b* `c`]</p>\n"
+  },
+  {
+   "name": "image in link",
+   "text": "[![logo](logo.png)](https://example.com)",
+   "html": "<p><a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">[Image: logo]</a></p>\n"
+  },
+  {
+   "name": "image html alt",
+   "text": "![<b>x</b> & y](x.png)",
+   "html": "<p>[Image: &lt;b&gt;x&lt;/b&gt; &amp; y]</p>\n"
+  },
+  {
+   "name": "escapes",
+   "text": "\\*not em\\* \\# \\[x\\] \\\\ \\` \\< \\>",
+   "html": "<p>*not em* # [x] \\ ` &lt; &gt;</p>\n"
+  },
+  {
+   "name": "escape non punct",
+   "text": "\\a \\1 \\ space",
+   "html": "<p>\\a \\1 \\ space</p>\n"
+  },
+  {
+   "name": "entities",
+   "text": "&amp; &copy; &#169; &#xA9; &nbsp;x &bogus; &lt;tag&gt; &quot;",
+   "html": "<p>&amp; &copy; © © &nbsp;x &bogus; &lt;tag&gt; &quot;</p>\n"
+  },
+  {
+   "name": "entity no semicolon",
+   "text": "AT&T &copy and a & b",
+   "html": "<p>AT&amp;T &amp;copy and a &amp; b</p>\n"
+  },
+  {
+   "name": "quotes",
+   "text": "He said \"hi\" and it's fine",
+   "html": "<p>He said &quot;hi&quot; and it&#39;s fine</p>\n"
+  },
+  {
+   "name": "html block",
+   "text": "<div class=\"x\">\n<b>bold</b>\n</div>",
+   "html": "&lt;div class=&quot;x&quot;&gt;\n&lt;b&gt;bold&lt;/b&gt;\n&lt;/div&gt;"
+  },
+  {
+   "name": "html inline",
+   "text": "Text with <b>bold</b> and <br> tags.",
+   "html": "<p>Text with &lt;b&gt;bold&lt;/b&gt; and &lt;br&gt; tags.</p>\n"
+  },
+  {
+   "name": "html comment",
+   "text": "<!-- hidden -->\nvisible",
+   "html": "&lt;!-- hidden --&gt;\n<p>visible</p>\n"
+  },
+  {
+   "name": "html script",
+   "text": "<script>alert(1)</script>",
+   "html": "&lt;script&gt;alert(1)&lt;/script&gt;"
+  },
+  {
+   "name": "html details",
+   "text": "<details>\n<summary>More</summary>\n\nHidden **md**\n\n</details>",
+   "html": "&lt;details&gt;\n&lt;summary&gt;More&lt;/summary&gt;<p>Hidden <strong>md</strong></p>\n&lt;/details&gt;"
+  },
+  {
+   "name": "html inline in list",
+   "text": "- <kbd>Ctrl</kbd>+<kbd>C</kbd>",
+   "html": "<ul>\n<li>&lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;C&lt;/kbd&gt;</li>\n</ul>\n"
+  },
+  {
+   "name": "html not tag",
+   "text": "a < b > c and 1<2",
+   "html": "<p>a &lt; b &gt; c and 1&lt;2</p>\n"
+  },
+  {
+   "name": "html autolink like",
+   "text": "<notalink> and <a href=\"x\">x</a>",
+   "html": "<p>&lt;notalink&gt; and &lt;a href=&quot;x&quot;&gt;x&lt;/a&gt;</p>\n"
+  },
+  {
+   "name": "unicode",
+   "text": "Emoji 🎉 and CJK 漢字 and RTL שלום",
+   "html": "<p>Emoji 🎉 and CJK 漢字 and RTL שלום</p>\n"
+  },
+  {
+   "name": "math like",
+   "text": "Inline $x^2$ and\n\n$$\ny = mx + b\n$$",
+   "html": "<p>Inline $x^2$ and</p>\n<p>$$\ny = mx + b\n$$</p>\n"
+  },
+  {
+   "name": "footnote like",
+   "text": "Text[^1].\n\n[^1]: The note.",
+   "html": "<p>Text[^1].</p>\n<p>[^1]: The note.</p>\n"
+  },
+  {
+   "name": "insight",
+   "text": "`★ Insight ─────────────────────────────────────`\n- point one\n- point two\n`─────────────────────────────────────────────────`",
+   "html": "<p><code>★ Insight ─────────────────────────────────────</code></p>\n<ul>\n<li>point one</li>\n<li>point two\n<code>─────────────────────────────────────────────────</code></li>\n</ul>\n"
+  },
+  {
+   "name": "tabs",
+   "text": "-\tone\n-\ttwo\n\n\tcode with tab",
+   "html": "<ul>\n<li><p>one</p>\n</li>\n<li><p>two</p>\n<p>code with tab</p>\n</li>\n</ul>\n"
+  },
+  {
+   "name": "windows newlines",
+   "text": "line one\r\nline two\r\n\r\n- a\r\n- b",
+   "html": "<p>line one\nline two</p>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"
+  },
+  {
+   "name": "only newlines",
+   "text": "\n\n\n",
+   "html": ""
+  },
+  {
+   "name": "trailing newline",
+   "text": "text\n",
+   "html": "<p>text</p>\n"
+  },
+  {
+   "name": "long line",
+   "text": [
+    [
+     "word ",
+     400
+    ]
+   ],
+   "html": [
+    "<p>",
+    [
+     "word ",
+     400
+    ],
+    "</p>\n"
+   ]
+  },
+  {
+   "name": "chat reply",
+   "text": "Here's a summary of the changes:\n\n## What changed\n\n1. **Parser**: moved to `crates/web/src/markdown`.\n2. **Tests**: added parity cases.\n   - Headings, lists and tables\n   - Links and autolinks\n\n| File | Lines |\n|:-----|------:|\n| `mod.rs` | 120 |\n| `links.rs` | 80 |\n\n```rust\npub fn render(text: &str) -> String {\n    text.to_owned()\n}\n```\n\n> **Note:** run `cargo test` before pushing.\n\nSee https://github.com/example/repo/pull/1 for details.",
+   "html": [
+    "<p>Here&#39;s a summary of the changes:</p>\n<h2>What changed</h2>\n<ol>\n<li><strong>Parser</strong>: moved to <code>crates/web/src/markdown</code>.</li>\n<li><strong>Tests</strong>: added parity cases.<ul>\n<li>Headings, lists and tables</li>\n<li>Links and autolinks</li>\n</ul>\n</li>\n</ol>\n<table>\n<thead>\n<tr>\n<th align=\"left\">File</th>\n<th align=\"right\">Lines</th>\n</tr>\n</thead>\n<tbody><tr>\n<td align=\"left\"><code>mod.rs</code></td>\n<td align=\"right\">120</td>\n</tr>\n<tr>\n<td align=\"left\"><code>links.rs</code></td>\n<td align=\"right\">80</td>\n</tr>\n</tbody></table>\n<pre><code class=\"language-rust\">pub fn render(text: &amp;str) -&gt; String {\n    text.to_owned()\n}\n</code></pre>\n<blockquote>\n<p><strong>Note:</strong> run <code>cargo test</code> before pushing.</p>\n</blockquote>\n<p>See <a href=\"https://github.com/example/repo/pull/1\" target=\"_blank\" rel=\"noopener noreferrer\">https://github.com/example/repo/pull/1</a> for details.</p>\n"
+   ]
+  },
+  {
+   "name": "chat reply two",
+   "text": "I checked the logs. The error is:\n\n```\nError: ENOENT: no such file or directory, open '/tmp/x'\n    at Object.openSync (node:fs:603:3)\n```\n\n**Cause:** the temp dir was cleaned.\n\n**Fix:**\n- Recreate it with `mkdir -p /tmp/x`\n- Retry the job\n\n---\n\nLet me know if you want me to *automate* this.",
+   "html": "<p>I checked the logs. The error is:</p>\n<pre><code>Error: ENOENT: no such file or directory, open &#39;/tmp/x&#39;\n    at Object.openSync (node:fs:603:3)\n</code></pre>\n<p><strong>Cause:</strong> the temp dir was cleaned.</p>\n<p><strong>Fix:</strong></p>\n<ul>\n<li>Recreate it with <code>mkdir -p /tmp/x</code></li>\n<li>Retry the job</li>\n</ul>\n<hr>\n<p>Let me know if you want me to <em>automate</em> this.</p>\n"
+  },
+  {
+   "name": "chat steps",
+   "text": "To set it up:\n\n1. Install:\n   ```sh\n   npm ci\n   ```\n2. Build:\n   ```sh\n   npm run build\n   ```\n3. Open http://localhost:3000.",
+   "html": "<p>To set it up:</p>\n<ol>\n<li>Install:<pre><code class=\"language-sh\">npm ci\n</code></pre>\n</li>\n<li>Build:<pre><code class=\"language-sh\">npm run build\n</code></pre>\n</li>\n<li>Open <a href=\"http://localhost:3000/\" target=\"_blank\" rel=\"noopener noreferrer\">http://localhost:3000</a>.</li>\n</ol>\n"
+  },
+  {
+   "name": "limit text",
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "html": [
+    [
+     "x",
+     64001
+    ]
+   ]
+  },
+  {
+   "name": "limit text under",
+   "text": [
+    "**b** ",
+    [
+     "x",
+     63990
+    ]
+   ],
+   "html": [
+    "<p><strong>b</strong> ",
+    [
+     "x",
+     63990
+    ],
+    "</p>\n"
+   ]
+  },
+  {
+   "name": "limit cells",
+   "text": [
+    [
+     "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||\n",
+     100
+    ]
+   ],
+   "html": [
+    [
+     "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||\n",
+     100
+    ]
+   ]
+  },
+  {
+   "name": "limit cells under",
+   "text": "| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n",
+   "html": "<p>| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |</p>\n"
+  },
+  {
+   "name": "limit text html",
+   "text": [
+    "<b>",
+    [
+     "y",
+     64000
+    ],
+    "</b>"
+   ],
+   "html": [
+    "&lt;b&gt;",
+    [
+     "y",
+     64000
+    ],
+    "&lt;/b&gt;"
+   ]
+  },
+  {
+   "name": "files none mentioned",
+   "text": "Here is the result.",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Here is the result.</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files empty list",
+   "text": "Text with [a link](https://example.com) and /agents path",
+   "files": "[]",
+   "html": "<p>Text with <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22https%3A%2F%2Fexample.com%2F%22%7D\" data-minarbot-result title=\"https://example.com/\">a link</a> and /agents path</p>\n"
+  },
+  {
+   "name": "files mention",
+   "text": "I wrote report.pdf and data.csv for you.",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>I wrote <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a> and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a> for you.</p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention sentence end",
+   "text": "See report.pdf.",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>See <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>.</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention extension",
+   "text": "Not report.pdfx or report.pdf.bak or xreport.pdf or .report.pdf",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Not report.pdfx or report.pdf.bak or xreport.pdf or .report.pdf</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention punctuation",
+   "text": "(report.pdf), \"data.csv\"; report.pdf!",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>(<a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>), &quot;<a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>&quot;; <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>!</p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention deleted",
+   "text": "Old notes (v2).md removed.",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Old <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span> removed.</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention thread",
+   "text": "Chart: chart.png",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Chart: <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span></p>"
+   ]
+  },
+  {
+   "name": "files mention code",
+   "text": "Open `report.pdf` now",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Open <code><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></code> now</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention bold",
+   "text": "**report.pdf** and _data.csv_",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><strong><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></strong> and <em><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a></em></p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files mention link label",
+   "text": "[report.pdf](https://example.com/r)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2Fr%22%2C%22name%22%3A%22https%3A%2F%2Fexample.com%2Fr%22%7D\" data-minarbot-result title=\"https://example.com/r\">report.pdf</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link by name",
+   "text": "[the report](report.pdf) and [csv](./out/data.csv)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>the report and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">csv</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link by path",
+   "text": "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">pdf</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link thread path",
+   "text": "[chart](/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span></p>"
+   ]
+  },
+  {
+   "name": "files link deleted",
+   "text": "[notes](notes (v2).md)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>[notes](<span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>)</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link external",
+   "text": "[site](https://example.com/report.pdf)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2Freport.pdf%22%2C%22name%22%3A%22https%3A%2F%2Fexample.com%2Freport.pdf%22%7D\" data-minarbot-result title=\"https://example.com/report.pdf\">site</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link route",
+   "text": "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D\" data-minarbot-result title=\"/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D\">res</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link workspace other",
+   "text": "[ws](/api/agents/00000000-0000-4000-8000-0000000000a1/files/99993333-3333-4333-8333-333333333333)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F99993333-3333-4333-8333-333333333333%22%2C%22name%22%3A%22ws%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/99993333-3333-4333-8333-333333333333\">ws</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link relative unknown",
+   "text": "[x](./missing.txt)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>x</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files link name from label",
+   "text": "[**Big** report](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)",
+   "files": "[]",
+   "html": "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F66666666-6666-4666-8666-666666666666%22%2C%22name%22%3A%22**Big**+report%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666\"><strong>Big</strong> report</a></p>\n"
+  },
+  {
+   "name": "files link empty label",
+   "text": "[](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)",
+   "files": "[]",
+   "html": "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F66666666-6666-4666-8666-666666666666%22%2C%22name%22%3A%22File%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666\"></a></p>\n"
+  },
+  {
+   "name": "files bare url",
+   "text": "Docs at https://example.com/docs and www.example.com",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Docs at <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2Fdocs%22%2C%22name%22%3A%22https%3A%2F%2Fexample.com%2Fdocs%22%7D\" data-minarbot-result title=\"https://example.com/docs\">https://example.com/docs</a> and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22http%3A%2F%2Fwww.example.com%2F%22%2C%22name%22%3A%22http%3A%2F%2Fwww.example.com%2F%22%7D\" data-minarbot-result title=\"http://www.example.com/\">www.example.com</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files table",
+   "text": "| File | Note |\n|---|---|\n| report.pdf | done |",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<table>\n<thead>\n<tr>\n<th>File</th>\n<th>Note</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></td>\n<td>done</td>\n</tr>\n</tbody></table>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files heading",
+   "text": "# report.pdf",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<h1><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></h1>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files html",
+   "text": "<b>report.pdf</b>",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>&lt;b&gt;<a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>&lt;/b&gt;</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files image",
+   "text": "![report.pdf](report.pdf)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>[Image: report.pdf]</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files entity",
+   "text": "report.pdf &amp; data.csv &copy;",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a> &amp; <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a> ©</p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files escapes",
+   "text": "report\\.pdf and \\*data.csv\\*",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>report.pdf and *<a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>*</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files limit",
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    [
+     "x",
+     64001
+    ],
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files fence",
+   "text": "```\nreport.pdf\n```",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<pre><code>report.pdf\n</code></pre>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files overlapping",
+   "text": "final-data.csv and data.csv",
+   "files": "[{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"final-data.csv\",\"size\":1}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F33333333-3333-4333-8333-333333333333%22%2C%22name%22%3A%22final-data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/33333333-3333-4333-8333-333333333333\">final-data.csv</a> and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a></p>\n"
+   ]
+  },
+  {
+   "name": "files same prefix",
+   "text": "a.txt and a.txt.bak and b a.txt",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"a.txt\",\"size\":1},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"a.txt.bak\",\"size\":1}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22a.txt%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">a.txt</a> and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22a.txt.bak%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">a.txt.bak</a> and b <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22a.txt%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">a.txt</a></p>\n"
+   ]
+  },
+  {
+   "name": "files regex chars",
+   "text": "Open [x]+(y).md and c++.txt",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"[x]+(y).md\",\"size\":1},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"c++.txt\",\"size\":1}]",
+   "html": [
+    "<p>Open <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22%5Bx%5D%2B%28y%29.md%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">[x]+(y).md</a> and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22c%2B%2B.txt%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">c++.txt</a></p>\n"
+   ]
+  },
+  {
+   "name": "files unicode boundary",
+   "text": "ériport.pdf and report.pdfé and 1report.pdf and report.pdf_ and report.pdf-x",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>ériport.pdf and report.pdfé and 1report.pdf and report.pdf_ and report.pdf-x</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files quotes in name",
+   "text": "He said \"a\".txt",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"\\\"a\\\".txt\",\"size\":1}]",
+   "html": "<p>He said <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22%5C%22a%5C%22.txt%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">&quot;a&quot;.txt</a></p>\n"
+  },
+  {
+   "name": "files html in name",
+   "text": "File <b>.txt",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"<b>.txt\",\"size\":1}]",
+   "html": "<p>File &lt;b&gt;.txt</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22%3Cb%3E.txt%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">&lt;b&gt;.txt</a></p>"
+  },
+  {
+   "name": "files empty name",
+   "text": "Text",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"\",\"size\":1}]",
+   "html": "<p>Text</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\"></a></p>"
+  },
+  {
+   "name": "files location query",
+   "text": "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "href": "http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1?result=old&x=a+b%20c#top",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D&amp;x=a+b+c\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">pdf</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D&amp;x=a+b+c\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D&amp;x=a+b+c\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files location settings",
+   "text": "report.pdf",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "href": "http://127.0.0.1:4317/settings/general?from=%2F",
+   "html": [
+    "<p><a href=\"/settings/general?from=%2F&amp;result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></p>\n<p><a href=\"/settings/general?from=%2F&amp;result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/settings/general?from=%2F&amp;result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files bare same origin",
+   "text": "http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 and http://127.0.0.1:4317/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 and <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">http://127.0.0.1:4317/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files reference link",
+   "text": "[r][1]\n\n[1]: report.pdf",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>r</p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files autolink angle",
+   "text": "<https://example.com/report.pdf>",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2Freport.pdf%22%2C%22name%22%3A%22https%3A%2F%2Fexample.com%2Freport.pdf%22%7D\" data-minarbot-result title=\"https://example.com/report.pdf\">https://example.com/report.pdf</a></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files task list",
+   "text": "- [x] report.pdf",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></li>\n</ul>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files task loose",
+   "text": "- [x] see report.pdf\n\n- [ ] notes.txt",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<ul>\n<li><p><input checked=\"\" disabled=\"\" type=\"checkbox\"> see <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></p>\n</li>\n<li><p><input disabled=\"\" type=\"checkbox\"> notes.txt</p>\n</li>\n</ul>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files hard break",
+   "text": "report.pdf  \ndata.csv",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a><br><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a></p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files strike",
+   "text": "~~report.pdf~~",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p><del><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></del></p>\n<p><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a>, <span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  },
+  {
+   "name": "files chat reply",
+   "text": "Done. I generated **report.pdf** with the totals and saved the raw rows to `data.csv`:\n\n| Metric | Value |\n|---|---:|\n| Rows | 42 |\n\nOpen [the chart](chart.png) for the trend.",
+   "files": "[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"report.pdf\",\"size\":10,\"type\":\"application/pdf\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"name\":\"data.csv\",\"size\":10,\"type\":\"text/csv\"},{\"id\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"notes (v2).md\",\"size\":10,\"deleted\":true},{\"id\":\"44444444-4444-4444-8444-444444444444\",\"name\":\"chart.png\",\"size\":10,\"image\":true,\"thread\":\"00000000-0000-4000-8000-0000000000b2\"}]",
+   "html": [
+    "<p>Done. I generated <strong><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F11111111-1111-4111-8111-111111111111%22%2C%22name%22%3A%22report.pdf%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111\">report.pdf</a></strong> with the totals and saved the raw rows to <code><a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fagents%2F00000000-0000-4000-8000-0000000000a1%2Fpanel%2Ffiles%2F22222222-2222-4222-8222-222222222222%22%2C%22name%22%3A%22data.csv%22%7D\" data-minarbot-result title=\"/api/agents/00000000-0000-4000-8000-0000000000a1/files/22222222-2222-4222-8222-222222222222\">data.csv</a></code>:</p>\n<table>\n<thead>\n<tr>\n<th>Metric</th>\n<th align=\"right\">Value</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Rows</td>\n<td align=\"right\">42</td>\n</tr>\n</tbody></table>\n<p>Open the chart for the trend.</p>\n<p><span class=\"message-muted\" aria-label=\"notes (v2).md (deleted)\">notes (v2).md (deleted)</span>, <a href=\"/agents/00000000-0000-4000-8000-0000000000a1/conversations/00000000-0000-4000-8000-0000000000b2?result=%7B%22view%22%3A%22file%22%2C%22path%22%3A%22%2Fapi%2Fthreads%2F00000000-0000-4000-8000-0000000000b2%2Fpanel%2Ffiles%2F44444444-4444-4444-8444-444444444444%22%2C%22name%22%3A%22chart.png%22%7D\" data-minarbot-result title=\"/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444\">chart.png</a></p>"
+   ]
+  }
+ ],
+ "workflowScope": "/api/workflow-runs/77777777-7777-4777-8777-777777777777",
+ "workflow": [
+  {
+   "text": "Workflow completed without result text.",
+   "html": "<p>Workflow completed without result text.</p>\n"
+  },
+  {
+   "text": "## Summary\n\n- **3** issues triaged\n- [x] labels applied\n\n| Issue | State |\n|---|:-:|\n| #1 | open |",
+   "html": "<h2>Summary</h2>\n<ul>\n<li><strong>3</strong> issues triaged</li>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> labels applied</li>\n</ul>\n<table>\n<thead>\n<tr>\n<th>Issue</th>\n<th align=\"center\">State</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>#1</td>\n<td align=\"center\">open</td>\n</tr>\n</tbody></table>\n"
+  },
+  {
+   "text": "Result file: [out](/api/workflow-runs/77777777-7777-4777-8777-777777777777/files/88888888-8888-4888-8888-888888888888)",
+   "html": "<p>Result file: <a href=\"/api/workflow-runs/77777777-7777-4777-8777-777777777777/files/88888888-8888-4888-8888-888888888888\" download>out</a></p>\n"
+  },
+  {
+   "text": "External https://example.com and [site](/sites/55555555-5555-4555-9555-555555555555)",
+   "html": "<p>External <a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">https://example.com</a> and <a href=\"/sites/55555555-5555-4555-9555-555555555555\" target=\"_blank\" rel=\"noopener noreferrer\">site</a></p>\n"
+  },
+  {
+   "text": "<script>x</script> ![img](x.png)",
+   "html": "&lt;script&gt;x&lt;/script&gt; ![img](x.png)"
+  },
+  {
+   "text": "```json\n{\"ok\": true}\n```",
+   "html": "<pre><code class=\"language-json\">{&quot;ok&quot;: true}\n</code></pre>\n"
+  },
+  {
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "html": [
+    [
+     "x",
+     64001
+    ]
+   ]
+  }
+ ],
+ "blocks": [
+  {
+   "text": "one\n\ntwo\n\nthree",
+   "blocks": [
+    "one\n\n",
+    "two\n\n",
+    "three"
+   ]
+  },
+  {
+   "text": "para\n\n- a\n- b\n\n  continued\n\nafter",
+   "blocks": [
+    "para\n\n- a\n- b\n\n  continued\n\n",
+    "after"
+   ]
+  },
+  {
+   "text": "```\na\n\nb\n```\n\nnext",
+   "blocks": [
+    "```\na\n\nb\n```\n\n",
+    "next"
+   ]
+  },
+  {
+   "text": "  ```\n  code\n\nleft\n  ```\n\ntail",
+   "blocks": [
+    "  ```\n  code\n\nleft\n  ```\n\ntail"
+   ]
+  },
+  {
+   "text": "1. one\n\n2. two\n\n3) three\n\nend",
+   "blocks": [
+    "1. one\n\n2. two\n\n3) three\n\n",
+    "end"
+   ]
+  },
+  {
+   "text": "[ref]: https://example.com\n\ntext",
+   "blocks": [
+    "[ref]: https://example.com\n\ntext"
+   ]
+  },
+  {
+   "text": "text [^1]\n\nmore",
+   "blocks": [
+    "text [^1]\n\nmore"
+   ]
+  },
+  {
+   "text": "<div>\n\nx\n\n</div>",
+   "blocks": [
+    "<div>\n\nx\n\n</div>"
+   ]
+  },
+  {
+   "text": ":::note\n\nx\n:::",
+   "blocks": [
+    ":::note\n\nx\n:::"
+   ]
+  },
+  {
+   "text": "$$\na\n\nb\n$$",
+   "blocks": [
+    "$$\na\n\nb\n$$"
+   ]
+  },
+  {
+   "text": "with\r\nreturn",
+   "blocks": [
+    "with\r\nreturn"
+   ]
+  },
+  {
+   "text": "`★ Insight ─────`\n\n- a\n\n- b\n`─────`\n\nafter",
+   "blocks": [
+    "`★ Insight ─────`\n\n- a\n\n- b\n`─────`\n\n",
+    "after"
+   ]
+  },
+  {
+   "text": "  ★ Insight ───\n\nbody\n\n  ───\n\nafter",
+   "blocks": [
+    "  ★ Insight ───\n\nbody\n\n  ───\n\n",
+    "after"
+   ]
+  },
+  {
+   "text": "★ Insight ───\n\nbody\n\n ───\n\nstill\n\n───\n\nout",
+   "blocks": [
+    "★ Insight ───\n\nbody\n\n ───\n\nstill\n\n───\n\n",
+    "out"
+   ]
+  },
+  {
+   "text": "~~~\n~~~~\n\nx\n~~~~~\n\ny",
+   "blocks": [
+    "~~~\n~~~~\n\n",
+    "x\n~~~~~\n\ny"
+   ]
+  },
+  {
+   "text": "````\n```\n\n```\n````\n\nz",
+   "blocks": [
+    "````\n```\n\n```\n````\n\n",
+    "z"
+   ]
+  },
+  {
+   "text": "\n\nleading blank\n\n",
+   "blocks": [
+    "\n\n",
+    "leading blank\n\n"
+   ]
+  },
+  {
+   "text": "a\n\n\tindented\n\nb",
+   "blocks": [
+    "a\n\n\tindented\n\n",
+    "b"
+   ]
+  },
+  {
+   "text": "- item\n\n-\n\nnext",
+   "blocks": [
+    "- item\n\n-\n\n",
+    "next"
+   ]
+  },
+  {
+   "text": "10. ten\n\n1234567890. too long\n\nend",
+   "blocks": [
+    "10. ten\n\n",
+    "1234567890. too long\n\n",
+    "end"
+   ]
+  },
+  {
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "blocks": [
+    [
+     [
+      "x",
+      64001
+     ]
+    ]
+   ]
+  },
+  {
+   "text": "# Title\n\nBody text.\n\n## Next\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quote\n\n---\n\nend",
+   "blocks": [
+    "# Title\n\n",
+    "Body text.\n\n",
+    "## Next\n\n",
+    "| a | b |\n|---|---|\n| 1 | 2 |\n\n",
+    "> quote\n\n",
+    "---\n\n",
+    "end"
+   ]
+  },
+  {
+   "text": "",
+   "blocks": [
+    ""
+   ]
+  },
+  {
+   "text": "Hello world",
+   "blocks": [
+    "Hello world"
+   ]
+  },
+  {
+   "text": "First paragraph.\n\nSecond paragraph.",
+   "blocks": [
+    "First paragraph.\n\n",
+    "Second paragraph."
+   ]
+  },
+  {
+   "text": "line one\nline two\nline three",
+   "blocks": [
+    "line one\nline two\nline three"
+   ]
+  },
+  {
+   "text": "line one  \nline two",
+   "blocks": [
+    "line one  \nline two"
+   ]
+  },
+  {
+   "text": "line one\\\nline two",
+   "blocks": [
+    "line one\\\nline two"
+   ]
+  },
+  {
+   "text": "text   ",
+   "blocks": [
+    "text   "
+   ]
+  },
+  {
+   "text": "   indented three",
+   "blocks": [
+    "   indented three"
+   ]
+  },
+  {
+   "text": "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6",
+   "blocks": [
+    "# H1\n## H2\n### H3\n#### H4\n##### H5\n###### H6"
+   ]
+  },
+  {
+   "text": "## Title ##\n### Other ###   ",
+   "blocks": [
+    "## Title ##\n### Other ###   "
+   ]
+  },
+  {
+   "text": "# The **bold** `code` [link](https://example.com)",
+   "blocks": [
+    "# The **bold** `code` [link](https://example.com)"
+   ]
+  },
+  {
+   "text": "#hashtag is not a heading",
+   "blocks": [
+    "#hashtag is not a heading"
+   ]
+  },
+  {
+   "text": "####### seven",
+   "blocks": [
+    "####### seven"
+   ]
+  },
+  {
+   "text": "#\n\n## ",
+   "blocks": [
+    "#\n\n",
+    "## "
+   ]
+  },
+  {
+   "text": "Title\n=====\n\nSub\n---",
+   "blocks": [
+    "Title\n=====\n\n",
+    "Sub\n---"
+   ]
+  },
+  {
+   "text": "Line one\nline two\n====",
+   "blocks": [
+    "Line one\nline two\n===="
+   ]
+  },
+  {
+   "text": "*em* _em_ **strong** __strong__ ***both*** ___both___",
+   "blocks": [
+    "*em* _em_ **strong** __strong__ ***both*** ___both___"
+   ]
+  },
+  {
+   "text": "**bold with *italic* inside** and *italic with **bold** inside*",
+   "blocks": [
+    "**bold with *italic* inside** and *italic with **bold** inside*"
+   ]
+  },
+  {
+   "text": "snake_case_name and __init__ and file_name.py",
+   "blocks": [
+    "snake_case_name and __init__ and file_name.py"
+   ]
+  },
+  {
+   "text": "a*b*c and 2*3*4 = 24",
+   "blocks": [
+    "a*b*c and 2*3*4 = 24"
+   ]
+  },
+  {
+   "text": "*open only and **double open",
+   "blocks": [
+    "*open only and **double open"
+   ]
+  },
+  {
+   "text": "~~gone~~ and ~single~ and ~~~triple~~~",
+   "blocks": [
+    "~~gone~~ and ~single~ and ~~~triple~~~"
+   ]
+  },
+  {
+   "text": "~~**bold strike**~~ and **~~strike bold~~**",
+   "blocks": [
+    "~~**bold strike**~~ and **~~strike bold~~**"
+   ]
+  },
+  {
+   "text": "Use `npm install` and `cargo build --release`.",
+   "blocks": [
+    "Use `npm install` and `cargo build --release`."
+   ]
+  },
+  {
+   "text": "Tag `<div class=\"a\">` & `a && b`",
+   "blocks": [
+    "Tag `<div class=\"a\">` & `a && b`"
+   ]
+  },
+  {
+   "text": "Double ``code with ` tick`` and ` spaced `",
+   "blocks": [
+    "Double ``code with ` tick`` and ` spaced `"
+   ]
+  },
+  {
+   "text": "Code `spans\nlines` here",
+   "blocks": [
+    "Code `spans\nlines` here"
+   ]
+  },
+  {
+   "text": "An `unclosed span",
+   "blocks": [
+    "An `unclosed span"
+   ]
+  },
+  {
+   "text": "```\nplain code\n```",
+   "blocks": [
+    "```\nplain code\n```"
+   ]
+  },
+  {
+   "text": "```rust\nfn main() {\n    println!(\"hi\");\n}\n```",
+   "blocks": [
+    "```rust\nfn main() {\n    println!(\"hi\");\n}\n```"
+   ]
+  },
+  {
+   "text": "```js title=\"x.js\"\nconst a = 1;\n```",
+   "blocks": [
+    "```js title=\"x.js\"\nconst a = 1;\n```"
+   ]
+  },
+  {
+   "text": "~~~python\nprint(\"x\")\n~~~",
+   "blocks": [
+    "~~~python\nprint(\"x\")\n~~~"
+   ]
+  },
+  {
+   "text": "```html\n<div class=\"x\">&amp; 'q'</div>\n```",
+   "blocks": [
+    "```html\n<div class=\"x\">&amp; 'q'</div>\n```"
+   ]
+  },
+  {
+   "text": "```ts\nconst a = 1;\nstill code",
+   "blocks": [
+    "```ts\nconst a = 1;\nstill code"
+   ]
+  },
+  {
+   "text": "````md\n```\ninner\n```\n````",
+   "blocks": [
+    "````md\n```\ninner\n```\n````"
+   ]
+  },
+  {
+   "text": "```\n```",
+   "blocks": [
+    "```\n```"
+   ]
+  },
+  {
+   "text": "```c++\nint x;\n```\n\n```objective-c\n@end\n```",
+   "blocks": [
+    "```c++\nint x;\n```\n\n",
+    "```objective-c\n@end\n```"
+   ]
+  },
+  {
+   "text": "  ```\n  indented fence\n    more\n  ```",
+   "blocks": [
+    "  ```\n  indented fence\n    more\n  ```"
+   ]
+  },
+  {
+   "text": "```\na\n\n\nb\n```",
+   "blocks": [
+    "```\na\n\n\nb\n```"
+   ]
+  },
+  {
+   "text": "Paragraph\n\n    code block\n    more code\n\nAfter",
+   "blocks": [
+    "Paragraph\n\n    code block\n    more code\n\n",
+    "After"
+   ]
+  },
+  {
+   "text": "- one\n- two\n- three",
+   "blocks": [
+    "- one\n- two\n- three"
+   ]
+  },
+  {
+   "text": "* star\n* list\n\n+ plus\n+ list",
+   "blocks": [
+    "* star\n* list\n\n+ plus\n+ list"
+   ]
+  },
+  {
+   "text": "1. one\n2. two\n3. three",
+   "blocks": [
+    "1. one\n2. two\n3. three"
+   ]
+  },
+  {
+   "text": "1) one\n2) two",
+   "blocks": [
+    "1) one\n2) two"
+   ]
+  },
+  {
+   "text": "3. three\n4. four",
+   "blocks": [
+    "3. three\n4. four"
+   ]
+  },
+  {
+   "text": "0. zero\n1. one",
+   "blocks": [
+    "0. zero\n1. one"
+   ]
+  },
+  {
+   "text": "- parent\n  - child\n    - grandchild\n- sibling",
+   "blocks": [
+    "- parent\n  - child\n    - grandchild\n- sibling"
+   ]
+  },
+  {
+   "text": "1. Step one\n    - detail a\n    - detail b\n2. Step two",
+   "blocks": [
+    "1. Step one\n    - detail a\n    - detail b\n2. Step two"
+   ]
+  },
+  {
+   "text": "- item\n  1. first\n  2. second",
+   "blocks": [
+    "- item\n  1. first\n  2. second"
+   ]
+  },
+  {
+   "text": "- one\n\n- two\n\n- three",
+   "blocks": [
+    "- one\n\n- two\n\n- three"
+   ]
+  },
+  {
+   "text": "- one\n- two\n\n- three",
+   "blocks": [
+    "- one\n- two\n\n- three"
+   ]
+  },
+  {
+   "text": "- first item\n\n  continued paragraph\n- second item",
+   "blocks": [
+    "- first item\n\n  continued paragraph\n- second item"
+   ]
+  },
+  {
+   "text": "- item\n\n  ```sh\n  ls -la\n  ```\n- next",
+   "blocks": [
+    "- item\n\n  ```sh\n  ls -la\n  ```\n- next"
+   ]
+  },
+  {
+   "text": "1. Run:\n   ```bash\n   cargo test\n   ```\n2. Done",
+   "blocks": [
+    "1. Run:\n   ```bash\n   cargo test\n   ```\n2. Done"
+   ]
+  },
+  {
+   "text": "- [x] done\n- [ ] todo\n- [X] upper",
+   "blocks": [
+    "- [x] done\n- [ ] todo\n- [X] upper"
+   ]
+  },
+  {
+   "text": "- [ ] parent\n  - [x] child\n  - [ ] child two",
+   "blocks": [
+    "- [ ] parent\n  - [x] child\n  - [ ] child two"
+   ]
+  },
+  {
+   "text": "1. [x] first\n2. [ ] second",
+   "blocks": [
+    "1. [x] first\n2. [ ] second"
+   ]
+  },
+  {
+   "text": "- [x]\n- [ ]no space\n- [y] other",
+   "blocks": [
+    "- [x]\n- [ ]no space\n- [y] other"
+   ]
+  },
+  {
+   "text": "- [x] done\n\n- [ ] todo",
+   "blocks": [
+    "- [x] done\n\n- [ ] todo"
+   ]
+  },
+  {
+   "text": "- [x]\n  next line",
+   "blocks": [
+    "- [x]\n  next line"
+   ]
+  },
+  {
+   "text": "- [ ]   \n- [x] \tok",
+   "blocks": [
+    "- [ ]   \n- [x] \tok"
+   ]
+  },
+  {
+   "text": "![a \\[b\\] c](x.png)",
+   "blocks": [
+    "![a \\[b\\] c](x.png)"
+   ]
+  },
+  {
+   "text": "[a \\[b\\]](https://example.com)",
+   "blocks": [
+    "[a \\[b\\]](https://example.com)"
+   ]
+  },
+  {
+   "text": "[x](/settings/general?from=/agents&amp;x=1)",
+   "blocks": [
+    "[x](/settings/general?from=/agents&amp;x=1)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/&#97;b)",
+   "blocks": [
+    "[x](https://example.com/&#97;b)"
+   ]
+  },
+  {
+   "text": "| a | b |\n| - | - |\n| x \\| y | `c|d` |",
+   "blocks": [
+    "| a | b |\n| - | - |\n| x \\| y | `c|d` |"
+   ]
+  },
+  {
+   "text": "| **a** | [l](https://example.com) |\n| :-: | - |\n| ~~s~~ | `c` |",
+   "blocks": [
+    "| **a** | [l](https://example.com) |\n| :-: | - |\n| ~~s~~ | `c` |"
+   ]
+  },
+  {
+   "text": "Steps:\n- one\n- two",
+   "blocks": [
+    "Steps:\n- one\n- two"
+   ]
+  },
+  {
+   "text": "Steps:\n1. one\n2. two",
+   "blocks": [
+    "Steps:\n1. one\n2. two"
+   ]
+  },
+  {
+   "text": "The year\n2. not a list",
+   "blocks": [
+    "The year\n2. not a list"
+   ]
+  },
+  {
+   "text": "- one\n- two\n\nAfter list.",
+   "blocks": [
+    "- one\n- two\n\n",
+    "After list."
+   ]
+  },
+  {
+   "text": "- item one\ncontinued lazily\n- item two",
+   "blocks": [
+    "- item one\ncontinued lazily\n- item two"
+   ]
+  },
+  {
+   "text": "- dash\n* star\n+ plus",
+   "blocks": [
+    "- dash\n* star\n+ plus"
+   ]
+  },
+  {
+   "text": "- # heading in item\n- text",
+   "blocks": [
+    "- # heading in item\n- text"
+   ]
+  },
+  {
+   "text": "-\n- after empty\n-",
+   "blocks": [
+    "-\n- after empty\n-"
+   ]
+  },
+  {
+   "text": "- quote:\n  > quoted\n- next",
+   "blocks": [
+    "- quote:\n  > quoted\n- next"
+   ]
+  },
+  {
+   "text": "- a\n  - b\n    - c\n      - d\n        - e",
+   "blocks": [
+    "- a\n  - b\n    - c\n      - d\n        - e"
+   ]
+  },
+  {
+   "text": "| Name | Value |\n| --- | --- |\n| a | 1 |\n| b | 2 |",
+   "blocks": [
+    "| Name | Value |\n| --- | --- |\n| a | 1 |\n| b | 2 |"
+   ]
+  },
+  {
+   "text": "| Left | Center | Right | None |\n|:-----|:------:|------:|------|\n| l | c | r | n |",
+   "blocks": [
+    "| Left | Center | Right | None |\n|:-----|:------:|------:|------|\n| l | c | r | n |"
+   ]
+  },
+  {
+   "text": "| Code | Link |\n|---|---|\n| `x \\| y` | [site](https://example.com) |\n| **bold** | ~~del~~ |",
+   "blocks": [
+    "| Code | Link |\n|---|---|\n| `x \\| y` | [site](https://example.com) |\n| **bold** | ~~del~~ |"
+   ]
+  },
+  {
+   "text": "a | b\n--|--\n1 | 2",
+   "blocks": [
+    "a | b\n--|--\n1 | 2"
+   ]
+  },
+  {
+   "text": "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |",
+   "blocks": [
+    "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |"
+   ]
+  },
+  {
+   "text": "| a | b |\n|---|---|",
+   "blocks": [
+    "| a | b |\n|---|---|"
+   ]
+  },
+  {
+   "text": "Results:\n| a | b |\n|---|---|\n| 1 | 2 |",
+   "blocks": [
+    "Results:\n| a | b |\n|---|---|\n| 1 | 2 |"
+   ]
+  },
+  {
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter table.",
+   "blocks": [
+    "| a | b |\n|---|---|\n| 1 | 2 |\n\n",
+    "After table."
+   ]
+  },
+  {
+   "text": "| a | b |\n|---|---|\n| 1 | 2 |\nlazy text",
+   "blocks": [
+    "| a | b |\n|---|---|\n| 1 | 2 |\nlazy text"
+   ]
+  },
+  {
+   "text": "| a | b |\n|---|\n| 1 | 2 |",
+   "blocks": [
+    "| a | b |\n|---|\n| 1 | 2 |"
+   ]
+  },
+  {
+   "text": "| a \\| b | c |\n|---|---|\n| 1 | 2 |",
+   "blocks": [
+    "| a \\| b | c |\n|---|---|\n| 1 | 2 |"
+   ]
+  },
+  {
+   "text": "| a | |\n|---|---|\n| | 2 |",
+   "blocks": [
+    "| a | |\n|---|---|\n| | 2 |"
+   ]
+  },
+  {
+   "text": "| <b>x</b> | y |\n|---|---|\n| <br> | z |",
+   "blocks": [
+    "| <b>x</b> | y |\n|---|---|\n| <br> | z |"
+   ]
+  },
+  {
+   "text": "- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |",
+   "blocks": [
+    "- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |"
+   ]
+  },
+  {
+   "text": "> quoted text\n> more",
+   "blocks": [
+    "> quoted text\n> more"
+   ]
+  },
+  {
+   "text": "> first\n>\n> second",
+   "blocks": [
+    "> first\n>\n> second"
+   ]
+  },
+  {
+   "text": "> outer\n>> inner\n> back",
+   "blocks": [
+    "> outer\n>> inner\n> back"
+   ]
+  },
+  {
+   "text": "> - a\n> - b",
+   "blocks": [
+    "> - a\n> - b"
+   ]
+  },
+  {
+   "text": "> ```js\n> x()\n> ```",
+   "blocks": [
+    "> ```js\n> x()\n> ```"
+   ]
+  },
+  {
+   "text": "> quoted\nlazy line",
+   "blocks": [
+    "> quoted\nlazy line"
+   ]
+  },
+  {
+   "text": "> ## Note\n> body",
+   "blocks": [
+    "> ## Note\n> body"
+   ]
+  },
+  {
+   "text": "a\n\n---\n\nb\n\n***\n\nc\n\n___\n\n- - -\n\nd",
+   "blocks": [
+    "a\n\n",
+    "---\n\n",
+    "b\n\n",
+    "***\n\n",
+    "c\n\n",
+    "___\n\n- - -\n\n",
+    "d"
+   ]
+  },
+  {
+   "text": "text\n***\nmore",
+   "blocks": [
+    "text\n***\nmore"
+   ]
+  },
+  {
+   "text": "[Example](https://example.com)",
+   "blocks": [
+    "[Example](https://example.com)"
+   ]
+  },
+  {
+   "text": "[Example](https://example.com \"Title here\")",
+   "blocks": [
+    "[Example](https://example.com \"Title here\")"
+   ]
+  },
+  {
+   "text": "[Angle](<https://example.com/a b>)",
+   "blocks": [
+    "[Angle](<https://example.com/a b>)"
+   ]
+  },
+  {
+   "text": "[rel](./docs/readme.md) and [abs](/docs/readme.md)",
+   "blocks": [
+    "[rel](./docs/readme.md) and [abs](/docs/readme.md)"
+   ]
+  },
+  {
+   "text": "[chat](http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1)",
+   "blocks": [
+    "[chat](http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1)"
+   ]
+  },
+  {
+   "text": "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)",
+   "blocks": [
+    "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)"
+   ]
+  },
+  {
+   "text": "[bad](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%7D)",
+   "blocks": [
+    "[bad](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%7D)"
+   ]
+  },
+  {
+   "text": "[file](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "blocks": [
+    "[file](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)"
+   ]
+  },
+  {
+   "text": "[file](/api/agents/00000000-0000-4000-8000-000000000999/files/11111111-1111-4111-8111-111111111111)",
+   "blocks": [
+    "[file](/api/agents/00000000-0000-4000-8000-000000000999/files/11111111-1111-4111-8111-111111111111)"
+   ]
+  },
+  {
+   "text": "[site](/sites/55555555-5555-4555-9555-555555555555)",
+   "blocks": [
+    "[site](/sites/55555555-5555-4555-9555-555555555555)"
+   ]
+  },
+  {
+   "text": "[x](javascript:alert(1))",
+   "blocks": [
+    "[x](javascript:alert(1))"
+   ]
+  },
+  {
+   "text": "[mail](mailto:a@example.com)",
+   "blocks": [
+    "[mail](mailto:a@example.com)"
+   ]
+  },
+  {
+   "text": "[x](https://user:pass@example.com/)",
+   "blocks": [
+    "[x](https://user:pass@example.com/)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/?a=1&amp;b=2)",
+   "blocks": [
+    "[x](https://example.com/?a=1&amp;b=2)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/a%20b)",
+   "blocks": [
+    "[x](https://example.com/a%20b)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/a\\\\b)",
+   "blocks": [
+    "[x](https://example.com/a\\\\b)"
+   ]
+  },
+  {
+   "text": "[**bold** and `code`](https://example.com)",
+   "blocks": [
+    "[**bold** and `code`](https://example.com)"
+   ]
+  },
+  {
+   "text": "[](https://example.com)",
+   "blocks": [
+    "[](https://example.com)"
+   ]
+  },
+  {
+   "text": "[a [b] c](https://example.com)",
+   "blocks": [
+    "[a [b] c](https://example.com)"
+   ]
+  },
+  {
+   "text": "See [the docs][docs] and [Docs].\n\n[docs]: https://example.com/docs \"Docs\"",
+   "blocks": [
+    "See [the docs][docs] and [Docs].\n\n[docs]: https://example.com/docs \"Docs\""
+   ]
+  },
+  {
+   "text": "[foo][]\n\n[foo]: https://example.com/foo",
+   "blocks": [
+    "[foo][]\n\n[foo]: https://example.com/foo"
+   ]
+  },
+  {
+   "text": "[nothing][here]",
+   "blocks": [
+    "[nothing][here]"
+   ]
+  },
+  {
+   "text": "[wiki](https://en.wikipedia.org/wiki/Rust_(programming_language))",
+   "blocks": [
+    "[wiki](https://en.wikipedia.org/wiki/Rust_(programming_language))"
+   ]
+  },
+  {
+   "text": "[x](HTTPS://EXAMPLE.COM/Path)",
+   "blocks": [
+    "[x](HTTPS://EXAMPLE.COM/Path)"
+   ]
+  },
+  {
+   "text": "[x](https://bücher.example/)",
+   "blocks": [
+    "[x](https://bücher.example/)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/ü?q=é#ä)",
+   "blocks": [
+    "[x](https://example.com/ü?q=é#ä)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com:443/a) [y](http://example.com:8080/b)",
+   "blocks": [
+    "[x](https://example.com:443/a) [y](http://example.com:8080/b)"
+   ]
+  },
+  {
+   "text": "[x](https://example.com/a/../b/./c)",
+   "blocks": [
+    "[x](https://example.com/a/../b/./c)"
+   ]
+  },
+  {
+   "text": "[x](?q=1) [y](#frag)",
+   "blocks": [
+    "[x](?q=1) [y](#frag)"
+   ]
+  },
+  {
+   "text": "[x](//example.com/a)",
+   "blocks": [
+    "[x](//example.com/a)"
+   ]
+  },
+  {
+   "text": "<https://example.com/path?x=1>",
+   "blocks": [
+    "<https://example.com/path?x=1>"
+   ]
+  },
+  {
+   "text": "<user@example.com>",
+   "blocks": [
+    "<user@example.com>"
+   ]
+  },
+  {
+   "text": "Visit https://example.com/path today",
+   "blocks": [
+    "Visit https://example.com/path today"
+   ]
+  },
+  {
+   "text": "Plain http://example.com.",
+   "blocks": [
+    "Plain http://example.com."
+   ]
+  },
+  {
+   "text": "See https://example.com/a, and https://example.com/b. Also (https://example.com/c).",
+   "blocks": [
+    "See https://example.com/a, and https://example.com/b. Also (https://example.com/c)."
+   ]
+  },
+  {
+   "text": "Wiki https://en.wikipedia.org/wiki/Rust_(language) here",
+   "blocks": [
+    "Wiki https://en.wikipedia.org/wiki/Rust_(language) here"
+   ]
+  },
+  {
+   "text": "Search https://example.com/s?q=a&b=c#top end",
+   "blocks": [
+    "Search https://example.com/s?q=a&b=c#top end"
+   ]
+  },
+  {
+   "text": "Link https://example.com/a&amp; end",
+   "blocks": [
+    "Link https://example.com/a&amp; end"
+   ]
+  },
+  {
+   "text": "Go to www.example.com/page now",
+   "blocks": [
+    "Go to www.example.com/page now"
+   ]
+  },
+  {
+   "text": "Go to www.example.com.",
+   "blocks": [
+    "Go to www.example.com."
+   ]
+  },
+  {
+   "text": "Mail me at user.name+tag@example.co.uk please",
+   "blocks": [
+    "Mail me at user.name+tag@example.co.uk please"
+   ]
+  },
+  {
+   "text": "`https://example.com` stays code",
+   "blocks": [
+    "`https://example.com` stays code"
+   ]
+  },
+  {
+   "text": "*https://example.com* and **www.example.com**",
+   "blocks": [
+    "*https://example.com* and **www.example.com**"
+   ]
+  },
+  {
+   "text": "https://example.com/a_b_c and https://example.com/_x_",
+   "blocks": [
+    "https://example.com/a_b_c and https://example.com/_x_"
+   ]
+  },
+  {
+   "text": "https://example.com/~user/path",
+   "blocks": [
+    "https://example.com/~user/path"
+   ]
+  },
+  {
+   "text": "Open http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 now",
+   "blocks": [
+    "Open http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 now"
+   ]
+  },
+  {
+   "text": "https://user:pw@example.com/",
+   "blocks": [
+    "https://user:pw@example.com/"
+   ]
+  },
+  {
+   "text": "ftp://example.com/file not linked",
+   "blocks": [
+    "ftp://example.com/file not linked"
+   ]
+  },
+  {
+   "text": "![A cat](https://example.com/cat.png)",
+   "blocks": [
+    "![A cat](https://example.com/cat.png)"
+   ]
+  },
+  {
+   "text": "![](https://example.com/x.png)",
+   "blocks": [
+    "![](https://example.com/x.png)"
+   ]
+  },
+  {
+   "text": "![a *b* `c`](x.png)",
+   "blocks": [
+    "![a *b* `c`](x.png)"
+   ]
+  },
+  {
+   "text": "[![logo](logo.png)](https://example.com)",
+   "blocks": [
+    "[![logo](logo.png)](https://example.com)"
+   ]
+  },
+  {
+   "text": "![<b>x</b> & y](x.png)",
+   "blocks": [
+    "![<b>x</b> & y](x.png)"
+   ]
+  },
+  {
+   "text": "\\*not em\\* \\# \\[x\\] \\\\ \\` \\< \\>",
+   "blocks": [
+    "\\*not em\\* \\# \\[x\\] \\\\ \\` \\< \\>"
+   ]
+  },
+  {
+   "text": "\\a \\1 \\ space",
+   "blocks": [
+    "\\a \\1 \\ space"
+   ]
+  },
+  {
+   "text": "&amp; &copy; &#169; &#xA9; &nbsp;x &bogus; &lt;tag&gt; &quot;",
+   "blocks": [
+    "&amp; &copy; &#169; &#xA9; &nbsp;x &bogus; &lt;tag&gt; &quot;"
+   ]
+  },
+  {
+   "text": "AT&T &copy and a & b",
+   "blocks": [
+    "AT&T &copy and a & b"
+   ]
+  },
+  {
+   "text": "He said \"hi\" and it's fine",
+   "blocks": [
+    "He said \"hi\" and it's fine"
+   ]
+  },
+  {
+   "text": "<div class=\"x\">\n<b>bold</b>\n</div>",
+   "blocks": [
+    "<div class=\"x\">\n<b>bold</b>\n</div>"
+   ]
+  },
+  {
+   "text": "Text with <b>bold</b> and <br> tags.",
+   "blocks": [
+    "Text with <b>bold</b> and <br> tags."
+   ]
+  },
+  {
+   "text": "<!-- hidden -->\nvisible",
+   "blocks": [
+    "<!-- hidden -->\nvisible"
+   ]
+  },
+  {
+   "text": "<script>alert(1)</script>",
+   "blocks": [
+    "<script>alert(1)</script>"
+   ]
+  },
+  {
+   "text": "<details>\n<summary>More</summary>\n\nHidden **md**\n\n</details>",
+   "blocks": [
+    "<details>\n<summary>More</summary>\n\nHidden **md**\n\n</details>"
+   ]
+  },
+  {
+   "text": "- <kbd>Ctrl</kbd>+<kbd>C</kbd>",
+   "blocks": [
+    "- <kbd>Ctrl</kbd>+<kbd>C</kbd>"
+   ]
+  },
+  {
+   "text": "a < b > c and 1<2",
+   "blocks": [
+    "a < b > c and 1<2"
+   ]
+  },
+  {
+   "text": "<notalink> and <a href=\"x\">x</a>",
+   "blocks": [
+    "<notalink> and <a href=\"x\">x</a>"
+   ]
+  },
+  {
+   "text": "Emoji 🎉 and CJK 漢字 and RTL שלום",
+   "blocks": [
+    "Emoji 🎉 and CJK 漢字 and RTL שלום"
+   ]
+  },
+  {
+   "text": "Inline $x^2$ and\n\n$$\ny = mx + b\n$$",
+   "blocks": [
+    "Inline $x^2$ and\n\n$$\ny = mx + b\n$$"
+   ]
+  },
+  {
+   "text": "Text[^1].\n\n[^1]: The note.",
+   "blocks": [
+    "Text[^1].\n\n[^1]: The note."
+   ]
+  },
+  {
+   "text": "`★ Insight ─────────────────────────────────────`\n- point one\n- point two\n`─────────────────────────────────────────────────`",
+   "blocks": [
+    "`★ Insight ─────────────────────────────────────`\n- point one\n- point two\n`─────────────────────────────────────────────────`"
+   ]
+  },
+  {
+   "text": "-\tone\n-\ttwo\n\n\tcode with tab",
+   "blocks": [
+    "-\tone\n-\ttwo\n\n\tcode with tab"
+   ]
+  },
+  {
+   "text": "line one\r\nline two\r\n\r\n- a\r\n- b",
+   "blocks": [
+    "line one\r\nline two\r\n\r\n- a\r\n- b"
+   ]
+  },
+  {
+   "text": "\n\n\n",
+   "blocks": [
+    "\n\n\n"
+   ]
+  },
+  {
+   "text": "text\n",
+   "blocks": [
+    "text\n"
+   ]
+  },
+  {
+   "text": [
+    [
+     "word ",
+     400
+    ]
+   ],
+   "blocks": [
+    [
+     [
+      "word ",
+      400
+     ]
+    ]
+   ]
+  },
+  {
+   "text": "Here's a summary of the changes:\n\n## What changed\n\n1. **Parser**: moved to `crates/web/src/markdown`.\n2. **Tests**: added parity cases.\n   - Headings, lists and tables\n   - Links and autolinks\n\n| File | Lines |\n|:-----|------:|\n| `mod.rs` | 120 |\n| `links.rs` | 80 |\n\n```rust\npub fn render(text: &str) -> String {\n    text.to_owned()\n}\n```\n\n> **Note:** run `cargo test` before pushing.\n\nSee https://github.com/example/repo/pull/1 for details.",
+   "blocks": [
+    "Here's a summary of the changes:\n\n",
+    "## What changed\n\n1. **Parser**: moved to `crates/web/src/markdown`.\n2. **Tests**: added parity cases.\n   - Headings, lists and tables\n   - Links and autolinks\n\n",
+    "| File | Lines |\n|:-----|------:|\n| `mod.rs` | 120 |\n| `links.rs` | 80 |\n\n",
+    "```rust\npub fn render(text: &str) -> String {\n    text.to_owned()\n}\n```\n\n",
+    "> **Note:** run `cargo test` before pushing.\n\n",
+    "See https://github.com/example/repo/pull/1 for details."
+   ]
+  },
+  {
+   "text": "I checked the logs. The error is:\n\n```\nError: ENOENT: no such file or directory, open '/tmp/x'\n    at Object.openSync (node:fs:603:3)\n```\n\n**Cause:** the temp dir was cleaned.\n\n**Fix:**\n- Recreate it with `mkdir -p /tmp/x`\n- Retry the job\n\n---\n\nLet me know if you want me to *automate* this.",
+   "blocks": [
+    "I checked the logs. The error is:\n\n",
+    "```\nError: ENOENT: no such file or directory, open '/tmp/x'\n    at Object.openSync (node:fs:603:3)\n```\n\n",
+    "**Cause:** the temp dir was cleaned.\n\n",
+    "**Fix:**\n- Recreate it with `mkdir -p /tmp/x`\n- Retry the job\n\n",
+    "---\n\n",
+    "Let me know if you want me to *automate* this."
+   ]
+  },
+  {
+   "text": "To set it up:\n\n1. Install:\n   ```sh\n   npm ci\n   ```\n2. Build:\n   ```sh\n   npm run build\n   ```\n3. Open http://localhost:3000.",
+   "blocks": [
+    "To set it up:\n\n1. Install:\n   ```sh\n   npm ci\n   ```\n2. Build:\n   ```sh\n   npm run build\n   ```\n3. Open http://localhost:3000."
+   ]
+  },
+  {
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "blocks": [
+    [
+     [
+      "x",
+      64001
+     ]
+    ]
+   ]
+  },
+  {
+   "text": [
+    "**b** ",
+    [
+     "x",
+     63990
+    ]
+   ],
+   "blocks": [
+    [
+     "**b** ",
+     [
+      "x",
+      63990
+     ]
+    ]
+   ]
+  },
+  {
+   "text": [
+    [
+     "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||\n",
+     100
+    ]
+   ],
+   "blocks": [
+    [
+     [
+      "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||\n",
+      100
+     ]
+    ]
+   ]
+  },
+  {
+   "text": "| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n",
+   "blocks": [
+    "| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n| a | b |\n"
+   ]
+  },
+  {
+   "text": [
+    "<b>",
+    [
+     "y",
+     64000
+    ],
+    "</b>"
+   ],
+   "blocks": [
+    [
+     "<b>",
+     [
+      "y",
+      64000
+     ],
+     "</b>"
+    ]
+   ]
+  },
+  {
+   "text": "Here is the result.",
+   "blocks": [
+    "Here is the result."
+   ]
+  },
+  {
+   "text": "Text with [a link](https://example.com) and /agents path",
+   "blocks": [
+    "Text with [a link](https://example.com) and /agents path"
+   ]
+  },
+  {
+   "text": "I wrote report.pdf and data.csv for you.",
+   "blocks": [
+    "I wrote report.pdf and data.csv for you."
+   ]
+  },
+  {
+   "text": "See report.pdf.",
+   "blocks": [
+    "See report.pdf."
+   ]
+  },
+  {
+   "text": "Not report.pdfx or report.pdf.bak or xreport.pdf or .report.pdf",
+   "blocks": [
+    "Not report.pdfx or report.pdf.bak or xreport.pdf or .report.pdf"
+   ]
+  },
+  {
+   "text": "(report.pdf), \"data.csv\"; report.pdf!",
+   "blocks": [
+    "(report.pdf), \"data.csv\"; report.pdf!"
+   ]
+  },
+  {
+   "text": "Old notes (v2).md removed.",
+   "blocks": [
+    "Old notes (v2).md removed."
+   ]
+  },
+  {
+   "text": "Chart: chart.png",
+   "blocks": [
+    "Chart: chart.png"
+   ]
+  },
+  {
+   "text": "Open `report.pdf` now",
+   "blocks": [
+    "Open `report.pdf` now"
+   ]
+  },
+  {
+   "text": "**report.pdf** and _data.csv_",
+   "blocks": [
+    "**report.pdf** and _data.csv_"
+   ]
+  },
+  {
+   "text": "[report.pdf](https://example.com/r)",
+   "blocks": [
+    "[report.pdf](https://example.com/r)"
+   ]
+  },
+  {
+   "text": "[the report](report.pdf) and [csv](./out/data.csv)",
+   "blocks": [
+    "[the report](report.pdf) and [csv](./out/data.csv)"
+   ]
+  },
+  {
+   "text": "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "blocks": [
+    "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)"
+   ]
+  },
+  {
+   "text": "[chart](/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444)",
+   "blocks": [
+    "[chart](/api/threads/00000000-0000-4000-8000-0000000000b2/files/44444444-4444-4444-8444-444444444444)"
+   ]
+  },
+  {
+   "text": "[notes](notes (v2).md)",
+   "blocks": [
+    "[notes](notes (v2).md)"
+   ]
+  },
+  {
+   "text": "[site](https://example.com/report.pdf)",
+   "blocks": [
+    "[site](https://example.com/report.pdf)"
+   ]
+  },
+  {
+   "text": "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)",
+   "blocks": [
+    "[res](/agents/00000000-0000-4000-8000-0000000000a1?result=%7B%22view%22%3A%22url%22%2C%22path%22%3A%22https%3A%2F%2Fexample.com%2F%22%2C%22name%22%3A%22Example%22%7D)"
+   ]
+  },
+  {
+   "text": "[ws](/api/agents/00000000-0000-4000-8000-0000000000a1/files/99993333-3333-4333-8333-333333333333)",
+   "blocks": [
+    "[ws](/api/agents/00000000-0000-4000-8000-0000000000a1/files/99993333-3333-4333-8333-333333333333)"
+   ]
+  },
+  {
+   "text": "[x](./missing.txt)",
+   "blocks": [
+    "[x](./missing.txt)"
+   ]
+  },
+  {
+   "text": "[**Big** report](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)",
+   "blocks": [
+    "[**Big** report](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)"
+   ]
+  },
+  {
+   "text": "[](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)",
+   "blocks": [
+    "[](/api/agents/00000000-0000-4000-8000-0000000000a1/files/66666666-6666-4666-8666-666666666666)"
+   ]
+  },
+  {
+   "text": "Docs at https://example.com/docs and www.example.com",
+   "blocks": [
+    "Docs at https://example.com/docs and www.example.com"
+   ]
+  },
+  {
+   "text": "| File | Note |\n|---|---|\n| report.pdf | done |",
+   "blocks": [
+    "| File | Note |\n|---|---|\n| report.pdf | done |"
+   ]
+  },
+  {
+   "text": "# report.pdf",
+   "blocks": [
+    "# report.pdf"
+   ]
+  },
+  {
+   "text": "<b>report.pdf</b>",
+   "blocks": [
+    "<b>report.pdf</b>"
+   ]
+  },
+  {
+   "text": "![report.pdf](report.pdf)",
+   "blocks": [
+    "![report.pdf](report.pdf)"
+   ]
+  },
+  {
+   "text": "report.pdf &amp; data.csv &copy;",
+   "blocks": [
+    "report.pdf &amp; data.csv &copy;"
+   ]
+  },
+  {
+   "text": "report\\.pdf and \\*data.csv\\*",
+   "blocks": [
+    "report\\.pdf and \\*data.csv\\*"
+   ]
+  },
+  {
+   "text": [
+    [
+     "x",
+     64001
+    ]
+   ],
+   "blocks": [
+    [
+     [
+      "x",
+      64001
+     ]
+    ]
+   ]
+  },
+  {
+   "text": "```\nreport.pdf\n```",
+   "blocks": [
+    "```\nreport.pdf\n```"
+   ]
+  },
+  {
+   "text": "final-data.csv and data.csv",
+   "blocks": [
+    "final-data.csv and data.csv"
+   ]
+  },
+  {
+   "text": "a.txt and a.txt.bak and b a.txt",
+   "blocks": [
+    "a.txt and a.txt.bak and b a.txt"
+   ]
+  },
+  {
+   "text": "Open [x]+(y).md and c++.txt",
+   "blocks": [
+    "Open [x]+(y).md and c++.txt"
+   ]
+  },
+  {
+   "text": "ériport.pdf and report.pdfé and 1report.pdf and report.pdf_ and report.pdf-x",
+   "blocks": [
+    "ériport.pdf and report.pdfé and 1report.pdf and report.pdf_ and report.pdf-x"
+   ]
+  },
+  {
+   "text": "He said \"a\".txt",
+   "blocks": [
+    "He said \"a\".txt"
+   ]
+  },
+  {
+   "text": "File <b>.txt",
+   "blocks": [
+    "File <b>.txt"
+   ]
+  },
+  {
+   "text": "Text",
+   "blocks": [
+    "Text"
+   ]
+  },
+  {
+   "text": "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)",
+   "blocks": [
+    "[pdf](/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111)"
+   ]
+  },
+  {
+   "text": "report.pdf",
+   "blocks": [
+    "report.pdf"
+   ]
+  },
+  {
+   "text": "http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 and http://127.0.0.1:4317/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111",
+   "blocks": [
+    "http://127.0.0.1:4317/agents/00000000-0000-4000-8000-0000000000a1 and http://127.0.0.1:4317/api/agents/00000000-0000-4000-8000-0000000000a1/files/11111111-1111-4111-8111-111111111111"
+   ]
+  },
+  {
+   "text": "[r][1]\n\n[1]: report.pdf",
+   "blocks": [
+    "[r][1]\n\n[1]: report.pdf"
+   ]
+  },
+  {
+   "text": "<https://example.com/report.pdf>",
+   "blocks": [
+    "<https://example.com/report.pdf>"
+   ]
+  },
+  {
+   "text": "- [x] report.pdf",
+   "blocks": [
+    "- [x] report.pdf"
+   ]
+  },
+  {
+   "text": "- [x] see report.pdf\n\n- [ ] notes.txt",
+   "blocks": [
+    "- [x] see report.pdf\n\n- [ ] notes.txt"
+   ]
+  },
+  {
+   "text": "report.pdf  \ndata.csv",
+   "blocks": [
+    "report.pdf  \ndata.csv"
+   ]
+  },
+  {
+   "text": "~~report.pdf~~",
+   "blocks": [
+    "~~report.pdf~~"
+   ]
+  },
+  {
+   "text": "Done. I generated **report.pdf** with the totals and saved the raw rows to `data.csv`:\n\n| Metric | Value |\n|---|---:|\n| Rows | 42 |\n\nOpen [the chart](chart.png) for the trend.",
+   "blocks": [
+    "Done. I generated **report.pdf** with the totals and saved the raw rows to `data.csv`:\n\n",
+    "| Metric | Value |\n|---|---:|\n| Rows | 42 |\n\n",
+    "Open [the chart](chart.png) for the trend."
+   ]
+  }
+ ]
+}

@@ -34,7 +34,7 @@
       "package": "@novnc/novnc",
       "version": "1.7.0",
       "license": "MPL-2.0",
-      "adaptation": "Unmodified RFB browser client used by app/src/ComputerViewer.tsx; license retained in app/novnc.LICENSE; upstream https://github.com/novnc/noVNC/tree/v1.7.0."
+      "adaptation": "Unmodified RFB browser client used by crates/web/src/conversation/vnc.rs, vendored in crates/web/vendor/novnc-1.7.0 with its license and provenance.json; upstream https://github.com/novnc/noVNC/tree/v1.7.0."
     }
   ],
   "desktop_session": {
