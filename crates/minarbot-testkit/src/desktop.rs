@@ -1,4 +1,4 @@
-//! Agent desktop fixture runtime (the Node `desktopFixture`).
+//! Agent desktop fixture runtime.
 //!
 //! With `desktop.testRuntime`, the server drives each agent desktop through
 //! the computer bridge instead of a sandboxed supervisor: `desktop-launch`

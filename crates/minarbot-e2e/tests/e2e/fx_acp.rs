@@ -11,8 +11,7 @@ use std::{fs, os::unix::fs::symlink, path::PathBuf, process::Command, time::Dura
 
 const PROFILE: (&str, &str, &str) = ("ACP fixture", "saved-api-model", "Minarbot native context.");
 
-/// One server with an agent bound to `runtime` on the fake ACP peer (the
-/// Node `rustFixture`).
+/// One server with an agent bound to `runtime` on the fake ACP peer.
 struct Acp {
     app: Server,
     root: TestRoot,
@@ -212,7 +211,7 @@ async fn supervised_session(runtime: &str) -> Result<()> {
         "instructions missing"
     );
     // The prompt now carries the transcript as `<minarbot-message>` tags; the
-    // last one is the user's message (Node matched a trailing `user: hello`).
+    // last one is the user's message.
     let last_message = second
         .rsplit_once("<minarbot-message>")
         .and_then(|(_, tail)| tail.strip_suffix("</minarbot-message>"))

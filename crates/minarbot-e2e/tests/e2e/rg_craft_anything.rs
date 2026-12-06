@@ -15,8 +15,7 @@ use std::time::Duration;
 
 const SETTINGS: &str = "/api/settings/craft-anything";
 
-/// `waitForTurn` (20 s in Node): poll the turn until `check` holds; a
-/// failed turn fails the test at once.
+/// Poll the turn until `check` holds; a failed turn fails the test at once.
 async fn wait_turn(
     app: &Server,
     path: &str,

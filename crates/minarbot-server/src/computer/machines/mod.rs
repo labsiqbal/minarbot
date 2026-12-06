@@ -105,7 +105,8 @@ fn code(v: &Value) -> Result<String> {
     }
     Ok(s)
 }
-// Peers know this machine by its first allowed origin, like Node's getOrigin.
+// Peers know this machine by its first allowed origin, else its Tailscale
+// origin, else the origin it listens on.
 pub(crate) fn public_origin(s: &AppState) -> String {
     s.config
         .allowed_origins

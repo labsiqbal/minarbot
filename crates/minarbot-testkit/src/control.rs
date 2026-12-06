@@ -1,9 +1,9 @@
 //! OpenAI-compatible model whose held requests the test answers later.
 //!
 //! [`crate::model::ScriptedModel`] answers every request at once (or holds it
-//! until the model stops). Some Node cases held one provider response, changed
-//! server state, and then finished that same response with a chosen body (for
-//! example a stale compaction summary). [`ControlModel`] keeps that ability:
+//! until the model stops). Some tests hold one provider response, change
+//! server state, and then finish that same response with a chosen body (for
+//! example a stale compaction summary). [`ControlModel`] does that:
 //! its responder returns [`Answer::Defer`] for such a request, and the test
 //! takes it with [`ControlModel::deferred`] and answers it with
 //! [`Deferred::answer`] whenever it wants.

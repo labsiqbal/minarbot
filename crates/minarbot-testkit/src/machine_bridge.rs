@@ -26,7 +26,8 @@ use std::{
     time::Duration,
 };
 
-/// `peerUpdateTimeoutMs` of the Node peer token issuer module.
+/// Time budget for a peer `updates/apply` request, which waits for the
+/// peer's update to finish.
 pub const PEER_UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
 const PEER_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_HTTP_LIMIT: usize = 128 * 1024;
@@ -337,8 +338,8 @@ async fn peer_http(client: &reqwest::Client, args: &Value) -> Result<Value> {
 
 /// Decrypt a stored peer credential (`paired_machines.token` with the
 /// machine origin as associated data, or `return_token` with
-/// `<origin>:return`) using the database's `.peer-key` file, as the Node
-/// suites did with `createDecipheriv('aes-256-gcm', ...)`.
+/// `<origin>:return`) with AES-256-GCM, using the database's `.peer-key`
+/// file.
 pub fn decrypt_peer_token(database: &std::path::Path, stored: &str, aad: &str) -> Result<String> {
     use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
     let mut key_path = database.as_os_str().to_owned();

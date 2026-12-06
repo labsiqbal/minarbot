@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-/// The Node provider: the latest user message picks one workspace tool;
+/// Scripted provider: the latest user message picks one workspace tool;
 /// the reply after a tool result is that result as a JSON string.
 fn project_model(model: &ScriptedModel) {
     model.respond(|request| {
@@ -52,7 +52,7 @@ struct Projects {
     model: ScriptedModel,
     config: ServerConfig,
     /// The scratch directory, also the server's `HOME` so the Owner-home
-    /// folder rules apply inside it, as `node_modules/.projects-test-*` did.
+    /// folder rules apply inside it.
     directory: PathBuf,
     workspace: PathBuf,
     agent: String,

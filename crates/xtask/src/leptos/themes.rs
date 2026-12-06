@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn theme_styles_match_the_previous_build_byte_for_byte() -> Result<()> {
-        // SHA-256 of the `themes.css` Vite emitted before this module replaced it.
+        // SHA-256 of the generated `themes.css`; update it only for an intended change.
         let expected = "671c88aad6c4c987b17df914c81f2624bac0c9d4acf4f1cc03b21ad6a4d78b6a";
         let styles = theme_styles()?;
         let digest = format!("{:x}", Sha256::digest(styles.as_bytes()));
@@ -311,7 +311,8 @@ mod tests {
         if readable("#1C1C1C", &light, 4.5)? != "#1C1C1C" {
             return Err("a readable color changed".into());
         }
-        // Too light on white: darkened 5% at a time. TypeScript gave #707070 and #858585.
+        // Too light on white: darkened 5% at a time, to #707070. Too dark on
+        // #121212: lightened to #858585.
         let darkened = readable("#A0A0A0", &light, 4.5)?;
         if darkened != "#707070" || contrast(&darkened, "#FFFFFF")? < 4.5 {
             return Err(format!("darkened to {darkened}").into());

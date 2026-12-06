@@ -170,8 +170,8 @@ async fn caller_interruption_cancels_only_owned_deliveries_journals_notice_and_p
         Ok(())
     };
     let root = TestRoot::new()?;
-    // M1: every waiting parent keeps its slot, so the Node suite's four slots
-    // cannot hold its six concurrent requests.
+    // M1: every waiting parent keeps its slot, so four slots cannot hold the
+    // six concurrent requests.
     let options = ServerConfig::new().gateway(gate.gateway()).concurrency(10);
     let mut app = root.start(options.clone()).await?;
     app.edit_database(|db| {

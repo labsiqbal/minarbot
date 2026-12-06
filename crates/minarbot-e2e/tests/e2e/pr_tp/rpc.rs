@@ -870,7 +870,7 @@ async fn canonical_provider_settings_use_home_binding_metadata_and_recover_saved
         )?;
         db.execute("UPDATE agent_authority SET provider_binding=? WHERE agent=?", [&binding, &agent])?;
         // #87 dropped `agents.provider_account`; a database that still carries
-        // the legacy column must not leak it (the Node case failed at base).
+        // the legacy column must not leak it.
         db.execute_batch("ALTER TABLE agents ADD COLUMN provider_account TEXT")?;
         db.execute("UPDATE agents SET provider_account='LEGACY_MUST_NOT_LEAK' WHERE id=?", [&agent])?;
         drop(db);
@@ -887,8 +887,8 @@ async fn canonical_provider_settings_use_home_binding_metadata_and_recover_saved
         .await?;
         let results = tp.task_detail(&owned.task).await?["results"].clone();
         ensure!(results.as_array().map(Vec::len) == Some(1), "results");
-        // #87 removed fallback models (`agents.backup_model`); the Node case
-        // expected the creation's `backupModel: "backup"` here.
+        // #87 removed fallback models (`agents.backup_model`), so
+        // `backupModel` stays empty whatever the creation asked for.
         ensure!(
             results[0]["content"]
                 == json!({"revision": 1, "providerAccount": "bound-account", "model": "fixture", "backupModel": "", "configured": true}),

@@ -18,8 +18,8 @@ pub struct Options {
     pub turn_max_ms: Option<u64>,
     pub concurrency: Option<Value>,
     pub project_root: Option<String>,
-    /// Settings from the Node server's single provider account. Models are
-    /// reached only through provider instances now, so these keys are
+    /// Settings of the single provider account older releases read. Models
+    /// are reached only through provider instances, so these keys are
     /// accepted and ignored: a config that still holds them keeps loading.
     #[serde(rename = "baseURL")]
     _base_url: Option<IgnoredAny>,

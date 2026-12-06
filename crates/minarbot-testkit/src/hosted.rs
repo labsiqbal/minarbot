@@ -158,7 +158,7 @@ impl HostedApp {
                 args["routine"].as_str().unwrap_or_default(),
                 &args["generation"],
             ),
-            // The Node fixture's Clerk client had no network: lookups failed.
+            // Clerk lookups have no network here: they fail with 503.
             _ => Err(BridgeError::new(503, "Canonical fixture unavailable.")),
         })
         .await?;
@@ -309,7 +309,7 @@ impl HostedApp {
     }
 
     /// Restore `backup` into a fresh read-only recovery database and
-    /// reconcile it (the Node `restoreFrom`); returns the reconcile data.
+    /// reconcile it; returns the reconcile data.
     pub async fn restore_from(&mut self, backup: &Path) -> Result<Value> {
         self.server.shutdown().await?;
         let database = self.database();

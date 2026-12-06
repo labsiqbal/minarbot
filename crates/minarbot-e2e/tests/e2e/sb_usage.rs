@@ -80,13 +80,11 @@ async fn rust_usage_returns_exact_decimal_totals_unknown_counts_and_stable_pages
     Ok(())
 }
 
-/// Since #87 every call goes through a provider instance, and the harness
-/// writes one usage row per harness call (`origin: local-harness`) with the
-/// usage the CLI reports, not one row per direct HTTP request. A tool loop is
-/// therefore one row, and the Node `finish_reason: length` mode, a direct
-/// client rule, has no instance equivalent. Missing counts, provider
-/// failures, receipts, restart stability, routing rows, cancellation and
-/// secret redaction carry over.
+/// Every call goes through a provider instance, and the harness writes one
+/// usage row per harness call (`origin: local-harness`) with the usage the
+/// CLI reports, so a tool loop is one row. The test also covers missing
+/// counts, provider failures, receipts, restart stability, routing rows,
+/// cancellation and secret redaction.
 #[tokio::test]
 async fn usage_records_each_provider_call_including_tool_loops_missing_counts_and_failure(
 ) -> Result<()> {

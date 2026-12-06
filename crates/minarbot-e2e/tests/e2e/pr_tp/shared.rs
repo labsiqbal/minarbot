@@ -4,7 +4,7 @@ use super::fixture::{locked, until, Home, Owned, Tp, DEVICE_RECONNECT};
 use minarbot_testkit::{device_host::is_code, http::Method, prelude::*};
 
 /// Run a canonical action; with `lose`, lose its `/context-mutations` reply,
-/// restart and wait for recovery to acknowledge it (the Node `run`).
+/// restart and wait for recovery to acknowledge it.
 pub async fn run(
     tp: &mut Tp,
     home: &Home,

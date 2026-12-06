@@ -189,7 +189,7 @@ impl SlackFixture {
         Ok(())
     }
 
-    /// Fail when the connector exited on its own (`check` in Node).
+    /// Fail when the connector exited on its own.
     pub fn check(&mut self) -> Result<()> {
         if let Some(child) = &mut self.child {
             if let Some(status) = child.try_wait()? {
@@ -263,7 +263,7 @@ impl Drop for SlackFixture {
     }
 }
 
-/// Slack `message` envelope (`slackEnvelope` in Node).
+/// Slack `message` envelope: direct message `n` in the `DCHAT` channel.
 pub fn envelope(n: u64, text: &str, root: Option<&str>) -> Value {
     let mut event = json!({"type": "message", "channel_type": "im", "channel": "DCHAT", "user": "UUSER",
         "text": text, "ts": format!("1700000000.{n:06}")});

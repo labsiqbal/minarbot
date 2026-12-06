@@ -119,7 +119,7 @@ async fn rust_upgrades_legacy_routine_timing_without_publishing_earlier_runs() -
     Ok(())
 }
 
-/// The Node provider: the first user message picks the step.
+/// Scripted provider: the first user message picks the step.
 fn routine_model(model: &ScriptedModel) {
     model.respond(|request| {
         let messages = request.messages();

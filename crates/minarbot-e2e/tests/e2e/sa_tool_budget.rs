@@ -38,7 +38,7 @@ fn images(request: &ModelRequest) -> Vec<String> {
 }
 
 /// Server with a scripted model, the fake desktop runtime and a budgeted
-/// agent (`toolBudget: 10`), like the Node `fixture`.
+/// agent (`toolBudget: 10`).
 struct Budget {
     model: ScriptedModel,
     app: Server,

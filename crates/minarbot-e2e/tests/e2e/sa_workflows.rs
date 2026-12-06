@@ -1240,10 +1240,10 @@ async fn bind(app: &Server, agent: &str) -> Result<()> {
     Ok(())
 }
 
-/// Regression for the parallel-branch bug found by the port below: a branch
-/// that cannot start (here: an agent without a provider instance) aborted the
-/// whole automation tick every second, so the run stayed `ready` and other
-/// workflows stalled. It now fails only that run.
+/// Regression for a parallel-branch bug: a branch that cannot start (here: an
+/// agent without a provider instance) aborted the whole automation tick every
+/// second, so the run stayed `ready` and other workflows stalled. It now fails
+/// only that run.
 #[tokio::test]
 async fn parallel_branch_start_failure_fails_only_its_run() -> Result<()> {
     let model = ScriptedModel::start().await?;
@@ -1342,8 +1342,7 @@ async fn parallel_webhook_waits_for_provider_before_creating_a_receipt() -> Resu
     app.restart_with(ServerConfig::new().real_clock().model(&model))
         .await?;
     // #87: the agent was created before any provider instance existed, so it
-    // is bound to the new instance explicitly (the Node case relied on the
-    // global provider).
+    // is bound to the new instance explicitly.
     bind(&app, &owner).await?;
     let (status, receipt) = deliver_raw(&app, &route, &secret, &delivery, &body, false).await?;
     ensure!(status == 202, "with provider: {status} {receipt}");

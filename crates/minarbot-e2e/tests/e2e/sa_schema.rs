@@ -40,7 +40,7 @@ enum Mode {
 }
 
 /// Schema objects (whitespace-normalized SQL; `agents` SQL and the provider
-/// instance table left out, as in the Node snapshot) and the application id.
+/// instance table left out) and the application id.
 fn snapshot(rows: Vec<Value>, application_id: Value) -> Value {
     let objects: Vec<Value> = rows
         .into_iter()
@@ -256,8 +256,7 @@ async fn fresh_startup_extends_the_schema_and_reopens_its_data_unchanged(mode: M
         }
     }
 
-    // Set MINARBOT_SCHEMA_BASELINE_BINARY in the Node suite to compare with a
-    // real 85373b3 start; this port seeds the frozen fixture directly.
+    // Seed the frozen 85373b3 schema fixture directly.
     let (old, _canonical) = match mode {
         Mode::Canonical => {
             let canonical = Canonical::new()?;
@@ -350,8 +349,7 @@ async fn fresh_local_startup_extends_the_85373b3_schema_and_reopens_its_data_unc
 
 #[tokio::test]
 async fn local_0_16_4_memory_import_does_not_backfill_learning_jobs() -> Result<()> {
-    // Set MINARBOT_V0164_BINARY in the Node suite for a real 0.16.4 start;
-    // this port seeds the 0.16.4 schema from the frozen fixture.
+    // Seed the 0.16.4 schema from the frozen fixture.
     let root = TestRoot::new()?;
     root.dir("data")?;
     let original = Fixture::open(root.database())?;

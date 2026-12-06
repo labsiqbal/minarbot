@@ -36,7 +36,7 @@ fn locked<T>(state: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     }
 }
 
-/// A device host or server protocol error (`ProtocolError` in Node).
+/// A device host or server protocol error.
 #[derive(Clone, Debug)]
 pub struct HostError {
     pub status: u16,

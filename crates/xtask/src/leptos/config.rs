@@ -291,9 +291,9 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    // SHA-256 of the configs Vite built before this generator replaced it.
-    // Each document parses its config at start, so a byte change here is a
-    // change the client sees; update a digest only for an intended change.
+    // SHA-256 of the generated configs. Each document parses its config at
+    // start, so a byte change here is a change the client sees; update a
+    // digest only for an intended change.
     const APP: &str = "583032a314b5003d6ec3f035bfde4b3608dca6f74c263bb75f55794b9041e4b7";
     const HUB: &str = "14c4a8bc18be8f135007275a69e8084c83116459cba075102f5cf1abb65eff59";
 

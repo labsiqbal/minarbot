@@ -35,7 +35,7 @@ fn locked<T>(state: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     }
 }
 
-/// Last user message without the peer-request preamble (the Node `latest`).
+/// Last user message without the peer-request preamble.
 fn latest(body: &Value) -> String {
     body["messages"]
         .as_array()
@@ -764,8 +764,8 @@ async fn restart_resumes_queued_room_members_without_replaying_interrupted_provi
         rows.iter().any(|row| row["status"] == "running")
     })
     .await?;
-    // A harness turn is running before its provider call starts; the Node
-    // case assumed the held call was in flight.
+    // A harness turn is running before its provider call starts: wait for
+    // the held call.
     until_within("held provider call", ROOM_WAIT, || async {
         Ok((f.calls().len() == 1).then_some(()))
     })
@@ -1379,8 +1379,8 @@ async fn room_stop_cancels_queued_mention_invitations_before_provider_admission(
             }) && rows.iter().any(|row| row["status"] == "running")
         })
         .await?;
-        // The running invitation holds its provider call, as the Node
-        // case assumed before stopping.
+        // Wait until the running invitation holds its provider call before
+        // stopping.
         until_within(
             "running invitation reached its provider",
             ROOM_WAIT,
@@ -1912,8 +1912,8 @@ async fn admission_cutoff_and_unpublished_watermarks_survive_restarts() -> Resul
                 .any(|row| row["id"] != parent.as_str() && row["status"] == "running")
     })
     .await?;
-    // A harness turn is running before its provider call starts; the Node
-    // case assumed the gated peer call was in flight.
+    // A harness turn is running before its provider call starts: wait for
+    // the gated peer call.
     until_within("gated peer call", ROOM_WAIT, || async {
         Ok((f.calls().len() == 2).then_some(()))
     })

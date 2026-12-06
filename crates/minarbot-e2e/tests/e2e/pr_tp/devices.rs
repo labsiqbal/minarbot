@@ -60,7 +60,6 @@ async fn canonical_listener_rejects_a_second_server_on_the_same_database_and_rel
             .root
             .start_error(tp.app.config_on(free_port()?))
             .await?;
-        // The Node launcher mapped this startup error to `canonical_server_busy`.
         ensure!(duplicate.contains(BUSY), "duplicate: {duplicate}");
         let alias = TestRoot::new()?;
         std::os::unix::fs::symlink(tp.database(), alias.dir("data")?.join("state.sqlite"))?;

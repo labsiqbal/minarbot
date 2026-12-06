@@ -45,7 +45,7 @@ pub(crate) async fn create(app: &Server, name: &str) -> Result<String> {
     id(&api_agent(app, name, "fixture").await?)
 }
 
-/// Stop, seed with foreign keys on, start again (the Node fixture's `seed`).
+/// Stop, seed with foreign keys on, start again.
 async fn seed(app: &mut Server, change: impl FnOnce(&Fixture) -> Result<()>) -> Result<()> {
     app.edit_database(|db| {
         db.execute_batch("PRAGMA foreign_keys=ON")?;

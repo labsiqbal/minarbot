@@ -23,9 +23,8 @@ const ALL: [&str; 3] = ["agents:read", "agents:message", "history:read"];
 const ALLOWED_ORIGIN: &str = "https://minarbot.example:4317";
 const REPLY: &str = "Reply from fixture.";
 
-/// The Node `fixture()`: a model that answers `Reply from fixture.` unless
-/// held, a server that also allows `https://minarbot.example:4317`, and one
-/// local agent.
+/// A model that answers `Reply from fixture.` unless held, a server that also
+/// allows `https://minarbot.example:4317`, and one local agent.
 struct Fixture {
     _root: TestRoot,
     app: Server,
@@ -97,7 +96,7 @@ impl Fixture {
     }
 }
 
-/// `waitFor` (400 x 10 ms in Node; the kit budget here).
+/// Wait, within the kit budget, until the message request reaches `status`.
 async fn settle_status(client: &McpClient, request: &str, status: &str) -> Result<()> {
     until("MCP fixture did not settle", || async {
         let value = client
@@ -297,8 +296,8 @@ async fn mcp_scope_credential_failures_schema_checks_and_browser_boundaries() ->
         let response = rpc_call(&f.app, &full, "read_history", args.clone()).await?;
         ensure!(response.status == 400, "{args}: {response:?}");
     }
-    // The fixed clock stands still: a session minted with no lifetime left
-    // is the Node session that expired after 1 ms.
+    // The fixed clock stands still, so a session minted with no lifetime
+    // left is already expired.
     let expired = mint_session(&f.app, &f.agent, None, &ALL, 0)?;
     let revoked = peer(&f.app, "Revoked", &ALL).await?;
     f.app
@@ -665,7 +664,7 @@ async fn agent_session_binds_agent_turn_reuses_conversation_history_rules_and_re
         !verified(&f.app, &unbound.token).await?,
         "revoked unbound session"
     );
-    // The Node facade refused unknown agents and turns that are not running.
+    // Minting refuses unknown agents and turns that are not running.
     ensure!(
         mint_session(&f.app, &new_id(), None, &ALL, 60_000).is_err(),
         "unknown agent minted"

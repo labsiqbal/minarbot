@@ -39,7 +39,7 @@ struct Fixture {
 }
 
 /// JSON tool results of a model request, in order. A non-JSON result fails
-/// the script, which answers HTTP 500 like the Node `JSON.parse` throw.
+/// the script, which answers HTTP 500.
 fn tools(body: &Value) -> Result<Vec<Value>> {
     body["messages"]
         .as_array()

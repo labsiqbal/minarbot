@@ -26,7 +26,7 @@ fn modes(shared: &Arc<Mutex<Modes>>, change: impl FnOnce(&mut Modes)) {
     }
 }
 
-/// The Node provider: every agent's model is its name; `<model> result`
+/// Scripted provider: every agent's model is its name; `<model> result`
 /// unless a mode holds, fails or reshapes that agent's step.
 fn provider(model: &ScriptedModel, shared: Arc<Mutex<Modes>>) {
     model.respond(move |request| {
@@ -66,8 +66,7 @@ fn provider(model: &ScriptedModel, shared: Arc<Mutex<Modes>>) {
 
 /// The harness step after a terminal outcome tool (`no_update`,
 /// `report_failure`): the model receives the tool result once more before
-/// the server stops the turn. The Node API runtime ended the turn inside its
-/// own provider loop instead, so step counts leave this step out.
+/// the server stops the turn. Step counts leave this step out.
 fn acknowledgement(request: &ModelRequest) -> bool {
     request
         .messages()

@@ -92,7 +92,7 @@ fn counted(
 }
 
 /// Lose every request whose path ends with `suffix` before it reaches the
-/// server (the Node `fetch` patches that threw).
+/// server.
 fn drop_requests(tp: &Tp, suffix: &'static str) {
     tp.fault(Some(Arc::new(move |exchange| {
         if exchange.path.ends_with(suffix) {
