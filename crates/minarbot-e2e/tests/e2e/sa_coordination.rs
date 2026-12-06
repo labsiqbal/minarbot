@@ -542,10 +542,14 @@ async fn coordination_durable_delegation_transfer_cancellation_rejection_and_rec
         "done",
     )
     .await?;
-    ensure!(
-        status(&app, &path, &saved, "queued").await?["waiting_for"].is_null(),
-        "saved parent waits"
-    );
+    // Finishing the child does not release its parent in the same commit: the
+    // scheduler clears `waiting_for` on its next pass, so on a loaded host the
+    // parent still names the finished child for a second or more. Alpha's
+    // blocked turn then keeps the released parent queued.
+    app.wait_row(&path, &saved, |row| {
+        row["status"] == "queued" && row["waiting_for"].is_null()
+    })
+    .await?;
     app.restart().await?;
     ensure!(
         status(&app, &path, &saved, "done").await?["reply"] == "parent:child-result",
