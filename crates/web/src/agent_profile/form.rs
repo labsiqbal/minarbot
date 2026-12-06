@@ -57,14 +57,6 @@ struct Models {
     models: Vec<String>,
     #[serde(default)]
     catalog: Vec<Model>,
-    #[serde(rename = "memoryDefault")]
-    memory_default: Option<MemoryDefault>,
-}
-
-#[derive(Clone, Deserialize, PartialEq)]
-struct MemoryDefault {
-    model: String,
-    replaces: Option<Vec<String>>,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
