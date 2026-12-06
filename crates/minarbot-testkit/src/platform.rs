@@ -379,16 +379,6 @@ impl ConnectorFixture {
             }
         }
     }
-
-    /// Push a raw frame to the current Slack socket without waiting.
-    pub fn push_socket(&self, frame: Value) -> Result<()> {
-        lock(&self.shared)
-            .sockets
-            .last()
-            .ok_or("no Slack socket")?
-            .send(frame.to_string())
-            .map_err(|_| "Slack socket closed".into())
-    }
 }
 
 impl Drop for ConnectorFixture {

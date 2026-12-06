@@ -59,8 +59,6 @@ pub struct Options {
     pub mail_from: Option<String>,
     pub mail_origin: Option<String>,
     pub test_keyring: Option<HashMap<String, String>>,
-    #[serde(default)]
-    pub test_keyring_locked: bool,
     #[serde(skip)]
     stored: Arc<Mutex<HashMap<String, String>>>,
 }
@@ -140,9 +138,6 @@ impl Options {
                     .map_err(|_| unavailable(true));
             }
         }
-        if self.test_keyring_locked {
-            return Err(unavailable(mail));
-        }
         if let Some(stub) = &self.test_keyring {
             let saved = self.stored.lock().map_err(|_| unavailable(mail))?;
             return Ok(saved.get(name).or_else(|| stub.get(name)).cloned());
@@ -153,9 +148,6 @@ impl Options {
         crate::system_keyring::read(&self.service(name, mail)?, name).map_err(|_| unavailable(mail))
     }
     pub(crate) fn write(&self, name: &str, value: &str, mail: bool) -> Result<()> {
-        if self.test_keyring_locked {
-            return Err(unavailable(mail));
-        }
         if self.test_keyring.is_some() {
             self.stored
                 .lock()
@@ -220,7 +212,7 @@ mod tests {
     #[test]
     fn sync_keyring_retains_one_verified_key_and_rejects_unavailable_storage() -> Result<()> {
         let installation = uuid::Uuid::new_v4().to_string();
-        let mut options = Options {
+        let options = Options {
             installation_id: Some(installation.clone()),
             test_keyring: Some(HashMap::new()),
             ..Options::default()
@@ -242,10 +234,9 @@ mod tests {
             options.sync_key().err().map(|error| error.code),
             Some("keystore_unavailable")
         );
-        options.test_keyring_locked = true;
         let writes = std::cell::Cell::new(0);
         let locked = ensure_sync_key(
-            || options.read(name, false),
+            || Err(unavailable(false)),
             |_| {
                 writes.set(writes.get() + 1);
                 Ok(())

@@ -1,88 +1,25 @@
-#![allow(dead_code, unused_imports)]
-
 #[path = "support/loopback.rs"]
 mod loopback;
 #[path = "support/server.rs"]
 mod server;
 
 use axum::{
-    body::{Body, Bytes},
-    extract::Json,
     http::{header, StatusCode},
-    response::{IntoResponse, Response},
-    routing::post,
     Router,
 };
-use futures_util::{Stream, StreamExt};
 use loopback::Loopback;
 use rustix::process::Signal;
 use serde_json::{json, Value};
 use server::{Result, Server, TestRoot, WAIT};
-use std::{
-    convert::Infallible,
-    fmt::Display,
-    io::ErrorKind,
-    net::SocketAddr,
-    os::unix::fs::PermissionsExt,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{io::ErrorKind, net::SocketAddr, os::unix::fs::PermissionsExt, time::Duration};
 use tokio::{
     net::TcpStream,
-    sync::Notify,
     time::{sleep, timeout},
 };
 use uuid::Uuid;
 
-#[derive(Clone, Default)]
-struct Calls(Arc<Mutex<Vec<Value>>>);
-
-impl Calls {
-    fn record(&self, request: &Value) {
-        if let Ok(mut calls) = self.0.lock() {
-            calls.push(request.clone());
-        }
-    }
-
-    fn read(&self) -> Result<Vec<Value>> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| "provider request log poisoned")?
-            .clone())
-    }
-}
-
 fn id() -> String {
     Uuid::new_v4().to_string()
-}
-
-fn messages(body: &Value) -> &[Value] {
-    body["messages"].as_array().map_or(&[], Vec::as_slice)
-}
-
-fn event(data: impl Display) -> Bytes {
-    Bytes::from(format!("data: {data}\n\n"))
-}
-
-fn delta(delta: Value, finish: Value) -> Bytes {
-    event(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
-}
-
-fn text_delta(text: &str) -> Bytes {
-    delta(json!({"content":text}), Value::Null)
-}
-
-fn upstream_sse(events: impl Stream<Item = Bytes> + Send + 'static) -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/event-stream")],
-        Body::from_stream(events.map(Ok::<_, Infallible>)),
-    )
-        .into_response()
-}
-
-fn completion(message: Value, reason: &str) -> Json<Value> {
-    Json(json!({"choices":[{"message":message,"finish_reason":reason}]}))
 }
 
 async fn json_response(response: reqwest::Response, status: u16) -> Result<Value> {
@@ -93,68 +30,8 @@ async fn json_response(response: reqwest::Response, status: u16) -> Result<Value
     Ok(body)
 }
 
-async fn get_json(app: &Server<'_>, path: &str) -> Result<Value> {
-    json_response(app.get(path).send().await?, 200).await
-}
-
 async fn post_json(app: &Server<'_>, path: &str, body: &Value, status: u16) -> Result<Value> {
     json_response(app.post(path).json(body).send().await?, status).await
-}
-
-async fn agent(app: &Server<'_>, name: &str, model: &str) -> Result<String> {
-    let agent = id();
-    let body = json!({"id":agent,"name":name,"model":model,"runtime":"api","instructions":"Help"});
-    let profile = post_json(app, "/api/agents", &body, 201).await?;
-    assert_eq!(profile["id"], agent);
-    Ok(agent)
-}
-
-async fn channel(app: &Server<'_>, members: &[&str], lead: Option<&str>) -> Result<String> {
-    let room = id();
-    let body = json!({"id":room,"name":"Fixture room","instructions":"Help","members":members,"lead":lead});
-    let profile = post_json(app, "/api/channels", &body, 201).await?;
-    assert_eq!(profile["id"], room);
-    Ok(room)
-}
-
-async fn submit(app: &Server<'_>, path: &str, text: &str) -> Result<String> {
-    let turn = id();
-    let accepted = post_json(app, path, &json!({"id":turn,"text":text}), 202).await?;
-    assert_eq!(accepted["id"], turn);
-    Ok(turn)
-}
-
-fn rows(body: &Value) -> Result<&[Value]> {
-    body.as_array()
-        .map(Vec::as_slice)
-        .ok_or_else(|| "expected JSON array".into())
-}
-
-async fn wait_turn(
-    app: &Server<'_>,
-    path: &str,
-    id: &str,
-    ready: impl Fn(&Value) -> bool,
-) -> Result<Value> {
-    let mut last = Value::Null;
-    timeout(WAIT, async {
-        loop {
-            let history = get_json(app, path).await?;
-            if let Some(turn) = rows(&history)?.iter().find(|turn| turn["id"] == id) {
-                if ready(turn) {
-                    return Ok(turn.clone());
-                }
-                last = turn.clone();
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .map_err(|_| format!("turn {id} did not settle at {path}: {last}"))?
-}
-
-async fn wait_status(app: &Server<'_>, path: &str, id: &str, status: &str) -> Result<Value> {
-    wait_turn(app, path, id, |row| row["status"] == status).await
 }
 
 struct TurnStream {
@@ -212,15 +89,6 @@ impl TurnStream {
             .await?
             .ok_or_else(|| "SSE closed before snapshot".into())
     }
-
-    async fn wait_text(&mut self, turn: &str, text: &str) -> Result<Value> {
-        loop {
-            let frame = self.snapshot().await?;
-            if frame["id"] == turn && frame["partial"]["text"] == text {
-                return Ok(frame);
-            }
-        }
-    }
 }
 
 #[tokio::test]
@@ -262,13 +130,6 @@ async fn fixture_reaps_server_and_releases_private_root_and_ports() -> Result<()
         .await??;
     }
     Ok(())
-}
-
-fn file_call(id: &str, name: &str, text: &str) -> Value {
-    json!({
-        "id":id,"type":"function",
-        "function":{"name":"create_text_file","arguments":json!({"name":name,"text":text}).to_string()}
-    })
 }
 
 #[tokio::test]

@@ -45,7 +45,6 @@ pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 /// are rejected before the server starts, like the Node bridge did.
 pub const SUPPORTED_OPTIONS: &[&str] = &[
     "testMemoryExtraction",
-    "pdfFault",
     "testPathPrefix",
     "testCanonicalBridge",
     "hubLink",
@@ -62,7 +61,6 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "mailOrigin",
     "decisionOrigin",
     "testKeyring",
-    "testKeyringLocked",
     "testRemotePairing",
     "updates",
     "desktop",
@@ -79,7 +77,6 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "apiKey",
     "defaultModel",
     "provider",
-    "accounts",
     "timeout",
     "concurrency",
     "workspaces",
@@ -95,12 +92,7 @@ pub const HUB_LINK_OPTIONS: &[&str] = &[
     "origin",
     "hubSigningPublicKey",
     "development",
-    "entry",
-    "fetch",
-    "webSocket",
-    "receive",
     "reconnectMs",
-    "now",
 ];
 
 /// OpenAI-compatible endpoint that the Codex gateway peer (`fake-gateway`)
@@ -360,25 +352,11 @@ impl ServerConfig {
         }
         let mut options = self.options.clone();
         options.remove("testPathPrefix");
-        options.remove("pdfFault");
         options.insert("database".into(), json!(database));
         options.entry("port").or_insert(json!(0));
         options.entry("host").or_insert(json!(Ipv4Addr::LOCALHOST));
-        let legacy = options
-            .get("accounts")
-            .and_then(Value::as_array)
-            .and_then(|rows| rows.first())
-            .filter(|row| row.is_object())
-            .cloned();
-        if options.contains_key("baseURL") || legacy.is_some() {
-            let pick = |name: &str| {
-                options
-                    .get(name)
-                    .filter(|value| !value.is_null())
-                    .cloned()
-                    .or_else(|| legacy.as_ref().and_then(|row| row.get(name).cloned()))
-                    .unwrap_or(Value::Null)
-            };
+        if options.contains_key("baseURL") {
+            let pick = |name: &str| options.get(name).cloned().unwrap_or(Value::Null);
             let gateway_binary = fakes::path(Fake::Gateway)?;
             let mut gateway = json!({
                 "baseURL": pick("baseURL"),

@@ -164,14 +164,6 @@ impl SlackFixture {
         self.shared.with(|log| log.calls.clone())
     }
 
-    /// Web API calls of `method`.
-    pub fn calls_of(&self, method: &str) -> Vec<SlackCall> {
-        self.calls()
-            .into_iter()
-            .filter(|call| call.method == method)
-            .collect()
-    }
-
     /// Start `minarbot-server --connector-config`.
     pub async fn launch(&mut self) -> Result<()> {
         if self.child.is_some() {

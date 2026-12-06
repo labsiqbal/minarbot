@@ -114,11 +114,6 @@ impl LossyProxy {
         self.with(|inner| inner.rules.push(Box::new(rule)));
     }
 
-    /// Remove pending drop rules.
-    pub fn clear_rules(&self) {
-        self.with(|inner| inner.rules.clear());
-    }
-
     /// Whether a drop rule is still pending.
     pub fn pending_rules(&self) -> usize {
         self.with(|inner| inner.rules.len())

@@ -69,16 +69,6 @@ fn config_serializes_like_the_node_bridge() -> Result<()> {
         "sync key: {}",
         config["testKeyring"]
     );
-    let legacy = ServerConfig::new()
-        .option(
-            "accounts",
-            json!([{"baseURL": "http://127.0.0.1:8/v1", "apiKey": "a"}]),
-        )
-        .to_json(database)?;
-    ensure!(
-        legacy["harness"]["testGateway"]["baseURL"] == "http://127.0.0.1:8/v1",
-        "legacy account gateway: {legacy}"
-    );
     ensure!(
         ServerConfig::new()
             .real_clock()
