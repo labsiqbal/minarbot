@@ -179,4 +179,4 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, ch
 
 ## License
 
-Minarbot's own code is licensed under the [Apache License 2.0](LICENSE). Some parts are adapted from other open-source projects under compatible licenses. Their licenses live next to that code in `NOTICE` and `*.LICENSE` files, with `provenance.json` records of what was adapted.
+Minarbot's own code is licensed under the [Apache License 2.0](LICENSE). Some parts are adapted from other open-source projects under compatible licenses. Their licenses live next to that code in `NOTICE` and `*.LICENSE` files, with `provenance.json` records of what was adapted. Each release and the Computer image carry these notices and records under `notices/`, at their repository paths.

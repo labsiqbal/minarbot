@@ -356,3 +356,86 @@ fn ci_verdict_trusts_only_a_finished_green_ci_job() -> Result<()> {
     }
     Ok(())
 }
+
+/// A repository whose release ships fixture binaries and adapted code: a
+/// manifest naming notices beside it and from the root, and a ported crate
+/// that keeps its upstream license without a manifest.
+fn notice_repository(root: &Path) -> Result<()> {
+    let files = [
+        ("Cargo.toml", "[workspace]\n".to_owned()),
+        ("app/package.json", json!({"version": "1.0.0"}).to_string()),
+        (
+            "app/adapted.provenance.json",
+            json!({
+                "license": "MIT; notice in adapted.LICENSE",
+                "entries": [{"notice": "app/third-party/NOTICE: upstream LICENSE"}],
+            })
+            .to_string(),
+        ),
+        ("app/adapted.LICENSE", "Adapted MIT notice\n".to_owned()),
+        ("app/third-party/NOTICE", "Upstream MIT notice\n".to_owned()),
+        (
+            "crates/ported/LICENSE-upstream",
+            "Ported crate notice\n".to_owned(),
+        ),
+    ];
+    for (path, text) in files {
+        fs::create_dir_all(root.join(path).parent().ok_or("fixture path")?)?;
+        fs::write(root.join(path), text)?;
+    }
+    let binaries = root.join("target/release");
+    native(&binaries, "1.0.0")?;
+    for name in ["minarbot-server", "minarbot-launcher"] {
+        fs::copy(binaries.join("bin/minarbot-server"), binaries.join(name))?;
+    }
+    git(root, &["init"])?;
+    git(root, &["add", "Cargo.toml", "app", "crates"])?;
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-m",
+            "Fixture",
+        ],
+    )
+}
+
+#[test]
+fn release_ships_the_notice_of_every_provenance_record_beside_the_binaries() -> Result<()> {
+    let dir = Scratch::new()?;
+    let root = dir.0.join("repo");
+    notice_repository(&root)?;
+    let build_into = |releases: &str| {
+        build(json!({"repository": root, "releases": dir.0.join(releases),
+            "build": false, "allowDirty": true, "notes": "Notices"}))
+    };
+    let info = build_into("releases")?;
+    let release = dir.0.join("releases").join(&info.id);
+    for path in [
+        "app/adapted.provenance.json",
+        "app/adapted.LICENSE",
+        "app/third-party/NOTICE",
+        "crates/ported/LICENSE-upstream",
+    ] {
+        let shipped = format!("notices/{path}");
+        if fs::read(release.join(&shipped)).ok() != Some(fs::read(root.join(path))?) {
+            return Err(format!("release lacks {path} as {shipped}").into());
+        }
+        if !info.files.contains_key(&shipped) {
+            return Err(format!("release.json does not list {shipped}").into());
+        }
+    }
+    fs::remove_file(root.join("app/adapted.LICENSE"))?;
+    let missing = err_text(build_into("without-notice"))?;
+    if !missing.contains("app/adapted.provenance.json: notice adapted.LICENSE does not exist") {
+        return Err(format!("release without its notice: {missing}").into());
+    }
+    if dir.0.join("without-notice").join(&info.id).exists() {
+        return Err("release without its notice was published".into());
+    }
+    Ok(())
+}
