@@ -213,9 +213,11 @@ mod tests {
             named.push(Ok(manifest));
         }
         // Notices of code compiled into the server binary that the provenance
-        // audit found missing from the release, and the ported crates'.
+        // audit found missing from the release, the ported crates', and the
+        // desktop app's, whose installer bundles this runtime.
         named.extend(
             [
+                "desktop/tauri/NOTICE",
                 "app/agent-desktop.LICENSE",
                 "app/third-party/NOTICE.relay",
                 "crates/minarbot-server/provider-instances.LICENSE",

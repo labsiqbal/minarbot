@@ -1,4 +1,5 @@
 {
+  "notice": "desktop/tauri/NOTICE",
   "dependencies": [
     { "name": "Tauri, tauri-build, and tauri-cli", "license": "Apache-2.0 OR MIT", "source": "https://github.com/tauri-apps/tauri", "purpose": "Native webview, access control, and installer tooling" },
     { "name": "Tauri dialog, opener, single-instance, and updater plugins", "license": "Apache-2.0 OR MIT", "source": "https://github.com/tauri-apps/plugins-workspace", "purpose": "Native dialogs, external links, instance routing, and authenticated updates" },
