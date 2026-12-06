@@ -21,8 +21,7 @@ use std::sync::{
 
 const CANARY: &str = "COMPOSIO_CANARY_6vR9pX8m7Q4b";
 
-/// The tool name the server gives Composio action `slug`
-/// (`connectors::composio::tool_name`).
+/// The tool name the server gives Composio action `slug`.
 pub fn tool_name(slug: &str) -> String {
     format!("composio__{}", &sha256_hex(json!(slug).to_string())[..24])
 }
