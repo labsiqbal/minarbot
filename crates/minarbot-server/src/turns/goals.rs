@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::*;
 use serde::Deserialize;
 
@@ -545,8 +543,8 @@ pub async fn judge(
         };
         (result, messages, evidence, selected.to_owned(), secrets)
     };
-    match provider::call(state, id, &model, &messages, &[], JUDGE).await {
-        Ok(provider::Answer::Text(raw)) => {
+    match provider::call(state, id, &model, &messages, JUDGE).await {
+        Ok(raw) => {
             let parsed = Verdict::parse(&raw, &evidence);
             result.verdict = parsed;
         }
@@ -558,7 +556,6 @@ pub async fn judge(
                 params![iso(db,state.config.now())?,id,JUDGE],
             )?;
         }
-        Ok(provider::Answer::Tool(_)) => {}
     }
     if let Some(verdict) = &mut result.verdict {
         verdict.reason = super::diagnostics::text(&verdict.reason, &secrets);

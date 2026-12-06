@@ -23,8 +23,6 @@
 .computer-viewer__empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--color-viewer-text); font-size: 13px; text-align: center; padding: 24px; }
 .computer-viewer__empty p { margin: 0; }
 .computer-viewer__spinner { width: 24px; height: 24px; }
-.computer-viewer__text { display: flex; flex-direction: column; gap: 12px; width: 340px; max-width: 100%; }
-.computer-viewer__text .k-row-actions { justify-content: flex-end; }
 .computer-viewer__requests { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: .5px solid var(--color-border-secondary); border-radius: 10px; background: var(--color-warn-bg); font-size: 13px; line-height: 18px; color: var(--color-warn-text); }
 .computer-viewer__request { display: flex; align-items: center; gap: 12px; }
 .computer-viewer__request > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -38,12 +36,7 @@
 
 .computer-viewer__toolbar { flex-wrap: wrap; gap: 10px; }
 .computer-viewer__actions { flex-wrap: wrap; }
-.computer-viewer__idle-control, .computer-card-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
-.computer-card-note .k-btn { padding-inline: 3px; height: auto; vertical-align: baseline; }
-.computer-compact-info strong, .computer-compact-info > span:not(.k-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.computer-compact-info strong { font-size: 12px; font-weight: 500; }
+.computer-viewer__idle-control { margin: 0; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
 .right-panel__computer .computer-viewer__actions { gap: 4px; }
 .right-panel__computer .computer-viewer__actions .k-btn { padding-inline: 10px; }
-
-.computer-viewer__poll { position: absolute; width: 1px; height: 1px; }
 .computer-viewer__toolbar[hidden] { display: none; }

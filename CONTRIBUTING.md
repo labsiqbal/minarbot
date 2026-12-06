@@ -10,14 +10,12 @@ Thanks for helping. This guide covers setup, the checks every change must pass, 
 
 ## Set up
 
-You need Linux x86_64, Node.js 22.23.4 or later, npm, Git, and a Rust toolchain with `rustfmt` and `clippy`.
+You need Linux x86_64, Git, `curl`, `tar`, `gzip`, a Rust toolchain with `rustfmt` and `clippy`, and Chrome or Chromium for the browser tests. `cargo xtask leptos` downloads its pinned wasm-bindgen and Binaryen tools.
 
 ```sh
 git clone https://github.com/labsiqbal/minarbot.git
 cd minarbot
 cargo build --workspace
-npm ci --prefix app
-npm run build --prefix app
 cargo xtask leptos
 ```
 
@@ -25,32 +23,22 @@ To run your build, start `cargo run --release -p minarbot-server` from the repos
 
 ## Checks
 
-Run these before you open a pull request. Continuous integration runs the same checks once it lands ([#13](https://github.com/labsiqbal/minarbot/issues/13)).
-
-From the repository root:
+Run these from the repository root before you open a pull request. CI runs them, and the desktop app's own checks, on every pull request.
 
 ```sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo xtask file-size
+cargo xtask leptos
 cargo build --workspace
+cargo test --workspace
 ```
 
-From `app/`:
-
-```sh
-npm run lint
-npm run build
-```
-
-`cargo test --workspace` includes the end-to-end suite in `crates/minarbot-e2e`, which starts the built server against the kit's fake peers. Pick the layer for a new test from [docs/testing.md](docs/testing.md).
-
-All tests are Rust ([#89](https://github.com/labsiqbal/minarbot/issues/89)). Do not add Node tests.
+`cargo test --workspace` includes the end-to-end suite in `crates/minarbot-e2e`, which starts the built server against the kit's fake peers and drives the built web client in headless Chrome. Pick the layer for a new test from [docs/testing.md](docs/testing.md).
 
 ## Code rules
 
 - **Rust:** tests return `Result` and propagate errors with `?`. Do not use `unwrap` or `expect`.
-- **TypeScript:** lint runs with zero warnings allowed. The rules in `app/lint/` also check the client and server boundary and other project conventions.
 - **Tests:** every new behavior comes with a Rust test at the lowest layer that proves it. A bug fix starts with a test that fails without the fix.
 - **Honest states:** the UI and API never report success for work that did not happen. When an outcome is unknown, show it as unknown.
 - **Copy:** all user-visible text is English.

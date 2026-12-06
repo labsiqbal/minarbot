@@ -1,8 +1,4 @@
 //! Release builder cases ported from `app/updates.test.ts` (#89).
-//!
-//! These tests call the release builder directly. Release gates still run the
-//! package scripts through `npm`, which is what the product does, so the
-//! fixture scripts are plain shell commands instead of `node -e`.
 
 use super::{release, Result};
 use serde_json::{json, Value};
@@ -60,7 +56,7 @@ fn fixture(source: &Path, version: &str) -> Result<()> {
     )?;
     fs::write(
         source.join("package.json"),
-        json!({"name": "fixture", "version": version, "type": "module"}).to_string(),
+        json!({"name": "fixture", "version": version}).to_string(),
     )?;
     native(source, version)
 }
@@ -196,50 +192,6 @@ fn release_builder_publishes_verified_immutable_files_before_feed_metadata_and_r
     Ok(())
 }
 
-fn scripts(source: &Path, lint: &str) -> Result<()> {
-    let file = source.join("package.json");
-    let mut package: Value = serde_json::from_slice(&fs::read(&file)?)?;
-    package["scripts"] = json!({
-        "lint": lint,
-        "build": "echo yes > built",
-        "test": "echo yes > tested",
-    });
-    fs::write(file, package.to_string())?;
-    Ok(())
-}
-
-#[test]
-fn release_lint_failure_stops_build_and_packaging_successful_gates_skip_node_tests() -> Result<()> {
-    let dir = Scratch::new()?;
-    let source = dir.0.join("source");
-    let releases = dir.0.join("releases");
-    fixture(&source, "1.0.0")?;
-    commit_repository(&dir.0)?;
-    scripts(&source, "exit 7")?;
-    let options = json!({"source": source, "releases": releases, "repository": dir.0,
-        "install": false, "allowDirty": true});
-    let failed = err_text(build(options.clone()))?;
-    if !failed.contains("Command failed") {
-        return Err(format!("lint failure: {failed}").into());
-    }
-    if source.join("built").exists() {
-        return Err("build ran after a lint failure".into());
-    }
-    if releases.exists() {
-        return Err("a release was packaged after a lint failure".into());
-    }
-    scripts(&source, "true")?;
-    build(options)?;
-    if !source.join("built").exists() {
-        return Err("build gate did not run".into());
-    }
-    // All tests are Rust (#89): the release gate never runs `npm test`.
-    if source.join("tested").exists() {
-        return Err("the release gate ran the Node test script".into());
-    }
-    Ok(())
-}
-
 #[test]
 fn desktop_build_follows_dirty_guard_and_packages_release_version_without_changing_tracked_desktop_version(
 ) -> Result<()> {
@@ -256,15 +208,8 @@ fn desktop_build_follows_dirty_guard_and_packages_release_version_without_changi
     }
     let config = "desktop/tauri/tauri.conf.json";
     let mut desktop: Value = serde_json::from_slice(&fs::read(repository().join(config))?)?;
-    let app = json!({"name": "release-fixture", "version": "1.0.1", "type": "module",
-        "scripts": {"lint": "true", "test": "true", "build": "true"}});
+    let app = json!({"name": "release-fixture", "version": "1.0.1"});
     fs::write(root.join("app/package.json"), app.to_string())?;
-    fs::write(
-        root.join("app/package-lock.json"),
-        json!({"name": app["name"], "version": app["version"], "lockfileVersion": 3,
-            "packages": {"": app}})
-        .to_string(),
-    )?;
     native(&root.join("app"), "1.0.1")?;
     fs::create_dir_all(root.join("app/dist/_leptos"))?;
     fs::write(root.join("app/dist/_leptos/app.html"), "fixture")?;

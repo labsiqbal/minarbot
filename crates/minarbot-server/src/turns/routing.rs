@@ -56,20 +56,10 @@ pub(super) async fn route(state: &AppState, id: &str, turn: &Value, profile: &Va
         id,
         string(profile, "model"),
         &route_messages,
-        &[],
         "routing",
     )
     .await?;
-    let text = match answer {
-        provider::Answer::Text(text) => text,
-        provider::Answer::Tool(_) => {
-            return Err(error(
-                502,
-                "Routing decision is not valid JSON. Choose the recipient directly.",
-            ))
-        }
-    };
-    let decision: Value = serde_json::from_str(&text).map_err(|_| {
+    let decision: Value = serde_json::from_str(&answer).map_err(|_| {
         error(
             502,
             "Routing decision is not valid JSON. Choose the recipient directly.",

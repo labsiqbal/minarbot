@@ -1,10 +1,9 @@
-#![allow(dead_code)]
-
 use super::*;
-use crate::data::providers::Options;
 
+/// Where a home device sends provider work: nowhere until a provider instance
+/// serves it, or a loopback fixture in Rust tests.
 pub(super) enum Provider {
-    Configured { options: Box<Options> },
+    Configured,
     Fixture(String),
 }
 
@@ -32,15 +31,7 @@ impl Provider {
             }
             return Ok(Self::Fixture(origin));
         }
-        let mut options = Options::environment()?;
-        options.validate()?;
-        Ok(Self::Configured {
-            options: Box::new(options),
-        })
-    }
-
-    pub(super) fn metadata(&self) -> Result<Option<(Value, bool)>> {
-        Ok(None)
+        Ok(Self::Configured)
     }
 
     pub(super) fn prepare(&self, binding: &str, context: &Value) -> Result<Call> {

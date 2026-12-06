@@ -1,69 +1,21 @@
-#![allow(dead_code)]
-
 use super::{
-    executable, mise_environment, path,
+    executable, mise_environment,
     process::{ProbeHome, Process},
     store, Result,
 };
 use crate::{
-    data::{error, logins, providers, string},
-    operator_file,
+    data::{error, providers, string},
     web::Failure,
     AppState,
 };
-use futures_util::{stream, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    ffi::OsStr,
-    future::Future,
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
-use tokio::{
-    sync::{Mutex, OnceCell},
-    time::{timeout, timeout_at, Instant},
-};
+use std::{collections::BTreeSet, path::Path, time::Duration};
+use tokio::time::timeout;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const CACHE_AGE: Duration = Duration::from_secs(300);
 const MAX_PAGES: usize = 20;
 const MAX_MODELS: usize = 10_000;
-
-type Slot = Arc<OnceCell<(Instant, Result<Value>)>>;
-
-#[derive(Clone, Default)]
-pub(super) struct Cache(Arc<Mutex<HashMap<(String, String), Slot>>>);
-
-impl Cache {
-    async fn get(
-        &self,
-        runtime: &str,
-        binding: &str,
-        probe: impl Future<Output = Result<Value>>,
-    ) -> Result<Value> {
-        let slot = {
-            let mut slots = self.0.lock().await;
-            slots.retain(|_, slot| {
-                slot.get()
-                    .is_none_or(|(at, result)| result.is_ok() && at.elapsed() < CACHE_AGE)
-            });
-            slots
-                .entry((runtime.into(), binding.into()))
-                .or_default()
-                .clone()
-        };
-        slot.get_or_init(|| async {
-            let result = probe.await;
-            (Instant::now(), result)
-        })
-        .await
-        .1
-        .clone()
-    }
-}
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Model {
@@ -93,174 +45,6 @@ pub(crate) fn response(catalog: Vec<Model>) -> Value {
         .filter_map(|model| seen.insert(&model.id).then_some(&model.id))
         .collect::<Vec<_>>();
     json!({"models": models, "catalog": catalog})
-}
-
-const OPENAI_MINI: &str = "gpt-5.4-mini";
-
-pub(crate) fn api_memory_default(account: &providers::Account) -> Option<&'static str> {
-    let url = providers::address(&account.base).ok()?;
-    match (account.family.as_str(), url.host_str()) {
-        ("anthropic", Some("api.anthropic.com")) => Some("claude-haiku-5-5"),
-        ("openai-compatible", Some("api.openai.com")) => Some(OPENAI_MINI),
-        _ => None,
-    }
-}
-
-// Consolidation can include twelve facts and twelve observations, plus its
-// prompt and reply budget. Require 64 Ki tokens for custom models.
-const MEMORY_CONTEXT: u64 = 65_536;
-
-pub(crate) struct MemoryPricing {
-    context: u64,
-    cost: f64,
-}
-
-impl MemoryPricing {
-    pub(crate) fn from_row(row: &Value) -> Option<Self> {
-        fn rate(value: &Value) -> Option<f64> {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.parse().ok())
-                .filter(|rate| rate.is_finite() && *rate >= 0.0)
-        }
-        if row["architecture"]["output_modalities"]
-            .as_array()
-            .is_some_and(|types| !types.iter().any(|kind| kind == "text"))
-        {
-            return None;
-        }
-        let context = row["context_length"].as_u64()?;
-        // Approximate the observed input-heavy extraction workload.
-        let cost = 16.0 * rate(&row["pricing"]["prompt"])? + rate(&row["pricing"]["completion"])?;
-        cost.is_finite().then_some(Self { context, cost })
-    }
-}
-
-fn custom_memory_default(models: &BTreeMap<String, Option<MemoryPricing>>) -> Option<Value> {
-    let priced = || {
-        models
-            .iter()
-            .filter_map(|(id, info)| Some((id, info.as_ref()?)))
-    };
-    let (model, price) = priced()
-        .filter(|(_, info)| info.context >= MEMORY_CONTEXT)
-        .min_by(|(_, a), (_, b)| a.cost.total_cmp(&b.cost))?;
-    let replaces = priced()
-        .filter_map(|(id, info)| (info.cost > price.cost).then_some(id.as_str()))
-        .collect::<Vec<_>>();
-    (!replaces.is_empty()).then(|| json!({"model":model,"replaces":replaces}))
-}
-
-pub(super) fn native_memory_default(runtime: &str, catalog: &[Model]) -> Option<&'static str> {
-    match runtime {
-        "claude" => Some("haiku"),
-        "codex" => [OPENAI_MINI, "gpt-5.1-codex-mini", "gpt-5-mini"]
-            .into_iter()
-            .find(|id| {
-                catalog
-                    .iter()
-                    .any(|model| model.group.is_none() && model.id == *id)
-            }),
-        _ => None,
-    }
-}
-
-pub(crate) fn memory_default(catalog: &Value, main: &str) -> Option<String> {
-    let selection = &catalog["memoryDefault"];
-    if selection["replaces"]
-        .as_array()
-        .is_some_and(|ids| !ids.iter().any(|id| id == main))
-    {
-        return None;
-    }
-    selection["model"].as_str().map(str::to_owned)
-}
-
-pub(crate) async fn api_models(state: &AppState, account: &providers::Account) -> Result<Value> {
-    // Include credentials and endpoint in the cache identity so edits cannot
-    // reuse another binding's catalog. Keep only the digest.
-    let key = crate::data::digest_bytes(
-        &serde_json::to_vec(&(
-            &account.id,
-            &account.family,
-            &account.base,
-            &account.key,
-            &account.model,
-        ))
-        .map_err(|_| Failure::storage())?,
-    );
-    state
-        .config
-        .harness
-        .model_catalog
-        .get("api", &key, async {
-            let models = providers::discover_catalog_with_timeout(state, account, true).await?;
-            let mut result = response(
-                models
-                    .keys()
-                    .map(|id| Model::new(id, id, id == &account.model))
-                    .collect(),
-            );
-            if let Some(model) =
-                api_memory_default(account).filter(|model| models.contains_key(*model))
-            {
-                result["memoryDefault"] = json!({"model":model});
-            } else if let Some(selection) = custom_memory_default(&models) {
-                result["memoryDefault"] = selection;
-            }
-            Ok(result)
-        })
-        .await
-}
-
-pub(crate) async fn models(
-    state: &AppState,
-    runtime: &str,
-    binding: &str,
-    include_custom: bool,
-) -> Result<Value> {
-    let executable = executable(state, runtime)
-        .ok_or_else(|| error(503, "The selected engine is unavailable on this host."))?;
-    let login = if binding == logins::DEVICE {
-        None
-    } else {
-        let db = state.database.lock().map_err(|_| Failure::storage())?;
-        let profile = logins::bound(&db.connection, binding)?;
-        if let Some(reason) = logins::blocked_reason(runtime, profile.as_ref()) {
-            return Err(error(503, reason));
-        }
-        profile
-    };
-    state
-        .config
-        .harness
-        .model_catalog
-        .get(
-            if include_custom || runtime == "claude" {
-                runtime
-            } else {
-                "codex-login"
-            },
-            binding,
-            async {
-                let deadline = Instant::now() + PROBE_TIMEOUT;
-                let (mut catalog, config) = if let Some(profile) = login {
-                    login_models(state, &executable, runtime, &profile, deadline).await?
-                } else {
-                    device_models(&executable, runtime, path(state), deadline).await?
-                };
-                if let Some(config) = config.filter(|_| include_custom) {
-                    catalog.extend(custom_models(&config, deadline).await);
-                }
-                let memory_default = native_memory_default(runtime, &catalog);
-                let mut result = response(catalog);
-                if let Some(model) = memory_default {
-                    result["memoryDefault"] = json!({"model":model});
-                }
-                Ok(result)
-            },
-        )
-        .await
 }
 
 pub(crate) async fn models_for_instance(
@@ -450,87 +234,6 @@ fn launch_error(runtime: &str) -> Failure {
     )
 }
 
-async fn device_models(
-    executable: &Path,
-    runtime: &str,
-    hydrated_path: String,
-    deadline: Instant,
-) -> Result<(Vec<Model>, Option<Vec<u8>>)> {
-    let scratch = ProbeHome::new().map_err(|_| launch_error(runtime))?;
-    let (_, mut env) = logins::device_process_environment(runtime, hydrated_path)
-        .ok_or_else(|| error(503, "This machine's engine folder could not be found."))?;
-    mise_environment(executable, &mut env);
-    env.insert("TMPDIR".into(), scratch.0.to_string_lossy().into_owned());
-
-    // Run against the engine's own folder, as a device turn does. The engine
-    // may refresh its sign-in while listing models; OpenAI rotates refresh
-    // tokens, so a copy or a read-only view would lose the rotated token and
-    // sign the CLI out on this machine.
-    let config = env.get("CODEX_HOME").and_then(|folder| {
-        let folder = Path::new(folder).canonicalize().ok()?;
-        let directory = operator_file::open_directory(&folder).ok()?;
-        let file = operator_file::file_at(&directory, OsStr::new("config.toml")).ok()?;
-        operator_file::bounded_read(file, 1024 * 1024).ok()
-    });
-    let process = Process::launch(executable, &args(runtime), &scratch.0, &env)
-        .map_err(|_| launch_error(runtime))?;
-    Ok((
-        probe_process(
-            process,
-            runtime,
-            deadline.saturating_duration_since(Instant::now()),
-        )
-        .await?,
-        config,
-    ))
-}
-
-async fn login_models(
-    state: &AppState,
-    executable: &Path,
-    runtime: &str,
-    profile: &Value,
-    deadline: Instant,
-) -> Result<(Vec<Model>, Option<Vec<u8>>)> {
-    let credentials = logins::credentials(state, profile)?.ok_or_else(|| {
-        error(
-            503,
-            "Engine login credentials are missing. Check sign-in in Settings > Engines.",
-        )
-    })?;
-    let scratch = ProbeHome::new().map_err(|_| launch_error(runtime))?;
-    let home = store::home(
-        &scratch.0,
-        runtime,
-        None,
-        Some((string(profile, "id"), &credentials)),
-        None,
-        "",
-        String::new(),
-    )
-    .map_err(|_| launch_error(runtime))?;
-    let config = if runtime == "codex" {
-        logins::codex_config(state, profile)
-    } else {
-        None
-    };
-    let mut env = state.config.harness.environment.clone();
-    env.extend(home.environment.clone());
-    env.insert("TMPDIR".into(), scratch.0.to_string_lossy().into_owned());
-    mise_environment(executable, &mut env);
-    let process = Process::launch(executable, &args(runtime), &scratch.0, &env)
-        .map_err(|_| launch_error(runtime))?;
-    Ok((
-        probe_process(
-            process,
-            runtime,
-            deadline.saturating_duration_since(Instant::now()),
-        )
-        .await?,
-        config,
-    ))
-}
-
 fn args(runtime: &str) -> Vec<String> {
     if runtime == "codex" {
         vec!["app-server".into()]
@@ -692,71 +395,6 @@ fn claude_catalog(response: &Value) -> Result<Vec<Model>> {
     model_rows(&response["response"]["models"], "claude")?
         .iter()
         .map(|row| model(row, "value", row["value"] == "default", "claude"))
-        .collect()
-}
-
-fn codex_providers(
-    config: &[u8],
-    key_for: impl Fn(&str) -> Option<String>,
-) -> Vec<(String, providers::Account)> {
-    let Some(document) = std::str::from_utf8(config)
-        .ok()
-        .and_then(|raw| toml_edit::Document::parse(raw).ok())
-    else {
-        return Vec::new();
-    };
-    document
-        .get("model_providers")
-        .and_then(|item| item.as_table_like())
-        .into_iter()
-        .flat_map(|providers| providers.iter())
-        .filter_map(|(name, value)| {
-            let table = value.as_table_like()?;
-            let base = table.get("base_url")?.as_str()?;
-            let key = table
-                .get("env_key")
-                .and_then(|value| value.as_str())
-                .and_then(&key_for)
-                .filter(|value| !value.is_empty());
-            Some((
-                name.to_owned(),
-                providers::Account {
-                    id: name.into(),
-                    name: name.into(),
-                    family: "openai-compatible".into(),
-                    base: base.into(),
-                    key,
-                    model: String::new(),
-                    stream: false,
-                    termination: String::new(),
-                    max_tokens: 0,
-                    source: "codex",
-                },
-            ))
-        })
-        .collect()
-}
-
-async fn custom_models(config: &[u8], deadline: Instant) -> Vec<Model> {
-    let providers = codex_providers(config, |name| std::env::var(name).ok());
-    let mut requests = stream::iter(providers)
-        .map(|(group, account)| async move { (group, providers::discover(&account, true).await) })
-        .buffer_unordered(8);
-    let mut groups = BTreeMap::new();
-    while let Ok(Some((group, result))) = timeout_at(deadline, requests.next()).await {
-        if let Ok(ids) = result {
-            groups.insert(group, ids);
-        }
-    }
-    groups
-        .into_iter()
-        .flat_map(|(group, ids)| {
-            ids.into_iter().map(move |id| {
-                let mut model = Model::new(&id, &id, false);
-                model.group = Some(group.clone());
-                model
-            })
-        })
         .collect()
 }
 

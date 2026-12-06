@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::*;
 
 /// Tasks a blocking MCP `wait_task` call is waiting on, by count. Its

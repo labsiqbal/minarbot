@@ -32,9 +32,7 @@ const TIMEOUT_MS: i32 = 15_000;
 /// The longest desktop clipboard text the screen hands to the page.
 const CLIPBOARD_LIMIT: usize = 4000;
 
-#[wasm_bindgen(
-    inline_js = "export function importModule(url) { return import(/* @vite-ignore */ url); }"
-)]
+#[wasm_bindgen(inline_js = "export function importModule(url) { return import(url); }")]
 extern "C" {
     #[wasm_bindgen(js_name = importModule)]
     fn import_module(url: &str) -> js_sys::Promise;
@@ -394,7 +392,7 @@ mod tests {
         }
     }
 
-    // Cases from mountVnc in app/src/leptos-conversation.ts.
+    // Cases from the TypeScript mountVnc this module replaced.
     #[test]
     fn close_codes_name_the_reason() -> Result {
         check(close_status(4408), "Viewer limit reached.")?;

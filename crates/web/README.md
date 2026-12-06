@@ -8,7 +8,7 @@ from source or reinstall the current release and reload. Restart hosted Hub
 after rebuilding its assets. Pairing can proceed with the native form.
 
 Old launcher files may still contain `MINARBOT_APPEARANCE_CLIENT`. The server
-logs once at startup that it ignores the setting. The `ui` query has no effect.
+ignores it, and the `ui` query has no effect.
 The browser still reads preferences from `minarbot-presentation-v1` on the same
 origin. Conversation, workflow, and Memory journals keep their existing formats.
 
@@ -17,7 +17,6 @@ origin. Conversation, workflow, and Memory journals keep their existing formats.
 From the repository root:
 
 ```sh
-npm ci --prefix app
 cargo xtask leptos
 ```
 
@@ -31,16 +30,15 @@ JavaScript libraries the client cannot do without live unchanged in
 checks each against its recorded digest and copies it to
 `app/dist/_leptos/<name>-<version>/`. The Computer screen imports noVNC from
 there when it first mounts.
-The app's TypeScript check leaves these files intact.
 
 `assets/` holds tokens, kit CSS, palettes, settings navigation, icons, Inter
 fonts, and notices. `cargo xtask leptos` bundles `app.css` and `hub.css` with
 Lightning CSS (imports inlined at their first import, type sizes in `rem`,
 hashed fonts) and writes `themes.css` and each document's route config from
-the palettes, settings sections, MCP scopes and Lucide icons. Vite still bundles
-the start scripts and the browser adapters under `app/src/`. The app's startup module defines the workflow Markdown
-adapter and loads the conversation adapter, at once on chat routes and on
-demand elsewhere. Runtime theme and text size changes run in Rust.
+the palettes, settings sections, MCP scopes and Lucide icons. It writes each
+document's start script, wasm-bindgen glue, chunk loader and snippets as flat
+hashed modules, all named with one hash of the group's module set. Runtime
+theme and text size changes run in Rust.
 
 The build receipt reports raw and compressed sizes for primary and split WASM.
 Gzip budgets cover the primary module: 430,000 bytes for the app and 240,000
@@ -113,8 +111,17 @@ and its Back button.
 | Hosted Hub | Accounts and project hosts, `/`, `/login`, `/invite`, `/join`, `/nodes/link` | `hub.html` |
 
 Unknown workspace paths return HTTP 404. The hosted listener reads
-`web.distPath` from its configuration. See the [Hub boundary](../../docs/hub-boundary.md)
-and [test ledger](../../docs/test-ledger.md#67-ui-coverage-ledger).
+`web.distPath` from its configuration. See the [Hub boundary](../../docs/hub-boundary.md).
+
+## Polling
+
+Screens that read on a timer use `connection_ui::poll` or
+`poll_with_backoff`. A poll pauses while the tab is hidden, runs again when the
+tab becomes visible or the window regains focus, and after a failed read waits
+twice as long each time, up to 60 s. Chat polls its history and active work in
+`conversation/polling.rs`. A held queue edit expires after 30 s, so its editor
+renews the lease every 10 s, or about every 20 s while hidden or after a failed
+renewal. Server-sent event streams keep the browser's own reconnect.
 
 ## Verify
 

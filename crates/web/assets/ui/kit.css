@@ -68,13 +68,6 @@ select.k-input { display: block; }
 }
 @keyframes k-pop-in { from { opacity: 0; transform: translateY(-3px) scale(0.98); } to { opacity: 1; transform: none; } }
 .k-select__content { min-width: var(--radix-select-trigger-width); max-height: min(320px, var(--radix-select-content-available-height)); }
-.k-select__viewport { padding: 0; }
-.k-combobox__content { width: var(--radix-popover-trigger-width); max-height: min(300px, var(--radix-popover-content-available-height)); overflow-y: auto; }
-.k-combobox__list { margin: 0; padding: 0; list-style: none; }
-.k-combobox__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono-stack); font-size: 12.5px; }
-.k-combobox__value.is-label { font-family: inherit; font-size: 13px; }
-.k-combobox input[list]::-webkit-calendar-picker-indicator { display: none; }
-.k-combobox__empty { padding: 8px 10px; font-size: 13px; color: var(--color-text-tertiary); }
 .k-menu__item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 6px 10px; border-radius: 8px;
   font-size: 13px; line-height: 18px; color: var(--color-ink); cursor: pointer; outline: none; user-select: none;
@@ -85,10 +78,7 @@ select.k-input { display: block; }
 .k-menu .k-menu__item { justify-content: flex-start; }
 .k-menu__item svg { flex-shrink: 0; color: var(--color-icon-secondary); }
 .k-menu__item.is-danger svg { color: currentColor; }
-.k-menu__hint { margin-left: auto; display: block; font-size: 12px; color: var(--color-text-tertiary); }
 .k-menu__sep { height: 0.5px; margin: 4px 6px; background: var(--color-border-secondary); }
-.k-select__text { display: flex; flex-direction: column; min-width: 0; }
-.k-select__check { display: inline-flex; color: var(--color-brand-text); }
 .k-tooltip { z-index: 300; padding: 5px 9px; border-radius: 8px; background: var(--color-primary); color: var(--color-on-primary); font-size: 12px; line-height: 16px; box-shadow: var(--shadow-pill); animation: k-pop-in 120ms var(--ease-out); }
 
 /* ---------- toggles ---------- */
@@ -104,7 +94,6 @@ select.k-input { display: block; }
 .k-choice__opt.is-active { background: var(--color-brand-soft); box-shadow: var(--color-brand) 0 0 0 1.5px inset; }
 .k-choice__opt:disabled { opacity: 0.5; cursor: default; }
 .k-choice__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink); }
-.k-choice__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 
 /* ---------- page, sections, rows ---------- */
 .k-page { display: flex; flex-direction: column; gap: 28px; }
@@ -170,10 +159,8 @@ button.k-row__main:disabled { cursor: default; }
 .k-collapsible__trigger--section + .k-collapsible__content { padding: 8px 0 2px; }
 .k-progress { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--color-text-secondary); }
 .k-progress .k-spinner { flex: none; }
-.k-action-popover { padding: 14px; max-width: calc(100vw - 32px); }
 
 /* ---------- dialogs ---------- */
-.k-overlay { position: fixed; inset: 0; z-index: 150; background: var(--color-bg-scrim); animation: fade 160ms ease-out; }
 .k-dialog {
   position: fixed; left: 50%; top: 50%; z-index: 151; display: flex; flex-direction: column; width: calc(100vw - 32px); max-height: calc(100dvh - 48px);
   transform: translate(-50%, -50%); border-radius: 18px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary);
@@ -193,7 +180,7 @@ button.k-row__main:disabled { cursor: default; }
 .k-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .k-pop, .k-dialog, .k-overlay, .k-tooltip, .k-skeleton, .k-spinner { animation: none; }
+  .k-pop, .k-dialog, .k-tooltip, .k-skeleton, .k-spinner { animation: none; }
   .k-collapsible__chev { transition: none; }
 }
 
@@ -206,14 +193,12 @@ button.k-row__main:disabled { cursor: default; }
 .k-file + .k-file { border-top: 0.5px solid var(--color-border-tertiary); }
 .k-file .k-collapsible__trigger { width: 100%; justify-content: space-between; margin: 4px 0; }
 .k-file .k-collapsible__content { padding: 0 0 10px; }
-.k-file__path { font-family: var(--font-mono-stack); font-size: 12px; font-weight: 400; }
 .k-file__note { margin: 0; font-size: 12.5px; color: var(--color-text-tertiary); }
 .k-file__content { margin: 0; max-height: 240px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--color-code-bg); border: 0.5px solid var(--color-border-tertiary); font-family: var(--font-mono-stack); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-code-fg); }
 .k-dialog__foot-note { display: flex; gap: 2px; }
 .page .k-card { background: var(--color-bg-pane); }
 .k-link { padding: 0; font: inherit; color: var(--color-brand-text); text-decoration: underline; text-underline-offset: 2px; }
 .k-dialog__foot-start { margin-right: auto; }
-.k-legacy-block { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 0.5px solid var(--color-border-tertiary); }
 .k-collapsible__content[data-state='closed'] { display: none; }
 
 /* ---------- checkbox, tabs, table, code ---------- */
@@ -224,7 +209,6 @@ button.k-row__main:disabled { cursor: default; }
 .k-check__box:disabled { cursor: default; }
 .k-check__text { display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
 .k-check__label { font-size: 13px; line-height: 20px; color: var(--color-ink); }
-.k-check__desc { font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
 .k-tabs { display: flex; flex-direction: column; gap: 16px; }
 .k-tabs__list { display: flex; gap: 2px; border-bottom: 0.5px solid var(--color-border-secondary); }
 .k-tabs__tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--color-text-tertiary); transition: color 120ms; }
@@ -246,7 +230,3 @@ button.k-row__main:disabled { cursor: default; }
 
 .mcp-scope-group { border: 0; padding: 0; margin: 24px 0 0; min-width: 0; }
 .mcp-scope-group legend { padding: 0; margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--color-text-primary); }
-
-.k-combobox { position: relative; min-width: 0; width: 100%; }
-.k-combobox > input { padding-right: 38px; }
-.k-combobox > .k-combobox__toggle { position: absolute; inset: 0 0 0 auto; height: 100%; width: 36px; border: 0; background: transparent; }

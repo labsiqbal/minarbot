@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use super::*;
 use axum::response::IntoResponse;
 use base64::{engine::general_purpose::STANDARD, Engine};

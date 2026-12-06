@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub(crate) use admission::account as hub_account;
 pub(crate) use admission::prepare as prepare_script;
 pub(crate) use admission::route as script_route;
@@ -28,7 +26,6 @@ mod queue;
 pub(crate) mod room;
 mod routing;
 mod shell;
-pub(crate) mod stream;
 pub(crate) mod tools;
 pub(crate) use crate::media::transcription;
 mod verification;

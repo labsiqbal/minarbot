@@ -85,7 +85,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     };
     super::decisions::choose_reply(state, id).await;
     let compacted = super::compaction::run(state, id).await?;
-    let mut codegraph = match codegraph_project {
+    let codegraph = match codegraph_project {
         Some(project) => match crate::mcp::codegraph::Bridge::open(project).await {
             Ok(bridge) => Some(bridge),
             Err(e) => {
@@ -95,7 +95,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         },
         None => None,
     };
-    let (turn, profile, mut messages, tools) = {
+    let (turn, profile, mut messages) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
         let mut turn =
@@ -258,7 +258,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         for steer in dispatch::guidance(db, id)? {
             messages.push(json!({"role":"user","content":steer["text"]}));
         }
-        (turn, profile, messages, tools)
+        (turn, profile, messages)
     };
     let stack_summary = super::library_docs::summary(state, &turn).await?;
     let system = messages[0]["content"].as_str().unwrap_or("");
@@ -275,11 +275,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         }
     };
     goals::allowance(state, id, &messages)?;
-    let mut used_ids = std::collections::HashSet::new();
-    let mut image_ids = serde_json::from_str::<Vec<String>>(string(&turn, "attachments"))
-        .map_err(|_| Failure::storage())?
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
     loop {
         if pending(state) {
             return Err(error(503, "Update trial is pending."));
@@ -319,25 +314,18 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         } else {
             "answer"
         };
-        let reply = provider::call(
-            state,
-            id,
-            &model,
-            &messages,
-            if exhausted { &[] } else { &tools },
-            phase,
-        )
-        .await
-        .map_err(|failure| {
-            if exhausted {
-                error(
-                    502,
-                    format!("Stopped after {used} tool steps. Resume to continue."),
-                )
-            } else {
-                failure
-            }
-        });
+        let reply = provider::call(state, id, &model, &messages, phase)
+            .await
+            .map_err(|failure| {
+                if exhausted {
+                    error(
+                        502,
+                        format!("Stopped after {used} tool steps. Resume to continue."),
+                    )
+                } else {
+                    failure
+                }
+            });
         // A harness runs the whole tool loop in one call, so the budget can
         // run out inside it; its failure then reports the stop like above.
         let reply = match reply {
@@ -363,248 +351,51 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             }
             other => other,
         };
-        let reply = reply?;
-        match reply {
-            provider::Answer::Text(text) => {
-                {
-                    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                    let db = &guard.connection;
-                    if turn["profile_setup"] == 1 && !exists(db,"SELECT 1 FROM flow_tool_calls WHERE turn=? AND json_extract(call,'$.function.name')='edit_profile' AND json_extract(result,'$.revision') IS NOT NULL",[id])? {
-                        return Err(error(502,"Provider has not saved the agent profile. Check the result, then resume the task to try again."));
-                    }
-                    if !exhausted
-                        && turn["profile_setup"] != 1
-                        && super::verification::nudge(db, id, &turn, &profile)?
-                    {
-                        let system = messages[0]["content"].as_str().unwrap_or("").to_owned();
-                        messages[0]["content"]=json!(format!("{system}\n\nOne verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply."));
-                        db.execute("UPDATE provider_stream_segments SET final=0 WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",[id])?;
-                        continue;
-                    }
-                }
-                let judgment = goals::judge(state, &turn, &text, &model).await?;
-                // Hub withdrawal can race provider completion. Recheck local authority before publishing a final result.
-                if crate::computer::hub::check(state, id).is_err() {
-                    return Ok(());
-                }
-                let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                let db = &guard.connection;
-                transaction(db, || {
-                    if !exists(
-                        db,
-                        "SELECT 1 FROM turns WHERE id=? AND status='running' AND paused=0",
-                        [id],
-                    )? {
-                        return Ok(());
-                    }
-                    room::finish(db, id, &text)?;
-                    super::messaging::wake(state, db, id)?;
-                    if let Some(judgment) = judgment {
-                        goals::finish(state, db, &turn, judgment)?;
-                    }
-                    room::settle(db)?;
-                    db.execute(
-                        "UPDATE turns SET stopped_at=? WHERE id=? AND status='done'",
-                        params![iso(db, state.config.now())?, id],
-                    )?;
-                    Ok(())
-                })?;
-                return Ok(());
+        let text = reply?;
+        {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            let db = &guard.connection;
+            if turn["profile_setup"] == 1 && !exists(db,"SELECT 1 FROM flow_tool_calls WHERE turn=? AND json_extract(call,'$.function.name')='edit_profile' AND json_extract(result,'$.revision') IS NOT NULL",[id])? {
+                return Err(error(502,"Provider has not saved the agent profile. Check the result, then resume the task to try again."));
             }
-            provider::Answer::Tool(call) => {
-                if !tools
-                    .iter()
-                    .any(|tool| tool["function"]["name"] == call["function"]["name"])
-                {
-                    return Err(error(
-                        502,
-                        if ["no_update", "report_failure"]
-                            .contains(&string(&call["function"], "name"))
-                        {
-                            "Coordination recipient is not another channel member."
-                        } else {
-                            "Provider requested an unavailable tool."
-                        },
-                    ));
-                }
-                let call_id = string(&call, "id");
-                if !used_ids.insert(call_id.to_owned()) {
-                    return Err(error(
-                        502,
-                        "Provider reused a tool call ID. Resume to retry.",
-                    ));
-                }
-                {
-                    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                    let db = &guard.connection;
-                    if exists(db,"SELECT 1 FROM flow_tool_calls WHERE turn=? AND call_id=? UNION ALL SELECT 1 FROM generated_files WHERE turn=? AND call_id=?",[id,call_id,id,call_id])?{return Err(error(502,"Provider reused a tool call ID. Resume to retry."));}
-                    db.execute(
-                        "UPDATE turns SET tool_budget_used=tool_budget_used+1 WHERE id=?",
-                        [id],
-                    )?;
-                }
-                if crate::computer::hub::check(state, id)?.is_some()
-                    && ["delegate_task", "send_message", "interrupt_agent"]
-                        .contains(&string(&call["function"], "name"))
-                {
-                    return Err(error(
-                        403,
-                        "Hub turns do not grant agent delegation or provider changes.",
-                    ));
-                }
-                let effect =
-                    crate::computer::hub::before_effect(state, id, "tool", call.clone()).await?;
-                let operation = async {
-                    if string(&call["function"], "name").starts_with("composio__") {
-                        crate::connectors::composio::call(state, &turn, &call, &connector_tools)
-                            .await
-                    } else if string(&call["function"], "name").starts_with("codegraph_") {
-                        let bridge = codegraph
-                            .as_mut()
-                            .ok_or_else(|| error(403, "CodeGraph is unavailable for this turn."))?;
-                        bridge.call(state, &turn, &call).await
-                    } else {
-                        tools::run(state, &turn, &call).await
-                    }
-                };
-                let clock = super::diagnostics::Clock::start(state, id, call_id);
-                let outcome = crate::computer::hub::run_effect(&effect, operation).await;
-                drop(clock);
-                crate::computer::hub::finish_effect(
-                    state,
-                    effect,
-                    if outcome.is_ok() {
-                        "succeeded"
-                    } else {
-                        "unknown"
-                    },
-                )
-                .await?;
-                if outcome.as_ref().is_ok_and(|v| v["paused"] == true) {
-                    return Ok(());
-                }
-                let mut result = match outcome {
-                    Err(e)
-                        if [
-                            "interrupt_agent",
-                            "ask_user",
-                            "wait_for_event",
-                            "call_mcp_tool",
-                            "list_mcp_tools",
-                        ]
-                        .contains(&string(&call["function"], "name"))
-                            || call["function"]["name"] == "send_message" && e.status != 429 =>
-                    {
-                        return Err(e)
-                    }
-                    Err(e) if e.status < 500 => {
-                        let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                        if !exists(
-                            &guard.connection,
-                            "SELECT 1 FROM turns WHERE id=? AND status='running'",
-                            [id],
-                        )? {
-                            return Ok(());
-                        }
-                        let value = json!({"error":e.message,"status":e.status});
-                        if crate::connectors::mailbox::is_tool(string(&call["function"], "name")) {
-                            crate::connectors::mailbox::journal(
-                                state,
-                                &guard.connection,
-                                &turn,
-                                &call,
-                                &value,
-                            )?;
-                        } else if turn["agent"] != crate::mcp::guide::ID {
-                            tools::journal(&guard.connection, &turn, &call, &value)?;
-                        }
-                        value
-                    }
-                    result => result?,
-                };
-                if call["function"]["name"] == "read_attachment" && result["media_type"].is_string()
-                {
-                    let urls = messages
-                        .iter()
-                        .filter_map(|m| m["content"].as_array())
-                        .flatten()
-                        .filter_map(|part| part["image_url"]["url"].as_str())
-                        .collect::<Vec<_>>();
-                    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                    if let Some(file) = super::history::readable_file(
-                        &guard.connection,
-                        &turn,
-                        string(&result, "id"),
-                    )? {
-                        let bytes: usize = urls
-                            .iter()
-                            .filter_map(|url| url.split_once(','))
-                            .map(|(_, s)| {
-                                s.len() * 3 / 4 - s.bytes().rev().take_while(|b| *b == b'=').count()
-                            })
-                            .sum();
-                        if image_ids.contains(string(&result, "id")) {
-                            result = json!({"id":result["id"],"name":result["name"],"note":"Image already included in this execution."});
-                        } else if bytes + file.bytes.len() > 4 * 1024 * 1024 {
-                            result = json!({"error":"Image context exceeds 4 MiB. Continue without reading another image."});
-                        } else {
-                            image_ids.insert(string(&result, "id").to_owned());
-                        }
-                        guard.connection.execute(
-                            "UPDATE flow_tool_calls SET result=? WHERE turn=? AND call_id=?",
-                            [result.to_string(), id.into(), call_id.into()],
-                        )?;
-                    }
-                }
-                let preview_image = if call["function"]["name"] == "html_preview" {
-                    result["screenshot"]
-                        .as_object_mut()
-                        .and_then(|v| v.remove("data"))
-                } else {
-                    None
-                };
-                messages
-                    .push(json!({"role":"assistant","content":null,"tool_calls":[call.clone()]}));
-                messages.push(
-                    json!({"role":"tool","tool_call_id":call["id"],"content":result.to_string()}),
-                );
-                let db = state.database.lock().map_err(|_| Failure::storage())?;
-                append_screenshot(&db.connection, id, call_id, false, &mut messages)?;
-                if let Some(image) = preview_image.as_ref().and_then(Value::as_str) {
-                    messages.push(json!({"role":"user","content":[
-                        {"type":"text","text":"HTML preview screenshot (reference data)."},
-                        {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{image}")}}
-                    ]}));
-                }
-                if call["function"]["name"] == "read_attachment" && result["media_type"].is_string()
-                {
-                    if let Some(file) =
-                        super::history::readable_file(&db.connection, &turn, string(&result, "id"))?
-                    {
-                        let mime = string(&result, "media_type");
-                        let url = format!("data:{mime};base64,{}", STANDARD.encode(&file.bytes));
-                        if !messages.iter().any(|m| {
-                            m["content"].as_array().is_some_and(|parts| {
-                                parts.iter().any(|p| p["image_url"]["url"] == url)
-                            })
-                        }) {
-                            messages.push(json!({"role":"user","content":[{"type":"text","text":format!("Image attachment {} (reference data).",result["id"])},{"type":"image_url","image_url":{"url":url}}]}));
-                        }
-                    }
-                }
-                if !exists(
-                    &db.connection,
-                    "SELECT 1 FROM turns WHERE id=? AND status='running'",
-                    [id],
-                )? {
-                    return Ok(());
-                }
-                for steer in all(&db.connection,"SELECT id,text FROM turns WHERE dispatch_mode='steer' AND dispatch_target=? AND status='queued' ORDER BY seq",[id])? {
-                    db.connection.execute("UPDATE turns SET status='done',dispatch_label='Delivered while turn was running',revision=revision+1 WHERE id=? AND status='queued'",[string(&steer,"id")])?;
-                    messages.push(json!({"role":"user","content":steer["text"]}));
-                }
+            if !exhausted
+                && turn["profile_setup"] != 1
+                && super::verification::nudge(db, id, &turn, &profile)?
+            {
+                let system = messages[0]["content"].as_str().unwrap_or("").to_owned();
+                messages[0]["content"]=json!(format!("{system}\n\nOne verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply."));
+                db.execute("UPDATE provider_stream_segments SET final=0 WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",[id])?;
+                continue;
             }
         }
+        let judgment = goals::judge(state, &turn, &text, &model).await?;
+        // Hub withdrawal can race provider completion. Recheck local authority before publishing a final result.
+        if crate::computer::hub::check(state, id).is_err() {
+            return Ok(());
+        }
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        let db = &guard.connection;
+        transaction(db, || {
+            if !exists(
+                db,
+                "SELECT 1 FROM turns WHERE id=? AND status='running' AND paused=0",
+                [id],
+            )? {
+                return Ok(());
+            }
+            room::finish(db, id, &text)?;
+            super::messaging::wake(state, db, id)?;
+            if let Some(judgment) = judgment {
+                goals::finish(state, db, &turn, judgment)?;
+            }
+            room::settle(db)?;
+            db.execute(
+                "UPDATE turns SET stopped_at=? WHERE id=? AND status='done'",
+                params![iso(db, state.config.now())?, id],
+            )?;
+            Ok(())
+        })?;
+        return Ok(());
     }
 }
 fn workspace_conventions(root: &std::path::Path) -> Result<String> {

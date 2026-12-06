@@ -45,7 +45,7 @@ impl Drop for Scratch {
 }
 
 fn state(directory: &Scratch, provider: &str) -> crate::db::Result<AppState> {
-    let mut config: crate::Config = serde_json::from_value(json!({
+    let config: crate::Config = serde_json::from_value(json!({
         "database":directory.0.join("minarbot.sqlite"),
         "transcriptionProvider":{"baseURL":format!("{provider}/v1"),"model":"voice-fixture","apiKey":"fake-voice"}
     }))?;

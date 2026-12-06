@@ -234,7 +234,7 @@ impl Fixture {
             let _ = axum::serve(listener, router).await;
         });
         let root = std::env::temp_dir().join(format!("minarbot-discord-{}", runner::new_id()));
-        let mut config: crate::config::Config = serde_json::from_value(json!({
+        let config: crate::config::Config = serde_json::from_value(json!({
             "database":root.join("state.sqlite"),"discordTestOrigin":origin,
         }))?;
         config.data.validate()?;

@@ -39,19 +39,6 @@ pub(crate) struct ConversationIcons {
     conversation_icons: crate::conversation::Icons,
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_name = minarbotLoadConversation)]
-    fn load_conversation_adapter() -> js_sys::Promise;
-}
-
-/// The browser adapter conversation views call, loaded once.
-async fn conversation_adapter() -> Result<(), JsValue> {
-    wasm_bindgen_futures::JsFuture::from(load_conversation_adapter())
-        .await
-        .map(|_| ())
-}
-
 fn provide_conversation_icons() -> Result<(), JsValue> {
     let icons: ConversationIcons = config()?;
     provide_context(icons.conversation_icons);
@@ -176,7 +163,6 @@ fn pairing(error: String) -> lazy_view::ChunkView {
 }
 
 async fn computer() -> Result<AnyView, JsValue> {
-    conversation_adapter().await?;
     computer_chunk()
         .await
         .map_err(|_| JsValue::from_str("Computer could not load"))
@@ -189,7 +175,6 @@ fn computer_chunk() -> lazy_view::ChunkView {
 }
 
 async fn conversation() -> Result<AnyView, JsValue> {
-    conversation_adapter().await?;
     conversation_chunk()
         .await
         .map_err(|_| JsValue::from_str("Conversation could not load"))
@@ -260,7 +245,6 @@ pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {
     lazy_view::load("step conversation", move || {
         let (agent, thread) = (agent.clone(), thread.clone());
         async move {
-            conversation_adapter().await?;
             workflow_step_chunk(agent, thread)
                 .await
                 .map_err(|_| JsValue::from_str("Step conversation could not load"))

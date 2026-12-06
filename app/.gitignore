@@ -1,6 +1,3 @@
 node_modules/
 dist/
 .env
-/third-party/phase-0.json
-/third-party/phase-0.json.tmp
-/test-support/acp-harnesses/
