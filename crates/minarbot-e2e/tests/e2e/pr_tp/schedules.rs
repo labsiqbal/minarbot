@@ -165,7 +165,7 @@ async fn canonical_workflow_schedule_coalesces_offline_intervals_with_one_durabl
 async fn canonical_workflow_once_uses_its_home_zone_and_consumes_one_catch_up_after_offline_restart(
 ) -> Result<()> {
     let servers = Servers::reserve(1).await?;
-    // Node set `process.env.TZ`, which the server and the home inherited.
+    // The server and the home both run in this zone.
     let zone = [("TZ", "America/New_York")];
     let mut w = WorkflowHome::start_env(Tp::start_env(&servers, &zone).await?, &zone).await?;
     let result = async {

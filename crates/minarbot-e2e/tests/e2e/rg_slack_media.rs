@@ -70,7 +70,7 @@ fn slack_files(
     })
 }
 
-/// The Node `localScript`: bearer requests to the app's discovery file.
+/// Local script request: a bearer POST to the app's discovery file.
 async fn script_post(directory: &Path, path: &str, body: Value) -> Result<Value> {
     let connection: Value =
         serde_json::from_str(&std::fs::read_to_string(directory.join("connection.json"))?)?;

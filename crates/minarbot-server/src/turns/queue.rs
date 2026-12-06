@@ -68,7 +68,7 @@ pub fn read(
         0
     };
     let metadata=all(db,&format!("SELECT id,agent,revision,coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {} AND status='queued' ORDER BY position,seq",clause(kind)),[owner])?;
-    // Object order matches Node's queue snapshot digest.
+    // Fixed key order keeps the queue snapshot digest stable.
     let canonical = metadata
         .iter()
         .map(|m| {

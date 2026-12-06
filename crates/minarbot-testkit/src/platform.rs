@@ -131,7 +131,7 @@ pub async fn forward(
 
 impl ConnectorFixture {
     /// Fixture for `agent` whose connector reaches Minarbot at `app_origin`
-    /// with `script_token`. The arguments mirror the Node `rustConnectorFixture`.
+    /// with `script_token`.
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         kind: Kind,
@@ -483,7 +483,7 @@ pub fn telegram_update(n: i64, text: &str, chat: i64) -> Value {
         "from": {"id": chat, "is_bot": false}, "text": text}})
 }
 
-/// Hook that receives uploaded artifacts (the Node `artifactReceiver`).
+/// Hook that receives uploaded artifacts into `uploads`.
 pub fn artifact_receiver(kind: Kind, uploads: Arc<Mutex<Vec<Vec<u8>>>>) -> Hook {
     Arc::new(move |method, request| {
         let push = |bytes: Vec<u8>| {

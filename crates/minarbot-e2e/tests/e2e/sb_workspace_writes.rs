@@ -31,8 +31,8 @@ fn last_tool_text(request: &ModelRequest) -> String {
         .to_owned()
 }
 
-/// `minarbot-server restore workspace <source> --db <target>`, as the Node
-/// `restoreWorkspace` helper ran it; the JSON `exitCode` must be 0.
+/// `minarbot-server restore workspace <source> --db <target>`; the JSON
+/// `exitCode` must be 0.
 fn restore(source: &Path, target: &Path) -> Result<()> {
     let output = std::process::Command::new(server_binary(None)?)
         .arg("restore")
@@ -50,7 +50,7 @@ fn restore(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Workspace backup of `database` (the Node `workspaceSnapshot`).
+/// Workspace backup of `database`.
 fn snapshot(database: &Path, file: &Path) -> Result<()> {
     let db = Fixture::open(database)?;
     db.execute("VACUUM INTO ?", [file.to_string_lossy()])?;
@@ -122,7 +122,7 @@ async fn restored_incomplete_workspace_intent_resumes_with_uncertainty_without_r
     let restored = root.path().join("restored.sqlite");
     restore(&backup, &restored)?;
     // The kit always starts on the root database, so the restored database
-    // replaces it (the Node case started a second server on the copy).
+    // replaces it.
     let database = root.database();
     for suffix in ["-wal", "-shm"] {
         let side = database.with_file_name(format!(
@@ -453,9 +453,8 @@ async fn write_grant(mode: Mode) -> Result<()> {
         json!({"id": new_id(), "text": "Channel"}),
     )
     .await?;
-    // dcaab7f (#87) gives legacy channels the agent's managed workspace, so
-    // the write is offered there (Node: not offered); the journal still
-    // refuses the duplicate.
+    // Legacy channels get the agent's managed workspace, so the write is
+    // offered there; the journal still refuses the duplicate.
     ensure!(
         advertised(&script)?,
         "legacy channel lost the agent workspace"
@@ -474,8 +473,8 @@ async fn write_grant(mode: Mode) -> Result<()> {
             .workspace(&agent, &root, false),
     )
     .await?;
-    // 5528da5 (#87) offers the write tools on a read-only binding too (Node:
-    // not offered); the call is refused and nothing changes.
+    // The write tools are offered on a read-only binding too; the call is
+    // refused and nothing changes.
     let denied = settle_row(&app, &path, json!({"id": new_id(), "text": "Denied"})).await?;
     ensure!(
         denied["reply"]

@@ -387,9 +387,9 @@ pub(crate) fn secret_environment_values(
         .collect()
 }
 
-/// Seed one provider instance for legacy Node fixtures. Production config never
-/// reaches this path. The API key still uses the provider-instance encryption
-/// path so the gateway process receives only the decrypted launch environment.
+/// Seed one provider instance from `harness.testGateway` in test mode; production
+/// config never reaches this path. The API key still uses the provider-instance
+/// encryption path so the gateway process receives only the decrypted launch environment.
 pub(crate) fn configure_test_gateway(state: &AppState) -> Result<()> {
     if !state.config.harness.test_mode {
         return Ok(());

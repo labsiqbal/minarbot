@@ -170,8 +170,8 @@ impl Peer {
     }
 
     async fn tools(&self) -> Result<Vec<Value>> {
-        // Goal judges run without an MCP session: offer no tools. (The Node
-        // fixture called `tools/list` on an empty URL and failed the judge.)
+        // Goal judges run without an MCP session: offer no tools rather than
+        // call `tools/list` on an empty URL.
         if self.with(|state| state.mcp_url.is_empty()) {
             return Ok(Vec::new());
         }
@@ -381,7 +381,7 @@ pub(super) fn tool_error(message: &str, status: Value) -> Value {
 
 /// Tool result text for the model: structured content when present; a
 /// result with fields beyond `content`/`isError` (Minarbot's `files`,
-/// `omitted`, `uncertain`) as its full JSON, as the Node provider saw it;
+/// `omitted`, `uncertain`) as its full JSON, so scripts can match them;
 /// otherwise the text content.
 fn tool_text(result: &Value) -> String {
     if let Some(structured) = result

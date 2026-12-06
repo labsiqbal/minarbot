@@ -1,9 +1,9 @@
 //! Loopback test bridges backed by Rust closures.
 //!
-//! The Node bridge passed JavaScript callbacks (desktop runtimes, peer token
-//! issuers, hub transports, PDF faults, Clerk clients) to the server through
-//! small HTTP bridges. Here a test supplies a closure instead, and
-//! [`crate::ServerConfig`] wires the bridge into the server's test options:
+//! The server reaches test doubles (desktop runtimes, peer token issuers,
+//! hub transports, PDF faults, Clerk clients) through small HTTP bridges. A
+//! test supplies a closure, and [`crate::ServerConfig`] wires the bridge into
+//! the server's test options:
 //!
 //! | Bridge | Server option | Protocol |
 //! |---|---|---|
@@ -12,7 +12,7 @@
 //! | [`Bridge::pdf`] + `pdf_bridge` | `testPdfBridge` | `POST /` PDF bytes -> `204` or `{error}` with a status |
 //! | [`Bridge::composio_key`] + `composio` | `testConnectorBridge` | `GET /composio-key` -> `{key}` |
 //!
-//! Every bridge checks its bearer token, like the Node bridges.
+//! Every bridge checks its bearer token.
 
 use crate::Result;
 use axum::{
@@ -27,8 +27,8 @@ use serde_json::{json, Value};
 use std::{fmt, sync::Arc};
 use tokio::{net::TcpListener, task::JoinHandle};
 
-/// 64 hex characters, the bridge token format the server accepts
-/// (`randomBytes(32).toString('hex')` in the Node bridges).
+/// 64 hex characters (32 random bytes), the bridge token format the server
+/// accepts.
 pub fn token() -> String {
     format!(
         "{}{}",
@@ -212,7 +212,7 @@ impl Bridge {
             .route("/composio-key", get(key))
             .route("/{name}", post(path))
             // PDF renders carry attachments up to 10 MiB; axum's default
-            // 2 MiB limit answered them 413 (the Node bridge had none).
+            // 2 MiB limit would answer them 413.
             .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
             .with_state(shared);
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

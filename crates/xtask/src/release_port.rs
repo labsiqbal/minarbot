@@ -49,7 +49,8 @@ fn native(directory: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
-/// The Node `fixture(source, version)`.
+/// Minimal release source for `version`: a built client page, the version
+/// manifest and native binaries.
 fn fixture(source: &Path, version: &str) -> Result<()> {
     fs::create_dir_all(source.join("dist/_leptos"))?;
     fs::write(

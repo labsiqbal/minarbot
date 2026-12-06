@@ -505,7 +505,6 @@ async fn canonical_workflow_run_admission_keeps_its_graph_and_receipt_across_res
 
 /// Keep the scheduler from executing steps: it settles a run as soon as it
 /// is admitted, and the step mapping insert fails while this trigger exists.
-/// The Node cases raced that settle and failed at base.
 const HOLD_STEPS: &str = "CREATE TRIGGER hold_workflow_steps BEFORE INSERT ON record_scopes WHEN NEW.table_name='workflow_steps' BEGIN SELECT RAISE(ABORT,'held workflow step'); END";
 
 fn with_id(command: &Value, id: &str) -> Value {

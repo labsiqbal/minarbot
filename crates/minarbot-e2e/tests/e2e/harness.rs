@@ -15,8 +15,7 @@ const PROFILE_NAME: &str = "Coder";
 const PROFILE_MODEL: &str = "saved-api-model";
 const PROFILE_INSTRUCTIONS: &str = "Help with coding.";
 
-/// One agent bound to a workspace and to native fake peers (the Node
-/// `fixture(runtime, write, room, realMcp)`).
+/// One agent bound to a workspace and to native fake peers.
 struct Harness {
     runtime: &'static str,
     root: TestRoot,
@@ -968,9 +967,8 @@ async fn done_check_nudges_once_and_preserves_native_session(runtime: &'static s
 #[tokio::test]
 async fn runtime_changes_require_confirmation_and_revision_missing_workspaces_are_provisioned(
 ) -> Result<()> {
-    // #87 removed runtime switching: provider-instance changes need no
-    // `confirmRuntime` and agents no longer report a `runtime`, so the Node
-    // steps for the unconfirmed switch and `runtime == "api"` are dropped.
+    // Provider-instance changes need no `confirmRuntime`, and agents report
+    // no `runtime`.
     let mut f = Harness::new("codex", Options::default()).await?;
     let edit = format!("{}/edit", f.path);
     f.app

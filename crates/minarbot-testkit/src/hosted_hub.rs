@@ -210,7 +210,8 @@ pub enum Outbound {
     ThenClose(u16, String),
 }
 
-/// Sent-frame interceptor (the Node `WebSocket.prototype.send` patches).
+/// Sent-frame interceptor: passes, rewrites, drops or closes on each frame a
+/// node server sends.
 pub type Outgoing = Arc<dyn Fn(&str) -> Outbound + Send + Sync>;
 
 struct Socket {
@@ -261,7 +262,7 @@ impl HubTransport {
     }
 
     /// Same hub, clock, keys and hooks with a separate socket set, so each
-    /// node server's transport closes with it (one Node bridge per node).
+    /// node server's transport closes with it (one transport per node).
     pub fn for_node(&self) -> Self {
         Self {
             sockets: Arc::default(),
@@ -295,7 +296,7 @@ impl HubTransport {
         locked(&self.hooks).outgoing = outgoing;
     }
 
-    /// Observe every received frame (the Node `frames` emitter).
+    /// Observe every received frame.
     pub fn observe(&self, observer: Arc<dyn Fn(&str) + Send + Sync>) {
         locked(&self.hooks).observers.push(observer);
     }

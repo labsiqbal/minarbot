@@ -1742,7 +1742,7 @@ async fn calendar(
 }
 
 /// The wall-clock case runs its server and home in a fixed zone without
-/// daylight saving (Node used the ambient `TZ` and `onceCandidate`).
+/// daylight saving, so its expected times do not depend on the host zone.
 const WALL_ZONE: &str = "Asia/Jakarta";
 
 /// `onceCandidate` in `WALL_ZONE` (UTC+07:00).

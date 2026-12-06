@@ -1,8 +1,6 @@
-//! Shared helpers for the #89 regressed-file ports (`rg_*`): an MCP HTTP
-//! client with the request shape of the `@modelcontextprotocol/sdk` client
-//! the Node tests used, raw JSON-RPC calls, and the `mcpServer` facade
-//! (`mintAgentSession`, `verifyBearer`, `revokeAgentSession`) as direct
-//! token rows.
+//! Shared helpers for the `rg_*` tests: an MCP HTTP client with the request
+//! shape of the `@modelcontextprotocol/sdk` client, raw JSON-RPC calls, and
+//! MCP session minting, verification and revocation as direct token rows.
 
 use minarbot_testkit::{
     db::{Fixture, Inspector},
@@ -203,8 +201,7 @@ impl McpClient {
             .await
     }
 
-    /// `call` of the Node tests: the tool must succeed; returns
-    /// `structuredContent`.
+    /// Call a tool that must succeed; returns `structuredContent`.
     pub async fn call(&self, name: &str, args: Value) -> Result<Value> {
         let result = self.call_tool(name, args).await?;
         ensure!(result["isError"] != true, "{name} failed: {result}");
@@ -230,9 +227,9 @@ fn secret() -> String {
     format!("{}{}", new_id().replace('-', ""), new_id().replace('-', ""))
 }
 
-/// `mintAgentSession({agent, turn, scopes, ttlMs})`: the Node facade wrote
-/// the row directly (`created` = now, `expires` = now + ttl) after checking
-/// that the agent exists and the bound turn is running.
+/// Mint an MCP session for `agent`: write the token row directly
+/// (`created` = now, `expires` = now + ttl) after checking that the agent
+/// exists and the bound turn is running.
 pub fn mint_session(
     app: &Server,
     agent: &str,

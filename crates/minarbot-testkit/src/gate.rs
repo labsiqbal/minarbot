@@ -4,8 +4,7 @@
 //! forwards every request at once, but when armed it keeps the next reply
 //! back after the model answered, until [`ModelGate::release`]. A test uses
 //! it to act exactly between "the model chose a tool" and "the server runs
-//! the tool" (a user edit, a cancellation), as the Node providers did with an
-//! `await` before replying.
+//! the tool" (a user edit, a cancellation).
 //!
 //! ```no_run
 //! # use minarbot_testkit::{gate::ModelGate, model::ScriptedModel, prelude::*};

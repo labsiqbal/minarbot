@@ -25,9 +25,8 @@ fn results(request: &ModelRequest) -> Vec<Value> {
 }
 
 /// The server's done check: after a turn that saved files without a recorded
-/// check, it asks once more with a "One verification reminder" message. The
-/// Node API runtime put that reminder in the system prompt and kept the tool
-/// results, so the Node providers answered it with their final text.
+/// check, it asks once more with a "One verification reminder" message, which
+/// the scripted providers answer with their final text.
 fn reminder(request: &ModelRequest) -> bool {
     request
         .last_user_text()
@@ -475,7 +474,7 @@ async fn routine_tools_recover_from_invalid_arguments_preserve_owner_scope_and_k
     );
     lock(&state).mode = "foreign".into();
     run(direct.clone(), None, "done").await?;
-    // Over MCP a refusal carries its status (400) next to the Node error text.
+    // Over MCP a refusal carries its status (400) next to the error text.
     ensure!(
         last(&state) == json!([{"error": "Routine not found for this agent.", "status": 400}]),
         "foreign {}",
@@ -779,7 +778,7 @@ async fn generated_text_artifacts_persist_across_interruption_without_duplicate_
     let earlier = new_id();
     app.post(&turns, json!({"id": earlier, "text": "Earlier task"}))
         .await?;
-    // Stays open, like the Node provider's unanswered response.
+    // The provider response stays unanswered.
     let _held = model.parked().await?;
     let earlier_row = row(&app, &turns, &earlier).await?;
     app.post(

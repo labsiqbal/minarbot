@@ -1,8 +1,7 @@
 //! Closure-backed HTTP server on loopback for external services.
 //!
-//! Node cases stood up ad-hoc `http.createServer` fakes for remote MCP
-//! servers, Composio and similar services. [`HttpStub`] is the Rust
-//! equivalent: a closure answers every request ([`StubRequest`] in,
+//! [`HttpStub`] stands in for remote MCP servers, Composio and similar
+//! services: a closure answers every request ([`StubRequest`] in,
 //! [`StubResponse`] out), and every request is recorded.
 
 use crate::Result;
@@ -86,7 +85,7 @@ pub enum StubResponse {
     /// Status, content type and body.
     Body(u16, String, Vec<u8>),
     /// Send the status line and headers, then abort the body: the client
-    /// loses the reply (the Node fixtures' `res.destroy()`).
+    /// loses the reply.
     Lost,
 }
 

@@ -220,8 +220,7 @@ async fn guide_infrastructure_requires_approval_and_keeps_credentials_out_of_rep
         .env("MINARBOT_LAUNCHER_ENV_FILE", env_file.to_string_lossy())
         // The SSH askpass socket lives in `$TMPDIR/minarbot-ssh-<id>/`; the
         // kit's per-test TMPDIR makes that path exceed the 108-byte Unix
-        // socket limit, so this server uses the system temp directory like
-        // the Node test did.
+        // socket limit, so this server uses the system temp directory.
         .env("TMPDIR", std::env::temp_dir().to_string_lossy());
     let app = root.start(config).await?;
     let local = app.origin().to_owned();

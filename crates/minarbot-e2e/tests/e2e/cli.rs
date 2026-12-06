@@ -12,8 +12,8 @@ use minarbot_testkit::{
 };
 use std::time::Duration;
 
-/// `--timeout` for CLI waits that should settle; the Node suite used 3-5 s,
-/// which a loaded shared host can exceed. Expiry itself is tested with 1 s.
+/// `--timeout` for CLI waits that should settle, generous because a loaded
+/// shared host can take several seconds. Expiry itself is tested with 1 s.
 const WAIT_SECONDS: &str = "30";
 
 /// Owned CLI arguments from mixed `&str`, `String` and numbers.
@@ -245,7 +245,7 @@ async fn script_cli_discovers_only_grants_sends_once_waits_preserves_retry_id_an
     let pending = cli.run(&["run", &a, "HOLD"]).await?;
     code(&pending, 0, "pending run")?;
     let pending_id = id(&pending.json)?;
-    // Cancel an in-flight provider request, as the Node case assumed.
+    // Cancel an in-flight provider request: wait until it reaches the model.
     until("pending turn reaches the model", || async {
         Ok((model.calls() == 6).then_some(()))
     })

@@ -283,8 +283,7 @@ async fn scoped_auto_recall_history_reflection_and_standing_answer_refresh() -> 
         seen(&script, "Orchid cabinet restored?")?.contains("north cabinet"),
         "restored note not recalled"
     );
-    // The Node case minted an MCP session and called the tools directly;
-    // here the turn's own MCP session is used through the harness.
+    // The turn's own MCP session reaches the memory tools through the harness.
     run(&app, &scope, "Use memory tools").await?;
     let offered = script.lock().map_err(|_| "script")?.offered.clone();
     for name in MEMORY_TOOLS {

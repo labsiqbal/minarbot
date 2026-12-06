@@ -1140,11 +1140,9 @@ async fn rust_key_replacement_and_removal_reset_identity_grants_policies_and_pen
             name: tool_name("GMAIL_SEND_EMAIL"),
             arguments: "{\"target\":\"fixture\"}".into(),
         }]));
-        // #87: the Node API runtime kept the tool list it offered when the turn
-        // began, so the held call was refused after the reset. A harness call
-        // resolves the tools again over MCP; after the reset and the new grant
-        // the write is offered for the new installation and waits for
-        // approval. Deny it and prove nothing was sent.
+        // A harness call resolves the tools again over MCP; after the reset
+        // and the new grant the write is offered for the new installation and
+        // waits for approval. Deny it and prove nothing was sent.
         let card = app
             .wait_row(&turns, &stale, |row| {
                 row["approvals"]

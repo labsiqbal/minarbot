@@ -77,7 +77,7 @@ fn match_offsets(text: &str, query: &str) -> Vec<(u32, u32)> {
     if query.trim_matches(js_space).is_empty() {
         return Vec::new();
     }
-    // The browser's Unicode case folding decides what matches, as it did before the port.
+    // The browser's Unicode case folding decides what matches.
     let pattern = js_sys::RegExp::new(&escape(query), "giu");
     let matches = js_sys::JsString::from(text).match_all(&pattern);
     let mut offsets = Vec::new();

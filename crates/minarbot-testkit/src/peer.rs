@@ -1,5 +1,5 @@
-//! Computer bridges for paired machines (the Node `peerTokenIssuer` option
-//! and the computer bridge's `peer-http`).
+//! Computer bridges for paired machines (peer token operations and the
+//! computer bridge's `peer-http`).
 //!
 //! With a computer bridge configured, the server sends peer HTTP and peer
 //! token operations through it. [`PeerBridge::start`] answers them:
@@ -9,7 +9,7 @@
 //!   was started with one ([`PeerBridge::issuer`]), else `null` so the server
 //!   falls back to its own stored tokens,
 //! - `peer-http` -> forwards the request to a loopback peer and returns
-//!   `{status, headers, body(base64)}`, like the Node bridge.
+//!   `{status, headers, body(base64)}`.
 //!
 //! Combine it with [`crate::server::start_pair`] and
 //! [`crate::Server::refresh_machines`]. Paired servers call each other's
@@ -49,7 +49,7 @@ impl PeerBridge {
         Self::with_issuer(false).await
     }
 
-    /// Bridge with a recording issuer (the Node `fakePeerTokenIssuer`).
+    /// Bridge with a recording peer token issuer.
     pub async fn issuer() -> Result<Self> {
         Self::with_issuer(true).await
     }

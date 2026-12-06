@@ -27,7 +27,7 @@ fn locked<T>(state: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     }
 }
 
-/// The Node `mockLauncher`: status, and apply commands that keep one digest per request ID.
+/// Mock launcher: status, and apply commands that keep one digest per request ID.
 async fn mock_launcher(
     directory: &std::path::Path,
 ) -> Result<(MockLauncher, Arc<Mutex<HashMap<String, String>>>)> {
@@ -52,8 +52,7 @@ async fn mock_launcher(
     Ok((launcher, commands))
 }
 
-/// Bridge hook recording peer tokens from pairing traffic, as the Node test
-/// recorded them from `fetch`.
+/// Bridge hook recording peer tokens from pairing traffic.
 fn token_capture(tokens: Arc<Mutex<Vec<String>>>) -> Extra {
     Arc::new(move |operation: &str, args: &Value| {
         if operation != "peer-http" {

@@ -5,8 +5,8 @@
 //! remote machine or CDN), forward to a live server with
 //! [`Exchange::forward`] and pass the reply through, rewrite it, stream it
 //! slowly, cut it off mid-body, or drop the connection without answering.
-//! This replaces the ad hoc `node:http` proxies of the Node peer suites
-//! (throttled links, lost replies, origin rewriting, port takeover).
+//! Peer suites use it for throttled links, lost replies, origin rewriting
+//! and port takeover.
 
 use crate::Result;
 pub use futures_util::stream::BoxStream;
@@ -61,7 +61,7 @@ impl Exchange {
 
     /// Send the same request to `origin` (for example a restarted server)
     /// and return the reply headers with a streaming body. `Host` follows
-    /// the target, as the Node proxies set it.
+    /// the target.
     pub async fn forward(&self, origin: &str) -> Result<Upstream> {
         let method = reqwest::Method::from_bytes(self.method.as_bytes())?;
         let mut request = client()?.request(method, format!("{origin}{}", self.path));
@@ -236,7 +236,7 @@ pub async fn next(stream: &mut BoxStream<'static, Result<Bytes>>) -> Option<Resu
 }
 
 /// Pass `stream` through at `rate` bytes per second, in 8 KiB parts,
-/// measured from `started` (the Node `throttle` transfer).
+/// measured from `started`.
 pub fn rate_limited(
     stream: BoxStream<'static, Result<Bytes>>,
     rate: u64,

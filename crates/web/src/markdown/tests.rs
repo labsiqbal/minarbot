@@ -1,5 +1,5 @@
-//! Parity with the TypeScript renderer this module replaced: `parity.json`
-//! holds what `marked` and the old adapter produced for each input.
+//! Parity fixtures: `parity.json` holds the expected blocks and HTML for each
+//! input, recorded from the `marked` library.
 
 use super::{blocks::markdown_blocks, html::render, Page, ParsedUrl, Urls};
 use serde_json::Value;
@@ -76,7 +76,7 @@ fn unpack(value: &Value) -> Result<String> {
     }
 }
 
-/// The fixture, from the old renderer.
+/// The parity fixture.
 fn fixture() -> Result<Value> {
     Ok(serde_json::from_str(include_str!("parity.json"))?)
 }
