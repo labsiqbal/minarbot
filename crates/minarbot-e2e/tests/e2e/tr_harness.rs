@@ -1,5 +1,4 @@
-//! Harness discovery: the Hermes probe sandbox, runtime versions and
-//! advertised models, and login-shell PATH hydration for a service launch.
+//! Harness discovery and login-shell PATH hydration for a service launch.
 
 use minarbot_testkit::{prelude::*, relay::HttpClient, server::server_binary};
 use std::{
@@ -25,81 +24,10 @@ fn choice(runtimes: &Value, runtime: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// A Hermes stand-in that checks the probe sandbox: it reads the committed
-/// install, tries to take the install lock and a generation lease, and
-/// answers `initialize` only after 2.5 s.
-const HERMES: &str = r#"#!/bin/sh
-install="$HOME/.hermes/installs/fixture"
-[ "$(cat "$install/facts.json")" = committed ] || exit 1
-printf 'probe lock' > "$install/.install.lock" || exit 1
-: > "$install/environments/fixture/.leases/probe" || exit 1
-[ "${HERMES_YOLO_MODE:-}" = 0 ] && [ "${HERMES_ACP_SKIP_CONFIGURED_MCP:-}" = 1 ] && [ "${HERMES_DISABLE_LAZY_INSTALLS:-}" = 1 ] || exit 1
-if [ "$#" = 1 ] && [ "$1" = --version ]; then printf 'hermes 0.22.2\n'; exit 0; fi
-[ "$#" = 1 ] && [ "$1" = acp ] || exit 1
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"initialize"'*)
-      id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
-      sleep 2.5
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"authMethods":[{"type":"agent"}],"models":[]}}\n' "$id";;
-  esac
-done
-"#;
-
-#[tokio::test]
-async fn hermes_probes_read_the_host_install_without_changing_it() -> Result<()> {
-    let root = TestRoot::new()?;
-    let dir = root.dir("hermes")?;
-    let home = dir.join("home");
-    let install = home.join(".hermes/installs/fixture");
-    let generation = install.join("environments/fixture");
-    let leases = generation.join(".leases");
-    let lock = install.join(".install.lock");
-    fs::create_dir_all(&leases)?;
-    fs::write(install.join("facts.json"), "committed")?;
-    fs::write(generation.join(".lease-managed"), "")?;
-    fs::write(&lock, "host lock")?;
-    script(&dir.join("hermes"), HERMES)?;
-    let app = root
-        .start(
-            ServerConfig::new()
-                .path_prefix(&dir)
-                .env("HOME", home.display().to_string()),
-        )
-        .await?;
-    let runtimes = app.get("/api/runtimes").await?;
-    let hermes = choice(&runtimes, "hermes");
-    ensure!(
-        hermes
-            == json!({"runtime": "hermes", "available": true, "version": "hermes 0.22.2",
-                "signedIn": true, "models": [], "reason": null, "label": "Hermes", "enabled": true}),
-        "hermes choice: {hermes}"
-    );
-    ensure!(
-        fs::read_to_string(&lock)? == "host lock",
-        "the probe changed the host install lock"
-    );
-    let leased: Vec<_> = fs::read_dir(&leases)?.collect::<std::io::Result<_>>()?;
-    ensure!(
-        leased.is_empty(),
-        "the probe left a lease in the host install: {leased:?}"
-    );
-    Ok(())
-}
-
-/// An ACP-style harness whose version spans lines and tabs and whose models
-/// come from both `models` and nested, partly duplicate `configOptions`.
-const REHEARSAL: &str = r#"#!/bin/sh
-for arg; do [ "$arg" = --version ] && { printf 'fixture\nversion\t1\n'; exit 0; }; done
-result='{"protocolVersion":1,"models":{"availableModels":[{"modelId":"first","name":"First"}]},"configOptions":[{"category":"model","options":[{"value":"second","name":"Second"},{"options":[{"value":"first","name":"Duplicate"},{"value":"third","name":"Third"}]}]}]}'
-while IFS= read -r line; do
-  id=$(printf '%s\n' "$line" | sed -n 's/^{.*"id":\([0-9][0-9]*\|"[^"]*"\).*/\1/p')
-  if [ -n "$id" ]; then
-    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
-  else
-    printf '{"jsonrpc":"2.0","result":%s}\n' "$result"
-  fi
-done
+const VERSION: &str = r#"#!/bin/sh
+if [ "$1" = --version ]; then
+  printf 'fixture\nversion\t1\n'
+fi
 "#;
 
 /// The tightest finite cgroup v2 memory limit of this process, which the
@@ -117,32 +45,18 @@ fn cgroup_memory_limit(total: Option<u64>) -> Option<u64> {
 }
 
 #[tokio::test]
-async fn folder_browser_and_runtime_discovery_retain_json_strings_and_advertised_models(
-) -> Result<()> {
+async fn folder_browser_and_runtime_discovery_retain_json_strings() -> Result<()> {
     let root = TestRoot::new()?;
-    let dir = root.dir("rehearsal")?;
+    let dir = root.dir("runtime-discovery")?;
     let home = dir.join("home");
     fs::create_dir_all(home.join("Folder"))?;
     let executable = dir.join("fake-harness");
-    script(&executable, REHEARSAL)?;
-    let mut config = ServerConfig::new().env("HOME", home.display().to_string());
-    for runtime in [
-        "codex",
-        "claude",
-        "hermes",
-        "antigravity",
-        "grok",
-        "pi",
-        "opencode",
-        "gemini",
-        "kiro",
-    ] {
-        config = if runtime == "codex" || runtime == "grok" {
-            config.executable(runtime, &executable)
-        } else {
-            config.executable(runtime, "/missing-harness")
-        };
-    }
+    script(&executable, VERSION)?;
+    let config = ServerConfig::new()
+        .env("HOME", home.display().to_string())
+        .executable("codex", &executable)
+        .executable("claude", "/missing-harness")
+        .executable("antigravity", "/missing-harness");
     let app = root.start(config).await?;
     let folders = app.get("/api/project-folders").await?;
     ensure!(
@@ -157,12 +71,15 @@ async fn folder_browser_and_runtime_discovery_retain_json_strings_and_advertised
         "codex version: {}",
         choice(&runtimes, "codex")
     );
+    let kinds: Vec<_> = runtimes["choices"]
+        .as_array()
+        .ok_or("runtime choices")?
+        .iter()
+        .map(|row| &row["runtime"])
+        .collect();
     ensure!(
-        choice(&runtimes, "grok")["models"]
-            == json!([{"id": "first", "label": "First"}, {"id": "second", "label": "Second"},
-                {"id": "third", "label": "Third"}]),
-        "grok models: {}",
-        choice(&runtimes, "grok")
+        kinds == ["codex", "claude", "antigravity"],
+        "runtimes: {runtimes}"
     );
     let peer_tokens = app.get("/api/mcp-server/peer-tokens").await?;
     ensure!(

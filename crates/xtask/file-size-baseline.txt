@@ -20,7 +20,7 @@
 1767 crates/minarbot-codegraph/src/tsjs/extractors.rs
 1218 crates/minarbot-codegraph/src/tsjs/mod.rs
 1079 crates/minarbot-e2e/tests/e2e/agent_create.rs
-1327 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
+1319 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
 2037 crates/minarbot-e2e/tests/e2e/cli.rs
 1477 crates/minarbot-e2e/tests/e2e/fx_composio.rs
 1402 crates/minarbot-e2e/tests/e2e/fx_delegation.rs
@@ -28,7 +28,7 @@
 1769 crates/minarbot-e2e/tests/e2e/fx_tools.rs
 991 crates/minarbot-e2e/tests/e2e/fx_waits.rs
 1101 crates/minarbot-e2e/tests/e2e/harness.rs
-1686 crates/minarbot-e2e/tests/e2e/pd_local_projects.rs
+1685 crates/minarbot-e2e/tests/e2e/pd_local_projects.rs
 1506 crates/minarbot-e2e/tests/e2e/pd_rust_desktop_http.rs
 910 crates/minarbot-e2e/tests/e2e/pr_github.rs
 1594 crates/minarbot-e2e/tests/e2e/pr_hub/cases.rs
@@ -65,10 +65,9 @@
 1482 crates/minarbot-server/src/connectors/composio.rs
 804 crates/minarbot-server/src/data.rs
 995 crates/minarbot-server/src/data/agents.rs
-1151 crates/minarbot-server/src/data/provider_instances.rs
+1135 crates/minarbot-server/src/data/provider_instances.rs
 1592 crates/minarbot-server/src/files/git_writes.rs
 933 crates/minarbot-server/src/files/writes.rs
-821 crates/minarbot-server/src/harness/process.rs
 907 crates/minarbot-server/src/hub/node.rs
 1491 crates/minarbot-server/src/hub/tests.rs
 919 crates/minarbot-server/src/main.rs
@@ -82,7 +81,7 @@
 908 crates/minarbot-testkit/src/fake/gateway.rs
 1149 crates/minarbot-testkit/src/fake/native.rs
 972 crates/minarbot-testkit/src/server.rs
-1428 crates/minarbot-testkit/tests/fakes.rs
+1209 crates/minarbot-testkit/tests/fakes.rs
 1056 crates/web/src/agent_profile/form.rs
 1463 crates/web/src/automation/calendar.rs
 1476 crates/web/src/automation/routines.rs

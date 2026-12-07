@@ -9,7 +9,7 @@ use crate::{fakes, new_id, Result, Server};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-/// `POST /api/provider-instances` for `kind` (`codex`, `claude`, `acp`, ...)
+/// `POST /api/provider-instances` for `kind` (`codex`, `claude`, or `antigravity`)
 /// running `binary`. Returns the saved instance.
 pub async fn create_instance(
     app: &Server,
@@ -31,7 +31,6 @@ pub async fn fake_instance(app: &Server, instance: &str, fake: fakes::Fake) -> R
     let kind = match fake {
         fakes::Fake::Codex | fakes::Fake::Gateway => "codex",
         fakes::Fake::Claude => "claude",
-        fakes::Fake::Acp => "acp",
         fakes::Fake::Ssh | fakes::Fake::Tailscale => return Err("not a provider fake".into()),
     };
     create_instance(app, instance, kind, fakes::path(fake)?).await

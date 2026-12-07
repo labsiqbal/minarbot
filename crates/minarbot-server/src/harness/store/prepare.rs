@@ -97,13 +97,9 @@ fn instructions(ctx: &TurnContext<'_>, native_model: &str) -> Result<String> {
 /// fails to start is logged and left out.
 async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Server>> {
     let TurnContext {
-        state,
-        turn,
-        runtime,
-        phase,
-        ..
+        state, turn, phase, ..
     } = *ctx;
-    let codegraph = if runtime == "pi" || phase != "answer" {
+    let codegraph = if phase != "answer" {
         None
     } else {
         let project = {

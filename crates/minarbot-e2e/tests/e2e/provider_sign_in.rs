@@ -229,7 +229,7 @@ async fn detected_offers_each_installed_kind_until_it_has_an_instance() -> Resul
         .start(
             ServerConfig::new()
                 .executable("claude", fakes::path(Fake::Claude)?)
-                .executable("hermes", fakes::path(Fake::Acp)?),
+                .executable("codex", fakes::path(Fake::Codex)?),
         )
         .await?;
     let detected = app
@@ -245,7 +245,7 @@ async fn detected_offers_each_installed_kind_until_it_has_an_instance() -> Resul
         .unwrap_or_default();
     // Claude comes first, so setup picks it before other usable kinds.
     ensure!(
-        kinds == [json!("claude"), json!("hermes")],
+        kinds == [json!("claude"), json!("codex")],
         "detected: {detected}"
     );
     let claude = row(&detected, "claude")?;
@@ -255,12 +255,10 @@ async fn detected_offers_each_installed_kind_until_it_has_an_instance() -> Resul
             && claude["auth"]["status"] == "unauthenticated",
         "claude: {detected}"
     );
-    let hermes = row(&detected, "hermes")?;
+    let codex = row(&detected, "codex")?;
     ensure!(
-        hermes["displayName"] == "Hermes"
-            && hermes["installed"] == true
-            && hermes["enabled"] == true,
-        "hermes: {detected}"
+        codex["displayName"] == "Codex" && codex["installed"] == true && codex["enabled"] == true,
+        "codex: {detected}"
     );
 
     // An instance of the kind under any ID stops the offer.
@@ -278,50 +276,6 @@ async fn detected_offers_each_installed_kind_until_it_has_an_instance() -> Resul
         row(&detected, "claude").is_err(),
         "still offered: {detected}"
     );
-    ensure!(
-        row(&detected, "hermes").is_ok(),
-        "hermes dropped: {detected}"
-    );
-    Ok(())
-}
-
-/// An instance whose ID is its kind is an ordinary instance: it can be
-/// deleted, and the installed kind is offered again.
-#[tokio::test]
-async fn an_instance_named_after_its_kind_can_be_deleted() -> Result<()> {
-    let root = TestRoot::new()?;
-    let app = root
-        .start(ServerConfig::new().executable("pi", fakes::path(Fake::Acp)?))
-        .await?;
-    let created = app
-        .post_expect(
-            "/api/provider-instances",
-            json!({"id": new_id(), "instanceId": "pi", "kind": "pi", "displayName": "Pi",
-                "enabled": true}),
-            201,
-        )
-        .await?;
-    let detected = app
-        .get_expect("/api/provider-instances/detected", 200)
-        .await?;
-    ensure!(
-        row(&detected, "pi").is_err(),
-        "offered while added: {detected}"
-    );
-    app.post_expect(
-        "/api/provider-instances/pi/delete",
-        json!({"id": new_id(), "instanceId": "pi", "revision": created["revision"]}),
-        200,
-    )
-    .await?;
-    let list = app.get("/api/provider-instances").await?;
-    ensure!(row(&list, "pi").is_err(), "not deleted: {list}");
-    let detected = app
-        .get_expect("/api/provider-instances/detected", 200)
-        .await?;
-    ensure!(
-        row(&detected, "pi").is_ok(),
-        "not offered again: {detected}"
-    );
+    ensure!(row(&detected, "codex").is_ok(), "codex dropped: {detected}");
     Ok(())
 }

@@ -39,37 +39,17 @@ impl std::ops::Sub for Usage {
 }
 
 impl Usage {
-    /// Usage whose input count leaves out cache reads and writes, as Claude
-    /// Code and Pi report it.
-    fn uncached(usage: &Value, keys: [&str; 4]) -> Option<Usage> {
-        let [input, output, read, write] = keys;
-        let cache_read = usage[read].as_i64().unwrap_or(0);
-        let cache_write = usage[write].as_i64().unwrap_or(0);
+    /// Claude Code's `result` sums the prompt's model calls. Its input count
+    /// excludes cache reads and writes.
+    pub(super) fn claude(usage: &Value) -> Option<Usage> {
+        let cache_read = usage["cache_read_input_tokens"].as_i64().unwrap_or(0);
+        let cache_write = usage["cache_creation_input_tokens"].as_i64().unwrap_or(0);
         Some(Usage {
-            input: usage[input].as_i64()? + cache_read + cache_write,
-            output: usage[output].as_i64()?,
+            input: usage["input_tokens"].as_i64()? + cache_read + cache_write,
+            output: usage["output_tokens"].as_i64()?,
             cache_read,
             cache_write,
         })
-    }
-
-    /// Claude Code's `result` usage, which already sums the prompt's model
-    /// calls.
-    pub(super) fn claude(usage: &Value) -> Option<Usage> {
-        Self::uncached(
-            usage,
-            [
-                "input_tokens",
-                "output_tokens",
-                "cache_read_input_tokens",
-                "cache_creation_input_tokens",
-            ],
-        )
-    }
-
-    /// The usage of one Pi assistant message, that is one model call.
-    pub(super) fn pi(usage: &Value) -> Option<Usage> {
-        Self::uncached(usage, ["input", "output", "cacheRead", "cacheWrite"])
     }
 
     /// A Codex `TokenUsageBreakdown`, whose `inputTokens` already includes
@@ -101,7 +81,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn claude_and_pi_input_includes_the_cache() {
+    fn claude_input_includes_the_cache() -> crate::db::Result<()> {
         let claude = json!({"input_tokens": 4, "output_tokens": 348,
             "cache_read_input_tokens": 33552, "cache_creation_input_tokens": 33781});
         assert_eq!(
@@ -113,17 +93,8 @@ mod tests {
                 cache_write: 33781
             })
         );
-        let pi = json!({"input": 3, "output": 5, "cacheRead": 7});
-        assert_eq!(
-            Usage::pi(&pi),
-            Some(Usage {
-                input: 10,
-                output: 5,
-                cache_read: 7,
-                cache_write: 0
-            })
-        );
         assert_eq!(Usage::claude(&json!({"output_tokens": 1})), None);
+        Ok(())
     }
 
     #[test]

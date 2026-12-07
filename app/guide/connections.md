@@ -1,6 +1,6 @@
 # AI connections
 
-Open [[settings.providers]] and choose **Add provider**: Codex, Claude, Hermes, Antigravity, Grok, Pi, OpenCode, Gemini or Kiro. Codex signs in with **Continue with ChatGPT** and Claude with **Sign in with Claude**. Every provider also has **Configure manually**. The "On this machine" group lists installed providers to **Add**. A provider's detail has Status (**Re-check**, **Sign in**), Runtime (config directory and launch arguments), Environment variables (each can be secret), an **Enable** switch and **Delete instance**. In an agent, choose the **Provider**, then a **Model** and its options.
+Open [[settings.providers]] and choose **Add provider** to add Codex, Claude or Antigravity. Codex signs in with **Continue with ChatGPT** and Claude with **Sign in with Claude**. Every provider also has **Configure manually**. The "On this machine" group lists installed providers to **Add**. A provider's detail has Status (**Re-check**, **Sign in**), Runtime (config directory and launch arguments), Environment variables (each can be secret), an **Enable** switch and **Delete instance**. In an agent, choose the **Provider**, then a **Model** and its options.
 
 # Connected apps
 

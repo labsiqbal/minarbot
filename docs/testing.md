@@ -58,7 +58,7 @@ one module per area.
 | `workspace` | `TempWorkspace`. |
 | `browser` | `smoke` runs a UI journey in headless Chrome over CDP and fails it on console errors, exceptions and failed or 4xx/5xx requests, saving a screenshot. `Browser` has `phone` (a mobile viewport with touch), `goto`, `reload`, `find`/`find_in` (role and exact accessible name), `query`, `gone`, `click`, `double_click`, `drag` (a left-button drag sideways), `fill`, `select`, `key` (named keys, `Shift+` for Shift), `wait_text`, `wait_no_text`, `text`, `evaluate`, `problems`/`take_problems` and `screenshot`. `client_dist` is the built Leptos client for the `dist` option. |
 | `model` | `ScriptedModel`: an OpenAI-compatible model that tests script with `push(Reply)` or `respond(closure)`. `Reply` covers `text`, `deltas`, `tool`, `tool_call`, `tool_calls`, `status`, `hold`, `.usage`, `.delay` and `.finish_reason`. It also serves `catalog` and `fail_catalog`, and records requests through `requests`, `calls`, `wait_calls` and `held`. |
-| `fakes` | Paths to `Fake::{Codex, Claude, Acp, Gateway}`, `install` (hard-link a peer into a test folder, so a test can delete it; remove it before writing a replacement), and `native_log`, `acp_log`, `gateway_log`, `turns`. |
+| `fakes` | Paths to `Fake::{Codex, Claude, Gateway}`, `install` (hard-link a peer into a test folder, so a test can delete it; remove it before writing a replacement), and `native_log`, `gateway_log`, `turns`. |
 | `issuer` | `SessionIssuer` records MCP session mints and revocations and issues the fixed token `SESSION_TOKEN`. |
 | `providers` | `create_instance`, `fake_instance`, and `AgentSpec` (agent bound to an instance) through `/api/provider-instances` and `/api/agents`. |
 | `push` | `FakePush`: fake APNs (HTTP/2), OAuth2 token and FCM v1 endpoints that record requests and answer per device token (`answer`); `configure` writes test-only credentials to `data/push` and points the server at the fake. `apns_claims` and `fcm_assertion_claims` verify the signed tokens. |
@@ -162,11 +162,11 @@ overrides the directory).
 
 ## Fake peers
 
-The fake peers stand in for Codex, Claude Code, ACP engines and the model
+The fake peers stand in for Codex, Claude Code and the model
 gateway. Tests script them with the prompt keywords below. Each one fails
 (exit 1, message on stderr) when the server breaks a contract it checks. The kit sets
 `MINARBOT_HARNESS_CANARY` in every server environment: the native peers fail
-when it reaches them, and `fake-acp` logs it. Every item below is implemented
+when it reaches them. Every item below is implemented
 and proven by `crates/minarbot-testkit/tests/fakes.rs` (the ID is in the test
 name) and, where listed, end to end by an e2e module.
 
@@ -201,23 +201,6 @@ name) and, where listed, end to end by an e2e module.
 | N27 | Codex `LARGE_ITEM`: an `imageGeneration` item with a 3.2 MB base64 `result`, then the default turn; a later `thread/resume` without `excludeTurns: true` returns that item in `thread.turns`. | `large_codex_image...` |
 | N28 | Codex `turn/steer` naming `fake-turn` while a turn runs answers `{turnId}` and logs `{steer, taken: true}`; after `turn/completed`, or in a `STEER_LATE` turn, it answers `-32600` "no active turn to steer". Proven end to end only. | `harness::steer::*::codex` |
 | N29 | Claude `user` input with a `uuid` while a reply runs: `command_lifecycle` `started` for it and a logged steer. Otherwise, or in a `STEER_LATE` turn, it starts the next reply once the current one sent its `result`. Proven end to end only. | `harness::steer::*::claude` |
-
-| ID | `fake-acp` | E2E |
-| --- | --- | --- |
-| A1 | `--help`, `--version`. | - |
-| A2 | `initialize` with auth methods, `loadSession`, HTTP MCP and models. | goals |
-| A3 | `session/new`; `session/load` first replays a historic chunk that must not reach the transcript. | - |
-| A4 | A prompt without `session/set_mode default` exits 2. | - |
-| A5 | Default prompt: text, a pending tool, `session/request_permission` (once, persistent, deny), tool status by choice, `Final answer.`. | - |
-| A6 | `FILES`: writing outside and reading through a link must fail; writing and reading inside must succeed, otherwise exit 4. | - |
-| A7 | `READONLY`: the write must fail, otherwise exit 5. | - |
-| A8 | `CRASH`: partial text, then exit 3. `INVALID`: prints `bad json`. | - |
-| A9 | `TREE`: detached child that survives TERM, pid in `child-pid`. `WAIT`: waits. | - |
-| A10 | `session/cancel`: token on stderr, `cancel-received` file, prompt ends `cancelled`. | - |
-| A11 | Unknown method -> `-32601`. | - |
-| A12 | `fake-acp-log.jsonl` with the leaked canary, if any. | goals |
-| A13 | Pi RPC: `prompt` and `extension_ui_response` flow, `get_state` and models; `--append-system-prompt` without `--extension` fails. | - |
-| A14 | Judge mode (`fs.readTextFile: false`): session `judge`, no MCP servers allowed, `met` verdict. Work prompts with `ACP_READY` answer `ACP_READY`. | `goals::acp_work_and_judge...` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |

@@ -1,5 +1,4 @@
-//! Harnesses that speak the Agent Client Protocol: launch arguments, session
-//! setup, prompts and stream events.
+//! Antigravity session setup, prompts and stream events over ACP.
 
 use super::approval::approve;
 use super::execute::{Flow, Stream, TurnContext};
@@ -13,25 +12,9 @@ use crate::harness::{
 use crate::mcp::codegraph;
 use crate::web::Failure;
 use serde_json::{json, Value};
-use std::path::Path;
 
-pub(in crate::harness) fn acp_args(runtime: &str, path: &Path) -> Vec<String> {
-    match runtime {
-        "hermes" if path.file_name().is_some_and(|v| v == "hermes-acp") => vec![],
-        "grok" => vec![
-            "--permission-mode".into(),
-            "default".into(),
-            "agent".into(),
-            "stdio".into(),
-        ],
-        "gemini" => vec!["--experimental-acp".into()],
-        "kiro" => vec![
-            "acp".into(),
-            "--agent-engine=v3".into(),
-            "--auth-method=cli".into(),
-        ],
-        _ => vec!["acp".into()],
-    }
+pub(in crate::harness) fn acp_args() -> Vec<String> {
+    vec!["acp".into()]
 }
 
 /// Initializes the harness and opens or loads its session. Returns the session
@@ -67,10 +50,9 @@ pub(super) async fn start(
             "Harness does not support ACP protocol version 1.",
         ));
     }
-    if runtime == "antigravity"
-        && init["authMethods"]
-            .as_array()
-            .is_some_and(|v| v.iter().any(|v| v["id"] == "oauth-personal"))
+    if init["authMethods"]
+        .as_array()
+        .is_some_and(|v| v.iter().any(|v| v["id"] == "oauth-personal"))
     {
         rpc(
             process,
@@ -103,11 +85,8 @@ pub(super) async fn start(
         .clone()
         .unwrap_or_else(|| string(&setup, "sessionId").into());
     if !memory && !session.is_empty() && session.len() <= 256 {
-        let mut params = json!({"sessionId":session});
-        if runtime == "grok" {
-            params["_meta"] = json!({"cancelTrigger":"ctrl_c"});
-        }
-        *notification = Some(json!({"jsonrpc":"2.0","method":"session/cancel","params":params}));
+        *notification =
+            Some(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}));
     }
     let models = setup["models"]["availableModels"]
         .as_array()

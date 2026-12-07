@@ -86,71 +86,16 @@ pub(crate) fn models(value: &Value) -> Value {
     )
 }
 
-pub async fn probe(
-    path: &std::path::Path,
-    runtime: &str,
-    hydrated_path: &str,
-) -> Option<(bool, Value, Value)> {
+pub async fn probe(path: &std::path::Path, hydrated_path: &str) -> Option<(bool, Value)> {
     let home = process::ProbeHome::new().ok()?;
-    let mut process = home.launch(
-        path,
-        &if runtime == "pi" {
-            vec![
-                "--mode".into(),
-                "rpc".into(),
-                "--offline".into(),
-                "--no-extensions".into(),
-                "--no-session".into(),
-            ]
-        } else {
-            store::acp_args(runtime, path)
-        },
-        runtime,
-        hydrated_path,
-    )?;
-    if runtime == "pi" {
-        process
-            .send(json!({"id":1,"type":"get_state"}))
-            .await
-            .ok()?;
-        let state = tokio::time::timeout(Duration::from_secs(2), process.next())
-            .await
-            .ok()?
-            .ok()?;
-        if state["success"] != true {
-            return None;
-        }
-        process
-            .send(json!({"id":2,"type":"get_available_models"}))
-            .await
-            .ok()?;
-        let models = tokio::time::timeout(Duration::from_secs(2), process.next())
-            .await
-            .ok()?
-            .ok()?;
-        return Some((true,Value::Null,json!(models["data"]["models"].as_array().into_iter().flatten().map(|m|json!({"id":format!("{}/{}",string(m,"provider"),string(m,"id")),"label":m["name"]})).collect::<Vec<_>>())));
-    }
+    let mut process = home.launch(path, &store::acp_args(), hydrated_path)?;
     process.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"minarbot","version":"0.1.0"},"clientCapabilities":{"terminal":false}}})).await.ok()?;
-    let budget = if runtime == "hermes" {
-        process::HERMES_STARTUP
-    } else {
-        Duration::from_secs(15)
-    };
-    let value = tokio::time::timeout(budget, process.next())
+    let value = tokio::time::timeout(Duration::from_secs(15), process.next())
         .await
         .ok()?
         .ok()?;
     Some((
         value["result"]["protocolVersion"] == 1,
-        if runtime == "hermes" {
-            json!(value["result"]["authMethods"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|m| m["type"] == "agent"))
-        } else {
-            Value::Null
-        },
         models(&value["result"]),
     ))
 }

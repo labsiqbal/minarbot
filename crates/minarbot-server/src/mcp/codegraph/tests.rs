@@ -42,7 +42,7 @@ fn configs(server: Option<&Server>) -> [Value; 3] {
     let mut acp = json!({"mcpServers":[{"name":"minarbot","type":"http"}]});
     Server::configure(server, "claude", &mut claude);
     Server::configure(server, "codex", &mut codex);
-    Server::configure(server, "gemini", &mut acp);
+    Server::configure(server, "antigravity", &mut acp);
     [
         claude["mcpServers"]["codegraph"].clone(),
         codex["config"]["mcp_servers"]["codegraph"].clone(),

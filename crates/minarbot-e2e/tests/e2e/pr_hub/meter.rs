@@ -202,13 +202,13 @@ async fn capped_hub_turn_refuses_unsupported_provider_before_launch() -> Result<
             config.model(&model)
         })
         .await?;
-    providers::create_instance(&node.app, "unsupported", "hermes", fakes::path(Fake::Acp)?).await?;
+    providers::fake_instance(&node.app, "unmetered-codex", Fake::Codex).await?;
     node.app
         .post(
             &format!("/api/agents/{}/edit", node.local_agent()),
             json!({"id": new_id(), "revision": node.agent["revision"], "name": node.agent["name"],
             "model": node.agent["model"], "instructions": node.agent["instructions"],
-            "providerInstance": "unsupported", "confirmRuntime": true}),
+            "providerInstance": "unmetered-codex", "confirmRuntime": true}),
         )
         .await?;
     let turn = capped(&hub, &node, 100).await?;

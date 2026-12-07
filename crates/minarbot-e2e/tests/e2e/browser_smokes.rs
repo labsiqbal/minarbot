@@ -189,11 +189,13 @@ async fn setup_keeps_agent_draft_on_back_and_creates_a_project_on_phone() -> Res
         page.click("button", "Back").await?;
         page.find("heading", "Connect a provider").await?;
         page.gone("textbox", "Name").await?;
-        minarbot_testkit::providers::create_instance(
-            &app,
-            "second-provider",
-            "hermes",
-            fakes::path(Fake::Acp)?,
+        let home = root.dir("second-provider-home")?;
+        std::fs::write(home.join(".credentials.json"), "{}")?;
+        app.post_expect(
+            "/api/provider-instances",
+            json!({"id": new_id(), "instanceId": "second-provider", "kind": "claude",
+                "displayName": "second-provider", "binaryPath": fakes::path(Fake::Claude)?, "homePath": home}),
+            201,
         )
         .await?;
         page.click("button", "Refresh providers").await?;
@@ -285,16 +287,10 @@ async fn providers_add_a_detected_cli_and_offer_it_again_after_delete() -> Resul
 async fn agent_profile_lists_the_provider_models_in_a_dropdown() -> Result<()> {
     let root = TestRoot::new()?;
     let app = start(&root).await?;
-    minarbot_testkit::providers::create_instance(
-        &app,
-        "work-hermes",
-        "hermes",
-        fakes::path(Fake::Acp)?,
-    )
-    .await?;
+    minarbot_testkit::providers::fake_instance(&app, "work-claude", Fake::Claude).await?;
     let agent = minarbot_testkit::providers::AgentSpec::new("Model Agent")
-        .field("model", "fixture-model")
-        .instance("work-hermes")
+        .field("model", "fixture-sonnet")
+        .instance("work-claude")
         .create(&app)
         .await?;
     let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
@@ -316,22 +312,22 @@ async fn agent_profile_lists_the_provider_models_in_a_dropdown() -> Result<()> {
                 )
                 .await
             },
-            |labels| labels.to_string().contains("Fixture model"),
+            |labels| labels.to_string().contains("fixture-sonnet"),
         )
         .await?;
         ensure!(
-            labels == json!(["Choose a model", "Fixture model"]),
+            labels == json!(["Choose a model", "default", "fixture-sonnet"]),
             "model options: {labels}"
         );
         let field = page.find("combobox", "Model").await?;
         let chosen = page.on(field, "function() { return this.value; }").await?;
-        ensure!(chosen == "fixture-model", "selected model: {chosen}");
+        ensure!(chosen == "fixture-sonnet", "selected model: {chosen}");
         // The provider list loads after the select; the bound instance stays chosen.
         let provider = page.find("combobox", "Provider instance").await?;
         let bound = page
             .on(provider, "function() { return this.value; }")
             .await?;
-        ensure!(bound == "work-hermes", "provider: {bound}");
+        ensure!(bound == "work-claude", "provider: {bound}");
         let lists = page
             .evaluate("document.querySelectorAll('datalist').length")
             .await?;
@@ -347,13 +343,7 @@ async fn agent_profile_lists_the_provider_models_in_a_dropdown() -> Result<()> {
 async fn setup_shows_a_failed_agent_creation_and_its_retry() -> Result<()> {
     let root = TestRoot::new()?;
     let app = start(&root).await?;
-    minarbot_testkit::providers::create_instance(
-        &app,
-        "working-provider",
-        "hermes",
-        fakes::path(Fake::Acp)?,
-    )
-    .await?;
+    minarbot_testkit::providers::fake_instance(&app, "working-provider", Fake::Claude).await?;
     browser::smoke("setup-retry", async |page: &Browser| {
         page.goto(&app.url("/")).await?;
         page.find("heading", "Set up Minarbot").await?;
@@ -411,6 +401,8 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
         page.find("heading", "Providers").await?;
         page.click("button", "Add provider").await?;
         let dialog = page.find("dialog", "Add provider").await?;
+        let kinds = page.on(dialog, "function() { return [...this.querySelectorAll('.provider-kind-tile')].map(tile => tile.textContent.trim()); }").await?;
+        ensure!(kinds == json!(["Codex", "Claude", "Antigravity"]), "provider choices: {kinds}");
         page.click_element(page.find_in("button", "Codex", Some(dialog)).await?)
             .await?;
         page.click_element(page.find_in("button", "Continue", Some(dialog)).await?)

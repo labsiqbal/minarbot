@@ -35,10 +35,6 @@ name = "fake-claude"
 path = "src/bin/fake-claude.rs"
 
 [[bin]]
-name = "fake-acp"
-path = "src/bin/fake-acp.rs"
-
-[[bin]]
 name = "fake-gateway"
 path = "src/bin/fake-gateway.rs"
 

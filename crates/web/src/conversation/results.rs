@@ -190,7 +190,23 @@ pub(super) fn follow(chat: Chat, event: web_sys::MouseEvent) {
         .and_then(|node| node.dyn_into::<web_sys::Element>().ok())
         .and_then(|node| node.closest("a[data-minarbot-result]").ok().flatten())
         .and_then(|link| link.dyn_into::<web_sys::HtmlAnchorElement>().ok());
-    let Some(url) = link.and_then(|link| web_sys::Url::new(&link.href()).ok()) else {
+    let Some(link) = link else {
+        return;
+    };
+    // A web link's `href` is the site itself; the result route it previews
+    // in is the attribute's value. Other result links are their own route.
+    let route = link
+        .get_attribute("data-minarbot-result")
+        .filter(|route| !route.is_empty());
+    let url = match route {
+        Some(route) => window()
+            .location()
+            .href()
+            .ok()
+            .and_then(|base| web_sys::Url::new_with_base(&route, &base).ok()),
+        None => web_sys::Url::new(&link.href()).ok(),
+    };
+    let Some(url) = url else {
         return;
     };
     if window().location().origin().ok().as_deref() == Some(&url.origin())

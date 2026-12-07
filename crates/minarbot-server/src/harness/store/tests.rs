@@ -11,35 +11,33 @@ use crate::harness::{
     Result,
 };
 use crate::{turns, web::Failure, AppState};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{collections::HashMap, os::unix::fs::PermissionsExt, path::Path};
 
 #[tokio::test]
-async fn idle_timeout_flushes_partial_reply_and_cancels_acp() -> crate::db::Result<()> {
+async fn idle_timeout_flushes_partial_codex_reply() -> crate::db::Result<()> {
     use std::sync::Arc;
 
     let scratch = process::ProbeHome::new()?;
-    let executable = scratch.0.join("fake-acp");
+    let executable = scratch.0.join("fake-codex");
     std::fs::write(
         &executable,
         r#"#!/bin/sh
 read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"userAgent":"fixture"}}'
 read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture","modes":{"availableModes":[{"id":"default"}]}}}'
 read -r request
-printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"fixture"}}}'
 read -r request
-printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Still working."}}}}'
-read -r cancel
-printf '%s\n' "$cancel" > cancel.json
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"turn":{"id":"turn"}}}'
+printf '%s\n' '{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"threadId":"fixture","itemId":"message","delta":"Still working."}}'
 while read -r request; do :; done
 "#,
     )?;
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "database":scratch.0.join("state.sqlite"),
-        "harness":{"executables":{"hermes":executable}},
+        "harness":{"executables":{"codex":executable}},
         "workspaces":[{"agent":"agent","directory":scratch.0,"write":true}]
     }))?;
     config.data.turn_idle_timeout_ms = Some(1000);
@@ -54,8 +52,8 @@ while read -r request; do :; done
     crate::mcp::initialize(&database.connection).map_err(|failure| failure.message)?;
     crate::computer::initialize(&database.connection)?;
     database.connection.execute_batch(
-        "INSERT INTO provider_instances(id,kind,display_name) VALUES('hermes','hermes','Hermes');
-         INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES('agent','Test','','','hermes','{}');
+        "INSERT INTO provider_instances(id,kind,display_name) VALUES('codex','codex','Codex');
+         INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES('agent','Test','','','codex','{}');
          INSERT INTO turns(id,agent,text,status,created) VALUES('turn','agent','Wait','queued','');",
     )?;
     let state = AppState {
@@ -71,16 +69,10 @@ while read -r request; do :; done
     let Err(failure) = run(&state, "turn", "", &[], "answer").await else {
         panic!("silent harness completed");
     };
-    crate::harness::settle_process(&state, "turn").await;
     assert!(
         failure.message.starts_with("No activity for 1 s."),
         "{}",
         failure.message
-    );
-    let cancel: Value = serde_json::from_slice(&std::fs::read(scratch.0.join("cancel.json"))?)?;
-    assert_eq!(
-        cancel,
-        json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"fixture"}})
     );
     let db = state
         .database
@@ -94,7 +86,7 @@ while read -r request; do :; done
 }
 
 #[tokio::test]
-async fn acp_abort_before_launch_spawns_nothing() -> crate::db::Result<()> {
+async fn abort_before_launch_spawns_nothing() -> crate::db::Result<()> {
     let db = rusqlite::Connection::open_in_memory()?;
     db.execute_batch(
         "CREATE TABLE turns(id TEXT PRIMARY KEY, status TEXT, paused INTEGER);
