@@ -1,5 +1,7 @@
 [CmdletBinding()]
 param(
+    [ValidateSet('stable', 'nightly')]
+    [string]$Channel = 'stable',
     [string]$Distro = 'Ubuntu',
     [string]$Source,
     [string]$Token,
@@ -11,7 +13,8 @@ param(
     [string]$Tag
 )
 $ErrorActionPreference = 'Stop'
-$origin = 'http://127.0.0.1:4317'
+$port = if ($Channel -eq 'nightly') { 4318 } else { 4317 }
+$origin = "http://127.0.0.1:$port"
 $installerUrl = 'https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.sh'
 
 function Get-LocalEnvironment {
@@ -58,7 +61,7 @@ try {
         Invoke-WebRequest -Uri $installerUrl -UseBasicParsing -OutFile $tempPath
         $InstallerPath = $tempPath
     }
-    $wslArguments = @('-d', $Distro, '--exec', 'sh', (Convert-ToWslPath $InstallerPath), '--wsl', '--no-open')
+    $wslArguments = @('-d', $Distro, '--exec', 'sh', (Convert-ToWslPath $InstallerPath), '--wsl', '--no-open', '--channel', $Channel)
     if ($ArchivePath) { $wslArguments += @('--archive', (Convert-ToWslPath $ArchivePath), '--tag', $Tag) }
     if ($ArchiveSha256) { $wslArguments += @('--archive-sha256', $ArchiveSha256) }
     if ($Source) { $wslArguments += @('--source', $Source, '--token', $Token) }
@@ -77,7 +80,7 @@ try {
         if ($child.HasExited) { throw 'Minarbot setup in WSL failed. Check Ubuntu network access, OpenSSL 3, and the pairing token if used.' }
         Start-Sleep -Milliseconds 500
     }
-    if (-not $ready) { throw 'Minarbot did not become healthy in WSL. Check WSL localhost forwarding and port 4317.' }
+    if (-not $ready) { throw 'Minarbot did not become healthy in WSL. Check WSL localhost forwarding and port $port.' }
     if (-not $NoOpen) { Start-Process $origin }
 } finally {
     if (-not $ready -and $child -and -not $child.HasExited) { $child.Kill() }

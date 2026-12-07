@@ -1,0 +1,92 @@
+use std::cmp::Ordering;
+
+pub(super) fn terminal(status: &str) -> bool {
+    matches!(status, "done" | "rolled-back" | "failed")
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
+    (1..=36).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+pub(super) fn reconnecting(message: &str) -> bool {
+    message.starts_with("Minarbot connection lost.")
+        || message.starts_with("Minarbot is restarting.")
+}
+
+fn trim_num(part: &str) -> &str {
+    let trimmed = part.trim_start_matches('0');
+    if trimmed.is_empty() { "0" } else { trimmed }
+}
+
+fn cmp_token(a: &str, b: &str) -> Ordering {
+    let a_num = !a.is_empty() && a.bytes().all(|x| x.is_ascii_digit());
+    let b_num = !b.is_empty() && b.bytes().all(|x| x.is_ascii_digit());
+    if a_num && b_num {
+        let (ta, tb) = (trim_num(a), trim_num(b));
+        (ta.len(), ta).cmp(&(tb.len(), tb))
+    } else {
+        a.cmp(b)
+    }
+}
+
+fn parse_version(value: &str) -> Option<([&str; 3], Option<&str>)> {
+    let (base, pre) = match value.split_once('-') {
+        Some((base, suffix)) if !suffix.is_empty() => (base, Some(suffix)),
+        Some(_) => return None,
+        None => (value, None),
+    };
+    let mut it = base.split('.');
+    let parts = [it.next()?, it.next()?, it.next()?];
+    if it.next().is_some()
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some((parts.map(trim_num), pre))
+}
+
+fn nightly_newer(candidate: &str, current: &str) -> bool {
+    let (Some(cand_rest), Some(curr_rest)) = (
+        candidate.strip_prefix("nightly."),
+        current.strip_prefix("nightly."),
+    ) else {
+        return false;
+    };
+    let (mut ca, mut cu) = (cand_rest.split('.'), curr_rest.split('.'));
+    loop {
+        match (ca.next(), cu.next()) {
+            (Some(a), Some(b)) => {
+                let ord = cmp_token(a, b);
+                if ord != Ordering::Equal {
+                    return ord == Ordering::Greater;
+                }
+            }
+            (Some(_), None) => return true,
+            (None, _) => return false,
+        }
+    }
+}
+
+pub(super) fn newer(candidate: &str, current: &str) -> bool {
+    let (Some((cand_core, cand_pre)), Some((curr_core, curr_pre))) =
+        (parse_version(candidate), parse_version(current))
+    else {
+        return false;
+    };
+    let core_ord = cand_core
+        .map(|p| (p.len(), p))
+        .cmp(&curr_core.map(|p| (p.len(), p)));
+    if core_ord != Ordering::Equal {
+        return core_ord == Ordering::Greater;
+    }
+    match (cand_pre, curr_pre) {
+        (None, Some(_)) => true,
+        (Some(_), None) | (None, None) => false,
+        (Some(cp), Some(curp)) => nightly_newer(cp, curp),
+    }
+}

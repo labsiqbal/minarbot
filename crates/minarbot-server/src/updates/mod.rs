@@ -257,14 +257,14 @@ pub async fn status(state: &AppState) -> Result<Value> {
         .unwrap_or_else(
             || json!({"id":"development","version":version(),"commit":"","created":"","notes":""}),
         );
-    let mut result = json!({"current":current});
+    let mut result = json!({"current":current,"channel":state.config.channel.as_str()});
     if let Some(previous) = control.as_ref().and_then(|c| info(&c["previous"])) {
         result["previous"] = previous;
     }
     if let Some(feed) = options
         .releases_dir
         .as_ref()
-        .map(|p| release::latest(p))
+        .map(|p| release::latest_for(p, state.config.channel))
         .transpose()?
         .flatten()
     {
@@ -368,7 +368,7 @@ fn target(state: &AppState, version: &str) -> Result<Value> {
         .releases_dir
         .as_ref()
         .ok_or_else(|| error(409, "Release feed is not configured."))?;
-    let feed = release::latest(releases)?
+    let feed = release::latest_for(releases, state.config.channel)?
         .filter(|f| f["version"] == version)
         .ok_or_else(|| {
             error(

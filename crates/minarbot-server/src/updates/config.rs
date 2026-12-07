@@ -44,7 +44,15 @@ impl Config {
             updates: Options::environment()?,
         })
     }
+    #[cfg(test)]
     pub fn validate(&mut self, test_mode: bool) -> crate::db::Result<()> {
+        self.validate_with_channel(test_mode, minarbot_launcher::channel::Channel::Stable)
+    }
+    pub fn validate_with_channel(
+        &mut self,
+        test_mode: bool,
+        channel: minarbot_launcher::channel::Channel,
+    ) -> crate::db::Result<()> {
         let options = &mut self.updates;
         let (base, key) = (
             options.test_release_base_url.as_deref(),
@@ -56,7 +64,9 @@ impl Config {
             );
         }
         if options.releases_dir.is_some() && (!test_mode || base.is_some()) {
-            options.github = Some(std::sync::Arc::new(super::github::Feed::new(base, key)?));
+            options.github = Some(std::sync::Arc::new(super::github::Feed::new_for_channel(
+                base, key, channel,
+            )?));
         }
         Ok(())
     }

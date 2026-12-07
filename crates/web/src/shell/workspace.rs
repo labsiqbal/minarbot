@@ -540,7 +540,7 @@ pub(crate) fn WorkspaceShell(
         online,
         attention,
     };
-    let (update_capsule, update_dialog) = crate::system::updates::workspace();
+    let (update_capsule, update_dialog, is_nightly) = crate::system::updates::workspace();
     view! {
         <div class="app bs-root leptos-workspace" class:is-sidebar-collapsed=hidden class:is-welcome=welcome
             data-phone-page=move || phone_page.get().name()>
@@ -560,6 +560,7 @@ pub(crate) fn WorkspaceShell(
             <aside class="sidebar bs-root" node_ref=sidebar tabindex="-1" aria-label="Workspace navigation" hidden=hidden>
                 <div class="sidebar__titlebar">
                     <span class="sidebar__bots-label">"Minarbot"</span>
+                    <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
                     <div class="sidebar__controls">
                         <details class="sidebar-create" node_ref=create_menu>
                             <summary class="k-icon-btn" node_ref=create_trigger aria-label="Create new" title="Create new"><span class="appearance-icon" inner_html=plus></span></summary>
