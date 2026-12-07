@@ -19,13 +19,14 @@
 .sidebar__controls .k-icon-btn[aria-current="page"] { background: var(--color-bg-active); color: var(--color-ink); }
 .sidebar__tabs { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .sidebar__tabs > .k-tabs { flex: 1; min-height: 0; gap: 0; }
-.sidebar__tabs .k-tabs__list { gap: 0; margin: 0 16px 10px; padding: 0; border: 0; border-bottom: .5px solid var(--color-border-secondary); border-radius: 0; background: none; }
-.sidebar__tabs .k-tabs__tab { justify-content: center; flex: 1; min-width: 0; height: 34px; padding: 0 8px; border-radius: 0; color: var(--color-text-tertiary); }
-.sidebar__tabs .k-tabs__tab:hover { color: var(--color-text-primary); }
-.sidebar__tabs .k-tabs__tab:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; border-radius: 6px; }
-.sidebar__tabs .k-tabs__tab[data-state="active"] { color: var(--color-ink); }
-.sidebar__tabs .k-tabs__tab[data-state="active"]::after { left: 12px; right: 12px; bottom: -.5px; }
-.sidebar__tabs .k-tabs__count { min-width: 0; padding: 0; background: transparent; color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
+.sidebar__tabs .k-tabs__list { gap: 3px; margin: 0 12px 10px; padding: 3px; border: .5px solid var(--color-border-tertiary); border-radius: 10px; background: var(--color-bg-tertiary); }
+.sidebar__tabs .k-tabs__tab { justify-content: center; flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--color-text-secondary); font-size: 12.5px; font-weight: 500; gap: 6px; transition: background 140ms var(--ease-out), color 140ms var(--ease-out); }
+.sidebar__tabs .k-tabs__tab:hover { color: var(--color-ink); }
+.sidebar__tabs .k-tabs__tab:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; border-radius: 7px; }
+.sidebar__tabs .k-tabs__tab[data-state="active"] { background: var(--color-bg-elevated, var(--color-bg-pane)); color: var(--color-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.sidebar__tabs .k-tabs__tab[data-state="active"]::after { display: none; }
+.sidebar__tabs .k-tabs__count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: transparent; color: var(--color-text-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.sidebar__tabs .k-tabs__tab[data-state="active"] .k-tabs__count { background: var(--color-bg-hover); color: var(--color-text-secondary); }
 .sidebar__tabs .k-tabs__panel { gap: 0; }
 .sidebar__tabs .k-tabs__panel[hidden] { display: none; }
 .sidebar__search { display: flex; align-items: center; gap: 6px; margin: 0 16px 8px; padding: 0 4px 0 10px; min-height: 34px; border: .5px solid transparent; border-radius: 9px; background: var(--color-bg-tertiary); color: var(--color-text-tertiary); transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out); }

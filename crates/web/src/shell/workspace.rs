@@ -306,11 +306,11 @@ pub(crate) fn WorkspaceShell(
     let settings_link = move |section| settings::section_url(section, &current_url());
     let automation_link = move |path: &'static str, label: &'static str, icon: String| {
         view! {
-            <button type="button" class="k-icon-btn" aria-label=label title=label aria-current=move || (route_path() == path).then_some("page")
+            <button type="button" class="sidebar__automation-item" aria-label=label title=label aria-current=move || (route_path() == path).then_some("page")
                 on:click=move |_| {
                     narrow_open.set(false);
                     crate::router::open(path);
-                }><span class="appearance-icon" inner_html=icon></span></button>
+                }><span class="appearance-icon" inner_html=icon></span>{label}</button>
         }
     };
     let filters = NodeRef::<leptos::html::Div>::new();
@@ -648,24 +648,23 @@ pub(crate) fn WorkspaceShell(
                         </div>
                     </div>
                 </div></div>
+                <nav class="sidebar__automation" aria-label="Automation" class:is-folded=move || !automation_open.get()>
+                    <button type="button" class="sidebar__automation-head" aria-controls="sidebar-automation-links"
+                        aria-expanded=move || automation_open.get().to_string()
+                        aria-label=move || if automation_open.get() { "Hide automation" } else { "Show automation" }
+                        on:click=move |_| toggle_automation()>
+                        "Automation"<crate::connection_ui::Icon name="chevron-down" />
+                    </button>
+                    <div class="sidebar__automation-links" id="sidebar-automation-links" hidden=move || !automation_open.get()>
+                        {automation_link("/routines", "Routines", icons.routines)}
+                        {automation_link("/workflows", "Workflows", icons.workflows)}
+                        {automation_link("/calendar", "Automation calendar", icons.calendar)}
+                    </div>
+                </nav>
                 {update_capsule}
                 <div class="sidebar__footer">
                     <div class="sidebar__fade" aria-hidden="true"></div>
                     <a class="provider-status" aria-label=provider_status title=provider_status href=move || settings_link("/settings/providers")><i class:is-on=provider_ready aria-hidden="true"></i></a>
-                    <nav class="sidebar__automation" aria-label="Automation" class:is-folded=move || !automation_open.get()>
-                        <div class="sidebar__automation-links" id="sidebar-automation-links" hidden=move || !automation_open.get()>
-                            {automation_link("/routines", "Routines", icons.routines)}
-                            {automation_link("/workflows", "Workflows", icons.workflows)}
-                            {automation_link("/calendar", "Automation calendar", icons.calendar)}
-                        </div>
-                        <button type="button" class="k-icon-btn sidebar__automation-toggle" aria-controls="sidebar-automation-links"
-                            aria-expanded=move || automation_open.get().to_string()
-                            aria-label=move || if automation_open.get() { "Hide automation" } else { "Show automation" }
-                            title=move || if automation_open.get() { "Hide automation" } else { "Show automation" }
-                            on:click=move |_| toggle_automation()>
-                            <crate::connection_ui::Icon name="chevron-left" />
-                        </button>
-                    </nav>
                     <button type="button" class="k-icon-btn" aria-label="Quick switcher (Ctrl/Cmd+K)" title="Quick switcher (Ctrl/Cmd+K)"
                         aria-keyshortcuts="Control+k Meta+k" on:click=move |_| open_switcher()>
                         <span class="appearance-icon" inner_html=icons.quick_search.clone()></span>
