@@ -394,46 +394,6 @@ pub(crate) fn WorkspaceShell(
         open_icon,
         section_icon,
     );
-    let local_agent_count = move || {
-        directory.with(|value| {
-            value
-                .as_ref()
-                .and_then(|value| value.as_ref().ok())
-                .map_or(0, |directory| {
-                    directory
-                        .agents
-                        .iter()
-                        .chain(directory.guide.iter())
-                        .filter(|agent| !agent.hidden)
-                        .count()
-                })
-        })
-    };
-    let agent_count = move || {
-        local_agent_count()
-            + machines.with(|value| {
-                value
-                    .as_ref()
-                    .and_then(|value| value.as_ref().ok())
-                    .map_or(0, |machines| {
-                        machines
-                            .machines
-                            .iter()
-                            .map(|machine| machine.agents.len())
-                            .sum::<usize>()
-                    })
-            })
-    };
-    let project_count = move || {
-        projects.with(|value| {
-            value
-                .as_ref()
-                .and_then(|value| value.as_ref().ok())
-                .map_or(0, |items| {
-                    items.projects.iter().filter(|item| !item.archived).count()
-                })
-        })
-    };
     let provider_ready = move || {
         directory.with(|value| {
             value
@@ -548,7 +508,7 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
                     <div class="sidebar__scroll">
-                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-count">{project_count}</span></summary>
+                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-actions"><button type="button" class="sidebar__section-add" aria-label="New project" title="New project" on:click=move |event| { event.prevent_default(); event.stop_propagation(); new_project(); }><crate::connection_ui::Icon name="plus" /></button><span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></span></summary>
                             <nav class="project-navigation" aria-label="Projects">
                                 {project_rows}
                                 <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
@@ -558,13 +518,12 @@ pub(crate) fn WorkspaceShell(
                                 {project_commands.recovery()}
                             </nav>
                         </details>
-                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Agents"</span><span class="sidebar__section-count">{agent_count}</span></summary>
+                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Agents"</span><span class="sidebar__section-actions"><button type="button" class="sidebar__section-add" aria-label="New agent" title="New agent" disabled=move || !directory_ready() on:click=move |event| { event.prevent_default(); event.stop_propagation(); open_lifecycle(DialogTarget::Create(None)); }><crate::connection_ui::Icon name="plus" /></button><span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></span></summary>
                             <nav class="machine-groups" aria-label="Machines">
                                 <details class="machine-group" open>
                                     <summary class="machine-group__header">
                                         <span class="machine-group__chevron" inner_html=chevron_icon.get_value()></span>
                                         <span class="appearance-icon" inner_html=monitor.clone()></span><span class="machine-group__name">"This device"</span>
-                                        <span class="machine-group__count" aria-label=move || format!("{} agents", local_agent_count())>{local_agent_count}</span>
                                     </summary>
                                     <div class="machine-group__content"><nav class="bot-list" aria-label="Choose agent">{agent_rows}
                                         <Show when=move || agent_search.with(String::is_empty) && !attention.get() && directory.with(|data| matches!(data, Some(Ok(data)) if data.agents.is_empty()))>
