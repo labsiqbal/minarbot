@@ -9,7 +9,7 @@ pub(crate) mod guide_infra;
 mod registry;
 pub(crate) mod secrets;
 mod server;
-pub(crate) use server::rpc as peer_rpc;
+pub(crate) use server::{offers, rpc as peer_rpc};
 mod stdio;
 pub use stdio::run as stdio;
 mod template;

@@ -155,9 +155,40 @@ pub(super) fn supervised(setup: &Value) -> bool {
         .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "default"))
 }
 
+/// The tool a permission request names on the MCP server `server`.
+/// Antigravity names such a tool `mcp_<server>_<tool>`.
+pub(super) fn server_tool<'a>(call: &'a Value, server: &str) -> Option<&'a str> {
+    call["name"]
+        .as_str()?
+        .strip_prefix("mcp_")?
+        .strip_prefix(server)?
+        .strip_prefix('_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tool call in a `session/request_permission` from agy 1.5.25 for a
+    /// tool on Minarbot's MCP server.
+    const PERMISSION: &str = include_str!("antigravity/permission-request.json");
+
+    #[test]
+    fn recorded_permission_request_names_its_server_and_tool() -> Result<()> {
+        let call: Value = serde_json::from_str(PERMISSION).map_err(|_| Failure::storage())?;
+        assert_eq!(
+            server_tool(&call, "minarbot"),
+            Some("read_provider_settings")
+        );
+        assert_eq!(server_tool(&call, "codegraph"), None);
+        assert_eq!(server_tool(&call, "mina"), None);
+        assert_eq!(
+            server_tool(&json!({"name":"run_command"}), "minarbot"),
+            None
+        );
+        assert_eq!(server_tool(&json!({"title":"Run"}), "minarbot"), None);
+        Ok(())
+    }
 
     /// The `session/new` result of a signed-in agy 1.5.25, recorded with the
     /// session ID replaced and the account's plan details removed.

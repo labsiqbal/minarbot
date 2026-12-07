@@ -1,0 +1,14 @@
+{
+  "sessionUpdate": "tool_call",
+  "toolCallId": "call_15007486778981971125",
+  "name": "mcp_minarbot_read_provider_settings",
+  "args": {
+    "toolSummary": "Read provider model settings"
+  },
+  "status": "pending",
+  "kind": "other",
+  "title": "Run mcp_minarbot_read_provider_settings",
+  "rawInput": {
+    "toolSummary": "Read provider model settings"
+  }
+}
