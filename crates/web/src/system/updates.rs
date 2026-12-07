@@ -1,3 +1,10 @@
+#[path = "updates_semver.rs"]
+mod updates_semver;
+use updates_semver::{newer, reconnecting, terminal, valid_id};
+
+#[derive(Clone, Copy)]
+pub(crate) struct NightlyChannel(pub leptos::prelude::Signal<bool>);
+
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 #[cfg(feature = "workspace")]
 use super::date;
@@ -83,6 +90,8 @@ struct Attempt {
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
+    #[serde(default)]
+    channel: String,
     current: Release,
     previous: Option<Release>,
     available: Option<Release>,
@@ -197,58 +206,6 @@ fn label(status: &str) -> &str {
         "unconfirmed" => "Update unconfirmed",
         _ => status,
     }
-}
-
-fn terminal(status: &str) -> bool {
-    matches!(status, "done" | "rolled-back" | "failed")
-}
-
-fn valid_id(id: &str) -> bool {
-    (1..=36).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-}
-
-fn reconnecting(message: &str) -> bool {
-    message.starts_with("Minarbot connection lost.")
-        || message.starts_with("Minarbot is restarting.")
-}
-
-fn version(value: &str) -> Option<([&str; 3], bool)> {
-    let (base, stable) = match value.split_once('-') {
-        Some((base, suffix)) if !suffix.is_empty() => (base, false),
-        Some(_) => return None,
-        None => (value, true),
-    };
-    let parts: [&str; 3] = base.split('.').collect::<Vec<_>>().try_into().ok()?;
-    if parts
-        .iter()
-        .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return None;
-    }
-    Some((
-        parts.map(|part| {
-            let trimmed = part.trim_start_matches('0');
-            if trimmed.is_empty() {
-                "0"
-            } else {
-                trimmed
-            }
-        }),
-        stable,
-    ))
-}
-
-fn newer(candidate: &str, current: &str) -> bool {
-    let (Some((candidate, stable)), Some((current, current_stable))) =
-        (version(candidate), version(current))
-    else {
-        return false;
-    };
-    (candidate.map(|part| (part.len(), part)), stable)
-        > (current.map(|part| (part.len(), part)), current_stable)
 }
 
 impl Status {
@@ -605,6 +562,11 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView) {
         RwSignal::new(false),
         move || if urgent() { 1000 } else { 15000 },
     );
+    provide_context(NightlyChannel(Signal::derive(move || {
+        state
+            .value
+            .with(|v| v.as_ref().is_some_and(|s| s.channel == "nightly"))
+    })));
     let peers_disabled = RwSignal::new(true);
     Effect::new(move |_| {
         peers_disabled.set(

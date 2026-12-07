@@ -1,4 +1,8 @@
-use crate::{files::*, Result};
+use crate::{
+    channel::{parse_launcher_channel, Channel},
+    files::*,
+    Result,
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -8,6 +12,7 @@ use std::{
 pub struct Config {
     pub data: PathBuf,
     pub releases: PathBuf,
+    pub channel: Channel,
     pub port: u16,
     pub timeout: Duration,
     pub env: BTreeMap<String, String>,
@@ -22,6 +27,7 @@ impl Config {
                 "dataDir",
                 "envFile",
                 "releasesDir",
+                "channel",
                 "port",
                 "trialTimeoutMs",
             ]
@@ -48,7 +54,11 @@ impl Config {
             }
             Ok(number as u64)
         };
-        let port = number("port", 4317)?;
+        if !value["channel"].is_null() && !value["channel"].is_string() {
+            return Err("Invalid launcher channel.".into());
+        }
+        let channel = parse_launcher_channel(value["channel"].as_str())?;
+        let port = number("port", u64::from(channel.default_port()))?;
         let timeout = number("trialTimeoutMs", 120_000)?;
         if !(1..=65535).contains(&port) || !(500..=1_800_000).contains(&timeout) {
             return Err("Invalid launcher port or trial timeout.".into());
@@ -59,7 +69,9 @@ impl Config {
                 .ok_or("Invalid launcher configuration.")?,
         ))?;
         let releases = if value["releasesDir"].is_null() {
-            Path::new(&std::env::var("HOME")?).join(".local/share/minarbot/releases")
+            Path::new(&std::env::var("HOME")?)
+                .join(channel.data_subdir())
+                .join("releases")
         } else {
             PathBuf::from(
                 value["releasesDir"]
@@ -83,6 +95,7 @@ impl Config {
             env.insert("MINARBOT_LAUNCHER_ENV_FILE".into(), file.into());
         }
         env.insert("PORT".into(), port.to_string());
+        env.insert("MINARBOT_CHANNEL".into(), channel.as_str().into());
         for (key, path) in [
             ("MINARBOT_DATA_DIR", &data),
             ("MINARBOT_RELEASES_DIR", &releases),
@@ -91,6 +104,7 @@ impl Config {
         }
         env.remove("MINARBOT_UPDATE_TRIAL");
         Ok(Self {
+            channel,
             data,
             releases,
             port: port as u16,

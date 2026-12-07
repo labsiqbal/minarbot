@@ -92,7 +92,7 @@
 847 crates/web/src/hub.rs
 903 crates/web/src/skills.rs
 890 crates/web/src/system/machines.rs
-1359 crates/web/src/system/updates.rs
+1321 crates/web/src/system/updates.rs
 825 crates/xtask/src/github.rs
 813 crates/xtask/src/release.rs
 812 desktop/tauri/src/main.rs

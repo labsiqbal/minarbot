@@ -83,14 +83,15 @@ def openssl():
     raise ValueError('OpenSSL 3 is required. On macOS, run brew install openssl@3.')
 
 
-def signed_archive(stage, base, system, arch, tag, embedded):
-    prefix = f'download/{tag}' if tag else 'latest/download'
-    manifest_path = stage / 'latest.json'
+def fetch_signed_manifest(stage, base, tag, channel='stable'):
+    manifest_file = 'nightly.json' if (channel == 'nightly' and not tag) else 'latest.json'
+    prefix = f'download/{tag}' if tag else ('download/nightly' if channel == 'nightly' else 'latest/download')
+    manifest_path = stage / manifest_file
     signature = stage / 'signature'
     key = stage / 'key.der'
-    manifest_path.write_bytes(curl(f'{base}/{prefix}/latest.json', redirects=True))
+    manifest_path.write_bytes(curl(f'{base}/{prefix}/{manifest_file}', redirects=True))
     signature.write_bytes(base64.b64decode(
-        curl(f'{base}/{prefix}/latest.json.sig', limit=88, redirects=True), validate=True))
+        curl(f'{base}/{prefix}/{manifest_file}.sig', limit=88, redirects=True), validate=True))
     key.write_bytes(bytes.fromhex('302a300506032b6570032100') + base64.b64decode(PUBLIC_KEY))
     verified = subprocess.run(
         [openssl(), 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', key,
@@ -102,7 +103,14 @@ def signed_archive(stage, base, system, arch, tag, embedded):
     require(re.fullmatch(VERSION, version) and re.fullmatch(ID, release_id)
             and re.fullmatch(r'[a-f0-9]{40}', commit) and release_id.startswith(version + '-')
             and commit.startswith(release_id[len(version) + 1:])
-            and (tag is None or tag == f'v{version}'), 'Invalid GitHub release metadata.')
+            and (tag is None or tag == f'v{version}' or (channel == 'nightly' and tag == 'nightly')),
+            'Invalid GitHub release metadata.')
+    return manifest
+
+
+def signed_archive(stage, base, system, arch, tag, embedded, channel='stable'):
+    manifest = fetch_signed_manifest(stage, base, tag, channel)
+    version = manifest['version']
     name = f'minarbot-{version}-{system}-{arch}.tar.gz'
     asset = manifest.get('assets', {}).get(name)
     if asset is None and system == 'linux' and arch == 'x86_64' and manifest.get('archive') == name:
@@ -124,7 +132,8 @@ def signed_archive(stage, base, system, arch, tag, embedded):
                 output.write(chunk)
                 remaining -= len(chunk)
     else:
-        curl(f'{base}/download/v{version}/{name}', output=archive, limit=size, redirects=True)
+        dl_tag = tag if tag else ('nightly' if channel == 'nightly' else f'v{version}')
+        curl(f'{base}/download/{dl_tag}/{name}', output=archive, limit=size, redirects=True)
     require(archive.stat().st_size == size, 'Release archive size mismatch.')
     with archive.open('rb') as stream:
         checksum = hashlib.sha256()
@@ -210,37 +219,54 @@ def private_file(path):
 
 
 def local_install(root, config, args, system, arch, base):
+    channel = getattr(args, 'channel', 'stable') or 'stable'
+    default_port = 4318 if channel == 'nightly' else 4317
     releases, data = root / 'releases', root / 'data'
     for directory in (releases, data, config.parent):
         directory.mkdir(parents=True, exist_ok=True)
     fd = os.open(releases / '.install.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    upgraded = False
     with os.fdopen(fd) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = releases / 'current'
+        existing_id = None
         if current.is_symlink():
             installed = current.resolve(strict=True)
-            release_id = installed.name
-            require(re.fullmatch(ID, release_id) and installed.parent == releases.resolve()
+            existing_id = installed.name
+            require(re.fullmatch(ID, existing_id) and installed.parent == releases.resolve()
                     and installed.is_dir(),
                     'Invalid existing Minarbot release selection.')
         else:
             require(not current.exists(), 'Existing current path must be a symlink.')
-            with tempfile.TemporaryDirectory(prefix='.install-', dir=releases) as temporary:
-                stage = Path(temporary)
+        with tempfile.TemporaryDirectory(prefix='.install-', dir=releases) as temporary:
+            stage = Path(temporary)
+            target_manifest = None
+            if existing_id is not None and not args.archive_sha256 and not args.ssh_install:
+                with contextlib.suppress(Exception):
+                    target_manifest = fetch_signed_manifest(stage, base, args.tag, channel)
+            if existing_id is not None and (target_manifest is None or target_manifest['id'] == existing_id):
+                release_id = existing_id
+            else:
+                stage_dl = stage / 'dl'
+                stage_dl.mkdir(mode=0o700)
                 if args.archive_sha256:
-                    release_id = extract_bundled(stage, args)
+                    release_id = extract_bundled(stage_dl, args)
                 else:
-                    archive, manifest = signed_archive(stage, base, system, arch, args.tag, args.archive)
+                    archive, manifest = signed_archive(stage_dl, base, system, arch, args.tag, args.archive, channel)
                     release_id = manifest['id']
-                    extract(archive, stage / 'release', manifest)
+                    extract(archive, stage_dl / 'release', manifest)
                 destination = releases / release_id
                 require(not destination.is_symlink(), 'Invalid existing Minarbot release directory.')
                 if not destination.exists():
-                    (stage / 'release').rename(destination)
+                    (stage_dl / 'release').rename(destination)
                 else:
                     require((destination / 'release.json').read_bytes() ==
-                            (stage / 'release/release.json').read_bytes(),
+                            (stage_dl / 'release/release.json').read_bytes(),
                             'Existing release metadata differs from the signed release.')
+                if existing_id is not None and existing_id != release_id:
+                    (stage / 'previous').symlink_to(existing_id)
+                    (stage / 'previous').replace(releases / 'previous')
+                    upgraded = True
                 (stage / 'current').symlink_to(release_id)
                 (stage / 'current').replace(current)
         env = config.parent / 'launcher.env'
@@ -256,41 +282,51 @@ def local_install(root, config, args, system, arch, base):
             settings = json.loads(config.read_bytes())
             require(isinstance(settings, dict), 'Invalid launcher.json.')
             port = settings.get('port')
-            port = 4317 if port is None else port
+            port = default_port if port is None else port
             require(type(port) in (int, float) and 1 <= port <= 65535 and port == int(port)
                     and args.port in (None, port),
                     'Existing launcher.json uses a different port.')
             port = int(port)
         else:
             require(not config.is_symlink(), 'Invalid launcher.json symlink.')
-            port = args.port or 4317
-            settings = dict(dataDir=str(data), releasesDir=str(releases), envFile=str(env), port=port)
+            port = args.port or default_port
+            settings = dict(channel=channel, dataDir=str(data), releasesDir=str(releases), envFile=str(env), port=port)
             write_private(config, (json.dumps(settings) + '\n').encode())
-        return release_id, port, [str(current / 'bin/minarbot-launcher'), '--config', str(config)]
+        return release_id, port, [str(current / 'bin/minarbot-launcher'), '--config', str(config)], upgraded
 
 
-UNIT = b'''[Unit]
-Description=Minarbot Rust server launcher
+def unit_bytes(channel):
+    suffix = '-nightly' if channel == 'nightly' else ''
+    title = 'Minarbot Nightly Rust server launcher' if channel == 'nightly' else 'Minarbot Rust server launcher'
+    return f'''[Unit]
+Description={title}
 After=network.target
 
 [Service]
 Type=simple
-ExecStart="%h/.local/share/minarbot/releases/current/bin/minarbot-launcher" --config "%h/.config/minarbot/launcher.json"
+ExecStart="%h/.local/share/minarbot{suffix}/releases/current/bin/minarbot-launcher" --config "%h/.config/minarbot{suffix}/launcher.json"
 Restart=on-failure
 RestartSec=2
 
 [Install]
 WantedBy=default.target
-'''
+'''.encode()
 
 
-def service(home, root, system, command):
+def unit_name(channel):
+    return 'minarbot-nightly.service' if channel == 'nightly' else 'minarbot.service'
+
+
+def service(home, root, system, command, channel='stable', upgraded=False):
     if system == 'linux':
-        write_private(home / '.config/systemd/user/minarbot.service', UNIT)
+        unit = unit_name(channel)
+        write_private(home / '.config/systemd/user' / unit, unit_bytes(channel))
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
-        subprocess.run(['systemctl', '--user', 'enable', '--now', 'minarbot.service'], check=True)
+        subprocess.run(['systemctl', '--user', 'enable', '--now', unit], check=True)
+        if upgraded:
+            subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
     else:
-        label = 'com.minarbot.server'
+        label = 'com.minarbot.server.nightly' if channel == 'nightly' else 'com.minarbot.server'
         agent = home / 'Library/LaunchAgents' / (label + '.plist')
         logfile = str(root / 'server.log')
         write_private(agent, plistlib.dumps(dict(Label=label, ProgramArguments=command,
@@ -307,6 +343,8 @@ def service(home, root, system, command):
                           stderr=subprocess.DEVNULL).returncode:
             subprocess.run(['launchctl', 'enable', f'{domain}/{label}'], check=True)
             subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True)
+        elif upgraded:
+            subprocess.run(['launchctl', 'kickstart', '-k', f'{domain}/{label}'], check=True)
 
 
 def healthy(local, release_id):
@@ -317,14 +355,32 @@ def healthy(local, release_id):
         return False
 
 
-def wait_for_ui(local, release_id, child):
+def service_diagnostics(system, root, channel):
+    if system == 'linux' and shutil.which('journalctl'):
+        out = subprocess.run(
+            ['journalctl', '--user', '-u', unit_name(channel), '-n', '25', '--no-pager'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False).stdout.strip()
+        if out:
+            return '\nRecent service logs:\n' + out
+    logfile = root / 'server.log'
+    if logfile.is_file():
+        lines = logfile.read_text(errors='replace').splitlines()[-25:]
+        if lines:
+            return '\nRecent service logs:\n' + '\n'.join(lines)
+    return ''
+
+
+def wait_for_ui(local, release_id, child, system='linux', root=None, channel='stable'):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        require(child is None or child.poll() is None, 'Minarbot launcher exited during startup.')
+        if child is not None and child.poll() is not None:
+            detail = service_diagnostics(system, root, channel) if root else ''
+            raise ValueError('Minarbot launcher exited during startup.' + detail)
         if healthy(local, release_id):
             return
         time.sleep(.5)
-    raise ValueError('Minarbot did not become healthy. Check the user service logs.')
+    detail = service_diagnostics(system, root, channel) if root else ''
+    raise ValueError('Minarbot did not become healthy. Check the user service logs.' + detail)
 
 
 def pair(local, args):
@@ -347,12 +403,12 @@ def pair(local, args):
          origin=local)
 
 
-def ssh_paths(home, root, config):
-    return root, config.parent, home / '.config/systemd/user/minarbot.service'
+def ssh_paths(home, root, config, channel='stable'):
+    return root, config.parent, home / '.config/systemd/user' / unit_name(channel)
 
 
 def ssh_release(home, root, config, args, system, arch, base):
-    paths = ssh_paths(home, root, config)
+    paths = ssh_paths(home, root, config, args.channel)
     marker = config.parent / '.ssh-install'
     lock = home / '.local/share/.minarbot-ssh-install.lock'
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -384,9 +440,9 @@ def ssh_release(home, root, config, args, system, arch, base):
         config.parent.mkdir(parents=True, mode=0o700)
         write_private(marker, args.ssh_install.encode())
         try:
-            release_id, port, command = local_install(root, config, args, system, arch, base)
-            service(home, root, system, command)
-            wait_for_ui(f'http://127.0.0.1:{port}', release_id, None)
+            release_id, port, command, upgraded = local_install(root, config, args, system, arch, base)
+            service(home, root, system, command, args.channel, upgraded)
+            wait_for_ui(f'http://127.0.0.1:{port}', release_id, None, system, root, args.channel)
         except BaseException:
             ssh_cleanup(paths)
             raise
@@ -395,7 +451,7 @@ def ssh_release(home, root, config, args, system, arch, base):
 def ssh_cleanup(paths):
     root, config, unit = paths
     if unit.is_file():
-        subprocess.run(['systemctl', '--user', 'disable', '--now', 'minarbot.service'], check=True)
+        subprocess.run(['systemctl', '--user', 'disable', '--now', unit.name], check=True)
         unit.unlink()
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
     for path in (root, config):
@@ -413,6 +469,7 @@ def main():
     parser.add_argument('--token')
     parser.add_argument('--token-stdin', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--name')
+    parser.add_argument('--channel', choices=('stable', 'nightly'), default='stable')
     parser.add_argument('--port', type=int)
     parser.add_argument('--public-origin')
     parser.add_argument('--no-open', action='store_true')
@@ -455,7 +512,8 @@ def main():
         require(fixture.scheme == 'http' and fixture.hostname in ('127.0.0.1', '::1')
                 and not fixture.username and not fixture.password and not fixture.query
                 and not fixture.fragment, 'Release base override must use loopback HTTP.')
-    root, config = home / '.local/share/minarbot', home / '.config/minarbot/launcher.json'
+    suffix = '-nightly' if args.channel == 'nightly' else ''
+    root, config = home / f'.local/share/minarbot{suffix}', home / f'.config/minarbot{suffix}/launcher.json'
     ssh_id = args.ssh_install or args.ssh_finish or args.ssh_rollback
     if ssh_id:
         require(system == 'linux' and re.fullmatch('[0-9a-f-]{36}', ssh_id)
@@ -464,7 +522,7 @@ def main():
         signal.signal(signal.SIGTERM, interrupted)
         ssh_release(home, root, config, args, system, arch, base)
         return
-    release_id, port, command = local_install(root, config, args, system, arch, base)
+    release_id, port, command, upgraded = local_install(root, config, args, system, arch, base)
     local = f'http://127.0.0.1:{port}'
     child = None
     try:
@@ -472,8 +530,8 @@ def main():
             if not healthy(local, release_id):
                 child = subprocess.Popen(command)
         else:
-            service(home, root, system, command)
-        wait_for_ui(local, release_id, child)
+            service(home, root, system, command, args.channel, upgraded)
+        wait_for_ui(local, release_id, child, system, root, args.channel)
         if args.source:
             pair(local, args)
         print(f'Minarbot {release_id} is ready at {local}', flush=True)

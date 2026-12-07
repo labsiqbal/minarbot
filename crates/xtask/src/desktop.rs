@@ -200,8 +200,15 @@ fn build_tauri(
             value
         }
     };
+    let nightly_channel =
+        env::var("MINARBOT_CHANNEL").as_deref() == Ok("nightly") || version.contains("-nightly.");
+    let release_path = if nightly_channel {
+        "download/nightly"
+    } else {
+        "latest/download"
+    };
     let endpoint = fixture.map_or_else(
-        || Ok::<_, url::ParseError>(format!("{GITHUB}/latest/download/{feed_name}")),
+        || Ok::<_, url::ParseError>(format!("{GITHUB}/{release_path}/{feed_name}")),
         |fixture| Ok(fixture.feed.join(&feed_name)?.into()),
     )?;
     PublicKey::decode(&decoded(&public)?)?;
@@ -225,8 +232,8 @@ fn build_tauri(
             );
         }
     }
-    let overrides = json!({
-        "productName": "Minarbot Tauri",
+    let mut overrides = json!({
+        "productName": if nightly_channel { "Minarbot Nightly" } else { "Minarbot Tauri" },
         "version": version,
         "bundle": {"resources": resources},
         "plugins": {"updater": {
@@ -236,6 +243,9 @@ fn build_tauri(
             "dangerousInsecureTransportProtocol": fixture.is_some()
         }}
     });
+    if nightly_channel {
+        overrides["identifier"] = json!("com.minarbot.desktop.nightly");
+    }
     let config = tempfile::Builder::new().suffix(".json").tempfile()?;
     serde_json::to_writer(config.as_file(), &overrides)?;
 

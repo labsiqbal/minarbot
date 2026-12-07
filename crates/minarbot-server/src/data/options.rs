@@ -60,6 +60,8 @@ pub struct Options {
     pub mail_origin: Option<String>,
     pub test_keyring: Option<HashMap<String, String>>,
     #[serde(skip)]
+    pub channel: minarbot_launcher::channel::Channel,
+    #[serde(skip)]
     stored: Arc<Mutex<HashMap<String, String>>>,
 }
 pub(crate) fn unavailable(mail: bool) -> Failure {
@@ -80,16 +82,17 @@ pub(crate) fn unavailable(mail: bool) -> Failure {
     error
 }
 impl Options {
-    fn service(&self, name: &str, mail: bool) -> Result<String> {
+    pub(crate) fn service(&self, name: &str, mail: bool) -> Result<String> {
         if name.starts_with("vault-aead/") {
-            return Ok("minarbot-vault".into());
+            return Ok(self.channel.vault_keyring_service().into());
         }
         let installation = self
             .installation_id
             .as_ref()
             .ok_or_else(|| unavailable(mail))?;
         Ok(format!(
-            "minarbot/server/{installation}{}",
+            "{}/{installation}{}",
+            self.channel.server_keyring_prefix(),
             if name.starts_with("routine-webhook/") {
                 "/routine-webhooks"
             } else {

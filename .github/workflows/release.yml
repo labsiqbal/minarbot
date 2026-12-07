@@ -1,41 +1,103 @@
-name: Build release draft
+name: Release channels (Stable & Nightly)
 on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
+      channel:
+        description: Release channel to build (stable or nightly)
+        required: false
+        default: nightly
+        type: choice
+        options:
+          - nightly
+          - stable
       notes:
         description: User-facing release notes
-        required: true
+        required: false
+        default: Automated release build.
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-draft-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  RELEASE_NOTES: ${{ inputs.notes }}
-
 jobs:
+  prepare:
+    name: Resolve channel and version
+    runs-on: ubuntu-22.04
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      notes: ${{ steps.meta.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" && "${{ github.ref_name }}" == v* ]]; then
+            channel="stable"
+            notes="${{ inputs.notes || format('Minarbot {0}', github.ref_name) }}"
+          elif [[ "${{ inputs.channel }}" == "stable" ]]; then
+            channel="stable"
+            notes="${{ inputs.notes || 'Stable release build.' }}"
+          else
+            channel="nightly"
+            short_sha=$(git rev-parse --short=8 HEAD)
+            notes="${{ inputs.notes || '' }}"
+            if [[ -z "$notes" ]]; then
+              notes="Nightly trunk build from commit ${short_sha}."
+            fi
+          fi
+          echo "channel=${channel}" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<EOF"
+            echo "${notes}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
   runtime:
     name: Runtime and desktop (${{ matrix.platform }})
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Ubuntu 22.04 targets GLIBC 2.35 for broad Linux compatibility (Ubuntu 22.04+, Debian 12+, Arch/Omarchy, Mint).
           - platform: linux-x86_64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
           - platform: linux-aarch64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-22.04-arm
           - platform: macos-aarch64
             runner: macos-15
           - platform: macos-x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp nightly version when building nightly channel
+        if: env.MINARBOT_CHANNEL == 'nightly'
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+          from pathlib import Path
+          pkg = Path('app/package.json')
+          data = json.loads(pkg.read_text())
+          base = data['version'].split('-')[0]
+          stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')
+          run_no = os.environ.get('GITHUB_RUN_NUMBER', '1')
+          data['version'] = f'{base}-nightly.{stamp}.{run_no}'
+          pkg.write_text(json.dumps(data, indent=2) + '
+')
+          PY
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -57,6 +119,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - name: Build desktop
+        if: vars.MINARBOT_TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
         env:
           MINARBOT_TAURI_UPDATER_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -64,13 +127,14 @@ jobs:
         run: |
           cargo xtask desktop --runtime artifacts/*-${{ matrix.platform }}.tar.gz --output desktop-output
       - name: Check macOS app signature
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && vars.MINARBOT_TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
         run: |
           volume=$(mktemp -d)
           hdiutil attach -nobrowse -mountpoint "$volume" desktop-output/Minarbot-Tauri-*.dmg
           trap 'hdiutil detach "$volume"' EXIT
-          codesign --verify --deep --strict "$volume/Minarbot Tauri.app"
+          codesign --verify --deep --strict "$volume"/*.app
       - uses: actions/upload-artifact@v4
+        if: vars.MINARBOT_TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
         with:
           name: desktop-${{ matrix.platform }}
           path: |
@@ -82,9 +146,12 @@ jobs:
           compression-level: 0
 
   windows:
-    needs: runtime
+    needs: [prepare, runtime]
+    if: vars.MINARBOT_TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != ''
     runs-on: windows-2025
     timeout-minutes: 30
+    env:
+      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -111,21 +178,96 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  draft:
-    needs: [runtime, windows]
-    runs-on: ubuntu-24.04
+  publish:
+    needs: [prepare, runtime]
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
       packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - name: Upload unsigned draft and checksums
+      - name: Publish signed nightly or stable manifest when signing key is configured
+        if: secrets.MINARBOT_RELEASE_SIGNING_KEY != ''
         env:
-          GH_TOKEN: ${{ github.token }}
-          MINARBOT_GHCR_USER: ${{ github.actor }}
-          MINARBOT_GHCR_TOKEN: ${{ github.token }}
-        run: cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"
+          MINARBOT_RELEASE_SIGNING_KEY_PEM: ${{ secrets.MINARBOT_RELEASE_SIGNING_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, datetime, hashlib, json, os, subprocess, tarfile, tempfile
+          from pathlib import Path
+
+          artifacts = Path('artifacts')
+          channel = os.environ['MINARBOT_CHANNEL']
+          notes = os.environ['RELEASE_NOTES']
+          archives = sorted(artifacts.glob('minarbot-*-*.tar.gz'))
+          assert archives, 'No runtime archives downloaded'
+
+          with tarfile.open(archives[0], 'r:gz') as tar:
+              rel = json.loads(tar.extractfile('./release.json').read())
+          version, rel_id, commit = rel['version'], rel['id'], rel['commit']
+
+          assets = {}
+          primary = None
+          for arc in archives:
+              digest = hashlib.sha256(arc.read_bytes()).hexdigest()
+              size = arc.stat().st_size
+              assets[arc.name] = {'size': size, 'sha256': digest}
+              if arc.name.endswith('-linux-x86_64.tar.gz'):
+                  primary = (arc.name, digest, size)
+          assert primary is not None, 'Missing linux-x86_64 archive'
+
+          manifest_name = 'nightly.json' if channel == 'nightly' else 'latest.json'
+          manifest = {
+              'version': version,
+              'id': rel_id,
+              'commit': commit,
+              'archive': primary[0],
+              'sha256': primary[1],
+              'size': primary[2],
+              'notes': notes,
+              'created': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+              'assets': assets,
+          }
+          manifest_path = artifacts / manifest_name
+          sig_path = artifacts / (manifest_name + '.sig')
+          manifest_bytes = (json.dumps(manifest, separators=(',', ':')) + '
+').encode()
+          manifest_path.write_bytes(manifest_bytes)
+
+          with tempfile.NamedTemporaryFile('w', delete=False) as key_file:
+              key_file.write(os.environ['MINARBOT_RELEASE_SIGNING_KEY_PEM'].strip() + '
+')
+              key_path = key_file.name
+          try:
+              os.chmod(key_path, 0o600)
+              raw_sig = subprocess.check_output([
+                  'openssl', 'pkeyutl', '-sign', '-inkey', key_path,
+                  '-rawin', '-in', str(manifest_path)
+              ])
+          finally:
+              os.unlink(key_path)
+          sig_path.write_bytes(base64.b64encode(raw_sig))
+
+          tag = 'nightly' if channel == 'nightly' else f'v{version}'
+          title = f'Minarbot Nightly ({version})' if channel == 'nightly' else f'Minarbot {version}'
+          upload_files = [str(p) for p in archives] + [str(manifest_path), str(sig_path)]
+
+          exists = subprocess.run(['gh', 'release', 'view', tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+          if channel == 'nightly' and exists:
+              subprocess.run(['gh', 'release', 'delete', tag, '--yes', '--cleanup-tag'], check=True)
+              exists = False
+          if not exists:
+              cmd = ['gh', 'release', 'create', tag, '--target', commit, '--title', title, '--notes', notes]
+              if channel == 'nightly':
+                  cmd.append('--prerelease')
+              subprocess.run(cmd + upload_files, check=True)
+          else:
+              subprocess.run(['gh', 'release', 'upload', tag, '--clobber'] + upload_files, check=True)
+          PY

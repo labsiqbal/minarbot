@@ -143,12 +143,21 @@ type Cached = Option<(tokio::time::Instant, Result<Manifest>)>;
 
 pub(super) struct Feed {
     base: String,
+    channel: minarbot_launcher::channel::Channel,
     client: Client,
     key: [u8; 32],
     cached: tokio::sync::Mutex<Cached>,
 }
 impl Feed {
+    #[cfg(test)]
     pub(super) fn new(base: Option<&str>, key: Option<&str>) -> crate::db::Result<Self> {
+        Self::new_for_channel(base, key, minarbot_launcher::channel::Channel::Stable)
+    }
+    pub(super) fn new_for_channel(
+        base: Option<&str>,
+        key: Option<&str>,
+        channel: minarbot_launcher::channel::Channel,
+    ) -> crate::db::Result<Self> {
         let releases = format!("https://github.com/{GITHUB_REPOSITORY}/releases");
         let url = Url::parse(base.unwrap_or(&releases))?;
         let fixture_host = base.and_then(|_| url.host_str().map(str::to_owned));
@@ -184,6 +193,7 @@ impl Feed {
             .build()?;
         Ok(Self {
             base: url.as_str().trim_end_matches('/').to_owned(),
+            channel,
             client,
             key,
             cached: Default::default(),
@@ -260,7 +270,7 @@ impl Feed {
         {
             return Ok(manifest.computer_image);
         }
-        let tag = format!("download/v{version}");
+        let tag = format!("download/{}", self.channel.github_archive_tag(version));
         let signed = tokio::time::timeout(
             Duration::from_secs(15),
             self.signed(&tag, "computer-image.json", "computer-image.json.sig"),
@@ -280,7 +290,11 @@ impl Feed {
     async fn latest(&self) -> Result<Manifest> {
         self.verify(
             &self
-                .signed("latest/download", "latest.json", "latest.json.sig")
+                .signed(
+                    self.channel.github_release_path(),
+                    self.channel.manifest_name(),
+                    self.channel.signature_name(),
+                )
                 .await?,
         )
     }
@@ -305,8 +319,10 @@ impl Feed {
         authorize: impl FnOnce() -> A,
     ) -> Result<u64> {
         let url = Url::parse(&format!(
-            "{}/download/v{}/{}",
-            self.base, manifest.version, manifest.archive
+            "{}/download/{}/{}",
+            self.base,
+            self.channel.github_archive_tag(&manifest.version),
+            manifest.archive
         ))
         .map_err(|_| invalid("Invalid GitHub release archive URL."))?;
         archive::receive(

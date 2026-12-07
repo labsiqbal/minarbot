@@ -41,8 +41,7 @@ pub const HARNESS_CANARY: &str = "never-inherit-this-canary";
 /// installations on the host can never be discovered by a test server.
 pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 
-/// Every option a test server accepts. Options outside this list are
-/// rejected before the server starts.
+/// Every option a test server accepts (others are rejected before startup).
 pub const SUPPORTED_OPTIONS: &[&str] = &[
     "testMemoryExtraction",
     "testPathPrefix",
@@ -62,6 +61,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "decisionOrigin",
     "testKeyring",
     "testRemotePairing",
+    "channel",
     "updates",
     "desktop",
     "machines",

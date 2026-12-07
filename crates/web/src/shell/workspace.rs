@@ -560,6 +560,9 @@ pub(crate) fn WorkspaceShell(
             <aside class="sidebar bs-root" node_ref=sidebar tabindex="-1" aria-label="Workspace navigation" hidden=hidden>
                 <div class="sidebar__titlebar">
                     <span class="sidebar__bots-label">"Minarbot"</span>
+                    {move || use_context::<crate::system::updates::NightlyChannel>()
+                        .is_some_and(|c| c.0.get())
+                        .then(|| view! { <span class="k-badge">"NIGHTLY"</span> })}
                     <div class="sidebar__controls">
                         <details class="sidebar-create" node_ref=create_menu>
                             <summary class="k-icon-btn" node_ref=create_trigger aria-label="Create new" title="Create new"><span class="appearance-icon" inner_html=plus></span></summary>
