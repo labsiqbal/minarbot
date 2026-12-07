@@ -50,8 +50,30 @@ input, textarea { caret-color: var(--color-brand); }
 .k-input:hover:not(:disabled):not(:focus) { border-color: var(--color-border-primary); }
 .k-input:focus, .k-input:focus-visible, .k-input[data-state='open'] { border-color: var(--color-border-focus); box-shadow: 0 0 0 3px var(--color-focus-ring); }
 .k-input[readonly], .k-input:disabled { color: var(--color-text-secondary); background: var(--color-bg-subtle); }
-select.k-input { display: block; appearance: none; -webkit-appearance: none; -moz-appearance: none; background-image: none; padding-right: 32px; }
+select.k-input { display: flex; align-items: center; appearance: none; -webkit-appearance: none; -moz-appearance: none; background-image: none; padding-right: 32px; }
+select.k-input option, .connection-select select option { background: var(--color-bg-elevated, var(--color-bg-pane)); color: var(--color-ink); }
 select.k-input::picker-icon, select.k-select::picker-icon, .connection-select select::picker-icon { display: none; content: none; }
+@supports (appearance: base-select) {
+  select.k-input, .connection-select select,
+  select.k-input::picker(select), .connection-select select::picker(select) { appearance: base-select; }
+  select.k-input::picker(select), .connection-select select::picker(select) {
+    margin-top: 4px; padding: 4px; border-radius: 12px;
+    background: var(--color-bg-elevated, var(--color-bg-pane));
+    border: 0.5px solid var(--color-border-secondary);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-popover), 0 12px 32px -12px var(--color-shadow);
+  }
+  select.k-input option, .connection-select select option {
+    display: flex; align-items: center; gap: 8px;
+    min-height: 32px; padding: 6px 10px; border-radius: 8px;
+    font-size: 13px; line-height: 18px; color: var(--color-ink);
+    background: transparent; cursor: pointer;
+  }
+  select.k-input option:hover, .connection-select select option:hover,
+  select.k-input option:focus, .connection-select select option:focus { background: var(--color-bg-hover); }
+  select.k-input option:checked, .connection-select select option:checked { background: var(--color-bg-hover); font-weight: 500; }
+  select.k-input option::checkmark, .connection-select select option::checkmark { color: var(--color-brand); font-size: 12px; }
+}
 .is-invalid .k-input { border-color: var(--color-danger); }
 .k-textarea { height: auto; min-height: 96px; padding: 9px 11px; resize: vertical; line-height: 20px; font-family: inherit; }
 .k-select { justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; }

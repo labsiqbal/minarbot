@@ -528,6 +528,7 @@ fn create_project(
                                     if !agent.is_empty() { members.update(|rows| rows.push(super::Member {agent, write:true})); }
                                 }) />
                         </Show>
+                        <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Read and write: can modify files."</p>
                     </div>
                 </Section>
                 {commands.recovery()}

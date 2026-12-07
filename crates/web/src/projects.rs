@@ -494,6 +494,7 @@ fn overview(project: Project) -> impl IntoView {
                         <Select name="edit-project-member" label="Add project member" value=Signal::stored(String::new()) options=addable disabled=Signal::derive(locked)
                             change=Callback::new(move |agent: String| if !agent.is_empty() { edit_members.update(|members| members.push(Member { agent, write: true })); }) />
                     </Show>
+                    <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Read and write: can modify files."</p>
                 </section>
                 <section class="k-section">
                     <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2></div>
