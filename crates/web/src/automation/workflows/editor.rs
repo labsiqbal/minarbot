@@ -270,13 +270,6 @@ pub(super) fn Editor(
         targets.extend(nodes.get().into_iter().map(|id| (id.clone(), id)));
         targets
     });
-    let trigger = Signal::derive(move || {
-        if graph.with(|graph| graph["trigger"]["kind"] == "discord") {
-            "discord".into()
-        } else {
-            "manual".into()
-        }
-    });
     let loop_nodes = Memo::new(move |_| graph.with(graph::cycles));
     let channels = ui::query::<Value>(|| "/api/channels".into());
     view! {
@@ -313,16 +306,15 @@ pub(super) fn Editor(
                 <fieldset class="k-fieldset" disabled=action_state>
                     <kit::Field id="workflow-name" label="Workflow name"><input id="workflow-name" class="k-input" maxlength="80" required
                         prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></kit::Field>
-                    <kit::Field id="workflow-trigger" label="Trigger"><Select name="workflow-trigger" value=trigger
-                        options=Signal::stored(options(&[("manual","Manual"),("discord","Discord message")]))
-                        change=Callback::new(move |value: String| edit_graph(history,|graph| {
-                            if value=="discord" { graph["trigger"]=json!({"kind":"discord","channel":""}); }
-                            else if let Some(graph)=graph.as_object_mut() { graph.remove("trigger"); }
-                        })) /></kit::Field>
-                    <Show when=move || trigger.get()=="discord">
-                        <kit::Field id="workflow-discord" label="Discord trigger channel ID"><input id="workflow-discord" class="k-input" required maxlength="20" pattern="[1-9][0-9]{0,19}"
-                            prop:value=move || graph.with(|graph| text(&graph["trigger"]["channel"]).to_owned())
-                            on:input=move |event| edit_graph(history,|graph| graph["trigger"]["channel"]=json!(event_target_value(&event))) /></kit::Field>
+                    <Show when=move || graph.with(|graph| graph.get("trigger").is_some())>
+                        <kit::Alert tone="warn">"This workflow uses a removed chat app trigger."</kit::Alert>
+                        <button type="button" class="k-btn k-btn--md k-btn--secondary"
+                            on:click=move |_| edit_graph(history, |graph| {
+                                if let Some(graph) = graph.as_object_mut() { graph.remove("trigger"); }
+                            })>"Remove old trigger"</button>
+                    </Show>
+                    <Show when=move || graph.with(|graph| rows(&graph["nodes"]).iter().any(|node| node.get("discordChannel").is_some()))>
+                        <kit::Alert tone="warn">"Choose a new destination for each output that uses a removed chat app."</kit::Alert>
                     </Show>
                     <kit::Field id="workflow-entry" label="Starting step">
                         <select id="workflow-entry" class="k-input" required

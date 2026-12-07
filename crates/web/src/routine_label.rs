@@ -6,7 +6,6 @@ pub fn trigger(row: &Value) -> String {
         Some("manual") => "Manual".into(),
         Some("script") => "Local script".into(),
         Some("webhook") => match row["webhook_source"].as_str() {
-            Some("slack") => "Slack message",
             Some("linear") => "Linear issue",
             Some("sentry") => "Sentry alert",
             Some("github") => "GitHub issue",

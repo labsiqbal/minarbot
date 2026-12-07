@@ -1,15 +1,10 @@
 pub mod calendar;
 pub(crate) mod composio;
 pub mod config;
-pub(crate) mod discord;
-mod journal;
+pub(crate) mod http;
 pub mod mail;
 pub mod mailbox;
-pub mod runner;
 mod secrets;
-mod slack;
-mod telegram;
-pub(crate) mod whatsapp;
 
 use crate::{
     data::{all, closed, error, exists, one, param, string, transaction, uuid},
@@ -29,18 +24,24 @@ type Result<T> = std::result::Result<T, Failure>;
 
 pub fn initialize(db: &Connection) -> Result<()> {
     composio::initialize(db)?;
-    discord::initialize(db)?;
     mailbox::initialize(db)?;
-    whatsapp::initialize(db)
+    transaction(db, || {
+        db.execute_batch(include_str!("retired-chat-tables.sql"))?;
+        Ok(())
+    })
+}
+pub fn remove_retired_keys(database: &std::path::Path) {
+    for suffix in [".discord-key", ".whatsapp-key"] {
+        let path = minarbot_launcher::files::sidecar(database, suffix);
+        if let Err(error) = minarbot_launcher::files::remove(&path) {
+            eprintln!("Could not remove retired connection key ({suffix}): {error}");
+        }
+    }
 }
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/connected-apps/discord", any(entry))
-        .route("/api/connected-apps/discord/{action}", any(entry))
         .route("/api/agents/{id}/routines/calendar.ics", any(entry))
         .route("/api/connected-apps", any(entry))
-        .route("/api/whatsapp", any(entry))
-        .route("/api/whatsapp/{action}", any(entry))
         .route("/api/projects/{project}/connected-apps", any(entry))
         .route(
             "/api/projects/{project}/connected-apps/accounts",
@@ -224,23 +225,10 @@ pub(crate) async fn entry(State(state): State<AppState>, request: Request) -> Re
                 state.config.now(),
             );
         }
-        if path == "/api/whatsapp" || path.starts_with("/api/whatsapp/") {
-            return Ok(crate::json_response(
-                200,
-                whatsapp::route(&state, &path, &method, &value)?,
-            ));
-        }
         if agent_email {
             return mailbox::owner_route(&state, &path, &method, &query, &value);
         }
-        let result = if path.starts_with("/api/connected-apps/discord") {
-            if project.is_some() {
-                return Err(error(403, "Manage Discord in Settings."));
-            }
-            discord::settings(&state, &path, &method, &value).await?
-        } else {
-            composio::route(&state, &path, &method, &query, &value).await?
-        };
+        let result = composio::route(&state, &path, &method, &query, &value).await?;
         Ok(crate::json_response(200, result))
     }
     .await;
@@ -248,8 +236,3 @@ pub(crate) async fn entry(State(state): State<AppState>, request: Request) -> Re
     crate::security_headers(&mut response);
     response
 }
-mod media;
-mod workflow;
-
-#[cfg(test)]
-mod test_support;

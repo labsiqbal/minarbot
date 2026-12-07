@@ -155,7 +155,7 @@ pub(super) fn NodeSettings(
     let output_kind = Memo::new(move |_| {
         value.with(|value| {
             if value.get("discordChannel").is_some() {
-                "discord"
+                ""
             } else if value.get("channel").is_some() {
                 "channel"
             } else {
@@ -226,16 +226,21 @@ pub(super) fn NodeSettings(
             <Show when=move || kind.get()=="approval">{select_field("If approved",field_value("yes"),targets,update("yes"),true)}</Show>
             <Show when=move || kind.get()=="output">
                 {select_field("Result destination",Signal::derive(move || output_kind.get().into()),
-                    Signal::stored(options(&[("inbox","Workflow inbox"),("channel","Section and inbox"),("discord","Discord and inbox")])),
+                    Signal::derive(move || {
+                        let mut choices = options(&[("inbox","Workflow inbox"),("channel","Section and inbox")]);
+                        if output_kind.get().is_empty() {
+                            choices.insert(0, ("".into(), "Choose a new destination".into()));
+                        }
+                        choices
+                    }),
                     Callback::new(move |destination: String| set_node(history,&node.get_value(),|value| {
                         *value=json!({"id":node.get_value(),"kind":"output"});
-                        match destination.as_str() { "channel" => value["channel"]=json!(""),"discord"=>value["discordChannel"]=json!(""),_=>{} }
+                        if destination=="channel" { value["channel"]=json!(""); }
                     })),true)}
                 <Show when=move || output_kind.get()=="channel">
                     {select_field("Destination section",field_value("channel"),options_channels,update("channel"),true)}
                     <ReadError query=channels label="Reload destination sections" />
                 </Show>
-                <Show when=move || output_kind.get()=="discord">{input("discordChannel","Discord output channel ID",20,true)}</Show>
                 <p class="k-field__hint">"Complete the workflow with the last step result."</p>
             </Show>
             <kit::Menu name=format!("Step {name} actions") disabled=Signal::derive(move || locked.get() || graph.with(|graph| rows(&graph["nodes"]).len()<=1))

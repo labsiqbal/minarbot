@@ -1,5 +1,5 @@
 use crate::{
-    connectors::runner,
+    connectors::http,
     data::{closed, string},
     operator_file::{bounded_read, directory_at, file_at, private},
 };
@@ -121,7 +121,7 @@ impl Requester {
         if status.is_redirection() {
             return Err(self.transport());
         }
-        let bytes = runner::bytes(response, 2 * 1024 * 1024)
+        let bytes = http::bytes(response, 2 * 1024 * 1024)
             .await
             .map_err(|_| self.transport())?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| self.transport())?;
@@ -150,7 +150,7 @@ impl Requester {
             if cursor.is_empty() {
                 return Ok(rows);
             }
-            let next = format!("?after={}", runner::encode(cursor));
+            let next = format!("?after={}", http::encode(cursor));
             if next == after {
                 return Err(Error::invalid());
             }

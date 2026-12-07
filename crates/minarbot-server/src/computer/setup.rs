@@ -341,7 +341,6 @@ mod tests {
             events: crate::events::Hub::new(),
             turns: crate::turns::Runtime::default(),
             trial_pending: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            whatsapp: Default::default(),
         };
         for (phase, name) in [
             (Phase::NoRuntime, "no_runtime"),

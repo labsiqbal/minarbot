@@ -249,7 +249,7 @@ pub async fn deliver(state: &AppState, id: &str) -> Result<()> {
         return Ok(());
     };
     let request = async {
-        let response = super::runner::http()
+        let response = super::http::http()
             .map_err(|_| Failure::storage())?
             .post(
                 state
@@ -272,7 +272,7 @@ pub async fn deliver(state: &AppState, id: &str) -> Result<()> {
             .await
             .map_err(|_| Failure::storage())?;
         let status = response.status();
-        let raw = super::runner::bytes(response, 65536).await?;
+        let raw = super::http::bytes(response, 65536).await?;
         let value: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
         if status.is_success() {
             let remote = string(&value, "id");
@@ -403,7 +403,7 @@ fn keyring_update(
         new_key(LOOKUP_KEY)?;
     }
     read_key(LOOKUP_KEY)?;
-    let id = super::runner::new_id();
+    let id = uuid::Uuid::new_v4().to_string();
     new_key(&format!("mail-aead/{id}"))?;
     let result = write(ACTIVE_KEY, &id).and_then(|_| {
         if read(ACTIVE_KEY)?.as_deref() == Some(&id) {
@@ -452,9 +452,9 @@ mod tests {
 
     #[test]
     fn mail_envelope_round_trip_checks_fresh_nonce_aad_tag_and_digest() -> Result<()> {
-        let id = super::super::runner::new_id();
-        let generation = super::super::runner::new_id();
-        let key_id = super::super::runner::new_id();
+        let id = uuid::Uuid::new_v4().to_string();
+        let generation = uuid::Uuid::new_v4().to_string();
+        let key_id = uuid::Uuid::new_v4().to_string();
         let hash = "ab".repeat(32);
         let key = [42; 32];
         let payload = json!({"to":"owner@example.test","from":"no-reply@example.test","subject":"Invite","text":"Join"});

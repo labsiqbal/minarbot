@@ -4,11 +4,6 @@ use schedule::{format, merge, routine_timing, ScheduleFields};
 const HUB_KEY: &str = "minarbot:routine-hub-command";
 const TEMPLATES: &[(&str, &str, &str)] = &[
     (
-        "slack",
-        "Slack message",
-        "Summarize the Slack message and flag any follow-up.",
-    ),
-    (
         "linear",
         "Linear issue",
         "Summarize the Linear issue and identify its next step.",

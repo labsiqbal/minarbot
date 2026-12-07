@@ -54,18 +54,6 @@ fn save(
     }
     let g = validation::validate(db, g)?;
     let nodes = g["nodes"].as_array().ok_or_else(Failure::storage)?;
-    for channel in g["trigger"]["channel"].as_str().into_iter().chain(
-        nodes
-            .iter()
-            .filter_map(|node| node["discordChannel"].as_str()),
-    ) {
-        if crate::connectors::discord::workflow_route(db, channel, owner)?.is_none() {
-            return Err(error(
-                409,
-                "Add a Discord route for this workflow's owner in Settings.",
-            ));
-        }
-    }
     for n in nodes {
         if n["kind"] == "output" {
             if let Some(c) = n["channel"].as_str() {
@@ -102,6 +90,7 @@ pub(super) fn start(
         workflow,
         w["revision"].as_i64().ok_or_else(Failure::storage)?,
     )?;
+    validation::check_connection(&g)?;
     db.execute("INSERT INTO workflow_runs(id,workflow,version,agent,graph,input,last,cursor,status,created) VALUES(?,?,?,?,?,?,?,?,'ready',?)",params![id,workflow,w["revision"].as_i64(),string(&w,"agent"),g.to_string(),input,input,string(&g,"entry"),iso(db,state.config.now())?])?;
     db.execute(
         "INSERT INTO local_workflow_run_projects SELECT ?,project FROM local_workflow_schedule_projects WHERE workflow=?",
@@ -325,6 +314,11 @@ fn save_schedule(db: &Connection, id: &str, v: &Value) -> Result<Value> {
         != v["revision"]
     {
         return Err(error(409, "Schedule changed. Reload before saving."));
+    }
+    if v["enabled"] == true {
+        let workflow = read(db, id)?;
+        let revision = workflow["revision"].as_i64().ok_or_else(Failure::storage)?;
+        validation::check_connection(&graph(db, id, revision)?)?;
     }
     if v["enabled"] == true
         && data::exists(

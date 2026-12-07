@@ -418,12 +418,6 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
             </Show>
             <Header title=move || apps.selected.with(|slug| if slug.is_empty() { "Connected apps".into() } else { apps.title(slug) })
                 actions=Box::new(move || view! { {move || project.is_none().then(|| apps.integration_menu(apps.key.data.get()))} }.into_any()) />
-            <Show when=move || apps.selected.with(String::is_empty)>
-                {project.is_none().then(|| view! {
-                    {crate::messaging_connections::discord()}
-                    {crate::messaging_connections::whatsapp()}
-                })}
-            </Show>
             <ErrorNotice error=error retry=refresh label="Try again" />
             <Recovery journal=apps.journal retry=retry confirmation=apps.confirmation refresh=refresh enter_key=enter_key
                 needs_key=move || apps.needs_key() && apps.secret.with(|value| value.trim().is_empty()) />

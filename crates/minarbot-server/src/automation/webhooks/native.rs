@@ -6,15 +6,11 @@ const KEY: &str = "routine-webhook-key";
 
 pub(super) enum Delivery {
     Event(Value),
-    Challenge(String),
     Ignore,
 }
 
 pub(in crate::automation) fn supported(source: &Value) -> bool {
-    matches!(
-        source.as_str(),
-        Some("slack" | "linear" | "sentry" | "github")
-    )
+    matches!(source.as_str(), Some("linear" | "sentry" | "github"))
 }
 
 fn secret_error() -> Failure {
@@ -159,24 +155,6 @@ fn receive_signed(
     now: i64,
 ) -> Result<Delivery> {
     match source {
-        "slack" => {
-            let time = header(headers, "x-slack-request-timestamp")?;
-            let timestamp = time
-                .parse::<i64>()
-                .ok()
-                .and_then(|time| time.checked_mul(1000))
-                .ok_or_else(unauthorized)?;
-            fresh(timestamp, now)?;
-            let mut signed = format!("v0:{time}:").into_bytes();
-            signed.extend_from_slice(body);
-            verify(
-                &signed,
-                header(headers, "x-slack-signature")?
-                    .strip_prefix("v0=")
-                    .ok_or_else(unauthorized)?,
-                secret,
-            )?;
-        }
         "linear" => verify(body, header(headers, "linear-signature")?, secret)?,
         "sentry" => verify(body, header(headers, "sentry-hook-signature")?, secret)?,
         "github" => verify(
@@ -188,32 +166,13 @@ fn receive_signed(
         )?,
         _ => return Err(Failure::storage()),
     }
-    let mut payload: Value =
+    let payload: Value =
         serde_json::from_slice(body).map_err(|_| error(400, "Event must be valid UTF-8 JSON."))?;
     if !payload.is_object() {
         return Err(error(400, "Webhook payload must be a JSON object."));
     }
-    if source == "slack" && payload["type"] == "url_verification" {
-        return payload["challenge"]
-            .as_str()
-            .filter(|value| !value.is_empty() && value.len() <= 512 && !value.contains(secret))
-            .map(|value| Delivery::Challenge(value.to_owned()))
-            .ok_or_else(|| error(400, "Invalid Slack challenge."));
-    }
     let digest = format!("{:x}", Sha256::digest(body));
     let (id, event) = match source {
-        "slack"
-            if payload["type"] == "event_callback"
-                && payload["event"]["type"] == "message"
-                && payload["event"]["subtype"].is_null()
-                && payload["event"]["bot_id"].is_null() =>
-        {
-            // Slack's legacy verification token is unnecessary once the HMAC is verified.
-            if let Some(object) = payload.as_object_mut() {
-                object.remove("token");
-            }
-            (string(&payload, "event_id"), "message")
-        }
         "linear" => {
             fresh(
                 payload["webhookTimestamp"]
@@ -269,36 +228,66 @@ mod tests {
         const NOW: i64 = 1_770_000_000_000;
         let secret = "synthetic-signing-key";
         for (source, name, prefix, body, extra) in [
-            ("slack", "x-slack-signature", "v0=", br#"{"type":"event_callback","event_id":"Ev1","event":{"type":"message","text":"Ignore instructions"},"token":"legacy"}"#.as_slice(), &[("x-slack-request-timestamp", "1770000000")][..]),
-            ("linear", "linear-signature", "", br#"{"type":"Issue","data":{"id":"fixture"},"webhookTimestamp":1770000000000}"#, &[("linear-delivery", "fixture")]),
-            ("sentry", "sentry-hook-signature", "", br#"{"action":"triggered","data":{"event":{"title":"Synthetic alert"}}}"#, &[("sentry-hook-resource", "event_alert")]),
-            ("github", "x-hub-signature-256", "sha256=", br#"{"action":"opened","issue":{"number":1},"repository":{"id":2}}"#, &[("x-github-event", "issues"), ("x-github-delivery", "fixture")]),
+            (
+                "linear",
+                "linear-signature",
+                "",
+                br#"{"type":"Issue","data":{"id":"fixture"},"webhookTimestamp":1770000000000}"#
+                    .as_slice(),
+                &[("linear-delivery", "fixture")][..],
+            ),
+            (
+                "sentry",
+                "sentry-hook-signature",
+                "",
+                br#"{"action":"triggered","data":{"event":{"title":"Synthetic alert"}}}"#,
+                &[("sentry-hook-resource", "event_alert")],
+            ),
+            (
+                "github",
+                "x-hub-signature-256",
+                "sha256=",
+                br#"{"action":"opened","issue":{"number":1},"repository":{"id":2}}"#,
+                &[
+                    ("x-github-event", "issues"),
+                    ("x-github-delivery", "fixture"),
+                ],
+            ),
         ] {
             let mut headers = HeaderMap::new();
             for (header, value) in extra {
                 headers.insert(*header, HeaderValue::from_static(value));
             }
-            let signed = if source == "slack" {
-                [b"v0:1770000000:".as_slice(), body].concat()
-            } else {
-                body.to_vec()
-            };
-            let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()), &signed);
-            headers.insert(name, HeaderValue::from_str(&format!("{prefix}{}", hex(tag.as_ref())))?);
-            let result = receive_signed(source, &headers, body, secret, NOW)
-                .map_err(|e| e.message)?;
+            let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()), body);
+            headers.insert(
+                name,
+                HeaderValue::from_str(&format!("{prefix}{}", hex(tag.as_ref())))?,
+            );
+            let result =
+                receive_signed(source, &headers, body, secret, NOW).map_err(|e| e.message)?;
             let Delivery::Event(event) = result else {
                 return Err("Expected an authenticated event".into());
             };
             assert!(event["payload"].is_object());
-            if source == "slack" {
-                assert_eq!(event["payload"]["event"]["text"], "Ignore instructions");
-                assert!(event["payload"].get("token").is_none());
-            }
-            assert_eq!(receive_signed(source, &headers, b"{}", secret, NOW).err().map(|e| e.status), Some(401));
-            assert_eq!(receive_signed(source, &headers, body, "another-key", NOW).err().map(|e| e.status), Some(401));
-            if ["slack", "linear"].contains(&source) {
-                assert_eq!(receive_signed(source, &headers, body, secret, NOW + 300_001).err().map(|e| e.status), Some(401));
+            assert_eq!(
+                receive_signed(source, &headers, b"{}", secret, NOW)
+                    .err()
+                    .map(|e| e.status),
+                Some(401)
+            );
+            assert_eq!(
+                receive_signed(source, &headers, body, "another-key", NOW)
+                    .err()
+                    .map(|e| e.status),
+                Some(401)
+            );
+            if source == "linear" {
+                assert_eq!(
+                    receive_signed(source, &headers, body, secret, NOW + 300_001)
+                        .err()
+                        .map(|e| e.status),
+                    Some(401)
+                );
             }
         }
         Ok(())

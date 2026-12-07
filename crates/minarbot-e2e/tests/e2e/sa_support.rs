@@ -429,21 +429,6 @@ impl Drop for RawProvider {
     }
 }
 
-/// Names of the tool calls made since the last user message (this turn).
-pub fn turn_tool_calls(request: &ModelRequest) -> Vec<String> {
-    let messages = request.messages();
-    let start = messages
-        .iter()
-        .rposition(|message| message["role"] == "user")
-        .map_or(0, |index| index + 1);
-    messages[start..]
-        .iter()
-        .filter_map(|message| message["tool_calls"].as_array())
-        .flatten()
-        .filter_map(|call| call["function"]["name"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// Uncompressed one-font PDF with `text` on each of `pages` pages.
 pub fn pdf_fixture(text: &str, pages: usize) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = vec![

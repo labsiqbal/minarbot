@@ -25,7 +25,6 @@ fn state(scratch: &Path) -> db::Result<AppState> {
         [scratch.join("project").to_string_lossy().as_ref()],
     )?;
     Ok(AppState {
-        whatsapp: Default::default(),
         computer: Arc::new(crate::computer::Manager::new(&config)?),
         config: Arc::new(config),
         database: Arc::new(crate::db::Shared::new(database)),
