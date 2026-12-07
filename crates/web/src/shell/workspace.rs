@@ -577,10 +577,6 @@ pub(crate) fn WorkspaceShell(
                                 </details>
                                 {remote_rows}
                                 {crate::system::kit::error(lifecycle.error)}
-                                <a class="bot-list__empty" href=move || settings_link("/settings/machines") hidden=move || attention.get() || machines.with(|value|
-                                    !matches!(value, Some(Ok(machines)) if machines.machines.is_empty()))>
-                                    <span class="appearance-icon" inner_html=monitor.clone()></span><span><span class="bot-row__name">"Pair a machine"</span></span>
-                                </a>
                                 {hidden_agents}
                             </nav>
                         </details>
@@ -610,6 +606,7 @@ pub(crate) fn WorkspaceShell(
                     <button type="button" class="k-icon-btn" aria-label="Help" title="Help" on:click=move |_| {
                         if let Some(dialog) = help.get_untracked() { let _ = dialog.show_modal(); }
                     }><span class="appearance-icon" inner_html=icons.book></span></button>
+                    <a class="k-icon-btn" aria-label="Pair a machine" title="Pair a machine" href=move || settings_link("/settings/machines")><span class="appearance-icon" inner_html=monitor></span></a>
                     <a class="k-icon-btn sidebar-settings" aria-label="Settings" title="Settings" href=move || settings_link("/settings/general")><span class="appearance-icon" inner_html=icons.settings></span></a>
                 </div>
                 <Show when=move || !viewport.get() && !phone()>
