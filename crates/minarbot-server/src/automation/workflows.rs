@@ -111,11 +111,12 @@ pub fn route(
 ) -> Result<(u16, Value)> {
     let get = *method == Method::GET;
     let post = *method == Method::POST;
-    let owner = if p.get(1) == Some(&"agents") {
-        data::agents::read(db, p[2])?;
-        Some(p[2])
-    } else {
-        None
+    let owner = match p {
+        [_, "agents", id, ..] => {
+            data::agents::read(db, id)?;
+            Some(*id)
+        }
+        _ => None,
     };
     if get && (path == "/api/workflows" || owner.is_some()) {
         let after = data::param(q, "after").unwrap_or("");
@@ -141,8 +142,7 @@ pub fn route(
         rows.truncate(20);
         return Ok((200, json!({"workflows":rows,"next_after":next})));
     }
-    if get && p.get(1) == Some(&"workflows") {
-        let id = p[2];
+    if let (true, [_, "workflows", id, ..]) = (get, p) {
         let w = read(db, id)?;
         return Ok((
             200,
@@ -172,11 +172,11 @@ pub fn route(
             },
         ));
     }
-    if get && p.get(1) == Some(&"workflow-runs") {
-        let mut r = one(db, "SELECT * FROM workflow_runs WHERE id=?", [p[2]])?
+    if let (true, [_, "workflow-runs", id]) = (get, p) {
+        let mut r = one(db, "SELECT * FROM workflow_runs WHERE id=?", [id])?
             .ok_or_else(|| error(404, "Workflow run not found."))?;
         parse_graph(&mut r)?;
-        r["steps"]=json!(all(db,"SELECT s.*,t.status AS task_status,t.paused,t.agent,CASE WHEN th.deleted=0 THEN t.thread END AS thread FROM workflow_steps s LEFT JOIN turns t ON t.id=s.turn LEFT JOIN threads th ON th.id=t.thread WHERE run=? ORDER BY s.seq",[p[2]])?);
+        r["steps"]=json!(all(db,"SELECT s.*,t.status AS task_status,t.paused,t.agent,CASE WHEN th.deleted=0 THEN t.thread END AS thread FROM workflow_steps s LEFT JOIN turns t ON t.id=s.turn LEFT JOIN threads th ON th.id=t.thread WHERE run=? ORDER BY s.seq",[id])?);
         return Ok((200, r));
     }
     if get && path == "/api/workflow-notifications" {
@@ -205,26 +205,31 @@ pub fn route(
     if !post {
         return Err(error(404, "Route not found."));
     }
-    if p.get(1) == Some(&"workflow-notifications") {
+    if let [_, "workflow-notifications", run_id, "read"] = p {
         if !data::closed(v, &["id"]) {
             return Err(error(400, "Invalid read request."));
         }
         if db.execute(
             "UPDATE workflow_notifications SET read=1 WHERE run=?",
-            [p[2]],
+            [run_id],
         )? == 0
         {
             return Err(error(404, "Notification not found."));
         }
-        return Ok((200, json!({"run":p[2],"read":1})));
+        return Ok((200, json!({"run":run_id,"read":1})));
+    }
+    if p.get(1) == Some(&"workflow-notifications") {
+        return Err(error(404, "Route not found."));
     }
     let target = if owner.is_some() {
         Some(string(v, "id").to_owned())
-    } else if p.get(1) == Some(&"workflow-runs") {
-        one(db, "SELECT workflow FROM workflow_runs WHERE id=?", [p[2]])?
+    } else if let [_, "workflow-runs", id, ..] = p {
+        one(db, "SELECT workflow FROM workflow_runs WHERE id=?", [id])?
             .map(|r| string(&r, "workflow").to_owned())
+    } else if let [_, "workflows", id, _] = p {
+        Some((*id).to_owned())
     } else {
-        Some(p[2].to_owned())
+        return Err(error(404, "Route not found."));
     };
     if p.last() != Some(&"delete") {
         if let Some(id) = target.as_deref() {
@@ -237,7 +242,7 @@ pub fn route(
     }
     command(db,"workflow_commands",path,v,||{
         if let Some(owner)=owner{return save(db,string(v,"id"),owner,&field(v,"name",80)?,&v["revision"],&v["graph"]);}
-        if p.get(1)==Some(&"workflows") {let id=p[2];let w=active(db,id)?;
+        if let [_, "workflows", id, ..] = p {let id=*id;let w=active(db,id)?;
             match p.get(3).copied(){
                 Some("edit")=>return save(db,id,string(&w,"agent"),&field(v,"name",80)?,&v["revision"],&v["graph"]),
                 Some("restore")=>{if !data::closed(v,&["id","revision","version"])||!integer(&v["version"],1,9007199254740991){return Err(error(400,"Invalid restore version."));}return save(db,id,string(&w,"agent"),string(&w,"name"),&v["revision"],&graph(db,id,v["version"].as_i64().ok_or_else(Failure::storage)?)?);},
@@ -250,7 +255,7 @@ if let Some(h)=one(db,"SELECT route,revision FROM workflow_webhooks WHERE workfl
                 _=>()
             }
         }
-        if p.get(1)==Some(&"workflow-runs") {let id=p[2];let run=one(db,"SELECT * FROM workflow_runs WHERE id=?",[id])?.ok_or_else(||error(404,"Workflow run not found."))?;
+        if let [_, "workflow-runs", id, ..] = p {let id=*id;let run=one(db,"SELECT * FROM workflow_runs WHERE id=?",[id])?.ok_or_else(||error(404,"Workflow run not found."))?;
             match p.get(3).copied(){
                 Some("approve")=>{if !integer(&v["revision"],0,9007199254740991)||!v["accepted"].is_boolean(){return Err(error(400,"Invalid workflow decision."));}
 if run["status"]!="approval"||run["revision"]!=v["revision"]{return Err(error(409,"Workflow run changed."));}let n=runtime::node(&run)?;let yes=v["accepted"]==true;db.execute("UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=?",params![if yes{"done"}else{"failed"},if yes{"approved"}else{"rejected"},id,run["steps"].as_i64()])?;db.execute("UPDATE workflow_runs SET status=?,cursor=?,error=?,revision=revision+1 WHERE id=?",params![if yes{"ready"}else{"failed"},if yes{string(&n,"yes")}else{string(&run,"cursor")},if yes{None}else{Some("Workflow approval denied.")},id])?;},

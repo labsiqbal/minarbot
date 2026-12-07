@@ -17,7 +17,6 @@ use std::{net::SocketAddr, time::Duration};
 type Result<T> = std::result::Result<T, Failure>;
 
 const COOKIE: &str = "__Host-minarbot-device";
-const LEGACY_COOKIE: &str = "__Host-minarbot-device";
 const MANAGE: &str = "/api/device-pairing";
 const ISSUE: &str = "/api/device-pairing/code";
 const REVOKE: &str = "/api/device-pairing/revoke";
@@ -94,14 +93,7 @@ impl BrowserAccess {
                 .filter_map(|pair| pair.trim().split_once('='))
                 .filter_map(move |(name, value)| (name == key).then_some(value))
         };
-        let mut modern = cookies(COOKIE).peekable();
-        let mut legacy;
-        let cookies: &mut dyn Iterator<Item = &str> = if modern.peek().is_some() {
-            &mut modern
-        } else {
-            legacy = cookies(LEGACY_COOKIE);
-            &mut legacy
-        };
+        let mut cookies = cookies(COOKIE);
         let hash = cookies
             .next()
             .filter(|value| {
@@ -323,13 +315,11 @@ async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Respon
 }
 
 fn set_cookies(response: &mut Response, token: &str, age: i64) -> Result<()> {
-    for name in [COOKIE, LEGACY_COOKIE] {
-        let cookie = HeaderValue::from_str(&format!(
-            "{name}={token}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Strict"
-        ))
-        .map_err(|_| Failure::storage())?;
-        response.headers_mut().append(header::SET_COOKIE, cookie);
-    }
+    let cookie = HeaderValue::from_str(&format!(
+        "{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Strict"
+    ))
+    .map_err(|_| Failure::storage())?;
+    response.headers_mut().append(header::SET_COOKIE, cookie);
     Ok(())
 }
 
@@ -459,6 +449,42 @@ async fn manage(
 
 /// Another machine calls its routes without a browser, and they check the
 /// caller themselves: by pairing code, or by the bearer token sent with the call.
+/// External webhook and wait event deliveries carry no browser headers and
+/// authenticate each POST payload with their own HMAC signature.
+fn signed_webhook_request(request: &Request) -> bool {
+    if *request.method() != Method::POST {
+        return false;
+    }
+    let headers = request.headers();
+    if ["origin", "sec-fetch-site", "cookie"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+    {
+        return false;
+    }
+    let parts: Vec<&str> = request
+        .uri()
+        .path()
+        .trim_start_matches('/')
+        .split('/')
+        .collect();
+    matches!(
+        parts.as_slice(),
+        ["api", "webhooks" | "workflow-webhooks" | "turn-waits", id]
+            | ["api", "turn-waits", id, "events"]
+            if !id.is_empty()
+    ) || matches!(
+        parts.as_slice(),
+        ["api", "workflow-waits", id, seq]
+            | ["api", "workflow-waits", id, seq, "events"]
+            if !id.is_empty() && !seq.is_empty()
+    ) || matches!(
+        parts.as_slice(),
+        ["api", "projects", project, "routines" | "workflows", id, "webhook-events"]
+            if !project.is_empty() && !id.is_empty()
+    )
+}
+
 fn machine_request(request: &Request) -> bool {
     use crate::computer::machines::{open_peer_route, peer_route};
     let headers = request.headers();
@@ -524,7 +550,7 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
         let access = BrowserAccess::from_request(local, &request);
         return manage(state, request, &access, origin).await;
     }
-    if local || machine_request(&request) {
+    if local || machine_request(&request) || signed_webhook_request(&request) {
         return Ok(next.run(request).await);
     }
 
@@ -651,14 +677,12 @@ mod tests {
         set_cookies(&mut response, "token", 10)?;
         let cookies = response.headers().get_all(header::SET_COOKIE);
         let mut cookies = cookies.iter();
-        for name in [COOKIE, LEGACY_COOKIE] {
-            let cookie = cookies.next().ok_or_else(Failure::storage)?;
-            assert_eq!(
-                cookie,
-                format!("{name}=token; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Strict")
-                    .as_str()
-            );
-        }
+        let cookie = cookies.next().ok_or_else(Failure::storage)?;
+        assert_eq!(
+            cookie,
+            format!("{COOKIE}=token; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Strict")
+                .as_str()
+        );
         assert!(cookies.next().is_none());
         Ok(())
     }

@@ -52,8 +52,15 @@ pub fn validate(state: &AppState, value: &Value, browse: bool, existing: bool) -
         home.join(".claude"),
         home.join(".config"),
         home.join(".local/share/minarbot"),
+        home.join(".local/share/keyrings"),
+        home.join(".local/share/mise"),
         home.join(".aws"),
         home.join(".gnupg"),
+        home.join(".kube"),
+        home.join(".docker"),
+        home.join(".pki"),
+        home.join(".netrc"),
+        home.join(".git-credentials"),
     ];
     if !contains(&home, &path)
         || !browse && path == home

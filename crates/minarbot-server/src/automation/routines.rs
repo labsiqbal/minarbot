@@ -222,12 +222,12 @@ pub fn route(
     if p.get(1) == Some(&"flows") || p.last() == Some(&"flow") || p.last() == Some(&"flow-runs") {
         return flows::route(db, path, p, q, get, v).map(|v| (200, v));
     }
-    let owner = if p.get(1) == Some(&"agents") {
-        let a = p[2];
-        data::agents::read(db, a)?;
-        Some(a)
-    } else {
-        None
+    let owner = match p {
+        [_, "agents", a, ..] => {
+            data::agents::read(db, a)?;
+            Some(*a)
+        }
+        _ => None,
     };
     if get && (owner.is_some() || path == "/api/routines") {
         if let Some(owner) = owner {
@@ -266,25 +266,31 @@ pub fn route(
             json!({"routines":rows.into_iter().take(20).map(|r|present(db,r)).collect::<Result<Vec<_>>>()?,"next_after":next}),
         ));
     }
-    if get && p.last() == Some(&"runs") {
-        if !data::exists(db, "SELECT 1 FROM routines WHERE id=?", [p[2]])? {
+    if let (true, [_, "routines", id, "runs"]) = (get, p) {
+        if !data::exists(db, "SELECT 1 FROM routines WHERE id=?", [id])? {
             return Err(error(404, "Routine not found."));
         }
-        return Ok((200,json!(all(db,"SELECT routine_runs.*,turns.thread,turns.status,turns.paused,turns.no_update,turns.reply,turns.error,turns.created FROM routine_runs JOIN turns ON turns.id=routine_runs.turn JOIN threads ON threads.id=turns.thread WHERE routine=? AND threads.deleted=0 ORDER BY turns.seq DESC LIMIT 100",[p[2]])?)));
+        return Ok((200,json!(all(db,"SELECT routine_runs.*,turns.thread,turns.status,turns.paused,turns.no_update,turns.reply,turns.error,turns.created FROM routine_runs JOIN turns ON turns.id=routine_runs.turn JOIN threads ON threads.id=turns.thread WHERE routine=? AND threads.deleted=0 ORDER BY turns.seq DESC LIMIT 100",[id])?)));
     }
-    if get && p.len() == 3 && p[1] == "routines" && q.is_empty() {
-        return Ok((200, present(db, read(db, p[2])?)?));
+    if let (true, [_, "routines", id]) = (get, p) {
+        if q.is_empty() {
+            return Ok((200, present(db, read(db, id)?)?));
+        }
     }
     if !post {
         return Err(error(404, "Route not found."));
     }
-    if owner.is_some() || p.last() == Some(&"edit") {
+    let edit_id = match p {
+        [_, "routines", id, "edit"] => Some(*id),
+        _ => None,
+    };
+    if owner.is_some() || edit_id.is_some() {
         return command(db,"routine_commands",path,v,||{
         if !data::closed(v,&["id","revision","name","prompt","nextAt","intervalSeconds","schedule","zone","project","reportTo","enabled","trigger","webhookSource"]){return Err(error(400,"Invalid routine fields."));}
         let name=field(v,"name",80)?;let prompt=field(v,"prompt",16000)?;
         if v.get("trigger").is_some_and(|t|!t.as_str().is_some_and(|t|["schedule","webhook","manual","script"].contains(&t))){return Err(error(400,"Invalid routine trigger."));}
         if !v["enabled"].is_boolean(){return Err(error(400,"Invalid routine schedule."));}
-        let current=if owner.is_none(){Some(read(db,p[2])?)}else{None};
+        let current=match edit_id{Some(id)=>Some(read(db,id)?),None=>None};
         if let Some(source) = v.get("webhookSource") {
             if current.is_some() || v["trigger"] != "webhook" || !webhooks::native::supported(source) {
                 return Err(error(400,"Invalid routine webhook source."));
@@ -292,11 +298,11 @@ pub fn route(
         }
         if owner.is_none()&&!integer(&v["revision"],1,9007199254740991){return Err(error(400,"Invalid routine revision."));}
         if current.as_ref().is_some_and(|r|r["revision"]!=v["revision"]){return Err(error(409,"Routine changed. Reload before saving."));}
-        if current.is_some() {
-            if v["enabled"]==true && loop_limit(db,p[2])? {
+        if let Some(id) = edit_id {
+            if v["enabled"]==true && loop_limit(db,id)? {
                 return Err(error(409,"This loop has finished. Start a new loop to run it again."));
             }
-            if v.get("trigger").is_some_and(|t|t!="schedule") && exists(db,"SELECT 1 FROM routine_loops WHERE routine=?",[p[2]])? {
+            if v.get("trigger").is_some_and(|t|t!="schedule") && exists(db,"SELECT 1 FROM routine_loops WHERE routine=?",[id])? {
                 return Err(error(400,"Loops require a repeating schedule."));
             }
         }
@@ -321,48 +327,51 @@ pub fn route(
         if let Some(r)=&current {
             if spec.as_deref().is_some_and(|spec| r["schedule_json"].as_str()==Some(spec)) && r["schedule_zone"]==zone {next=r["next_at"].as_i64().ok_or_else(Failure::storage)?;}
             if v["enabled"]==true && v["trigger"].as_str().unwrap_or(string(r,"trigger"))=="schedule" && data::exists(db,"SELECT 1 FROM routine_runs WHERE routine=? AND scheduled_at=?",params![string(r,"id"),next])?{return Err(error(409,"This scheduled occurrence already ran. Choose a new time."));}
+            let id = string(r, "id");
             if v.get("trigger").is_some_and(|t|t!="webhook")&&r["trigger"]=="webhook"{
-                db.execute("DELETE FROM webhooks WHERE routine=?",[p[2]])?;
-                db.execute("UPDATE routines SET webhook_source=NULL WHERE id=?",[p[2]])?;
+                db.execute("DELETE FROM webhooks WHERE routine=?",[id])?;
+                db.execute("UPDATE routines SET webhook_source=NULL WHERE id=?",[id])?;
             }
-            db.execute("UPDATE turns SET status='cancelled',paused=0,error='The schedule changed before the run.' WHERE status='queued' AND id IN(SELECT turn FROM routine_runs WHERE routine=?)",[p[2]])?;
-            db.execute("UPDATE routines SET name=?,prompt=?,next_at=?,interval_ms=?,enabled=?,trigger=coalesce(?,trigger),project=?,report_to=?,schedule_json=?,schedule_zone=?,zone_follows=?,revision=revision+1 WHERE id=?",params![name,prompt,next,interval,i64::from(v["enabled"]==true),v["trigger"].as_str(),project.as_str(),report,spec,zone,follows,p[2]])?;
+            db.execute("UPDATE turns SET status='cancelled',paused=0,error='The schedule changed before the run.' WHERE status='queued' AND id IN(SELECT turn FROM routine_runs WHERE routine=?)",[id])?;
+            db.execute("UPDATE routines SET name=?,prompt=?,next_at=?,interval_ms=?,enabled=?,trigger=coalesce(?,trigger),project=?,report_to=?,schedule_json=?,schedule_zone=?,zone_follows=?,revision=revision+1 WHERE id=?",params![name,prompt,next,interval,i64::from(v["enabled"]==true),v["trigger"].as_str(),project.as_str(),report,spec,zone,follows,id])?;
         }else{db.execute("INSERT INTO routines(id,agent,name,prompt,next_at,interval_ms,enabled,trigger,project,report_to,schedule_json,schedule_zone,zone_follows,webhook_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![string(v,"id"),agent,name,prompt,next,interval,i64::from(v["enabled"]==true),v["trigger"].as_str().unwrap_or("schedule"),project.as_str(),report,spec,zone,follows,v["webhookSource"].as_str()])?;}
         present(db,read(db,current.as_ref().map(|r|string(r,"id")).unwrap_or(string(v,"id")))?)
     }).map(|v|(200,v));
     }
-    if p.last() == Some(&"test") || p.last() == Some(&"delete") {
+    if let [_, "routines", id, action @ ("test" | "delete")] = p {
+        let id = *id;
+        let deleting = *action == "delete";
         if !integer(&v["revision"], 1, 9007199254740991) {
             return Err(error(400, "Invalid routine revision."));
         }
         return command(db, "routine_commands", path, v, || {
-            let r = read(db, p[2])?;
+            let r = read(db, id)?;
             if r["revision"] != v["revision"] {
                 return Err(error(
                     409,
-                    if p.last() == Some(&"delete") {
+                    if deleting {
                         "Routine changed. Reload before deleting."
                     } else {
                         "Routine changed. Reload before testing."
                     },
                 ));
             }
-            if p.last() == Some(&"test") {
+            if !deleting {
                 return enqueue_routine(state, db, &r, "test", "");
             }
-            if busy(db, p[2])? {
+            if busy(db, id)? {
                 return Err(error(
                     409,
                     "Complete or cancel the active run before deleting this routine.",
                 ));
             }
-            db.execute("INSERT INTO local_routine_deletions VALUES(?)", [p[2]])?;
+            db.execute("INSERT INTO local_routine_deletions VALUES(?)", [id])?;
             db.execute(
                 "UPDATE routines SET enabled=0,revision=revision+1 WHERE id=?",
-                [p[2]],
+                [id],
             )?;
-            db.execute("DELETE FROM webhooks WHERE routine=?", [p[2]])?;
-            Ok(json!({"id":p[2],"deleted":true}))
+            db.execute("DELETE FROM webhooks WHERE routine=?", [id])?;
+            Ok(json!({"id":id,"deleted":true}))
         })
         .map(|v| (200, v));
     }

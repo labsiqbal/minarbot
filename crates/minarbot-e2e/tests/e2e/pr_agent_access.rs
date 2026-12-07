@@ -192,6 +192,25 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
         "restored: {restored} {listed}"
     );
 
+    // Reading folder status and resetting to the managed workspace pass, while
+    // binding arbitrary host folders or reading host-only subroutes is refused.
+    call(&a, &format!("{forward}/agents/{agent}/folder"), None, 200).await?;
+    call(
+        &a,
+        &format!("{forward}/agents/{agent}/folder/reset"),
+        Some(json!({"id": new_id(), "revision": 0})),
+        200,
+    )
+    .await?;
+    call(
+        &a,
+        &format!("{forward}/agents/{agent}/folder"),
+        Some(json!({"id": new_id(), "revision": 1, "path": "/tmp", "mode": "read-only"})),
+        404,
+    )
+    .await?;
+    call(&a, &format!("{forward}/agents/{agent}/email"), None, 404).await?;
+
     // Only agent routes pass, and a request must carry a granted token.
     call(&a, &format!("{forward}/vault"), None, 404).await?;
     call(&a, &format!("{forward}/settings/decisions"), None, 404).await?;

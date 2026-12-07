@@ -120,6 +120,9 @@ pub fn route(
     v: &Value,
 ) -> Result<Value> {
     if path == "/api/flows" {
+        if !get {
+            return Err(error(404, "Route not found."));
+        }
         let after = data::param(q, "after").unwrap_or("");
         if q.iter().any(|(k, _)| k != "after") || q.len() > 1 || !after.is_empty() && !uuid(after) {
             return Err(error(400, "Invalid flow list position."));
@@ -136,9 +139,15 @@ pub fn route(
         rows.truncate(20);
         return Ok(json!({"flows":rows,"next_after":next}));
     }
-    let routine = routines::read(db, p[2])?;
+    let Some(&routine_id) = p.get(2) else {
+        return Err(error(404, "Route not found."));
+    };
+    let routine = routines::read(db, routine_id)?;
     if p.last() == Some(&"flow-runs") {
-        let mut rows=all(db,"SELECT root_turn,turns.created,graph FROM flow_runs JOIN turns ON turns.id=flow_runs.root_turn WHERE routine=? ORDER BY turns.seq DESC LIMIT 20",[p[2]])?;
+        if !get {
+            return Err(error(404, "Route not found."));
+        }
+        let mut rows=all(db,"SELECT root_turn,turns.created,graph FROM flow_runs JOIN turns ON turns.id=flow_runs.root_turn WHERE routine=? ORDER BY turns.seq DESC LIMIT 20",[routine_id])?;
         for r in &mut rows {
             parse_graph(r)?;
             r["steps"]=json!(all(db,"SELECT flow_steps.agent,agents.name,flow_steps.status,turns.status AS task_status,turns.paused,CASE WHEN threads.deleted=0 THEN turns.thread END AS thread,substr(flow_steps.result,1,1000) AS result,length(flow_steps.result) AS result_length FROM flow_steps JOIN agents ON agents.id=flow_steps.agent LEFT JOIN turns ON turns.id=flow_steps.turn LEFT JOIN threads ON threads.id=turns.thread WHERE root_turn=? ORDER BY flow_steps.rowid",[string(r,"root_turn")])?);
@@ -149,7 +158,7 @@ pub fn route(
         return match one(
             db,
             "SELECT graph,revision FROM routine_flows WHERE routine=?",
-            [p[2]],
+            [routine_id],
         )? {
             Some(mut r) => {
                 parse_graph(&mut r)?;
@@ -161,7 +170,7 @@ pub fn route(
         };
     }
     command(db, "flow_commands", path, v, || {
-        save(db, p[2], string(&routine, "agent"), v)
+        save(db, routine_id, string(&routine, "agent"), v)
     })
 }
 pub fn snapshot(db: &Connection, routine: &str, turn: &str) -> Result<()> {
