@@ -1,12 +1,16 @@
 use super::*;
-use axum::response::IntoResponse;
+use axum::body::{Body, Bytes};
 use std::{
     fs::{self, OpenOptions},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
+use tokio::io::AsyncReadExt;
+
 static BUSY: AtomicBool = AtomicBool::new(false);
+const CHUNK_BYTES: usize = 64 * 1024;
+
 struct Snapshot {
     directory: PathBuf,
 }
@@ -16,6 +20,7 @@ impl Drop for Snapshot {
         BUSY.store(false, Ordering::Release);
     }
 }
+
 pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
     if req.method() != Method::POST {
         return Err(error(404, "Route not found."));
@@ -54,28 +59,52 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
         .mode(0o600)
         .open(&file)
         .map_err(|_| Failure::storage())?;
-    {
-        let db = state.database.lock().map_err(|_| Failure::storage())?;
+
+    let database = state.database.clone();
+    let now = state.config.now();
+    let destination = file.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let db = database.lock().map_err(|_| Failure::storage())?;
         db.connection
-            .backup(rusqlite::DatabaseName::Main, &file, None)?;
-        let backup = Connection::open(&file)?;
+            .backup(rusqlite::DatabaseName::Main, &destination, None)?;
+        let backup = Connection::open(&destination)?;
         backup.execute_batch("CREATE TABLE IF NOT EXISTS minarbot_backup(format TEXT NOT NULL,version INTEGER NOT NULL,created TEXT NOT NULL) STRICT;DELETE FROM minarbot_backup;")?;
         let (format, version) = minarbot_launcher::data_format::WORKSPACE_BACKUP;
         backup.execute(
             "INSERT INTO minarbot_backup VALUES(?,?,?)",
-            rusqlite::params![format, version, timestamp(&backup, state.config.now())?],
+            rusqlite::params![format, version, timestamp(&backup, now)?],
         )?;
-    }
-    let bytes = fs::read(&file).map_err(|_| Failure::storage())?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/vnd.sqlite3"),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"minarbot-workspace.sqlite\"",
-            ),
-        ],
-        bytes,
-    )
-        .into_response())
+        Ok(())
+    })
+    .await
+    .map_err(|_| Failure::storage())??;
+
+    let length = tokio::fs::metadata(&file)
+        .await
+        .map_err(|_| Failure::storage())?
+        .len();
+    let reader = tokio::fs::File::open(&file)
+        .await
+        .map_err(|_| Failure::storage())?;
+    let stream =
+        futures_util::stream::try_unfold((reader, snapshot), |(mut reader, snapshot)| async move {
+            let mut chunk = vec![0u8; CHUNK_BYTES];
+            let read = reader.read(&mut chunk).await?;
+            if read == 0 {
+                return Ok::<_, std::io::Error>(None);
+            }
+            chunk.truncate(read);
+            Ok(Some((Bytes::from(chunk), (reader, snapshot))))
+        });
+
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "application/vnd.sqlite3")
+        .header(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"minarbot-workspace.sqlite\"",
+        )
+        .header(header::CONTENT_LENGTH, length.to_string())
+        .body(Body::from_stream(stream))
+        .map_err(|_| Failure::storage())
 }

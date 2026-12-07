@@ -120,6 +120,8 @@ impl Index {
         }
         let mut db = Connection::open(database)?;
         db.busy_timeout(std::time::Duration::from_secs(30))?;
+        let _: String = db.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        db.pragma_update(None, "synchronous", "NORMAL")?;
         db.pragma_update(None, "foreign_keys", true)?;
 
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -143,10 +145,32 @@ impl Index {
                 path: root.as_ref().to_owned(),
                 source,
             })?;
+        let db_path = database.as_ref();
         let db = Connection::open_with_flags(
-            database,
+            db_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        let db = if db
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .is_ok()
+        {
+            db
+        } else {
+            let encoded = db_path
+                .to_string_lossy()
+                .replace("%", "%25")
+                .replace("?", "%3f")
+                .replace("#", "%23")
+                .replace(" ", "%20");
+            Connection::open_with_flags(
+                format!("file:{encoded}?immutable=1"),
+                OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | OpenFlags::SQLITE_OPEN_URI
+                    | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )?
+        };
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.pragma_update(None, "trusted_schema", false)?;
         Ok(Self { root, db })
@@ -171,7 +195,7 @@ impl Index {
         for batch in paths.chunks(32) {
             let results: Result<Vec<_>> = batch
                 .par_iter()
-                .map(|file| scan::extract(&self.root, file, previous.get(&file.path)))
+                .map(|file| scan::extract(&self.root, file, previous.get(&file.path), now))
                 .collect();
             for (file, result) in batch.iter().zip(results?) {
                 match result {
@@ -206,11 +230,70 @@ impl Index {
             params![serde_json::json!({"added":stats.added,"modified":stats.updated,"removed":stats.deleted}).to_string(), now],
         )?;
         transaction.commit()?;
+        let _ = self
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(stats)
     }
 
     /// Read-only query view over this index.
     pub fn query(&self) -> QueryIndex<'_> {
         QueryIndex::new(&self.root, &self.db)
+    }
+}
+
+#[cfg(test)]
+mod performance_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn wal_and_mtime_size_fast_path_preserve_racy_edits(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        std::fs::create_dir(&root)?;
+        let aged = root.join("aged.rs");
+        let racy = root.join("racy.rs");
+        std::fs::write(&aged, "pub fn aged_symbol() -> i32 { 1 }\n")?;
+        std::fs::write(&racy, "pub fn racy_symbol() -> i32 { 1 }\n")?;
+
+        let past = SystemTime::now() - Duration::from_secs(60);
+        let file = std::fs::OpenOptions::new().write(true).open(&aged)?;
+        file.set_times(std::fs::FileTimes::new().set_modified(past))?;
+        drop(file);
+
+        let db_path = temp.path().join("index").join("codegraph.db");
+        std::fs::create_dir_all(db_path.parent().ok_or("missing parent")?)?;
+        let mut index = Index::open(&root, &db_path)?;
+        let mode: String = index
+            .db
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        assert_eq!(mode.to_lowercase(), "wal");
+
+        let first = index.sync()?;
+        assert_eq!(first.added, 2);
+
+        // Same-size immediate rewrite inside the racy timestamp window must still be caught.
+        std::fs::write(&racy, "pub fn racy_symbol() -> i32 { 2 }\n")?;
+        let second = index.sync()?;
+        assert_eq!(second.unchanged, 1);
+        assert_eq!(second.updated, 1);
+
+        // Aged unchanged file hits the metadata fast-path without re-indexing.
+        let past_racy = SystemTime::now() - Duration::from_secs(30);
+        let rfile = std::fs::OpenOptions::new().write(true).open(&racy)?;
+        rfile.set_times(std::fs::FileTimes::new().set_modified(past_racy))?;
+        drop(rfile);
+        // Sync once to record the aged mtime, then verify the next sync skips reading both.
+        let _ = index.sync()?;
+        let fourth = index.sync()?;
+        assert_eq!(fourth.unchanged, 2);
+        assert_eq!(fourth.updated, 0);
+
+        let reader = Index::open_read_only(&root, &db_path)?;
+        let stats = reader.query().stats()?;
+        assert!(stats.to_string().contains("2"));
+        Ok(())
     }
 }

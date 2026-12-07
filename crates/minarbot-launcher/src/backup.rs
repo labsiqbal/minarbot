@@ -31,8 +31,7 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
                 return Ok(());
             }
             let temp = destination.with_extension("tmp.sqlite");
-            let result =
-                snapshot(&source, &temp).and_then(|()| durable(destination, &fs::read(&temp)?));
+            let result = snapshot(&source, &temp).and_then(|()| durable_copy(&temp, destination));
             let _ = fs::remove_file(temp);
             result
         }
@@ -59,7 +58,7 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
                 .parent()
                 .ok_or("Invalid database path")?
                 .join(".update-restore.sqlite");
-            durable(&staged, &fs::read(destination)?)?;
+            durable_copy(destination, &staged)?;
             for suffix in ["-wal", "-shm", "-journal"] {
                 remove(&sidecar(&source, suffix))?;
             }

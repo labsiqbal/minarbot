@@ -3,6 +3,7 @@ mod app_paths;
 mod appearance;
 mod auth;
 mod automation;
+mod cli_modes;
 mod computer;
 mod config;
 mod connectors;
@@ -600,66 +601,20 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     Ok(())
 }
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> db::Result<()> {
-    if std::env::args().nth(1).as_deref() == Some(mcp::guide_infra::ASKPASS_COMMAND) {
-        return mcp::guide_infra::askpass();
+fn main() -> db::Result<()> {
+    if let Some(outcome) = cli_modes::try_sync_subcommand() {
+        return outcome;
     }
-    if std::env::args().nth(1).as_deref() == Some("codegraph") {
-        return mcp::codegraph::codegraph_command(&std::env::args().skip(2).collect::<Vec<_>>());
-    }
-    if std::env::args().nth(1).as_deref() == Some("--desktop-supervisor") {
-        if !platform::LINUX_SANDBOX {
-            return Err(platform::COMPUTER_UNAVAILABLE.into());
-        }
-        return computer::desktop_supervisor::run().await;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--craft-mcp") {
-        return computer::craft::supervise().await;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--device-host") {
-        if !platform::LINUX_SANDBOX {
-            return Err(platform::COMPUTER_UNAVAILABLE.into());
-        }
-        return computer::devices::host::run().await;
-    }
-    if std::env::args().nth(1).as_deref() == Some("mail-keyring") {
-        return connectors::mail::keyring_command(&std::env::args().skip(2).collect::<Vec<_>>());
-    }
-    if std::env::args().nth(1).as_deref() == Some("--mcp-stdio") {
-        return mcp::stdio().await;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--hub") {
-        return hub::run().await;
-    }
-    if let Some(command @ ("script" | "restore")) = std::env::args().nth(1).as_deref() {
-        let args = std::env::args().skip(2).collect::<Vec<_>>();
-        let result = if command == "restore" {
-            restore_cli::run(&args).await
-        } else {
-            script_cli::run(&args).await
-        };
-        println!("{result}");
-        std::process::exit(result["exitCode"].as_i64().unwrap_or(1) as i32);
-    }
-    if std::env::args().nth(1).as_deref() == Some("skills") {
-        match skill_directory::run(&std::env::args().skip(2).collect::<Vec<_>>()) {
-            Ok(result) => println!("{}", serde_json::to_string_pretty(&result)?),
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
-        }
-        return Ok(());
-    }
-    if std::env::args().nth(1).as_deref() == Some("--restore-read-only") {
-        let [source, target]: [std::ffi::OsString; 2] = std::env::args_os()
-            .skip(2)
-            .collect::<Vec<_>>()
-            .try_into()
-            .map_err(|_| "Use --restore-read-only BACKUP NEW_DATABASE.")?;
-        println!("{}", restore::read_only(source.as_ref(), target.as_ref())?);
-        return Ok(());
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cli_modes::worker_threads())
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+async fn async_main() -> db::Result<()> {
+    if let Some(outcome) = cli_modes::try_async_subcommand().await {
+        return outcome;
     }
     let mut config = Config::read()?;
     harness::hydrate(&mut config.harness).await;

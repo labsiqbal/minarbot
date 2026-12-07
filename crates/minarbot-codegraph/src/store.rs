@@ -20,9 +20,31 @@ pub(crate) fn timestamp(time: SystemTime) -> i64 {
     }
 }
 
-pub(crate) fn file_hashes(db: &Connection) -> rusqlite::Result<HashMap<String, (String, String)>> {
-    let mut stmt = db.prepare("SELECT path, content_hash, language FROM files")?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+#[derive(Debug, Clone)]
+pub(crate) struct PreviousFile {
+    pub hash: String,
+    pub language: String,
+    pub size: u64,
+    pub modified_at: i64,
+    pub indexed_at: i64,
+}
+
+pub(crate) fn file_hashes(db: &Connection) -> rusqlite::Result<HashMap<String, PreviousFile>> {
+    let mut stmt = db
+        .prepare("SELECT path, content_hash, language, size, modified_at, indexed_at FROM files")?;
+    let rows = stmt.query_map([], |row| {
+        let size: i64 = row.get(3)?;
+        Ok((
+            row.get(0)?,
+            PreviousFile {
+                hash: row.get(1)?,
+                language: row.get(2)?,
+                size: u64::try_from(size).unwrap_or(0),
+                modified_at: row.get(4)?,
+                indexed_at: row.get(5)?,
+            },
+        ))
+    })?;
     rows.collect()
 }
 
