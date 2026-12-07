@@ -794,7 +794,7 @@ pub(super) fn agent_form(
                         .map(|provider| {
                             let ready = provider.enabled
                                 && provider.installed
-                                && (provider.kind != "codex" && provider.kind != "claude"
+                                && (!matches!(provider.kind.as_str(), "codex" | "claude" | "antigravity")
                                     || provider
                                         .auth
                                         .as_ref()

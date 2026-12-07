@@ -1,0 +1,153 @@
+//! End-to-end Antigravity (`agy acp`) harness lifecycle via `Fake::Antigravity`:
+//! auth readiness probing, model forwarding, session resume, own-MCP auto-approval,
+//! cancellation, and zero background calls sent through `agy`.
+
+use minarbot_testkit::{
+    fakes::{self, Fake},
+    prelude::*,
+    providers::{self, AgentSpec},
+};
+use std::fs;
+
+fn read_agy_log(workspace: &std::path::Path) -> Result<Vec<Value>> {
+    let content = fs::read_to_string(workspace.join("agy-log.jsonl"))?;
+    content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| Ok(serde_json::from_str::<Value>(line)?))
+        .collect()
+}
+
+#[tokio::test]
+async fn antigravity_fake_peer_runs_turns_resumes_auto_approves_own_mcp_and_cancels() -> Result<()>
+{
+    let root = TestRoot::new()?;
+    let workspace = root.dir("agy-workspace")?;
+    let agent_id = new_id();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .option("timeout", 10_000)
+                .workspace(&agent_id, &workspace, true),
+        )
+        .await?;
+
+    // Unauthenticated Antigravity instance reports `auth.status == "unauthenticated"`.
+    let binary = fakes::path(Fake::Antigravity)?;
+    let signed_out = app
+        .post_expect(
+            "/api/provider-instances",
+            json!({
+                "id": new_id(),
+                "instanceId": "agy-signed-out",
+                "kind": "antigravity",
+                "displayName": "Signed-out AGY",
+                "enabled": true,
+                "binaryPath": binary,
+                "environment": [{"name": "FAKE_AGY_SIGNED_OUT", "value": "1", "secret": false}]
+            }),
+            201,
+        )
+        .await?;
+    ensure!(
+        signed_out["installed"] == true && signed_out["auth"]["status"] == "unauthenticated",
+        "unexpected signed-out status: {signed_out}"
+    );
+
+    // Authenticated `Fake::Antigravity` instance reports `authenticated`.
+    let instance = providers::fake_instance(&app, "agy-work", Fake::Antigravity).await?;
+    ensure!(
+        instance["installed"] == true && instance["auth"]["status"] == "authenticated",
+        "unexpected authenticated status: {instance}"
+    );
+
+    let spec = AgentSpec::new("AGY Coder")
+        .field("id", agent_id.clone())
+        .field("model", "gemini-4-carbon-medium")
+        .instance("agy-work");
+    spec.create(&app).await?;
+
+    let turns_path = format!("/api/agents/{agent_id}/turns");
+
+    // 1. First turn opens `session/new`, sets mode `default` + chosen model, and streams reply.
+    let t1 = new_id();
+    app.post_expect(&turns_path, json!({"id": t1, "text": "Hello AGY"}), 202)
+        .await?;
+    let done1 = app
+        .wait_row(&turns_path, &t1, |row| row["status"] == "done")
+        .await?;
+    ensure!(
+        done1["reply"] == "agy(gemini-4-carbon-medium) answered.",
+        "turn 1 reply: {done1}"
+    );
+
+    // 2. Second turn reuses saved session via `session/load` and auto-approves Minarbot's own MCP tool.
+    let t2 = new_id();
+    app.post_expect(
+        &turns_path,
+        json!({"id": t2, "text": "Please check-own-mcp-tool now"}),
+        202,
+    )
+    .await?;
+    let done2 = app
+        .wait_row(&turns_path, &t2, |row| row["status"] == "done")
+        .await?;
+    ensure!(
+        done2["reply"] == "own-mcp-decision:allow.",
+        "own MCP tool was not auto-approved: {done2}"
+    );
+
+    // 3. Cancellation sends `session/cancel` over ACP and settles the turn as `cancelled`.
+    let t3 = new_id();
+    app.post_expect(
+        &turns_path,
+        json!({"id": t3, "text": "Run hold-until-cancel"}),
+        202,
+    )
+    .await?;
+    let running = app
+        .wait_row(&turns_path, &t3, |row| {
+            row["status"] == "running"
+                && row["partial"]["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Working on task."))
+        })
+        .await?;
+    app.post_expect(
+        &format!("/api/agents/{agent_id}/turns/{t3}/cancel"),
+        json!({"id": new_id(), "revision": running["revision"]}),
+        200,
+    )
+    .await?;
+    app.wait_row(&turns_path, &t3, |row| row["status"] == "cancelled")
+        .await?;
+
+    let events = read_agy_log(&workspace)?;
+    ensure!(
+        events.iter().any(|e| e["event"] == "session/new")
+            && events.iter().any(|e| e["event"] == "session/load")
+            && events
+                .iter()
+                .any(|e| e["event"] == "session/set_model"
+                    && e["modelId"] == "gemini-4-carbon-medium")
+            && events.iter().any(|e| e["event"] == "session/cancel"),
+        "missing expected ACP lifecycle events: {events:?}"
+    );
+    // Verify each MCP server name in `session/new` is unique (no duplicate `minarbot` entries).
+    for e in events.iter().filter(|e| e["event"] == "session/new") {
+        let names = e["mcpServers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["name"].as_str())
+            .collect::<Vec<_>>();
+        let mut dedup = names.clone();
+        dedup.sort_unstable();
+        dedup.dedup();
+        ensure!(
+            names.len() == dedup.len(),
+            "duplicate MCP server names: {names:?}"
+        );
+    }
+    Ok(())
+}

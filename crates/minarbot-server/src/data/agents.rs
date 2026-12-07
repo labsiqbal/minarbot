@@ -562,7 +562,6 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     };
     for key in [
         "role",
-        "harnessModel",
         "threadLimit",
         "toolBudget",
         "providerInstance",
@@ -618,29 +617,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     if instance_changed {
         reset_harness(db, id)?;
     }
-    if let Some(raw) = v.get("harnessModel") {
-        let harness_model = raw
-            .as_str()
-            .filter(|v| {
-                v.encode_utf16().count() <= 160 && !v.chars().any(|c| c < ' ' || c == '\u{7f}')
-            })
-            .ok_or_else(|| error(400, "Invalid harness model."))?
-            .trim();
-        let selected = selected_runtime.as_str();
-        if one(
-            db,
-            "SELECT model FROM harness_models WHERE agent=? AND runtime=?",
-            [id, selected],
-        )?
-        .is_none_or(|r| r["model"] != harness_model)
-        {
-            db.execute(
-                "DELETE FROM harness_sessions WHERE agent=? AND runtime=?",
-                [id, selected],
-            )?;
-        }
-        db.execute("INSERT INTO harness_models(agent,runtime,model) VALUES(?,?,?) ON CONFLICT(agent,runtime) DO UPDATE SET model=excluded.model",[id,selected,harness_model])?;
-    }
+
     let binding_changed = instance_changed;
     let memory_model = memory_model.or(binding_changed.then_some(""));
     db.execute("UPDATE agents SET name=?,role=coalesce(?,role),model=?,instructions=?,thread_limit=coalesce(?,thread_limit),tool_budget=coalesce(?,tool_budget),provider_instance=coalesce(?,provider_instance),model_options=coalesce(?,model_options),web_access=coalesce(?,web_access),learn_from_conversations=coalesce(?,learn_from_conversations),memory_model=coalesce(?,memory_model),revision=revision+1 WHERE id=?",rusqlite::params![name,role,model,instructions,v["threadLimit"].as_i64(),v["toolBudget"].as_i64(),provider_instance,model_options,v["webAccess"].as_bool(),learn,memory_model,id])?;

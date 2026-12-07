@@ -51,7 +51,7 @@ pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
         "DELETE FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5,?6,?7)",
         retired,
     )?;
-    for table in ["harness_models", "harness_catalog", "harness_sessions"] {
+    for table in ["harness_catalog", "harness_sessions"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE runtime IN (?1,?2,?3,?4,?5,?6,?7)"),
             retired,
@@ -280,13 +280,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
                 .transpose()?
                 .unwrap_or(json!([]));
             }
-            choice["model"] = one(
-                db,
-                "SELECT model FROM harness_models WHERE agent=? AND runtime=?",
-                [id, &runtime],
-            )?
-            .map(|v| v["model"].clone())
-            .unwrap_or(json!(""));
+            choice["model"] = json!("");
             choice["capabilities"] = capabilities(&runtime);
             choice["enabled"] = choice["available"].clone();
         }
@@ -383,6 +377,7 @@ mod tests {
             crate::files::init(db)?;
             data::initialize(&database)?;
             db.execute_batch(include_str!("schema.sql"))?;
+            db.execute("CREATE TABLE harness_models(agent TEXT NOT NULL,runtime TEXT NOT NULL,model TEXT NOT NULL,PRIMARY KEY(agent,runtime)) STRICT", [])?;
             for kind in supported.into_iter().chain(removed) {
                 let instance = format!("work-{kind}");
                 db.execute(
@@ -408,9 +403,14 @@ mod tests {
             let db = &database.connection;
             initialize(db).map_err(|failure| failure.message)?;
 
+            let dropped: i64 = db.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='harness_models'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(dropped, 0, "harness_models table should be dropped");
             for (table, column) in [
                 ("provider_instances", "kind"),
-                ("harness_models", "runtime"),
                 ("harness_catalog", "runtime"),
                 ("harness_sessions", "runtime"),
             ] {
