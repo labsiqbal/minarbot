@@ -16,27 +16,38 @@ pub(super) fn reconnecting(message: &str) -> bool {
         || message.starts_with("Minarbot is restarting.")
 }
 
-fn parse_version(value: &str) -> Option<([u64; 3], Option<&str>)> {
+fn trim_num(part: &str) -> &str {
+    let trimmed = part.trim_start_matches('0');
+    if trimmed.is_empty() { "0" } else { trimmed }
+}
+
+fn cmp_token(a: &str, b: &str) -> Ordering {
+    let a_num = !a.is_empty() && a.bytes().all(|x| x.is_ascii_digit());
+    let b_num = !b.is_empty() && b.bytes().all(|x| x.is_ascii_digit());
+    if a_num && b_num {
+        let (ta, tb) = (trim_num(a), trim_num(b));
+        (ta.len(), ta).cmp(&(tb.len(), tb))
+    } else {
+        a.cmp(b)
+    }
+}
+
+fn parse_version(value: &str) -> Option<([&str; 3], Option<&str>)> {
     let (base, pre) = match value.split_once('-') {
         Some((base, suffix)) if !suffix.is_empty() => (base, Some(suffix)),
         Some(_) => return None,
         None => (value, None),
     };
-    let parts: [&str; 3] = base.split('.').collect::<Vec<_>>().try_into().ok()?;
-    if parts
-        .iter()
-        .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+    let mut it = base.split('.');
+    let parts = [it.next()?, it.next()?, it.next()?];
+    if it.next().is_some()
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
     {
         return None;
     }
-    Some((
-        [
-            parts[0].parse().ok()?,
-            parts[1].parse().ok()?,
-            parts[2].parse().ok()?,
-        ],
-        pre,
-    ))
+    Some((parts.map(trim_num), pre))
 }
 
 fn nightly_newer(candidate: &str, current: &str) -> bool {
@@ -46,18 +57,19 @@ fn nightly_newer(candidate: &str, current: &str) -> bool {
     ) else {
         return false;
     };
-    let cand_parts: Vec<&str> = cand_rest.split('.').collect();
-    let curr_parts: Vec<&str> = curr_rest.split('.').collect();
-    for (a, b) in cand_parts.iter().zip(curr_parts.iter()) {
-        let ord = match (a.parse::<u64>(), b.parse::<u64>()) {
-            (Ok(an), Ok(bn)) => an.cmp(&bn),
-            _ => a.cmp(b),
-        };
-        if ord != Ordering::Equal {
-            return ord == Ordering::Greater;
+    let (mut ca, mut cu) = (cand_rest.split('.'), curr_rest.split('.'));
+    loop {
+        match (ca.next(), cu.next()) {
+            (Some(a), Some(b)) => {
+                let ord = cmp_token(a, b);
+                if ord != Ordering::Equal {
+                    return ord == Ordering::Greater;
+                }
+            }
+            (Some(_), None) => return true,
+            (None, _) => return false,
         }
     }
-    cand_parts.len() > curr_parts.len()
 }
 
 pub(super) fn newer(candidate: &str, current: &str) -> bool {
@@ -66,8 +78,11 @@ pub(super) fn newer(candidate: &str, current: &str) -> bool {
     else {
         return false;
     };
-    if cand_core != curr_core {
-        return cand_core > curr_core;
+    let core_ord = cand_core
+        .map(|p| (p.len(), p))
+        .cmp(&curr_core.map(|p| (p.len(), p)));
+    if core_ord != Ordering::Equal {
+        return core_ord == Ordering::Greater;
     }
     match (cand_pre, curr_pre) {
         (None, Some(_)) => true,

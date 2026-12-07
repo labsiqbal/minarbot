@@ -2,9 +2,6 @@
 mod updates_semver;
 use updates_semver::{newer, reconnecting, terminal, valid_id};
 
-#[derive(Clone, Copy)]
-pub(crate) struct NightlyChannel(pub leptos::prelude::Signal<bool>);
-
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 #[cfg(feature = "workspace")]
 use super::date;
@@ -526,7 +523,7 @@ pub(crate) fn panel() -> AnyView {
     use_context::<SettingsPanel>().map_or_else(|| ().into_any(), |panel| panel.0.run())
 }
 
-pub(crate) fn workspace() -> (impl IntoView, impl IntoView) {
+pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + Copy) {
     let machines =
         Query::<machines::Machines>::new(|| machines::PATH.into(), 5000, RwSignal::new(false));
     let environment = Query::<machines::Environment>::new(
@@ -562,11 +559,6 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView) {
         RwSignal::new(false),
         move || if urgent() { 1000 } else { 15000 },
     );
-    provide_context(NightlyChannel(Signal::derive(move || {
-        state
-            .value
-            .with(|v| v.as_ref().is_some_and(|s| s.channel == "nightly"))
-    })));
     let peers_disabled = RwSignal::new(true);
     Effect::new(move |_| {
         peers_disabled.set(
@@ -1269,7 +1261,12 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView) {
           </div>
         </Dialog>
     };
-    (capsule_view, dialog)
+    let is_nightly = move || {
+        state
+            .value
+            .with(|v| v.as_ref().is_some_and(|s| s.channel == "nightly"))
+    };
+    (capsule_view, dialog, is_nightly)
 }
 
 #[cfg(test)]
