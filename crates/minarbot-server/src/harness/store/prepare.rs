@@ -2,7 +2,7 @@
 //! instructions, the CodeGraph server and the prompt.
 
 use super::execute::TurnContext;
-use crate::data::{error, one, string};
+use crate::data::{error, string};
 use crate::harness::Result;
 use crate::mcp::{codegraph, secrets::redact};
 use crate::{turns, web::Failure};
@@ -17,7 +17,7 @@ pub(super) struct Prepared {
 }
 
 pub(super) async fn prepare(ctx: &TurnContext<'_>) -> Result<Prepared> {
-    let native_model = native_model(ctx)?;
+    let native_model = ctx.model.to_owned();
     let instructions = instructions(ctx, &native_model)?;
     let codegraph = codegraph_server(ctx).await?;
     let prompt = prompt(ctx)?;
@@ -27,29 +27,6 @@ pub(super) async fn prepare(ctx: &TurnContext<'_>) -> Result<Prepared> {
         codegraph,
         prompt,
     })
-}
-
-fn native_model(ctx: &TurnContext<'_>) -> Result<String> {
-    let TurnContext {
-        state,
-        turn,
-        runtime,
-        model,
-        ..
-    } = *ctx;
-    let native_model = if ["codex", "claude"].contains(&runtime) {
-        model.to_owned()
-    } else {
-        let db = state.database.lock().map_err(|_| Failure::storage())?;
-        one(
-            &db.connection,
-            "SELECT model FROM harness_models WHERE agent=? AND runtime=?",
-            [string(turn, "agent"), runtime],
-        )?
-        .map(|v| string(&v, "model").to_owned())
-        .unwrap_or_default()
-    };
-    Ok(native_model)
 }
 
 fn instructions(ctx: &TurnContext<'_>, native_model: &str) -> Result<String> {
