@@ -1,5 +1,14 @@
 # Hosted Hub runtime and deployment
 
+## Role of the optional `minarbot.com` relay and Hub
+
+Self-hosted Minarbot workspaces need **no account and no external service**: local loopback, LAN proxies, and Tailscale HTTPS Serve provide full desktop, mobile, and multi-machine pairing out of the box under Apache-2.0.
+
+The hosted Hub / relay mode (`minarbot-server --hub`, powering the optional low-cost `minarbot.com` relay or your own self-hosted hub domain) exists for two narrow jobs:
+
+1. **Effortless connectivity without tunnels:** Relaying mobile pairing, push notifications, and signed external webhooks (`/api/webhooks/...`) for owners who do not use Tailscale or public TLS proxies—while agents, files, CLI sign-ins, and Vault secrets remain strictly on the owner's machine.
+2. **Cross-account invited project collaboration:** Signed Ed25519 enrollment, explicit local participation grants, spend ceilings, and local effect fences (`crates/minarbot-server/src/computer/hub.rs`).
+
 Run `minarbot-server --hub` with `MINARBOT_HUB_CONFIG` set to an explicit JSON
 file. The binary binds loopback on port 4318 by default. Keep the Hub database
 and key files private, separate from workspace and canonical databases. The

@@ -1,0 +1,41 @@
+# Release Tooling and Channels
+
+Minarbot ships two side-by-side release channels from a trunk-based `main` branch:
+
+| Channel | Source | Default Port | Data Directory | Systemd Unit | Manifest |
+| --- | --- | --- | --- | --- | --- |
+| **Stable** | Tagged releases (`v*`) | `127.0.0.1:4317` | `~/.local/share/minarbot` | `minarbot.service` | `releases/latest/download/latest.json` |
+| **Nightly** | Merged commits on `main` | `127.0.0.1:4318` | `~/.local/share/minarbot-nightly` | `minarbot-nightly.service` | `releases/download/nightly/nightly.json` |
+
+Linux runtime and desktop builds target **Ubuntu 22.04 (`GLIBC 2.35`)** so binaries run cleanly across Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora, and rolling distributions such as Arch and Omarchy.
+
+## Local and signed release builds
+
+Run from a clean checkout at the release commit, whose `app/package.json` holds the base release version. For `--desktop`, install the [Tauri build prerequisites](../desktop/tauri/README.md#build-and-release). Keep any branch named in a shipped issue's claim comment until after the release, unless a pull request merged it.
+
+```sh
+cargo xtask release --releases ~/.local/share/minarbot-build/releases \
+  --issues 100 --desktop --no-image --notes "User-facing release notes"
+```
+
+`cargo xtask release` verifies the GitHub CI checks of the release commit. When the CI `linux` job passed, it reuses those checks and runs the production Leptos WASM build, locked release build, resource budgets, and production environment gates. Pass `--local-gates` to run every gate locally (for example during a GitHub Actions outage). Use `--no-github` for a local-only release feed. Omit `--no-image` and set `MINARBOT_GHCR_USER` and `MINARBOT_GHCR_TOKEN` to publish the Computer container image alongside the release.
+
+## CI packaging, drafts, and Nightly stamping
+
+- **Package a built runtime archive:**
+  ```sh
+  cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
+  ```
+  When `MINARBOT_RELEASE_VERSION` is set (for example `0.27.0-nightly.20261208.42`), `xtask` stamps the staged `package.json` and `release.json` without dirtying the tracked Git checkout.
+- **Upload and sign a Stable CI draft:**
+  CI uploads unsigned draft archives and `ci-checksums.json` via `cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"`. Finalize and publish the draft locally with your offline Ed25519 signing key:
+  ```sh
+  cargo xtask release --sign-ci <version>
+  ```
+  Signing reads `--signing-key`, `MINARBOT_RELEASE_SIGNING_KEY`, or `~/.config/minarbot-release/signing-ed25519.pem`.
+- **Dry-run and smoke checks:**
+  ```sh
+  cargo xtask release --dry-run --releases "$(mktemp -d)" --notes "Dry run"
+  cargo xtask install-smoke target/debug
+  cargo xtask check-served <origin> --present <text> --expect-version <version>
+  ```

@@ -10,7 +10,7 @@ The profile has three tabs:
 
 - **Profile**: name, role, instructions and avatar. Choose a look, or **Upload image** (PNG, JPEG or WebP up to 512 KiB).
 - **Model**: provider, model, an optional **Goal judge model**, and **Learn from conversations**.
-- **Advanced**: limits and **Web access** (the `web_fetch` tool). It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
+- **Advanced**: limits, **Web access** (the `web_fetch` tool), and **Sandboxed environment** (switches an agent from default **Personal** mode to a private home and Linux `bwrap` filesystem boundary hiding `$HOME` and personal CLI configs). It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
 
 ## Templates
 

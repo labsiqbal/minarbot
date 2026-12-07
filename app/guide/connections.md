@@ -1,6 +1,12 @@
 # AI connections
 
-Open [[settings.providers]] and choose **Add provider** to add Codex, Claude or Antigravity. Choose **Continue with ChatGPT** for Codex, **Sign in with Claude** for Claude, or **Sign in with Google** for Antigravity. For Antigravity you can also choose **Configure manually**, then add `GEMINI_API_KEY` under **Environment variables** in the provider's detail. The "On this machine" group lists installed providers to **Add**. A provider's detail has Status (**Re-check** and a sign-in action), Runtime (config directory and launch arguments), Environment variables (each can be secret), an **Enable** switch and **Delete instance**. In an agent, choose the **Provider**, then a **Model** and its options.
+Open [[settings.providers]] and choose **Add provider** to add **Codex**, **Claude**, **Antigravity**, or **OpenAI-Compatible**:
+
+- **Codex, Claude, and Antigravity:** Choose **Continue with ChatGPT**, **Sign in with Claude**, or **Sign in with Google**. For Antigravity you can also choose **Configure manually** and add `GEMINI_API_KEY` under **Environment**. The **On this machine** group lists installed CLIs ready to **Add** in one click.
+- **OpenAI-Compatible (`vLLM`, `Ollama`, `OpenRouter`, or custom `/v1` APIs):** Enter a **Display name**, **Base URL** (`HTTPS`, or `HTTP` on localhost, LAN, or Tailscale), an optional encrypted **API key**, and an optional **Default model ID**. Use **Test connection** in the provider's detail view to verify `/models` discovery and latency.
+- **Background model:** At the bottom of [[settings.providers]], turn on **Background model** to offload memory extraction, conversation summaries, and room routing to a dedicated OpenAI-compatible (or secondary) provider so interactive Codex, Claude, and Antigravity quotas are preserved.
+
+In any agent's profile, pick its **Provider**, then choose or type a **Model** and model options.
 
 # Connected apps
 
@@ -20,4 +26,4 @@ Open [[settings.mcp]] and choose **Add connection** to add a remote MCP server. 
 
 # Decision model
 
-[[settings.decisions]] adds a small, cheap model for yes/no and pick-one choices, so Minarbot can skip a full model call. It needs a TypeSafe or OpenRouter API key, stored in Vault. Switches: **Use the decision model**, **Skip memory learning on small talk**, **Route room requests** (sends a section message to the best-fitting member) and **Choose how to reply**. Use **Check connection** after saving.
+[[settings.decisions]] adds a small, fast classifier (`jev-latest`) for yes/no and pick-one choices, so Minarbot can skip unnecessary model calls. It needs a TypeSafe or OpenRouter API key, stored privately in Vault. Switches: **Use the decision model**, **Skip memory learning on small talk**, **Route room requests** and **Choose how to reply**. Use **Check connection** after saving.
