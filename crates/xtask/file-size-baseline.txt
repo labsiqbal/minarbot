@@ -35,7 +35,7 @@
 1138 crates/minarbot-e2e/tests/e2e/pr_hub/fixture.rs
 1024 crates/minarbot-e2e/tests/e2e/pr_machines.rs
 803 crates/minarbot-e2e/tests/e2e/pr_peer_transfer.rs
-960 crates/minarbot-e2e/tests/e2e/pr_remote_agents.rs
+810 crates/minarbot-e2e/tests/e2e/pr_remote_agents.rs
 1982 crates/minarbot-e2e/tests/e2e/pr_room_chat.rs
 883 crates/minarbot-e2e/tests/e2e/pr_tp/events.rs
 941 crates/minarbot-e2e/tests/e2e/pr_tp/execution.rs
