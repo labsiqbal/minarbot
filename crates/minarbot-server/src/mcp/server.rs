@@ -183,6 +183,15 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
     });
     Ok(specs)
 }
+/// Whether the session behind `token` lists `tool` on this server.
+pub(crate) async fn offers(state: &AppState, token: &str, tool: &str) -> bool {
+    let Ok(caller) = registry::verify(state, token) else {
+        return false;
+    };
+    declarations(state, &caller)
+        .await
+        .is_ok_and(|tools| tools.iter().any(|spec| spec["name"] == tool))
+}
 fn public_tools(specs: &[Value]) -> Vec<Value> {
     specs.iter().map(|s|json!({"name":s["name"],"description":s["description"],"inputSchema":s["inputSchema"]})).collect()
 }

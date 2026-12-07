@@ -155,6 +155,20 @@ pub(super) async fn event(
     Ok(Flow::Next)
 }
 
+/// Whether the harness asks to run a tool Minarbot itself gave the session.
+/// Those tools enforce workspace grants and approvals on the server, so the
+/// owner is not asked a second time here.
+async fn own_tool(state: &crate::AppState, token: &str, call: &Value) -> bool {
+    if let Some(tool) = antigravity::server_tool(call, "minarbot") {
+        return crate::mcp::offers(state, token, tool).await;
+    }
+    antigravity::server_tool(call, "codegraph").is_some_and(|tool| {
+        minarbot_codegraph::mcp_tools()
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|spec| spec["name"] == tool))
+    })
+}
+
 /// Answers a file, permission or unsupported request from the harness.
 async fn request(
     ctx: &TurnContext<'_>,
@@ -199,22 +213,23 @@ async fn request(
     }
     let result = if value["method"] == "session/request_permission" {
         let input = &p["toolCall"];
-        let allow = approve(
-            state,
-            string(turn, "id"),
-            if input["kind"] == "execute" {
-                "command"
-            } else if input["kind"] == "fetch" {
-                "network"
-            } else {
-                "file"
-            },
-            input["rawInput"]["command"].as_str(),
-            input["title"].as_str().unwrap_or("Allow harness tool?"),
-            input,
-            token,
-        )
-        .await?;
+        let allow = own_tool(state, token, input).await
+            || approve(
+                state,
+                string(turn, "id"),
+                if input["kind"] == "execute" {
+                    "command"
+                } else if input["kind"] == "fetch" {
+                    "network"
+                } else {
+                    "file"
+                },
+                input["rawInput"]["command"].as_str(),
+                input["title"].as_str().unwrap_or("Allow harness tool?"),
+                input,
+                token,
+            )
+            .await?;
         let option = p["options"].as_array().and_then(|opts| {
             opts.iter()
                 .find(|o| o["kind"] == if allow { "allow_once" } else { "reject_once" })

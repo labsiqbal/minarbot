@@ -449,6 +449,9 @@ async fn api_and_mcp_follow_web_access_and_ignore_the_old_docs_flag() -> db::Res
     assert!(
         list.to_string().contains("project_stack") && list.to_string().contains("library_docs")
     );
+    assert!(crate::mcp::offers(&state, &token, "project_stack").await);
+    assert!(!crate::mcp::offers(&state, &token, "no_such_tool").await);
+    assert!(!crate::mcp::offers(&state, "wrong-token", "project_stack").await);
     let call = json!({"name":"project_stack","arguments":{}});
     let (status, result) = rpc("tools/call", call.clone()).await?;
     assert_eq!(status, StatusCode::OK);
@@ -482,6 +485,7 @@ async fn api_and_mcp_follow_web_access_and_ignore_the_old_docs_flag() -> db::Res
     assert!(
         !list.to_string().contains("project_stack") && !list.to_string().contains("library_docs")
     );
+    assert!(!crate::mcp::offers(&state, &token, "project_stack").await);
     assert!(summary(&state, &turn)
         .await
         .map_err(|e| e.message)?
