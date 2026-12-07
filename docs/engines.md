@@ -21,7 +21,7 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 ## Sign-in and credentials
 
 - Sign in through **Settings > Providers**. Minarbot starts `codex login --device-auth` for Codex, `claude auth login` for Claude Code, or `agy acp --login` for Antigravity. Follow the link the program prints. For Claude Code, paste the authorization code into Minarbot. For Antigravity, paste either the code or the full URL you land on. You can also use Antigravity with a Gemini API key by adding `GEMINI_API_KEY` to the provider's environment variables.
-- Tokens stay where the engine stores them. Minarbot checks the instance's sign-in files for Codex and Claude Code. For Antigravity, Minarbot asks `agy acp` for its session list. Minarbot does not read, copy, refresh, forward or upload tokens.
+- Tokens stay where the engine stores them. To show whether you are signed in, Minarbot checks that the credential file exists for Codex and Claude Code, and asks `agy acp` for its session list for Antigravity. Minarbot does not read, copy, refresh, forward or upload tokens.
 - A provider can carry environment variables you add, such as an API key or a base URL. Secret values are encrypted at rest and passed only to that engine's process.
 - Minarbot does not call a provider's account, quota or billing endpoints. The token counts it shows are the ones the engine reports in its own output.
 
