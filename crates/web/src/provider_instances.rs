@@ -1,3 +1,4 @@
+mod openai_ui;
 use crate::provider_icons::ProviderMark;
 use crate::provider_sign_in::{SignIn, Target};
 use crate::{api, connection_ui::*};
@@ -111,6 +112,7 @@ fn kind_label(kind: &str) -> &'static str {
         "codex" => "Codex",
         "claude" => "Claude",
         "antigravity" => "Antigravity",
+        "openai-compatible" => "OpenAI-Compatible",
         _ => "Provider",
     }
 }
@@ -119,6 +121,7 @@ fn sign_in_label(kind: &str) -> &'static str {
     match kind {
         "codex" => "Continue with ChatGPT",
         "claude" => "Sign in with Claude",
+        "openai-compatible" => "Save provider",
         _ => "Sign in with Google",
     }
 }
@@ -267,6 +270,7 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
         selected.set(Some(target.id.clone()));
         signing.set(Some(target));
     });
+    let is_settings_page = next.is_none();
     view! {
         <div class="k-page bs-root provider-instances-page">
             <Header title="Providers" actions=Box::new(move || view! {
@@ -344,6 +348,9 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                         {move || current().map(|provider| detail(provider, reload, error, saved, sign_in))}
                     </Show>
                 </div>
+                <Show when=move || is_settings_page>
+                    <openai_ui::BackgroundModelCard providers=Signal::derive(move || providers.data.with(|d| d.clone().unwrap_or_default().providers)) />
+                </Show>
             </Show>
             <Show when=move || adding.get()>
                 <AddProvider close=close_add reload=reload saved=move |id| { selected.set(Some(id)); reload.run(()); adding.set(false); } sign_in=sign_in />
@@ -477,11 +484,14 @@ fn detail(
     let delete = UiAction::new(move |()| confirm_open.set(true));
     let status = status_line(&provider);
     let auth_reason = provider.auth.reason.clone().unwrap_or_default();
-    let can_sign_in = provider.kind != "antigravity"
-        || !provider
-            .environment
-            .iter()
-            .any(|entry| entry.name == "GEMINI_API_KEY");
+    let is_openai = provider.kind == openai_ui::KIND;
+    let test_conn = openai_ui::test_action(provider_id.clone(), busy, error, saved);
+    let can_sign_in = !is_openai
+        && (provider.kind != "antigravity"
+            || !provider
+                .environment
+                .iter()
+                .any(|entry| entry.name == "GEMINI_API_KEY"));
     let sign_in_label = if provider.kind == "antigravity" {
         "Sign in with Google"
     } else {
@@ -493,19 +503,25 @@ fn detail(
                 <div class="provider-instance-title"><span class="provider-instance-detail__icon"><ProviderMark kind=provider_kind_view.clone() /></span><div><h2>{display_name.clone()}</h2><p>{kind_label(&provider_kind_view)}{version.clone().map(|version| format!(" · v{version}"))}</p></div></div>
                 <Badge success=provider_enabled>{if provider_enabled { "Enabled" } else { "Disabled" }}</Badge>
             </div>
-            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{can_sign_in.then(|| view! { <Button label=sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
+            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=test_conn /> })}{can_sign_in.then(|| view! { <Button label=sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
                 <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready></span><div><strong>{status}</strong>{(!auth_reason.is_empty()).then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
                 <Section title="Configuration">
                     <label class="provider-field"><span>Display name</span><input class="k-input" name="displayName" prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
                 </Section>
-                <Section title="Runtime">
-                    <label class="provider-field"><span>Binary path</span><input class="k-input" name="binaryPath" prop:value=binary on:input=move |event| binary.set(event_target_value(&event)) /></label>
-                    <label class="provider-field"><span>{if provider_kind_view == "codex" { "CODEX_HOME path" } else { "Config directory" }}</span><input class="k-input" name="homePath" prop:value=home on:input=move |event| home.set(event_target_value(&event)) /></label>
-                    {(!shadow_path.is_empty() || provider_kind_view == "codex").then(|| view! { <label class="provider-field"><span>Shadow home path</span><input class="k-input" name="shadowHomePath" prop:value=shadow on:input=move |event| shadow.set(event_target_value(&event)) /></label> })}
-                    <label class="provider-field"><span>Launch arguments</span><textarea class="k-input k-textarea provider-args" name="launchArgs" prop:value=args on:input=move |event| args.set(event_target_value(&event)) placeholder="One argument per line"></textarea></label>
-                </Section>
+                {if is_openai {
+                    view! { <openai_ui::EndpointSection environment=environment next_env_id=next_env_id /> }.into_any()
+                } else {
+                    view! {
+                        <Section title="Runtime">
+                            <label class="provider-field"><span>Binary path</span><input class="k-input" name="binaryPath" prop:value=binary on:input=move |event| binary.set(event_target_value(&event)) /></label>
+                            <label class="provider-field"><span>{if provider_kind_view == "codex" { "CODEX_HOME path" } else { "Config directory" }}</span><input class="k-input" name="homePath" prop:value=home on:input=move |event| home.set(event_target_value(&event)) /></label>
+                            {(!shadow_path.is_empty() || provider_kind_view == "codex").then(|| view! { <label class="provider-field"><span>Shadow home path</span><input class="k-input" name="shadowHomePath" prop:value=shadow on:input=move |event| shadow.set(event_target_value(&event)) /></label> })}
+                            <label class="provider-field"><span>Launch arguments</span><textarea class="k-input k-textarea provider-args" name="launchArgs" prop:value=args on:input=move |event| args.set(event_target_value(&event)) placeholder="One argument per line"></textarea></label>
+                        </Section>
+                    }.into_any()
+                }}
                 <Section title="Environment" actions=Box::new(move || view! { <Button label="Add variable" icon="plus" click=UiAction::new(move |()| { let id = next_env_id.get_untracked(); next_env_id.set(id + 1); environment.update(|rows| rows.push(Environment { row_id: id, name: format!("VARIABLE_{}", rows.len() + 1), ..Environment::default() })); }) /> }.into_any())>
                     <div class="provider-environment-list">
                         <For each=move || environment.get() key=|row| row.row_id children=move |initial| {
@@ -555,6 +571,9 @@ pub(crate) fn AddProvider(
     let home = RwSignal::new(String::new());
     let shadow = RwSignal::new(String::new());
     let args = RwSignal::new(String::new());
+    let base_url = RwSignal::new(String::new());
+    let api_key = RwSignal::new(String::new());
+    let default_model = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let submit = move |event: web_sys::SubmitEvent| {
         event.prevent_default();
@@ -593,12 +612,26 @@ pub(crate) fn AddProvider(
             error.set("Display name is required.".into());
             return;
         }
-        let signing_in = event
-            .submitter()
-            .and_then(|button| button.get_attribute("value"))
-            == Some("signin".into());
         let kind_value = kind.get_untracked();
-        let body = json!({"instanceId":id,"kind":kind_value,"displayName":display,"binaryPath":binary.get_untracked().trim(),"homePath":home.get_untracked().trim(),"shadowHomePath":shadow.get_untracked().trim(),"launchArgs":args.get_untracked().lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>(),"environment":[]});
+        if kind_value == openai_ui::KIND && base_url.get_untracked().trim().is_empty() {
+            error.set("Base URL is required.".into());
+            return;
+        }
+        let signing_in = kind_value != openai_ui::KIND
+            && event
+                .submitter()
+                .and_then(|button| button.get_attribute("value"))
+                == Some("signin".into());
+        let init_env = if kind_value == openai_ui::KIND {
+            openai_ui::build_initial_environment(
+                &base_url.get_untracked(),
+                &api_key.get_untracked(),
+                &default_model.get_untracked(),
+            )
+        } else {
+            Vec::new()
+        };
+        let body = json!({"instanceId":id,"kind":kind_value,"displayName":display,"binaryPath":binary.get_untracked().trim(),"homePath":home.get_untracked().trim(),"shadowHomePath":shadow.get_untracked().trim(),"launchArgs":args.get_untracked().lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>(),"environment":init_env});
         busy.set(true);
         error.set(String::new());
         spawn_local(async move {
@@ -622,6 +655,7 @@ pub(crate) fn AddProvider(
         ("codex", "Codex"),
         ("claude", "Claude"),
         ("antigravity", "Antigravity"),
+        ("openai-compatible", "OpenAI-Compatible"),
     ];
     view! {
         <Modal title="Add provider".to_owned() size="lg" busy=busy close=close
@@ -630,7 +664,7 @@ pub(crate) fn AddProvider(
                 <Show when=move || { step.get() > 0 }><Button label="Back" disabled=busy click=UiAction::new(move |()| { error.set(String::new()); step.update(|value| *value = value.saturating_sub(1)); }) /></Show>
                 <Show when=move || step.get() == 0><Button label="Continue" variant="primary" click=UiAction::new(move |()| step.update(|value| *value = (*value + 1).min(2))) /></Show>
                 <Show when=move || step.get() == 1 || step.get() == 2>
-                    <Show when=move || step.get() == 1 && kind.get() != "antigravity">
+                    <Show when=move || step.get() == 1 && !matches!(kind.get().as_str(), "antigravity" | "openai-compatible")>
                         <Button label="Paths & args" click=UiAction::new(move |()| {
                             if name.with(|name| name.trim().is_empty()) {
                                 error.set("Display name is required.".into());
@@ -640,7 +674,7 @@ pub(crate) fn AddProvider(
                             }
                         }) />
                     </Show>
-                    <Show when=move || kind.get() == "antigravity" && step.get() == 1
+                    <Show when=move || matches!(kind.get().as_str(), "antigravity" | "openai-compatible") && step.get() == 1
                         fallback=move || view! { <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
                         <Button label="Configure manually" click=UiAction::new(move |()| {
                             if name.with(|name| name.trim().is_empty()) {
@@ -667,6 +701,11 @@ pub(crate) fn AddProvider(
                 <Show when=move || step.get() == 1>
                     <label class="k-field"><span class="k-field__label">Display name</span><input class="k-input" name="displayName" required placeholder=move || format!("My {}", kind_label(&kind.get())) prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
                     <label class="k-field"><span class="k-field__label">Instance ID <span class="k-field__optional">Optional</span></span><input class="k-input" name="instanceId" placeholder="Generated from display name" prop:value=instance_id on:input=move |event| instance_id.set(event_target_value(&event)) /></label>
+                    <Show when=move || kind.get() == openai_ui::KIND>
+                        <label class="k-field"><span class="k-field__label">Base URL</span><input class="k-input" name="baseUrl" required placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1" prop:value=base_url on:input=move |event| base_url.set(event_target_value(&event)) /></label>
+                        <label class="k-field"><span class="k-field__label">API key <span class="k-field__optional">Optional</span></span><input class="k-input" type="password" name="apiKey" autocomplete="off" placeholder="Encrypted in Vault / provider key store" prop:value=api_key on:input=move |event| api_key.set(event_target_value(&event)) /></label>
+                        <label class="k-field"><span class="k-field__label">Default model ID <span class="k-field__optional">Optional</span></span><input class="k-input" name="defaultModel" placeholder="e.g. Qwen/Qwen3-32B" prop:value=default_model on:input=move |event| default_model.set(event_target_value(&event)) /></label>
+                    </Show>
                 </Show>
                 <Show when=move || step.get() == 2>
                     <div class="k-grid-2"><label class="k-field"><span class="k-field__label">Binary path</span><input class="k-input" name="binaryPath" prop:value=binary on:input=move |event| binary.set(event_target_value(&event)) /></label><label class="k-field"><span class="k-field__label">{if kind.get() == "codex" { "CODEX_HOME path" } else { "Config directory" }}</span><input class="k-input" name="homePath" prop:value=home on:input=move |event| home.set(event_target_value(&event)) /></label></div>

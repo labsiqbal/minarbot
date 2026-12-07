@@ -72,13 +72,13 @@ pub async fn run(
     judging: bool,
 ) -> Result<Option<String>> {
     let memory = judging && phase.starts_with("memory_");
-    let judge_home = judging
+    let mut judge_home = judging
         .then(process::ProbeHome::new)
         .transpose()
         .map_err(|_| Failure::storage())?;
-    let (turn, profile, binding) = load(state, turn_id, phase, memory, judge_home.as_ref())?;
+    let (turn, profile, binding) = load(state, turn_id, phase, memory, &mut judge_home)?;
     let original = string(&profile, "provider_instance");
-    let (instance_id, instance, model) = {
+    let (instance_id, instance, model_owned) = {
         use data::provider_instances::{
             background_target, instance_from_db, launch_config_from_db,
         };
@@ -90,18 +90,19 @@ pub async fn run(
                 crate::harness::executable(state, kind)
             })?
         } else {
-            Some((original.to_owned(), model))
+            Some((original.to_owned(), model.to_owned()))
         };
-        let Some((id, model)) = selected else {
+        let Some((id, chosen_model)) = selected else {
             return Ok(None);
         };
         if id == original && current["enabled"] != 1 {
             return Err(error(503, "This provider instance is disabled."));
         }
         let instance = launch_config_from_db(state, &db.connection, &id)?;
-        (id, instance, model)
+        (id, instance, chosen_model)
     };
     let instance_id = instance_id.as_str();
+    let model = model_owned.as_str();
     let runtime = instance
         .as_ref()
         .map(|instance| instance.0.as_str())
@@ -254,7 +255,7 @@ fn load(
     turn_id: &str,
     phase: &str,
     memory: bool,
-    judge_home: Option<&process::ProbeHome>,
+    judge_home: &mut Option<process::ProbeHome>,
 ) -> Result<(Value, Value, WorkspaceConfig)> {
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let db = &guard.connection;
@@ -268,16 +269,34 @@ fn load(
     )?
     .ok_or_else(|| error(409, "Task has stopped."))?;
     let profile = agents::read(db, string(&turn, "agent"))?;
-    let binding = if let Some(home) = judge_home {
+    let binding = if let Some(home) = judge_home.as_ref() {
         crate::config::WorkspaceConfig {
             agent: string(&turn, "agent").into(),
             directory: home.0.clone(),
             write: false,
             managed: false,
         }
+    } else if let Some(ws) = turns::harness::workspace(state, db, &turn)? {
+        ws
     } else {
-        turns::harness::workspace(state, db, &turn)?
-            .ok_or_else(|| error(403, "Coding harness requires a host workspace folder."))?
+        let is_openai =
+            data::provider_instances::instance_from_db(db, string(&profile, "provider_instance"))?
+                .is_some_and(|row| string(&row, "kind") == data::provider_instances::openai::KIND);
+        if !is_openai {
+            return Err(error(
+                403,
+                "Coding harness requires a host workspace folder.",
+            ));
+        }
+        let home = process::ProbeHome::new().map_err(|_| Failure::storage())?;
+        let dir = home.0.clone();
+        *judge_home = Some(home);
+        crate::config::WorkspaceConfig {
+            agent: string(&turn, "agent").into(),
+            directory: dir,
+            write: false,
+            managed: false,
+        }
     };
     if string(&profile, "provider_instance").is_empty() {
         return Err(error(

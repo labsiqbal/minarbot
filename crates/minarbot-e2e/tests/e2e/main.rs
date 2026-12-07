@@ -64,6 +64,7 @@ mod rg_craft_anything;
 mod rg_isolation;
 mod rg_mcp_feature_tools;
 mod rg_mcp_server;
+mod rg_openai_compatible;
 mod rg_reliability;
 mod rg_self_verification;
 mod rg_support;

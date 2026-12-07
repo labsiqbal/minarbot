@@ -32,6 +32,7 @@ pub fn label(runtime: &str) -> &str {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "antigravity" => "Antigravity",
+        "openai-compatible" => "OpenAI-Compatible",
         _ => runtime,
     }
 }

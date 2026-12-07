@@ -84,6 +84,9 @@ pub(super) async fn execute(
     launch: Launch<'_>,
     clock: Option<config::TurnClock>,
 ) -> Result<String> {
+    if ctx.runtime == crate::data::provider_instances::openai::KIND {
+        return super::openai::execute(&ctx, &launch, clock).await;
+    }
     let executable = launch.executable.ok_or_else(|| {
         error(
             503,
@@ -270,7 +273,7 @@ async fn read_reply(
 }
 
 /// Saves the reply and its usage, unless the turn was paused meanwhile.
-fn finish(
+pub(super) fn finish(
     ctx: &TurnContext<'_>,
     mut snapshot: Snapshot,
     usage: Option<Usage>,

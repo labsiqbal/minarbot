@@ -191,6 +191,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE agent_isolation(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,mode TEXT NOT NULL DEFAULT 'personal' CHECK(mode IN('personal','sandboxed'))) STRICT;",
     )?;
+    // Dedicated background model routing (#101).
+    db.execute_batch(
+        "CREATE TABLE background_model_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN(0,1)),provider_instance TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0)) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

@@ -668,7 +668,7 @@ pub(super) fn agent_form(
                         .map(|provider| {
                             let ready = provider.enabled
                                 && provider.installed
-                                && (!matches!(provider.kind.as_str(), "codex" | "claude" | "antigravity")
+                                && (!matches!(provider.kind.as_str(), "codex" | "claude" | "antigravity" | "openai-compatible")
                                     || provider
                                         .auth
                                         .as_ref()
