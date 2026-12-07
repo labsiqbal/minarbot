@@ -413,6 +413,14 @@ async fn remote_cancel_stops_peer_delivery_is_peer_scoped_and_unpaired_addresses
                     gate.wait().await;
                     return Ok(Step::text("Too late"));
                 }
+                // The cancelled task wakes Alpha with a follow-up turn. Only
+                // the owner's turn delegates, so B holds a single delivery.
+                if body["messages"]
+                    .to_string()
+                    .contains("Delegated task completed")
+                {
+                    return Ok(Step::text("Completion received"));
+                }
                 let results = tools(&body)?;
                 match results.len() {
                     0 => Ok(Step::tool(
@@ -754,6 +762,9 @@ async fn accepted_remote_send_is_never_replayed(mode: &'static str) -> Result<()
         *locked(&armed) = false;
         restart_same_port(&mut f.a).await?;
         f.send_message(&id, "Once").await?;
+        // B runs the accepted send in its own time; a replay would show up
+        // as a second model call shortly after the first.
+        wait_count("Beta ran the accepted send", &requests, 1).await?;
         pause(500).await;
         ensure!(
             requests.load(Ordering::SeqCst) == 1,
