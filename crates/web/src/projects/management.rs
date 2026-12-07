@@ -151,13 +151,13 @@ impl Commands {
 fn create_dialog(
     commands: Commands,
     root: Signal<String>,
-    setup: Option<(String, UiAction)>,
+    setup: Option<(String, UiAction, UiAction)>,
 ) -> crate::lazy_view::ChunkView {
     Ok(create_project(commands, root, setup).into_any())
 }
 
 #[cfg(feature = "workspace")]
-pub(crate) fn setup_form(agent: String, skip: UiAction) -> impl IntoView {
+pub(crate) fn setup_form(agent: String, back: UiAction, skip: UiAction) -> impl IntoView {
     let commands = expect_context::<Commands>();
     let projects = query::<Value>(|| "/api/projects".into());
     let root = Signal::derive(move || {
@@ -169,7 +169,7 @@ pub(crate) fn setup_form(agent: String, skip: UiAction) -> impl IntoView {
         })
     });
     crate::lazy_view::load("new project form", move || {
-        create_dialog(commands, root, Some((agent.clone(), skip)))
+        create_dialog(commands, root, Some((agent.clone(), back, skip)))
     })
 }
 
@@ -389,7 +389,7 @@ struct Folder {
 fn create_project(
     commands: Commands,
     root: Signal<String>,
-    setup: Option<(String, UiAction)>,
+    setup: Option<(String, UiAction, UiAction)>,
 ) -> impl IntoView {
     let name = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
@@ -398,7 +398,7 @@ fn create_project(
     let members = RwSignal::new(
         setup
             .as_ref()
-            .map(|(agent, _)| super::Member {
+            .map(|(agent, _, _)| super::Member {
                 agent: agent.clone(),
                 write: false,
             })
@@ -417,9 +417,13 @@ fn create_project(
         rows
     });
     let inline = setup.is_some();
-    let cancel = setup.map_or(close, |(_, skip)| skip);
+    let (back, cancel) = match setup {
+        Some((_, back, skip)) => (Some(back), skip),
+        None => (None, close),
+    };
     let actions = move || {
         view! {
+            {back.map(|back| view! { <Button label="Back" disabled=commands.journal.busy click=back /> })}
             <Button label=if inline { "Skip" } else { "Cancel" } disabled=commands.journal.busy click=cancel />
             <Button label="Create project" variant="primary" form="new-project" submit=true busy=commands.journal.busy
                 disabled=move || locked() || name.with(|name| name.trim().is_empty()) />

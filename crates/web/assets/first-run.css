@@ -21,7 +21,8 @@
 .first-run__heading h2 { margin: 8px 0; color: var(--color-text-primary); font-size: 22px; font-weight: 600; }
 .first-run__heading p { color: var(--color-text-secondary); font-size: 14px; line-height: 1.5; }
 .first-run__status { font-size: 12px; }
-.first-run__actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--color-border-tertiary); }
+.first-run__actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--color-border-tertiary); }
+.first-run__actions > :first-child:not(:only-child) { margin-inline-end: auto; }
 .first-run__actions .k-btn { min-height: 44px; }
 .first-run .provider-instances-page { padding: 0; }
 .first-run .provider-instances-layout { min-height: 0; }

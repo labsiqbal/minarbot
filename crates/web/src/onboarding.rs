@@ -49,8 +49,10 @@ pub(crate) struct Connection {
 fn ready(instance: &ProviderInstance) -> bool {
     instance.enabled
         && instance.installed
-        && (!matches!(instance.kind.as_str(), "codex" | "claude" | "antigravity" | "openai-compatible")
-            || instance.auth.status == "authenticated")
+        && (!matches!(
+            instance.kind.as_str(),
+            "codex" | "claude" | "antigravity" | "openai-compatible"
+        ) || instance.auth.status == "authenticated")
 }
 
 #[cfg_attr(not(feature = "workspace"), allow(dead_code))]
@@ -66,7 +68,10 @@ pub(crate) async fn connections() -> Result<(Vec<Connection>, Option<String>), S
             } else if !instance.installed {
                 "Provider is not installed".into()
             } else if instance.auth.status != "authenticated"
-                && matches!(instance.kind.as_str(), "codex" | "claude" | "antigravity" | "openai-compatible")
+                && matches!(
+                    instance.kind.as_str(),
+                    "codex" | "claude" | "antigravity" | "openai-compatible"
+                )
             {
                 instance
                     .auth
@@ -149,6 +154,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
             }
         }),
     };
+    let back_to_agent = UiAction::new(move |()| step.set(1));
     let skip =
         UiAction::new(move |()| crate::router::open(&format!("/agents/{}", agent.get_untracked())));
     view! {
@@ -182,7 +188,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
                 </Show>
                 <Show when=move || step.get() == 2>
                     <section aria-label="Set up a project">
-                        {move || projects::management::setup_form(agent.get_untracked(), skip)}
+                        {move || projects::management::setup_form(agent.get_untracked(), back_to_agent, skip)}
                     </section>
                 </Show>
             </div>
