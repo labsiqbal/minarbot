@@ -5,17 +5,17 @@ body:
   - type: input
     id: version
     attributes:
-      label: Minarbot version
-      description: Shown in Settings > Updates.
-      placeholder: 0.13.13
+      label: Minarbot version and channel
+      description: Shown in Settings > Updates (Stable or Nightly).
+      placeholder: 0.27.0 (or 0.27.0-nightly.20261208.1)
     validations:
       required: true
   - type: input
     id: system
     attributes:
       label: System
-      description: Linux distribution, and browser if the problem is in the UI.
-      placeholder: Ubuntu 24.04, Firefox 150
+      description: OS / Linux distribution, and browser or desktop/mobile app version if UI-related.
+      placeholder: Ubuntu 24.04 (or Arch/Omarchy), Firefox 150 / Minarbot Desktop AppImage
     validations:
       required: true
   - type: textarea
@@ -36,7 +36,6 @@ body:
   - type: textarea
     id: actual
     attributes:
-      label: What happened
-      description: Include error messages, logs (`journalctl --user -u minarbot.service`) or a screenshot. Remove tokens and other secrets first.
+      label: What happened instead
     validations:
       required: true

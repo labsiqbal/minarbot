@@ -32,6 +32,8 @@ Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTP
 
 [[settings.devices]] pairs a phone or another browser. **Pair a device** shows a QR code and a code valid for 2 minutes. The other device joins the same tailnet, opens the QR link (`/pair`), and enters the code and a device name. **Remote sign-in required** makes every remote browser pair first. **Paired devices** lists them with **Revoke**. Other Minarbot machines pair separately and keep working while sign-in is required.
 
+For users without Tailscale or a custom HTTPS reverse proxy, an optional **minarbot.com** relay can bridge mobile pairing, push notifications, and signed webhook deliveries without opening inbound ports, while keeping direct LAN and Tailscale access completely free without an account.
+
 ## Computer
 
 Computer gives an agent a Linux desktop with a browser, which the user can watch and take over. It runs on Linux only. Setup reports missing programs, such as bubblewrap, TigerVNC, the Xfce desktop, xdotool, scrot and Chrome or Chromium. Turn it on per agent with the **Computer** switch in the agent's Advanced settings.
