@@ -338,8 +338,8 @@ fn inspect_times(started: Option<&str>, ended: Option<&str>) -> impl IntoView {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct ComputerStatus {
-    available: bool,
+pub(super) struct ComputerStatus {
+    pub(super) available: bool,
     enabled: bool,
     state: String,
     #[serde(default)]
@@ -566,7 +566,12 @@ impl ComputerControl {
     }
 }
 
-fn computer_panel(agent: String, name: String, popout: bool, url: Option<String>) -> impl IntoView {
+pub(super) fn computer_panel(
+    agent: String,
+    name: String,
+    popout: bool,
+    url: Option<String>,
+) -> impl IntoView {
     let controls = ComputerControl::new(&agent);
     let ComputerControl {
         path,
@@ -1038,6 +1043,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
             if channel { icons.members } else { icons.chats },
         ),
         ("files", "Files", icons.files),
+        ("browser", "Browser", icons.globe.clone()),
         ("computer", "Computer", icons.computer),
         ("run", "Run", icons.inspect.clone()),
     ];
@@ -1176,13 +1182,14 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                         match current_tab.get() {
                             "files" => files::panel(chat, context, git, files_page, refresh).into_any(),
                             "diff" => changes::panel(chat, git).into_any(),
+                            "browser" => browser_panel::panel(chat, computer, status).into_any(),
                             "preview" => chat.result.get().filter(|target| target.view == results::Kind::Url)
-                                .map(|target| result_preview(chat, target, computer, status).into_any())
+                                .map(|_| browser_panel::panel(chat, computer, status).into_any())
                                 .unwrap_or_else(|| context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())
                                     .map_or_else(|| files::loading("Loading preview...").into_any(), |context| files::artifacts(chat, context).into_any())),
                             "computer" => {
                                 if let Some(target) = chat.result.get().filter(|target| target.view == results::Kind::Computer) {
-                                    result_preview(chat, target, computer, status).into_any()
+                                    browser_panel::result_preview(chat, target, computer, status).into_any()
                                 } else {
                                     computer.get().map(|agent| view! { <div class="right-panel__computer">{computer_panel(agent, chat.config.with_value(|config| config.agent.as_ref().map_or_else(|| config.name.clone(), |agent| agent.name.clone())), false, None)}</div> }).into_any()
                                 }
@@ -1382,95 +1389,6 @@ fn chart(kind: &str, title: String, points: Vec<Point>) -> impl IntoView {
             </div>
         </details>
     }
-}
-
-fn result_preview(
-    chat: Chat,
-    target: results::ResultTarget,
-    computer: Memo<Option<String>>,
-    status: RwSignal<Option<Result<ComputerStatus, String>>>,
-) -> impl IntoView {
-    let target = StoredValue::new(target);
-    let path = target.with_value(|target| target.path.clone());
-    let browser = target.with_value(|target| target.view == results::Kind::Computer);
-    let agent = Memo::new(move |_| {
-        computer.get().filter(|_| {
-            status.with(|status| {
-                status
-                    .as_ref()
-                    .and_then(|value| value.as_ref().ok())
-                    .is_some_and(|value| value.available)
-            })
-        })
-    });
-    let opened = RwSignal::new(None::<Result<(), String>>);
-    let frame = RwSignal::new(None::<bool>);
-    let url = StoredValue::new(path);
-    if browser {
-        Effect::new(move |_| {
-            let Some(agent) = agent.get() else {
-                return;
-            };
-            let path = url.get_value();
-            let endpoint = format!("/api/agents/{agent}/computer/open-url");
-            opened.set(None);
-            leptos::task::spawn_local(async move {
-                let result = post::<Value>(&endpoint, &json!({"url":path}).to_string()).await;
-                opened.try_set(Some(result.map(|_| ()).map_err(|error| error.message)));
-            });
-        });
-    } else {
-        let path = url.get_value();
-        let local = web_sys::Url::new(&path)
-            .ok()
-            .is_some_and(|url| window().location().origin().ok().as_deref() == Some(&url.origin()));
-        if local {
-            leptos::task::spawn_local(async move {
-                frame.try_set(Some(
-                    Request::get(&path)
-                        .send()
-                        .await
-                        .is_ok_and(|response| response.ok()),
-                ));
-            });
-        } else {
-            frame.set(Some(true));
-        }
-    }
-    let title = target.with_value(|target| {
-        if target.name.is_empty() {
-            target.path.clone()
-        } else {
-            target.name.clone()
-        }
-    });
-    view! { <div class="right-panel__body k-stack">
-        <div class="right-panel__preview-head">{files::back(chat, "Back to files")}<span class="right-panel__path">{title}</span></div>
-        {move || if browser {
-            match (agent.get(), opened.get()) {
-                (None, _) if computer.get().is_some() && status.with(Option::is_none) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
-                (None, _) => files::empty("Computer unavailable").into_any(),
-                (Some(_), None) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
-                (Some(_), Some(Err(message))) => view! { <p role="status">{message}</p> }.into_any(),
-                (Some(agent), Some(Ok(()))) => computer_panel(agent, chat.config.with_value(|config| config.agent.as_ref().map_or_else(|| config.name.clone(), |agent| agent.name.clone())), false, Some(url.get_value())).into_any(),
-            }
-        } else {
-            match frame.get() {
-                None => view! { <p role="status">"Loading preview..."</p> }.into_any(),
-                Some(false) => files::empty("Page not found").into_any(),
-                Some(true) => view! { <iframe class="right-panel__preview" title="URL preview" sandbox="" referrerpolicy="no-referrer"
-                    src=url.get_value() on:error=move |_| frame.set(Some(false))></iframe> }.into_any(),
-            }
-        }}
-        {move || (!browser && agent.get().is_some()).then(|| view! {
-            <button type="button" class="k-btn k-btn--md k-btn--secondary" on:click=move |_| {
-                let mut target = target.get_value();
-                target.view = results::Kind::Computer;
-                target.agent = agent.get_untracked();
-                results::open(chat, target);
-            }>"Open in Computer"</button>
-        })}
-    </div> }
 }
 
 fn secure_request(agent: String, wait: ComputerWait, controls: ComputerControl) -> impl IntoView {

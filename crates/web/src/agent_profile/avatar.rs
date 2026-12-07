@@ -40,6 +40,16 @@ pub(super) fn mascot(look: Look, size: u32) -> impl IntoView {
     crate::mascot::svg(look, Some(size))
 }
 
+pub(super) fn preview(live: Option<Agent>, look: Option<Look>, name: RwSignal<String>) -> AnyView {
+    if let Some(agent) = live {
+        picture(&agent, 40).into_any()
+    } else if let Some(chosen) = look {
+        mascot(chosen, 40).into_any()
+    } else {
+        view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{move || crate::mascot::face(&name.get())}</span></span> }.into_any()
+    }
+}
+
 pub(super) async fn png(look: Look) -> Result<String, String> {
     async fn render(look: Look) -> Option<String> {
         let shape = &looks().shapes.get(look.shape)?.path;
