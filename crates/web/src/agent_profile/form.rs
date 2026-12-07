@@ -1,9 +1,9 @@
+use super::validation::*;
 use super::*;
 use crate::{
     connection_ui::{self as ui, query, query_request, ErrorNotice, Switch},
     shell::{Machines, RefreshMachines},
 };
-use super::validation::*;
 use wasm_bindgen::JsCast;
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -212,13 +212,11 @@ pub(super) fn agent_form(
         })
     });
     let setup = RwSignal::new(saved["setup"] == true);
-    let name = RwSignal::new(initial(
-        "name",
-        agent
-            .as_ref()
-            .map(|agent| agent.name.clone())
-            .unwrap_or_default(),
-    ));
+    let default_name = agent
+        .as_ref()
+        .map(|agent| agent.name.clone())
+        .unwrap_or_else(|| random_agent_name(&lifecycle.existing_names()));
+    let name = RwSignal::new(initial("name", default_name));
     let role = RwSignal::new(initial(
         "role",
         agent
@@ -549,7 +547,11 @@ pub(super) fn agent_form(
             body["revision"] = json!(revision);
             body["webAccess"] = json!(web.get_untracked());
             body["learnFromConversations"] = json!(learn.get_untracked());
-            body["isolationMode"] = json!(if sandboxed.get_untracked() { "sandboxed" } else { "personal" });
+            body["isolationMode"] = json!(if sandboxed.get_untracked() {
+                "sandboxed"
+            } else {
+                "personal"
+            });
             body["memoryModel"] = json!(memory.get_untracked().trim());
             let changed_goal = goal.get_untracked();
             if original.with_value(|agent| {
@@ -617,13 +619,7 @@ pub(super) fn agent_form(
     });
     let profile_fields = view! {
         <div class="agent-profile__avatar" hidden=remote>
-            {move || {
-                if let Some(agent) = lifecycle.live(&id.get_value()) {
-                    avatar::picture(&agent, 40).into_any()
-                } else {
-                    view! { <span class="agent-profile__initials"><span class="avatar bs-avatar" aria-hidden="true">{move || crate::mascot::face(&name.get())}</span></span> }.into_any()
-                }
-            }}
+            {move || avatar::preview(lifecycle.live(&id.get_value()), look.get(), name)}
             <span class="agent-profile__name">{avatar_title.clone()}</span>
             <Button label="Change" disabled=locked click=Callback::new(move |()| tool.set(Some(Tool::Avatar))) />
         </div>
@@ -668,11 +664,13 @@ pub(super) fn agent_form(
                         .map(|provider| {
                             let ready = provider.enabled
                                 && provider.installed
-                                && (!matches!(provider.kind.as_str(), "codex" | "claude" | "antigravity" | "openai-compatible")
-                                    || provider
-                                        .auth
-                                        .as_ref()
-                                        .is_some_and(|auth| auth.status == "authenticated"));
+                                && (!matches!(
+                                    provider.kind.as_str(),
+                                    "codex" | "claude" | "antigravity" | "openai-compatible"
+                                ) || provider
+                                    .auth
+                                    .as_ref()
+                                    .is_some_and(|auth| auth.status == "authenticated"));
                             let reason = if !provider.enabled {
                                 "Disabled".into()
                             } else if !provider.installed {

@@ -44,7 +44,8 @@ impl Chat {
             Some("files") => "files",
             Some("diff") => "diff",
             Some("preview") => "preview",
-            Some("computer" | "browser") => "computer",
+            Some("browser") => "browser",
+            Some("computer") => "computer",
             _ => "chats",
         };
         Self {

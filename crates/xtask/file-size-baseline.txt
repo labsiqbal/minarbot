@@ -81,13 +81,13 @@
 1149 crates/minarbot-testkit/src/fake/native.rs
 972 crates/minarbot-testkit/src/server.rs
 1209 crates/minarbot-testkit/tests/fakes.rs
-933 crates/web/src/agent_profile/form.rs
+931 crates/web/src/agent_profile/form.rs
 1463 crates/web/src/automation/calendar.rs
 1476 crates/web/src/automation/routines.rs
 978 crates/web/src/connection_ui.rs
 892 crates/web/src/conversation/controls.rs
 1113 crates/web/src/conversation/files.rs
-1694 crates/web/src/conversation/panels.rs
+1612 crates/web/src/conversation/panels.rs
 847 crates/web/src/hub.rs
 903 crates/web/src/skills.rs
 890 crates/web/src/system/machines.rs

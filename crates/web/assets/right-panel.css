@@ -144,3 +144,9 @@
 @media (max-width: 767px) {
   .right-panel__header > .k-tabs__list > .k-tabs__tab { min-height: 44px; }
 }
+
+.right-panel__browser-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.right-panel__browser-bar .k-input { flex: 1 1 180px; min-width: 0; }
+.right-panel__browser-notice { margin: 0; padding: 8px 10px; border-radius: 8px; border: .5px solid var(--color-border-secondary); background: var(--color-bg-tertiary); color: var(--color-text-secondary); font-size: 12px; line-height: 1.4; }
+.right-panel__browser-empty { padding: 20px 12px; border: .5px dashed var(--color-border-secondary); border-radius: 10px; color: var(--color-text-secondary); font-size: 13px; text-align: center; }
+.right-panel__browser-empty p { margin: 0; }

@@ -1,5 +1,13 @@
-.first-run { width: min(640px, 100%); margin: 0 auto; padding: 40px 24px; }
-.first-run--provider { width: min(1000px, 100%); }
+.first-run {
+  width: min(640px, calc(100% - 32px));
+  margin: 40px auto;
+  padding: 32px;
+  background: var(--color-bg-elevated, var(--color-bg-pane));
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 16px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.32);
+}
+.first-run--provider { width: min(880px, calc(100% - 32px)); }
 .first-run .k-page-head { margin-bottom: 24px; }
 .first-run__steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .first-run__step { display: flex; align-items: center; gap: 10px; padding-bottom: 16px; border-bottom: 2px solid var(--color-border-tertiary); }
@@ -20,7 +28,7 @@
 .first-run section[hidden] { display: none; }
 .composer__note--blocked { flex-wrap: wrap; }
 @media (max-width: 600px) {
-  .first-run { padding: 24px 16px; }
+  .first-run { width: calc(100% - 16px); margin: 12px auto; padding: 20px 16px; border-radius: 12px; }
   .first-run__steps { gap: 8px; }
   .first-run__step { gap: 6px; }
   .first-run__step strong { font-size: 13px; }

@@ -1,13 +1,13 @@
 mod avatar;
 #[cfg(not(feature = "hub"))]
 mod form;
-#[cfg(not(feature = "hub"))]
-mod validation;
 mod journal;
 #[cfg(not(feature = "hub"))]
 mod resources;
 #[cfg(not(feature = "hub"))]
 mod templates;
+#[cfg(not(feature = "hub"))]
+mod validation;
 
 use crate::{
     api,
@@ -227,6 +227,15 @@ impl Lifecycle {
 
     fn live(self, id: &str) -> Option<Agent> {
         self.directory.with(|data| find_agent(data.as_ref(), id))
+    }
+
+    pub(super) fn existing_names(self) -> Vec<String> {
+        self.directory.with_untracked(|data| {
+            data.as_ref()
+                .and_then(|res| res.as_ref().ok())
+                .map(|dir| dir.agents.iter().map(|a| a.name.clone()).collect())
+                .unwrap_or_default()
+        })
     }
 
     #[cfg(feature = "workspace")]

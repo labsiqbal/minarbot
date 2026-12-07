@@ -31,7 +31,7 @@ impl ResultTarget {
     pub fn tab(&self) -> &'static str {
         match self.view {
             Kind::File => "files",
-            Kind::Url => "preview",
+            Kind::Url => "browser",
             Kind::Computer => "computer",
         }
     }

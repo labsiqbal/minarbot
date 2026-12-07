@@ -1,4 +1,4 @@
-use super::{Environment, Envelope, Instance, PATH};
+use super::{Envelope, Environment, Instance, PATH};
 use crate::{api, connection_ui::*};
 use leptos::{prelude::*, task::spawn_local};
 use serde::Deserialize;
@@ -229,7 +229,9 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         if busy.get_untracked() {
             return;
         }
-        let revision = bg.data.with_untracked(|d| d.as_ref().map_or(0, |d| d.revision));
+        let revision = bg
+            .data
+            .with_untracked(|d| d.as_ref().map_or(0, |d| d.revision));
         let body = json!({
             "enabled": enabled.get_untracked(),
             "providerInstance": instance_id.get_untracked().trim(),
@@ -272,15 +274,18 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
                 <div class="k-grid-2">
                     <label class="k-field">
                         <span class="k-field__label">"Background provider"</span>
-                        <select class="k-input" prop:value=instance_id
-                            on:change=move |ev| { notice.set(String::new()); instance_id.set(event_target_value(&ev)); }>
-                            <option value="">"Choose a provider…"</option>
-                            <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
-                                let pid = p.id.clone();
-                                let selected = move || instance_id.with(|cur| cur == &pid);
-                                view! { <option value=p.id.clone() selected=selected>{format!("{} ({})", p.display_name, super::kind_label(&p.kind))}</option> }
-                            } />
-                        </select>
+                        <span class="connection-select">
+                            <select class="k-input" prop:value=instance_id
+                                on:change=move |ev| { notice.set(String::new()); instance_id.set(event_target_value(&ev)); }>
+                                <option value="">"Choose a provider…"</option>
+                                <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
+                                    let pid = p.id.clone();
+                                    let selected = move || instance_id.with(|cur| cur == &pid);
+                                    view! { <option value=p.id.clone() selected=selected>{format!("{} ({})", p.display_name, super::kind_label(&p.kind))}</option> }
+                                } />
+                            </select>
+                            <span class="k-select__chev" aria-hidden="true"><Icon name="chevron-down" /></span>
+                        </span>
                     </label>
                     <label class="k-field">
                         <span class="k-field__label">"Background model ID"</span>

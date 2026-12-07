@@ -142,3 +142,35 @@ pub(super) fn valid_edit(value: &Value) -> bool {
                 })
                 && value.get("setup").is_none()))
 }
+
+const AGENT_NAMES: &[&str] = &[
+    "Nova", "Atlas", "Lyra", "Orion", "Vega", "Milo", "Sora", "Koda", "Nora", "Echo", "Cyrus",
+    "Cleo", "Juno", "Zane", "Luma", "Arlo", "Mira", "Theo", "Rhea", "Ezra", "Kira", "Finn", "Iris",
+    "Sage",
+];
+
+pub(super) fn random_agent_name(existing: &[String]) -> String {
+    let available: Vec<&str> = AGENT_NAMES
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            !existing
+                .iter()
+                .any(|used| used.trim().eq_ignore_ascii_case(candidate))
+        })
+        .collect();
+    let pool = if available.is_empty() {
+        AGENT_NAMES
+    } else {
+        available.as_slice()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let index = (js_sys::Math::random() * pool.len() as f64).floor() as usize;
+    #[cfg(not(target_arch = "wasm32"))]
+    let index = 0;
+    pool.get(index)
+        .or_else(|| pool.first())
+        .copied()
+        .unwrap_or("Nova")
+        .to_owned()
+}

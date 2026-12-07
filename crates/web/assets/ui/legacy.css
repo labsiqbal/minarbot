@@ -13,7 +13,9 @@
   input:focus, textarea:focus, select:focus { border-color: var(--color-border-focus); box-shadow: 0 0 0 3px var(--color-focus-ring); }
   input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--color-brand); }
   textarea { resize: vertical; min-height: 90px; }
-  input::placeholder, textarea::placeholder { color: var(--color-text-tertiary); opacity: 1; }
+  input::placeholder, textarea::placeholder { color: var(--color-text-tertiary); opacity: 0.45; }
+  select { appearance: none; -webkit-appearance: none; -moz-appearance: none; }
+  select::picker-icon { display: none; content: none; }
   h1, h2, p { margin: 0; }
   h1 { font-size: 1.375rem; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
   h2 { font-size: 0.9375rem; font-weight: 600; line-height: 1.45; text-wrap: balance; }
