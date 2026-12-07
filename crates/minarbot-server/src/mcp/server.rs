@@ -181,6 +181,10 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
             && (!setup || ["edit_profile", "ask_user"].contains(&string(t, "name")))
             && web_access.offered(string(t, "name"))
     });
+    // A native tool and its feature twin share a name. `tools/call` runs the
+    // first, so list only that one.
+    let mut names = std::collections::HashSet::new();
+    specs.retain(|t| names.insert(string(t, "name").to_owned()));
     Ok(specs)
 }
 fn public_tools(specs: &[Value]) -> Vec<Value> {

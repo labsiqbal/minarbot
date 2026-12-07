@@ -636,6 +636,16 @@ async fn agent_session_binds_agent_turn_reuses_conversation_history_rules_and_re
     ensure!(identity["agent"] == f.agent.as_str(), "agent: {identity}");
     ensure!(identity["turn"] == active.as_str(), "turn: {identity}");
     let client = McpClient::connect(&f.app, &session.token).await?;
+    // An engine refuses a session whose tool list names a tool twice.
+    let tools = client.list_tools().await?;
+    let mut repeated: Vec<&String> = tools
+        .iter()
+        .enumerate()
+        .filter(|(index, name)| tools[..*index].contains(name))
+        .map(|(_, name)| name)
+        .collect();
+    repeated.dedup();
+    ensure!(repeated.is_empty(), "tools listed twice: {repeated:?}");
     let history = client.call("read_history", json!({})).await?;
     let ids: Vec<&Value> = history["messages"]
         .as_array()
