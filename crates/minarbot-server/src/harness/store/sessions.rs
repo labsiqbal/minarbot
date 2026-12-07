@@ -77,7 +77,7 @@ pub(super) fn seen(state: &AppState, session: &str) -> Result<HashSet<String>> {
 
 /// Records that `session` now holds this turn and every keyed message of this
 /// call, so a later resume sends only what it has not seen. Only a saved
-/// session counts: restart, private and Pi sessions are never resumed.
+/// session counts: restart and private sessions are never resumed.
 pub(super) fn remember_context(
     state: &AppState,
     session: &str,

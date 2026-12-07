@@ -108,13 +108,7 @@ fn kind_label(kind: &str) -> &'static str {
     match kind {
         "codex" => "Codex",
         "claude" => "Claude",
-        "hermes" => "Hermes",
         "antigravity" => "Antigravity",
-        "grok" => "Grok",
-        "pi" => "Pi",
-        "opencode" => "OpenCode",
-        "gemini" => "Gemini",
-        "kiro" => "Kiro",
         _ => "Provider",
     }
 }
@@ -591,13 +585,7 @@ pub(crate) fn AddProvider(
     let kinds = [
         ("codex", "Codex"),
         ("claude", "Claude"),
-        ("hermes", "Hermes"),
         ("antigravity", "Antigravity"),
-        ("grok", "Grok"),
-        ("pi", "Pi"),
-        ("opencode", "OpenCode"),
-        ("gemini", "Gemini"),
-        ("kiro", "Kiro"),
     ];
     let sign_in_kind = move || matches!(kind.get().as_str(), "codex" | "claude");
     view! {

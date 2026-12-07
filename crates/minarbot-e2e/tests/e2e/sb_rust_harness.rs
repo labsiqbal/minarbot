@@ -1,4 +1,4 @@
-//! Mise shims, ACP and Pi runtimes, and MCP peer features.
+//! Mise shims and MCP peer features.
 
 use crate::sb_support::id;
 use minarbot_testkit::{
@@ -18,35 +18,6 @@ fn script(path: &Path, source: &str) -> Result<()> {
     fs::write(path, source)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     Ok(())
-}
-
-/// Approve every pending harness card of turn `id` until it settles.
-async fn approve_until_settled(app: &Server, root: &str, id: &str) -> Result<Value> {
-    until_value(
-        format!("turn {id}"),
-        || async {
-            let row = app.row(root, id).await?.ok_or("turn")?;
-            for card in row["harnessApprovals"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-            {
-                if card["state"] == "approval" {
-                    app.post(
-                        &format!(
-                            "{root}/{id}/harness-approvals/{}",
-                            card["id"].as_str().unwrap_or_default()
-                        ),
-                        json!({"id": new_id(), "revision": card["revision"], "decision": "allow"}),
-                    )
-                    .await?;
-                }
-            }
-            Ok(row)
-        },
-        |row| ["done", "failed", "cancelled"].contains(&row["status"].as_str().unwrap_or_default()),
-    )
-    .await
 }
 
 #[tokio::test]
@@ -71,16 +42,15 @@ async fn mise_shim_probes_and_launches_with_trusted_mise_paths_and_private_mise_
     }
     fs::write(
         config.join("config.toml"),
-        "[env]\nGEMINI_API_KEY = \"synthetic-config-secret\"\n",
+        "[env]\nFIXTURE_SECRET = \"synthetic-config-secret\"\n",
     )?;
     symlink(&home, state.join("trusted-configs/fixture"))?;
-    let fake = fakes::install(Fake::Acp, &dir, "fake-acp")?;
-    let shim = dir.join("gemini");
+    let fake = fakes::install(Fake::Claude, &dir, "fake-claude")?;
+    let shim = dir.join("claude");
     let direct = dir.join("codex");
-    // Like Gemini CLI, the shim waits for stdin EOF before answering --version.
     script(
         &shim,
-        "#!/bin/bash\n[ \"${1:-}\" = --version ] && cat >/dev/null\nexport MISE_MINIMUM_RELEASE_AGE=0; mise use -g --quiet \"gemini\" || exit 1; exec mise x \"gemini\" -- \"gemini\" \"$@\"\n",
+        "#!/bin/bash\n[ \"${1:-}\" = --version ] && cat >/dev/null\nexport MISE_MINIMUM_RELEASE_AGE=0; mise use -g --quiet \"claude\" || exit 1; exec mise x \"claude\" -- \"claude\" \"$@\"\n",
     )?;
     let homes = dir.join("launch-homes");
     let (config_s, data_s, cache_s, home_s, state_s, homes_s, fake_s) = (
@@ -108,7 +78,7 @@ case "$MISE_STATE_DIR" in '{home_s}'/*) echo 'mise fixture: state in the owner h
 mkdir -p "$MISE_STATE_DIR/trusted-configs" && ln -sfn "$HOME" "$MISE_STATE_DIR/trusted-configs/home-$$"
 [ "$MISE_CACHE_DIR" = '{cache_s}' ]
 [ "$MISE_DATA_DIR" = '{data_s}' ]
-[ -z "${{GEMINI_API_KEY:-}}" ]
+[ -z "${{FIXTURE_SECRET:-}}" ]
 [ "$MISE_NO_ENV" = 1 ]
 [ "$MISE_NO_HOOKS" = 1 ]
 case "$1" in
@@ -133,12 +103,12 @@ exit 1
             data.join("shims").display()
         ))
         .workspace(&agent, &workspace, true)
-        .executable("gemini", &shim)
+        .executable("claude", &shim)
         .executable("codex", &direct);
     for (name, value) in [
         ("SHELL", shell.display().to_string()),
         ("HOME", home_s.clone()),
-        ("GEMINI_API_KEY", "synthetic-host-secret".into()),
+        ("FIXTURE_SECRET", "synthetic-host-secret".into()),
         ("MISE_CONFIG_DIR", String::new()),
         ("MISE_STATE_DIR", String::new()),
         ("MISE_CACHE_DIR", String::new()),
@@ -165,45 +135,36 @@ exit 1
             .cloned()
             .unwrap_or(Value::Null)
     };
-    let gemini = choice("gemini");
+    let claude = choice("claude");
     ensure!(
         choice("codex")["version"] == "direct 1.0.0",
         "codex probe: {}",
         choice("codex")
     );
-    let profile =
-        json!({"name": "Fixture", "instructions": "Help.", "model": "fixture", "runtime": "api"});
-    let path = format!("/api/agents/{agent}");
-    let turns = format!("{path}/turns");
-    let mut create = profile.clone();
-    create["id"] = json!(agent);
-    app.post("/api/agents", create).await?;
-    let mut edit = profile.clone();
-    edit["id"] = json!(new_id());
-    edit["revision"] = json!(1);
-    edit["runtime"] = json!("gemini");
-    edit["confirmRuntime"] = json!(true);
-    edit["harnessModel"] = json!("fixture-model");
-    app.post(&format!("{path}/edit"), edit).await?;
+    app.post_expect(
+        "/api/provider-instances",
+        json!({"id": new_id(), "instanceId": "mise-claude", "kind": "claude", "binaryPath": shim}),
+        201,
+    )
+    .await?;
+    minarbot_testkit::providers::AgentSpec::new("Fixture")
+        .field("id", agent.as_str())
+        .instance("mise-claude")
+        .create(&app)
+        .await?;
+    // Discard version and sign-in probe entries before checking the turn's HOME.
+    fs::write(&homes, "")?;
+    let turns = format!("/api/agents/{agent}/turns");
     let id = new_id();
     app.post(&turns, json!({"id": id, "text": "hello"})).await?;
-    let turn = approve_until_settled(&app, &turns, &id).await?;
+    let turn = app.wait_status(&turns, &id, "done").await?;
     ensure!(
-        [
-            &gemini["version"],
-            &gemini["available"],
-            &turn["status"],
-            &turn["reply"]
-        ] == [
-            &json!("fake-acp 1.0.0"),
-            &json!(true),
-            &json!("done"),
-            &json!("Final answer.")
-        ],
-        "{} {} {}",
-        gemini,
-        turn["status"],
-        turn["error"]
+        claude["version"] == "fake-harness 1.0.0" && claude["available"] == true,
+        "Claude probe: {claude}"
+    );
+    ensure!(
+        turn["status"] == "done" && turn["reply"] == "finished",
+        "turn: {turn}"
     );
     // The turn keeps the owner's HOME, where device sign-ins live.
     let launch_homes = fs::read_to_string(&homes)?;
@@ -211,78 +172,13 @@ exit 1
         launch_homes.lines().any(|line| line == home_s),
         "turn HOME: {launch_homes}"
     );
-    // Probes and turns record mise trust in private state dirs.
+    // Version probes and turns record mise trust in private state dirs.
     let trusted: Vec<String> = fs::read_dir(state.join("trusted-configs"))?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<std::io::Result<_>>()?;
     ensure!(
         trusted == ["fixture"],
         "owner mise state changed: {trusted:?}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn rust_acp_and_pi_execute_fake_protocols_with_model_selection_and_approvals() -> Result<()> {
-    let root = TestRoot::new()?;
-    let dir = root.dir("acp")?;
-    let executable = fakes::install(Fake::Acp, &dir, "fake-acp")?;
-    let agent = new_id();
-    let runtimes = [
-        "hermes",
-        "grok",
-        "opencode",
-        "gemini",
-        "kiro",
-        "antigravity",
-        "pi",
-    ];
-    let mut config = ServerConfig::new().workspace(&agent, &dir, true);
-    for runtime in runtimes {
-        config = config.executable(runtime, &executable);
-    }
-    let app = root.start(config).await?;
-    let profile =
-        json!({"name": "Fixture", "instructions": "Help.", "model": "fixture", "runtime": "api"});
-    let mut create = profile.clone();
-    create["id"] = json!(agent);
-    app.post("/api/agents", create).await?;
-    let turns = format!("/api/agents/{agent}/turns");
-    for (index, runtime) in runtimes.iter().enumerate() {
-        let mut edit = profile.clone();
-        edit["id"] = json!(new_id());
-        edit["revision"] = json!(index + 1);
-        edit["runtime"] = json!(runtime);
-        edit["confirmRuntime"] = json!(true);
-        edit["harnessModel"] = json!(if *runtime == "pi" {
-            "fixture/model"
-        } else {
-            "fixture-model"
-        });
-        app.post(&format!("/api/agents/{agent}/edit"), edit).await?;
-        let id = new_id();
-        app.post(&turns, json!({"id": id, "text": "hello"})).await?;
-        let turn = approve_until_settled(&app, &turns, &id).await?;
-        ensure!(turn["status"] == "done", "{runtime}: {turn}");
-        let expected = if *runtime == "pi" {
-            "Pi answer."
-        } else {
-            "Final answer."
-        };
-        ensure!(
-            turn["reply"] == expected,
-            "{runtime} reply: {}",
-            turn["reply"]
-        );
-    }
-    let log = fs::read_to_string(dir.join("fake-acp-log.jsonl"))?;
-    ensure!(
-        log.contains("set_model"),
-        "no model selection in the ACP log"
-    );
-    ensure!(
-        log.contains("session/set_model"),
-        "no session/set_model in the ACP log"
     );
     Ok(())
 }

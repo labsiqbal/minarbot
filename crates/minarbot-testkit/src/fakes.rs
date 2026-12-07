@@ -19,8 +19,6 @@ pub enum Fake {
     Codex,
     /// Claude Code `--input-format stream-json` peer with scripted turns.
     Claude,
-    /// Agent Client Protocol peer (and Pi RPC peer).
-    Acp,
     /// Codex `app-server` peer that asks an OpenAI-compatible model.
     Gateway,
     /// Owner SSH client, host-key handling and local/reverse forwarding.
@@ -34,7 +32,6 @@ impl Fake {
         match self {
             Self::Codex => "fake-codex",
             Self::Claude => "fake-claude",
-            Self::Acp => "fake-acp",
             Self::Gateway => "fake-gateway",
             Self::Ssh => "fake-ssh",
             Self::Tailscale => "fake-tailscale",
@@ -122,11 +119,6 @@ pub fn read_log(path: impl AsRef<Path>) -> Result<Vec<Value>> {
 /// `fake-log.jsonl` of the native Codex/Claude peers.
 pub fn native_log(workspace: impl AsRef<Path>) -> Result<Vec<Value>> {
     read_log(workspace.as_ref().join(crate::fake::native::LOG))
-}
-
-/// `fake-acp-log.jsonl` of the ACP peer.
-pub fn acp_log(workspace: impl AsRef<Path>) -> Result<Vec<Value>> {
-    read_log(workspace.as_ref().join(crate::fake::acp::LOG))
 }
 
 /// `fake-gateway-log.jsonl` of the gateway peer.

@@ -2,7 +2,7 @@
 
 ## Vision
 
-<!-- vision: author-approved 2026-12-04 -->
+<!-- vision: author-approved 2026-12-07 -->
 
 `Minarbot` exists so that one person can hand real work to a team of AI agents and get it done, on their own machines, without depending on any single agent product.
 It serves its owner first, and the people the owner invites.
@@ -32,6 +32,7 @@ Setup happens in place and the interface explains itself through familiar patter
 ### The owner chooses the brains
 
 Codex, Claude Code and other agent engines plug in as they are, so their updates arrive without a fork.
+Each engine runs unmodified, through its own interface and the owner's own sign-in, within that engine's terms; how is written down in [docs/engines.md](docs/engines.md).
 The owner chooses which engines and models run, and when Minarbot updates.
 Code search, memory and the computer are Minarbot's own and always on, with nothing to configure.
 
@@ -49,4 +50,4 @@ It is not a messaging bot; chat apps are doors into the agents, not the product.
 It is not a public hosted service.
 
 A change aligns when it lets agents finish more real work on their own, makes the workspace easier to use every day from the desktop or mobile app, or lets the owner choose an engine, a model or an update without giving up anything.
-A change should be resisted when it ties Minarbot to one agent product, hands agents the owner's personal setup, adds configuration for something that should just work, or opens Minarbot to the public.
+A change should be resisted when it ties Minarbot to one agent product, works around an engine's terms, hands agents the owner's personal setup, adds configuration for something that should just work, or opens Minarbot to the public.

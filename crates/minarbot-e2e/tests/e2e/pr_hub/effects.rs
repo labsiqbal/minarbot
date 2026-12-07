@@ -631,36 +631,6 @@ async fn claude_unsupported_effect_fencing_never_executes_hub_turns() -> Result<
 }
 
 #[tokio::test]
-async fn hermes_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("hermes").await
-}
-
-#[tokio::test]
 async fn antigravity_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
     unsupported_effect_fencing_never_executes_hub_turns("antigravity").await
-}
-
-#[tokio::test]
-async fn grok_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("grok").await
-}
-
-#[tokio::test]
-async fn pi_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("pi").await
-}
-
-#[tokio::test]
-async fn opencode_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("opencode").await
-}
-
-#[tokio::test]
-async fn gemini_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("gemini").await
-}
-
-#[tokio::test]
-async fn kiro_unsupported_effect_fencing_never_executes_hub_turns() -> Result<()> {
-    unsupported_effect_fencing_never_executes_hub_turns("kiro").await
 }

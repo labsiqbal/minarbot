@@ -139,9 +139,6 @@
     }
   ],
   "licenseSha256": "935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43",
-  "localFiles": {
-    "app/third-party/pi-harness-extension.mjs": "c0235498d40833a45c997104644be6af267cbe36bb6b1b0e06a93c9b7446a253"
-  },
   "typeSubstitutions": {
     "HttpServerRequest.HttpServerRequest": "LinkRequest with originalUrl and lowercase scalar headers",
     "RelayManagedEndpointOrigin": "ManagedEndpointOrigin with localHttpHost and localHttpPort",
@@ -747,8 +744,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "ACP session setup, JSONL prompt streaming, model selection, one-use permission and cancellation through the Rust driver.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
+      "adaptation": "ACP session setup, JSONL prompt streaming, model selection, one-use permission and cancellation through the Rust driver."
     },
     {
       "sourcePath": "packages/provider-acp/src/server/runtimeModel.ts",
@@ -760,8 +756,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "ACP model state and config options feed the Rust runtime probe.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs"
+      "adaptation": "ACP model state and config options feed the Rust runtime probe."
     },
     {
       "sourcePath": "apps/server/src/provider/builtInDrivers.ts",
@@ -789,7 +784,7 @@
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Native ACP session identity remains scoped by agent, conversation, runtime and workspace. Registry import UI and archive migration excluded.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/harness.rs; crates/minarbot-e2e/tests/e2e/fx_acp.rs"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/harness.rs"
     },
     {
       "sourcePath": "apps/server/src/provider/acp/AntigravityAcpSupport.ts",
@@ -801,8 +796,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Rust runs the standalone Antigravity ACP CLI in supervised default mode.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
+      "adaptation": "Rust runs the standalone Antigravity ACP CLI in supervised default mode."
     },
     {
       "sourcePath": "apps/server/src/provider/AntigravityInstallation.ts",
@@ -814,21 +808,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Distinguish standalone agy/antigravity ACP CLI from desktop launcher. Installation and updater excluded.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/tr_harness.rs"
-    },
-    {
-      "sourcePath": "packages/provider-grok/src/server/acpSupport.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "e244293785ee9d973bfb01832df94a19ef647e8ab27044926a9ac9ef6ae2ee4e",
-      "localPaths": [
-        "crates/minarbot-server/src/harness/store/acp.rs"
-      ],
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Grok supervised ACP arguments and ctrl_c cancellation metadata in the Rust driver.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
+      "adaptation": "Distinguish standalone agy/antigravity ACP CLI from desktop launcher. Installation and updater excluded."
     },
     {
       "sourcePath": "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
@@ -840,61 +820,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Resolve installed ACP executables without a shell or installation.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs"
-    },
-    {
-      "sourcePath": "packages/provider-pi/src/server/rpc.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "b024441f22f1e97e2a2f8baaa7dbb488c44c539d18cf57609aa564b61a28077a",
-      "localPaths": [
-        "crates/minarbot-server/src/harness/store/pi.rs"
-      ],
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Pi JSONL RPC requests and responses through the Rust driver.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
-    },
-    {
-      "sourcePath": "packages/provider-pi/src/server/adapter.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "7e0bdf7d706b47507b7aced7aa6e55f507f5fcef9e3ff4f49be142c70172e0ba",
-      "localPaths": [
-        "crates/minarbot-server/src/harness/store/pi.rs"
-      ],
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Pi text, tool events, model selection and scoped approvals with ephemeral sessions.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
-    },
-    {
-      "sourcePath": "packages/provider-pi/src/server/mcpInjection.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "8c1fa982ce717bc320139bf2eedc50d398c727211a9521342d03181fa1eaee05",
-      "localPaths": [
-        "crates/minarbot-server/src/harness/store/pi.rs",
-        "crates/minarbot-server/src/harness/store/run.rs"
-      ],
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Launch Pi offline with an explicit extension and scoped MCP credentials in the child environment.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs; crates/minarbot-e2e/tests/e2e/fx_acp.rs"
-    },
-    {
-      "sourcePath": "packages/provider-pi/src/server/mcpExtensionSource.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "82e6cf6f9f0efce76c87edea0829a5f035daade383a06970be131cd28bc53e67",
-      "localPaths": [
-        "app/third-party/pi-harness-extension.mjs"
-      ],
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Blocking Pi tool_call hook and session-scoped HTTP MCP bridge, using plain JSON Schema and native fetch; no installed extension or auth configuration changes.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs"
+      "adaptation": "Resolve installed ACP executables without a shell or installation."
     },
     {
       "sourcePath": "apps/server/src/provider/CodexProvider.ts",
@@ -2423,7 +2349,7 @@
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt compact app guidance, active-tool filtering and ACP context blocks to Minarbot tools and trust boundaries; no T3 orchestration runtime.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/sb_mcp_context.rs"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_mcp_context.rs"
     },
     {
       "sourcePath": "packages/provider-core/src/server/runtimeInstructions.ts",
@@ -2439,7 +2365,7 @@
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
       "adaptation": "Adapt runtime identity and inline Markdown file links to Minarbot file URLs; Minarbot extends the app guidance with bounded verification, request review and work-log evidence.",
-      "compatibilityCheck": "Rust base_guidance_names_only_enabled_tools and codex_context_chunks_preserve_multibyte_text; crates/minarbot-e2e/tests/e2e/harness.rs; crates/minarbot-e2e/tests/e2e/fx_acp.rs; crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
+      "compatibilityCheck": "Rust base_guidance_names_only_enabled_tools and codex_context_chunks_preserve_multibyte_text; crates/minarbot-e2e/tests/e2e/harness.rs; crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
     },
     {
       "sourcePath": "apps/server/src/provider/CodexDeveloperInstructions.ts",
@@ -2535,20 +2461,6 @@
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
-    },
-    {
-      "sourcePath": "packages/provider-pi/src/server/mcpExtensionSource.ts",
-      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
-      "sourceSha256": "82e6cf6f9f0efce76c87edea0829a5f035daade383a06970be131cd28bc53e67",
-      "license": "MIT",
-      "notice": "app/third-party/NOTICE",
-      "dependencies": [],
-      "adaptation": "Embeds existing MIT-adapted Minarbot Pi permission and MCP extension in disposable runtime directory.",
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs; crates/minarbot-e2e/tests/e2e/fx_acp.rs",
-      "localPaths": [
-        "crates/minarbot-server/src/harness/store/pi.rs",
-        "app/third-party/pi-harness-extension.mjs"
-      ]
     },
     {
       "sourcePath": "packages/effect-codex-app-server/src/protocol.ts",
@@ -2911,8 +2823,12 @@
       "sourceRevision": "4bf3945125a27a9eb21fe722d26bc90779e296fc",
       "sourcePath": "packages/mcp-apps-renderer/src/sandbox.ts",
       "sourceSha256": "b9d9004755293d675b5ce3cbff304f9cf5e3fe21235e6024f116096341e241a7",
-      "symbols": ["buildSandboxHTML"],
-      "localPaths": ["crates/minarbot-server/src/mcp/apps/proxy.html"],
+      "symbols": [
+        "buildSandboxHTML"
+      ],
+      "localPaths": [
+        "crates/minarbot-server/src/mcp/apps/proxy.html"
+      ],
       "adaptation": "Relay JSON-RPC through nested opaque frames using a per-frame channel and validated Window source.",
       "license": "MIT",
       "notice": "app/third-party/NOTICE.relay",

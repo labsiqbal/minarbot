@@ -1,11 +1,9 @@
-//! Goals and loops: judging, pauses, limits, routine occurrences and ACP
-//! judge isolation.
+//! Goals and loops: judging, pauses, limits and routine occurrences.
 
 use minarbot_testkit::{
-    fakes::{self, Fake},
+    fakes,
     model::{ModelRequest, Reply, ScriptedModel},
     prelude::*,
-    providers::{self, AgentSpec},
     Server,
 };
 use std::sync::{
@@ -327,57 +325,78 @@ async fn loops_use_routine_occurrences_after_restart_and_stop_on_until_or_max_ru
 }
 
 #[tokio::test]
-async fn acp_work_and_judge_use_distinct_sessions_with_tools_disabled_for_the_judge() -> Result<()>
+async fn codex_work_and_judge_use_distinct_sessions_with_tools_disabled_for_the_judge() -> Result<()>
 {
+    let model = ScriptedModel::start().await?;
+    model.respond(|request| {
+        if judging(request) {
+            judge(true, "Answer matches.")
+        } else {
+            answer("FIXTURE_READY")
+        }
+    });
     let root = TestRoot::new()?;
     let workspace = TempWorkspace::new()?;
     let agent = new_id();
     let app = root
-        .start(
-            ServerConfig::new()
-                .option("defaultModel", "work")
-                .workspace(&agent, workspace.path(), false),
-        )
+        .start(config(&model).workspace(&agent, workspace.path(), false))
         .await?;
-    providers::create_instance(
-        &app,
-        "opencode-fixture",
-        "opencode",
-        fakes::path(Fake::Acp)?,
+    app.post_expect(
+        "/api/agents",
+        json!({"id": agent, "runtime": "api", "name": "Goal fixture", "model": "work",
+            "instructions": "Run synthetic tasks."}),
+        201,
     )
     .await?;
-    AgentSpec::new("Goal fixture")
-        .field("id", agent.as_str())
-        .field("model", "work")
-        .field("instructions", "Run synthetic tasks.")
-        .instance("opencode-fixture")
-        .create(&app)
-        .await?;
     let path = format!("/api/agents/{agent}");
     let turn = new_id();
     app.post(
         &format!("{path}/goal"),
-        json!({"id": turn, "target": "Reply with ACP_READY."}),
+        json!({"id": turn, "target": "Reply with FIXTURE_READY."}),
     )
     .await?;
     let goal = goal_until(&app, &path, |goal| {
         !["active", "judging"].contains(&goal["status"].as_str().unwrap_or_default())
     })
     .await?;
-    ensure!(goal["status"] == "met", "goal: {goal}");
+    ensure!(
+        goal["status"] == "met" && goal["reason"] == "Answer matches.",
+        "goal: {goal}"
+    );
     let row = app
         .row(&format!("{path}/turns"), &turn)
         .await?
         .ok_or("turn missing")?;
-    ensure!(row["reply"] == "ACP_READY", "work reply: {row}");
-    // Only fake-acp's judge mode returns this verdict, and that mode fails
-    // the peer when it receives MCP servers or the work session.
-    ensure!(goal["reason"] == "Answer matches.", "judge verdict: {goal}");
-    let log = fakes::acp_log(workspace.path())?;
+    ensure!(row["reply"] == "FIXTURE_READY", "work reply: {row}");
+
+    let requests = model.requests();
     ensure!(
-        log.iter().all(|row| row["method"] != "session/prompt"
-            || row["params"]["sessionId"] == "fixture-session"),
-        "judge prompt reached the work session: {log:?}"
+        requests.len() == 2
+            && !judging(&requests[0])
+            && !requests[0].tool_names().is_empty()
+            && judging(&requests[1])
+            && requests[1].tool_names().is_empty(),
+        "work and judge must have separate tool access"
+    );
+    let log = fakes::gateway_log(workspace.path())?;
+    let threads: Vec<_> = log
+        .iter()
+        .filter(|row| row["method"] == "turn/start")
+        .filter_map(|row| row["threadId"].as_str())
+        .collect();
+    // The private judge never calls into the work session or saves a session of its own.
+    let saved = minarbot_testkit::db::Inspector::open(app.database())?;
+    let session: String = saved.scalar(
+        "SELECT session FROM harness_sessions WHERE agent=?",
+        [&agent],
+    )?;
+    ensure!(threads == [session.as_str()], "work threads: {threads:?}");
+    ensure!(
+        saved.scalar::<i64>(
+            "SELECT count(*) FROM harness_sessions WHERE agent=?",
+            [&agent]
+        )? == 1,
+        "judge saved a session"
     );
     Ok(())
 }

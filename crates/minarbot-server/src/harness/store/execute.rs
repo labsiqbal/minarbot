@@ -5,7 +5,7 @@ use super::launch;
 use super::prepare::{self, Prepared};
 use super::sessions::save_session;
 use super::usage::Usage;
-use super::{acp, claude, codex, pi, steer};
+use super::{acp, claude, codex, steer};
 use crate::data::{self, error, one, string};
 use crate::harness::{config, process::Process, snapshot::Snapshot, Result};
 use crate::{turns, web::Failure, AppState};
@@ -76,7 +76,7 @@ pub(super) enum Flow {
 ///
 /// When the call fails or its future is dropped, locals drop in reverse order:
 /// the stream's snapshot saves the partial reply first, then `child` schedules
-/// the harness cancel, then Pi's extension folder and the CodeGraph server go.
+/// the harness cancel, then the CodeGraph server stops.
 pub(super) async fn execute(
     ctx: TurnContext<'_>,
     launch: Launch<'_>,
@@ -93,8 +93,7 @@ pub(super) async fn execute(
         .saved
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    // Pi loads its extension from this folder, so it lives as long as the process.
-    let (args, _extension_home) = launch::args(&ctx, executable, &prepared, &session, launch.args)?;
+    let args = launch::args(&ctx, &prepared, &session, launch.args)?;
     let mut child = launch::spawn(&ctx, executable, &args, &launch.env)?;
     let process = child.process.as_mut().ok_or_else(Failure::storage)?;
     if !ctx.judging {
@@ -105,13 +104,12 @@ pub(super) async fn execute(
     match ctx.runtime {
         "codex" => session = codex::start(&ctx, process, &mut seq, &prepared).await?,
         "claude" => claude::start(&ctx, process).await?,
-        "pi" => pi::start(process, &prepared.native_model).await?,
         _ => {
             session =
                 acp::start(&ctx, process, &mut seq, &mut child.notification, &prepared).await?
         }
     }
-    if ctx.runtime != "pi" && !ctx.judging {
+    if !ctx.judging {
         save_session(
             ctx.state,
             ctx.turn,
@@ -184,7 +182,7 @@ async fn prompts(
             .await?;
             crate::computer::hub::finish_effect(state, effect, "succeeded").await?;
         }
-        let prompt_id = send_prompt(ctx, process, stream, pass, instructions, &prompt).await?;
+        let prompt_id = send_prompt(ctx, process, stream, instructions, &prompt).await?;
         (stream.usage, stream.codex_start) = (None, None);
         read_reply(ctx, process, stream, &prompt_id).await?;
         usage = if pass == 0 {
@@ -208,7 +206,6 @@ async fn send_prompt(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     stream: &mut Stream,
-    pass: i32,
     instructions: &str,
     prompt: &str,
 ) -> Result<Value> {
@@ -222,12 +219,6 @@ async fn send_prompt(
                 .send(json!({"type":"user","message":{"role":"user","content":prompt}}))
                 .await?;
             Ok(Value::Null)
-        }
-        "pi" => {
-            process
-                .send(json!({"id":2+pass,"type":"prompt","message":prompt}))
-                .await?;
-            Ok(json!(2 + pass))
         }
         _ => acp::prompt(process, stream, instructions, prompt).await,
     }
@@ -255,7 +246,6 @@ async fn read_reply(
         let flow = match ctx.runtime {
             "codex" => codex::event(ctx, process, stream, &value).await?,
             "claude" => claude::event(ctx, process, stream, &value).await?,
-            "pi" => pi::event(ctx, process, stream, &value).await?,
             _ => acp::event(ctx, process, stream, prompt_id, &value).await?,
         };
         if flow == Flow::Done {

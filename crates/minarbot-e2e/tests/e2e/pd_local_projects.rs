@@ -220,7 +220,6 @@ async fn rust_project_folders_reject_system_traversal_home_credential_data_and_s
         ".codex",
         ".codex-linc",
         ".claude",
-        ".hermes",
         ".config/minarbot",
     ] {
         paths.push(home.join(name).to_string_lossy().into_owned());

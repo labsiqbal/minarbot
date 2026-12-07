@@ -55,5 +55,3 @@ and recover stale writer locks with the listener stopped.
   `crates/minarbot-server/src/hub/` cover enrollment, authentication, tenant
   scope, grants, effect fences, replay, session and database recovery.
 - `deploy/email-routing/worker.mjs` runs in Cloudflare Email Routing.
-  `app/third-party/pi-harness-extension.mjs` runs in the Pi host for MCP
-  registration and local tool approval.

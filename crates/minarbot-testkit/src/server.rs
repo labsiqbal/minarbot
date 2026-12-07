@@ -231,7 +231,7 @@ impl ServerConfig {
         object(harness)
     }
 
-    /// `harness.executables.<runtime> = path` (codex, claude, opencode, ...).
+    /// `harness.executables.<runtime> = path` (codex, claude, antigravity).
     pub fn executable(mut self, runtime: &str, path: impl AsRef<Path>) -> Self {
         let path = path.as_ref().to_string_lossy().into_owned();
         let harness = self.harness_mut();
