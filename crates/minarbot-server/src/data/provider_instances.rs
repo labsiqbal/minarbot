@@ -11,6 +11,8 @@ use std::{
     path::PathBuf,
 };
 mod auth;
+mod background;
+pub(crate) use background::background_target;
 
 const KINDS: &[&str] = &harness::RUNTIMES;
 const SELECT: &str = "SELECT id,kind,display_name,enabled,binary_path,home_path,shadow_home_path,launch_args,environment,accent_color,revision,created,updated FROM provider_instances";
@@ -212,39 +214,6 @@ pub(crate) fn instance(state: &AppState, id: &str) -> Result<Option<Value>> {
 
 pub(crate) fn instance_from_db(db: &Connection, id: &str) -> Result<Option<Value>> {
     row(db, id)
-}
-
-/// Minarbot's own background work stays off Antigravity. Use the first
-/// installed, enabled Codex or Claude Code provider in Settings order.
-pub(crate) fn background_target<'a>(
-    db: &Connection,
-    current: &Value,
-    model: &'a str,
-    executable: impl Fn(&str) -> Option<PathBuf>,
-) -> Result<Option<(String, &'a str)>> {
-    if current["kind"] != "antigravity" {
-        return Ok(Some((string(current, "id").to_owned(), model)));
-    }
-    let providers = all(
-        db,
-        "SELECT id,kind,binary_path FROM provider_instances WHERE enabled=1 AND kind IN('codex','claude') ORDER BY rowid",
-        [],
-    )?;
-    Ok(providers
-        .into_iter()
-        .find(|provider| {
-            let binary = string(provider, "binary_path");
-            let path = if binary.is_empty() {
-                executable(string(provider, "kind"))
-            } else {
-                Some(PathBuf::from(binary))
-            };
-            path.is_some_and(|path| {
-                path.metadata()
-                    .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
-            })
-        })
-        .map(|provider| (string(&provider, "id").to_owned(), "")))
 }
 
 pub(crate) fn ready(state: &AppState, instance: Option<&Value>) -> Result<()> {
@@ -882,30 +851,6 @@ pub async fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn background_target_uses_the_first_installed_provider_and_its_default_model(
-    ) -> crate::db::Result<()> {
-        let db = Connection::open_in_memory()?;
-        db.execute_batch(include_str!("provider-instances.sql"))?;
-        let antigravity = json!({"id":"agy","kind":"antigravity"});
-        let codex = json!({"id":"codex","kind":"codex"});
-        let find = |kind: &str| (kind == "codex").then(|| PathBuf::from("/bin/sh"));
-        let target = |provider| {
-            background_target(&db, provider, "agent-model", find).map_err(|failure| failure.message)
-        };
-        assert_eq!(target(&antigravity)?, None);
-        db.execute_batch(
-            "INSERT INTO provider_instances(id,kind,display_name,enabled,binary_path) VALUES
-                ('disabled','claude','Disabled',0,'/bin/sh'),
-                ('missing','claude','Missing',1,'/does-not-exist'),
-                ('codex','codex','Codex',1,''),
-                ('claude','claude','Claude',1,'/bin/sh');",
-        )?;
-        assert_eq!(target(&antigravity)?, Some(("codex".into(), "")));
-        assert_eq!(target(&codex)?, Some(("codex".into(), "agent-model")));
-        Ok(())
-    }
 
     #[test]
     fn secret_environment_is_redacted() -> Result<()> {

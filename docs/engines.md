@@ -34,7 +34,7 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 
 Minarbot asks an engine to summarize conversations, write memory notes, choose which agent handles a request, and check goals. It runs these requests in separate sessions with tools turned off.
 
-For an Antigravity agent, this work goes to the first enabled and installed Codex or Claude Code provider in Settings. It uses that provider's default model. If neither is available, Minarbot skips the background request and the agent can still answer.
+For an Antigravity agent, this work goes to an enabled and installed Codex or Claude Code provider: the first one in Settings that is signed in, or the first one when none shows a sign-in. It uses that provider's default model. If neither is available, Minarbot skips the background request and the agent can still answer.
 
 ## Work that starts without you
 
