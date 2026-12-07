@@ -86,11 +86,6 @@
 .sidebar__section-head::-webkit-details-marker { display: none; }
 .sidebar__section-head:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
 .sidebar__section-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
-.sidebar__section-actions { display: inline-flex; align-items: center; gap: 2px; }
-.sidebar__section-add { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-icon-secondary); opacity: 0.45; cursor: pointer; transition: opacity 120ms var(--ease-out), background 120ms var(--ease-out), color 120ms var(--ease-out); }
-.sidebar__section-head:hover .sidebar__section-add, .sidebar__section-add:focus-visible { opacity: 1; }
-.sidebar__section-add:hover { background: var(--color-bg-active); color: var(--color-ink); }
-.sidebar__section-add svg { width: 13px; height: 13px; }
 .sidebar__section-chev { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; color: var(--color-icon-secondary); }
 .sidebar__section-chev svg { width: 13px; height: 13px; transition: rotate 160ms var(--ease-out); }
 .sidebar__section:not([open]) .sidebar__section-chev svg { rotate: -90deg; }

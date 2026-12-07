@@ -508,7 +508,7 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
                     <div class="sidebar__scroll">
-                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-actions"><button type="button" class="sidebar__section-add" aria-label="New project" title="New project" on:click=move |event| { event.prevent_default(); event.stop_propagation(); new_project(); }><crate::connection_ui::Icon name="plus" /></button><span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></span></summary>
+                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
                             <nav class="project-navigation" aria-label="Projects">
                                 {project_rows}
                                 <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
@@ -518,7 +518,7 @@ pub(crate) fn WorkspaceShell(
                                 {project_commands.recovery()}
                             </nav>
                         </details>
-                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Agents"</span><span class="sidebar__section-actions"><button type="button" class="sidebar__section-add" aria-label="New agent" title="New agent" disabled=move || !directory_ready() on:click=move |event| { event.prevent_default(); event.stop_propagation(); open_lifecycle(DialogTarget::Create(None)); }><crate::connection_ui::Icon name="plus" /></button><span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></span></summary>
+                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head">"Agents"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
                             <nav class="machine-groups" aria-label="Machines">
                                 <details class="machine-group" open>
                                     <summary class="machine-group__header">
