@@ -157,7 +157,7 @@ current release, then reload the page. Restart the hosted Hub after rebuilding.
 
 ## Release tooling
 
-Run from a clean checkout at the release commit, whose `app/package.json` holds the release version. For `--desktop`, install the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Keep local branches named in the shipped issues' claim comments until after the release.
+Run from a clean checkout at the release commit, whose `app/package.json` holds the release version. For `--desktop`, install the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Keep a branch named in a shipped issue's claim comment until after the release, unless a pull request merged it.
 
 ```sh
 cargo xtask release --releases ~/.local/share/minarbot-build/releases \
