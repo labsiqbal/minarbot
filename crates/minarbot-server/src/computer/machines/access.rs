@@ -59,6 +59,8 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
             ["folder", "reset"] => *method == Method::POST,
             ["turns"
             | "threads"
+            | "goal"
+            | "loop"
             | "dispatch"
             | "compaction"
             | "queue"
@@ -85,7 +87,7 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
             | "mcp", ..] => true,
             _ => false,
         },
-        ["api", "threads", id, ..] | ["api", "turns", id, ..] | ["api", "turn-waits", id] => {
+        ["api", "threads", id, ..] | ["api", "turns", id, ..] | ["api", "turn-waits", id, ..] => {
             !id.is_empty()
         }
         ["api", "provider-instances"]
@@ -413,6 +415,9 @@ mod tests {
         }
         assert!(forwardable(&get, "/api/provider-instances/p1/models"));
         assert!(forwardable(&get, "/api/environment"));
+        assert!(forwardable(&get, "/api/agents/a1/goal"));
+        assert!(forwardable(&post, "/api/agents/a1/goal/stop"));
+        assert!(forwardable(&get, "/api/agents/a1/loop"));
         assert!(forwardable(&get, "/api/agents/a1/folder"));
         assert!(forwardable(&post, "/api/agents/a1/folder/reset"));
         for (method, path) in [

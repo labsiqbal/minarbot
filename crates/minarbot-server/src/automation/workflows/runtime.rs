@@ -75,8 +75,8 @@ pub fn settle(state: &AppState, db: &Connection) -> Result<()> {
                 if kind=="parallel"{
                     let rows=members(db,id,count)?;
                     if rows.len()!=n["branches"].as_array().ok_or_else(Failure::storage)?.len(){fail(db,id,"Parallel branch journal is incomplete.")?;break;}
-                    for row in &rows{if row["paused"]!=1&&["done","failed","cancelled","interrupted"].contains(&string(row,"status")){db.execute("UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=? AND status='waiting'",params![if row["status"]=="done"{"done"}else{"failed"},row["error"].as_str(),id,row["seq"].as_i64()])?;}}
-                    if rows.iter().any(|r|r["paused"]==1||!["done","failed","cancelled","interrupted"].contains(&string(r,"status"))){break;}
+                    for row in &rows{if row["paused"]!=1&&["done","failed","cancelled"].contains(&string(row,"status")){db.execute("UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=? AND status='waiting'",params![if row["status"]=="done"{"done"}else{"failed"},row["error"].as_str(),id,row["seq"].as_i64()])?;}}
+                    if rows.iter().any(|r|r["paused"]==1||!["done","failed","cancelled"].contains(&string(r,"status"))){break;}
                     if rows.iter().any(|r|r["status"]!="done"){fail(db,id,"One or more parallel branches failed. Other branch results remain saved.")?;break;}
                     let text=json!(rows.iter().enumerate().map(|(i,r)|json!({"branch":i+1,"result":r["reply"].as_str().unwrap_or("")})).collect::<Vec<_>>()).to_string();
                     if text.len()>256*1024{fail(db,id,"Combined result exceeds 256 KiB.")?;break;}
@@ -84,8 +84,8 @@ pub fn settle(state: &AppState, db: &Connection) -> Result<()> {
                     db.execute("UPDATE workflow_runs SET last=?,cursor=?,status='ready',revision=revision+1 WHERE id=?",params![text,string(&n,"next"),id])?;continue;
                 }
                 let turn=one(db,"SELECT t.* FROM workflow_steps s JOIN turns t ON t.id=s.turn WHERE s.run=? AND s.seq=?",params![id,count])?.ok_or_else(Failure::storage)?;
-                if turn["paused"]==1||!["done","failed","cancelled","interrupted"].contains(&string(&turn,"status")){break;}
-                if turn["status"]!="done"{fail(db,id,turn["error"].as_str().unwrap_or(if turn["status"]=="interrupted"{"Step interrupted."}else{"Step cancelled."}))?;break;}
+                if turn["paused"]==1||!["done","failed","cancelled"].contains(&string(&turn,"status")){break;}
+                if turn["status"]!="done"{fail(db,id,turn["error"].as_str().unwrap_or("Step cancelled."))?;break;}
                 let text=turn["reply"].as_str().unwrap_or("");if text.len()>256*1024{fail(db,id,"Step result exceeds 256 KiB.")?;break;}
                 let next=match validation::transition(&n,text){Ok(v)=>v,Err(e)=>{fail(db,id,&e.message)?;break;}};
                 db.execute("UPDATE workflow_steps SET status='done',detail=? WHERE run=? AND seq=?",params![if kind=="condition"{Some(text.trim().to_lowercase())}else{None},id,count])?;
@@ -205,9 +205,7 @@ pub fn retry(state: &AppState, db: &Connection, run: &Value, v: &Value) -> Resul
         if rows.len() != n["branches"].as_array().ok_or_else(Failure::storage)?.len()
             || failed == 0
             || rows.iter().any(|r| {
-                r["paused"] == 1
-                    || !["done", "failed", "cancelled", "interrupted"]
-                        .contains(&string(r, "status"))
+                r["paused"] == 1 || !["done", "failed", "cancelled"].contains(&string(r, "status"))
             })
             || count + failed + 1 > g["maxSteps"].as_i64().ok_or_else(Failure::storage)?
         {
