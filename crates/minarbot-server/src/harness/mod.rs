@@ -1,3 +1,4 @@
+pub(crate) mod antigravity;
 pub mod config;
 mod fs;
 pub(crate) mod model_catalog;
@@ -304,12 +305,13 @@ pub async fn run(
     model: &str,
     messages: &[Value],
     phase: &str,
-) -> Result<String> {
-    match store::run(state, turn, model, messages, phase).await {
+    private: bool,
+) -> Result<Option<String>> {
+    match store::run(state, turn, model, messages, phase, private).await {
         // The engine lost the saved conversation before doing any work; the
         // session is forgotten, so the turn starts a new one.
         Err(failure) if failure.code == store::SESSION_MISSING => {
-            store::run(state, turn, model, messages, phase).await
+            store::run(state, turn, model, messages, phase, private).await
         }
         result => result,
     }

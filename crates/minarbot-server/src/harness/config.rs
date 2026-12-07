@@ -16,6 +16,8 @@ use tokio::{
     time::Instant as ClockInstant,
 };
 
+type AntigravityAuthCache = HashMap<(String, u64), (Instant, Value)>;
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -28,6 +30,8 @@ pub struct Config {
     pub environment: HashMap<String, String>,
     #[serde(skip)]
     pub cache: Arc<Mutex<Option<(Instant, Value)>>>,
+    #[serde(skip)]
+    pub antigravity_auth: Arc<Mutex<AntigravityAuthCache>>,
     #[serde(skip)]
     pub revocations: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     #[serde(skip)]

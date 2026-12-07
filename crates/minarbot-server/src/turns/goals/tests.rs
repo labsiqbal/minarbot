@@ -1,58 +1,9 @@
+use super::super::test_support::{checked, Fixture, EPOCH};
 use super::*;
 
-const EPOCH: i64 = 1_795_334_400_000;
 type TestResult = crate::db::Result<()>;
 
-fn checked<T>(value: Result<T>) -> crate::db::Result<T> {
-    value.map_err(|failure| failure.message.into())
-}
-
-struct Fixture {
-    state: AppState,
-    _scratch: Scratch,
-}
-
-struct Scratch(std::path::PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Fixture {
-    fn open() -> crate::db::Result<Self> {
-        let scratch =
-            Scratch(std::env::temp_dir().join(format!("minarbot-goals-{}", uuid::Uuid::new_v4())));
-        let config: crate::Config = serde_json::from_value(
-            json!({"database":scratch.0.join("test.sqlite"),"fixedClock":EPOCH}),
-        )?;
-        let database = crate::db::open(&config.database, false, EPOCH)?;
-        let db = &database.connection;
-        crate::files::init(db)?;
-        data::initialize(&database)?;
-        checked(super::super::initialize(db))?;
-        checked(crate::connectors::initialize(db))?;
-        checked(crate::automation::initialize(db))?;
-        crate::computer::initialize(db)?;
-        db.execute_batch(include_str!("../../data/attention.sql"))?;
-        db.execute_batch("INSERT INTO agents(id,name,model,instructions) VALUES('agent','Agent','model','');
-             INSERT INTO turns(id,agent,text,status,created) VALUES('root','agent','Goal target','queued','2026-11-22');")?;
-        let computer = Arc::new(crate::computer::Manager::new(&config)?);
-        Ok(Self {
-            state: AppState {
-                database: Arc::new(crate::db::Shared::new(database)),
-                config: Arc::new(config),
-                origin: "http://127.0.0.1:42141".into(),
-                auth: None,
-                events: crate::events::Hub::new(),
-                turns: Runtime::default(),
-                trial_pending: Default::default(),
-                computer,
-            },
-            _scratch: scratch,
-        })
-    }
-
     fn start(&self, db: &Connection, turns: i64, tokens: i64) -> crate::db::Result<()> {
         checked(attach(
             db,
@@ -96,6 +47,58 @@ fn status(db: &Connection) -> crate::db::Result<String> {
             row.get(0)
         })?,
     )
+}
+
+#[tokio::test]
+async fn antigravity_stops_goal_and_routine_checks_without_a_provider() -> TestResult {
+    for goal in [true, false] {
+        let fixture = Fixture::antigravity()?;
+        {
+            let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+            let db = &guard.connection;
+            if goal {
+                fixture.start(db, 20, 250_000)?;
+            } else {
+                db.execute_batch(
+                    "INSERT INTO routines(id,agent,name,prompt,next_at,interval_ms,enabled) VALUES('loop','agent','Loop','Check',60000,60000,1);
+                     INSERT INTO routine_loops(routine,request,until_condition,max_runs) VALUES('loop','{}','Ready',3);
+                     INSERT INTO routine_runs(routine,scheduled_at,turn,missed) VALUES('loop',0,'root',0);",
+                )?;
+            }
+        }
+        let turn = json!({"id":"root","agent":"agent"});
+        let result =
+            checked(judge(&fixture.state, &turn, "Answer", "model").await)?.ok_or("No judgment")?;
+        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+        let db = &guard.connection;
+        db.execute(
+            "UPDATE turns SET status='done',reply='Answer' WHERE id='root'",
+            [],
+        )?;
+        checked(finish(&fixture.state, db, &turn, result))?;
+        let outcome = if goal {
+            assert_eq!(status(db)?, "stopped");
+            checked(one(db, "SELECT reason FROM goals", []))?
+        } else {
+            let enabled: i64 =
+                db.query_row("SELECT enabled FROM routines WHERE id='loop'", [], |row| {
+                    row.get(0)
+                })?;
+            assert_eq!(enabled, 0);
+            checked(one(
+                db,
+                "SELECT reason FROM routine_loops WHERE routine='loop'",
+                [],
+            ))?
+        };
+        assert_eq!(
+            outcome.ok_or("No reason")?["reason"],
+            provider::BACKGROUND_UNAVAILABLE
+        );
+        assert!(!checked(exists(db, "SELECT 1 FROM goal_verdicts", []))?);
+        assert!(!checked(exists(db, "SELECT 1 FROM provider_calls", []))?);
+    }
+    Ok(())
 }
 
 #[test]

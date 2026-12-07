@@ -89,15 +89,11 @@ pub(crate) fn models(value: &Value) -> Value {
 pub async fn probe(path: &std::path::Path, hydrated_path: &str) -> Option<(bool, Value)> {
     let home = process::ProbeHome::new().ok()?;
     let mut process = home.launch(path, &store::acp_args(), hydrated_path)?;
-    process.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"minarbot","version":"0.1.0"},"clientCapabilities":{"terminal":false}}})).await.ok()?;
-    let value = tokio::time::timeout(Duration::from_secs(15), process.next())
+    let mut seq = 0;
+    let initialized = antigravity::initialize(&mut process, &mut seq, false)
         .await
-        .ok()?
         .ok()?;
-    Some((
-        value["result"]["protocolVersion"] == 1,
-        models(&value["result"]),
-    ))
+    Some((true, models(&initialized)))
 }
 
 #[cfg(test)]

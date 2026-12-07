@@ -21,7 +21,7 @@ mod tests;
 pub(super) use acp::acp_args;
 pub use approval::{approve, inside};
 pub use home::Home;
-pub(super) use rpc::rpc;
+pub(super) use rpc::{response as rpc_response, rpc};
 pub use run::run;
 pub use sessions::SESSION_MISSING;
 pub use steer::steers;

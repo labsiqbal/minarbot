@@ -6,6 +6,7 @@ use super::prepare::Prepared;
 use super::rpc::rpc;
 use crate::data::{error, string};
 use crate::harness::{
+    antigravity::{self, Account},
     process::{self, Process},
     Result,
 };
@@ -25,13 +26,12 @@ pub(super) async fn start(
     seq: &mut i64,
     notification: &mut Option<Value>,
     prepared: &Prepared,
+    account: Account,
 ) -> Result<String> {
     let TurnContext {
         state,
         runtime,
         token,
-        judging,
-        memory,
         binding,
         ..
     } = *ctx;
@@ -43,36 +43,16 @@ pub(super) async fn start(
         ..
     } = prepared;
     let saved = &ctx.saved;
-    let init=rpc(process,seq,"initialize",json!({"protocolVersion":1,"clientInfo":{"name":"minarbot","version":"0.1.0"},"clientCapabilities":{"fs":{"readTextFile":!judging,"writeTextFile":!judging},"terminal":false}})).await?;
-    if init["protocolVersion"] != 1 {
-        return Err(error(
-            502,
-            "Harness does not support ACP protocol version 1.",
-        ));
-    }
-    if init["authMethods"]
-        .as_array()
-        .is_some_and(|v| v.iter().any(|v| v["id"] == "oauth-personal"))
-    {
-        rpc(
-            process,
-            seq,
-            "authenticate",
-            json!({"methodId":"oauth-personal"}),
-        )
-        .await?;
-    }
+    antigravity::initialize(process, seq, true).await?;
     let mut params = json!({"cwd":workspace,"mcpServers":[{"type":"http","name":"minarbot","url":mcp_url,"headers":[{"name":"Authorization","value":format!("Bearer {token}")}]}]});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut params);
-    if judging {
-        params["mcpServers"] = json!([]);
-    }
     if let Some(id) = saved {
         params["sessionId"] = json!(id);
     }
-    let setup = rpc(
+    let setup = antigravity::session(
         process,
         seq,
+        account,
         if saved.is_some() {
             "session/load"
         } else {
@@ -84,7 +64,7 @@ pub(super) async fn start(
     let session = saved
         .clone()
         .unwrap_or_else(|| string(&setup, "sessionId").into());
-    if !memory && !session.is_empty() && session.len() <= 256 {
+    if !session.is_empty() && session.len() <= 256 {
         *notification =
             Some(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}));
     }
@@ -194,14 +174,10 @@ async fn request(
         state,
         turn,
         token,
-        judging,
         binding,
         ..
     } = *ctx;
     let p = &value["params"];
-    if judging {
-        return Err(error(502, "Private completion attempted to use a tool."));
-    }
     if p["sessionId"] != session {
         process.send(json!({"jsonrpc":"2.0","id":value["id"],"error":{"code":-32602,"message":"Request unavailable in this Minarbot session."}})).await?;
         return Ok(());

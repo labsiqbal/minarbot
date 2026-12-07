@@ -113,15 +113,16 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// Codex and Claude Code sign in; the other agents use their own setup.
-fn signs_in(kind: &str) -> bool {
-    matches!(kind, "codex" | "claude")
+fn sign_in_label(kind: &str) -> &'static str {
+    match kind {
+        "codex" => "Continue with ChatGPT",
+        "claude" => "Sign in with Claude",
+        _ => "Sign in with Google",
+    }
 }
 
 fn ready(provider: &Instance) -> bool {
-    provider.enabled
-        && provider.installed
-        && (!signs_in(&provider.kind) || provider.auth.status == "authenticated")
+    provider.enabled && provider.installed && provider.auth.status == "authenticated"
 }
 
 fn status_line(provider: &Instance) -> String {
@@ -130,9 +131,6 @@ fn status_line(provider: &Instance) -> String {
     }
     if !provider.installed {
         return "Not installed".into();
-    }
-    if !signs_in(&provider.kind) {
-        return "Ready".into();
     }
     if provider.auth.status == "authenticated" {
         return format!(
@@ -143,6 +141,13 @@ fn status_line(provider: &Instance) -> String {
                 .clone()
                 .unwrap_or_else(|| kind_label(&provider.kind).into())
         );
+    }
+    if provider.kind == "antigravity" {
+        return if provider.auth.status == "unauthenticated" {
+            "Installed · Not signed in".into()
+        } else {
+            "Installed · Sign-in status unknown".into()
+        };
     }
     format!(
         "Not authenticated · {}",
@@ -453,14 +458,23 @@ fn detail(
     let delete = UiAction::new(move |()| confirm_open.set(true));
     let status = status_line(&provider);
     let auth_reason = provider.auth.reason.clone().unwrap_or_default();
-    let kind_for_button = provider_kind_view.clone();
+    let can_sign_in = provider.kind != "antigravity"
+        || !provider
+            .environment
+            .iter()
+            .any(|entry| entry.name == "GEMINI_API_KEY");
+    let sign_in_label = if provider.kind == "antigravity" {
+        "Sign in with Google"
+    } else {
+        "Sign in"
+    };
     view! {
         <main class="k-card provider-instance-detail">
             <div class="provider-instance-detail__head">
                 <div class="provider-instance-title"><span class="provider-instance-detail__icon"><ProviderMark kind=provider_kind_view.clone() /></span><div><h2>{display_name.clone()}</h2><p>{kind_label(&provider_kind_view)}{version.clone().map(|version| format!(" · v{version}"))}</p></div></div>
                 <Badge success=provider_enabled>{if provider_enabled { "Enabled" } else { "Disabled" }}</Badge>
             </div>
-            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{signs_in(&kind_for_button).then(|| view! { <Button label="Sign in" icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
+            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{can_sign_in.then(|| view! { <Button label=sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
                 <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready></span><div><strong>{status}</strong>{(!auth_reason.is_empty()).then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
@@ -499,7 +513,7 @@ fn detail(
 
 /// The Add provider wizard, shared by Settings > Providers and setup.
 /// `reload` runs once the instance exists, `saved` after a manual setup and
-/// `sign_in` with the new Codex or Claude instance to sign in.
+/// `sign_in` with the new instance to sign in.
 #[component]
 pub(crate) fn AddProvider(
     close: UiAction,
@@ -587,22 +601,24 @@ pub(crate) fn AddProvider(
         ("claude", "Claude"),
         ("antigravity", "Antigravity"),
     ];
-    let sign_in_kind = move || matches!(kind.get().as_str(), "codex" | "claude");
     view! {
         <Modal title="Add provider".to_owned() size="lg" busy=busy close=close
             footer=Box::new(move || view! {
                 <Button label="Cancel" disabled=busy click=close />
                 <Show when=move || step.get() == 0><Button label="Continue" variant="primary" click=UiAction::new(move |()| step.update(|value| *value = (*value + 1).min(2))) /></Show>
-                <Show when=move || step.get() == 1 && !sign_in_kind()><Button label="Continue" variant="primary" click=UiAction::new(move |()| step.update(|value| *value = (*value + 1).min(2))) /></Show>
-                <Show when=move || step.get() == 1 && sign_in_kind()>
-                    <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy />
-                    <button type="submit" class="k-btn k-btn--md k-btn--primary" form="provider-wizard-form" value="signin" disabled=move || busy.get()>{move || if kind.get() == "codex" { "Continue with ChatGPT" } else { "Sign in with Claude" }}</button>
-                </Show>
-                <Show when=move || step.get() == 2>
-                    <Show when=sign_in_kind fallback=move || view! { <Button label="Configure manually" variant="primary" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
-                        <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy />
-                        <button type="submit" class="k-btn k-btn--md k-btn--primary" form="provider-wizard-form" value="signin" disabled=move || busy.get()>{move || if kind.get() == "codex" { "Continue with ChatGPT" } else { "Sign in with Claude" }}</button>
+                <Show when=move || step.get() == 1 || step.get() == 2>
+                    <Show when=move || kind.get() == "antigravity" && step.get() == 1
+                        fallback=move || view! { <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
+                        <Button label="Configure manually" click=UiAction::new(move |()| {
+                            if name.with(|name| name.trim().is_empty()) {
+                                error.set("Display name is required.".into());
+                            } else {
+                                error.set(String::new());
+                                step.set(2);
+                            }
+                        }) />
                     </Show>
+                    <button type="submit" class="k-btn k-btn--md k-btn--primary" form="provider-wizard-form" value="signin" disabled=move || busy.get()>{move || sign_in_label(&kind.get())}</button>
                 </Show>
             }.into_any())>
             <form id="provider-wizard-form" class="k-stack provider-wizard" on:submit=submit>

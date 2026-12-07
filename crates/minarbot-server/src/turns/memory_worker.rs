@@ -89,17 +89,27 @@ async fn step(state: &AppState) -> Result<bool> {
         (false, "prompt") => "memory_consolidate_prompt",
         (false, _) => "memory_consolidate_reply",
     };
-    let result = provider::call(state, string(work.source(), "id"), &model, &messages, phase).await;
+    let result =
+        provider::background(state, string(work.source(), "id"), &model, &messages, phase).await;
     if pending(state) {
         return Ok(true);
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let store = Store::new(&guard.connection);
-    if let Ok(answer) = result {
-        let answer = crate::mcp::secrets::redact(&answer, &secrets, false);
-        if store.apply_work(&work, &answer).is_ok() {
-            return Ok(true);
+    match result {
+        Ok(Some(answer)) => {
+            let answer = crate::mcp::secrets::redact(&answer, &secrets, false);
+            if store.apply_work(&work, &answer).is_ok() {
+                return Ok(true);
+            }
         }
+        Ok(None) => {
+            return store
+                .skip_work(&work)
+                .map(|()| true)
+                .map_err(|_| Failure::storage())
+        }
+        Err(_) => {}
     }
     if exists(
         &guard.connection,
@@ -152,22 +162,17 @@ async fn refresh_question(state: &AppState) -> Result<()> {
     let db = &guard.connection;
     let retry_at = now.saturating_add(60_000);
     if let Ok(answer) = answer {
+        let (answer, evidence) = answer.map_or_else(
+            || (String::new(), "[]".to_owned()),
+            |answer| (answer.answer, json!(answer.evidence).to_string()),
+        );
         db.execute(
             "UPDATE memory_mental_models SET answer=?,evidence=?,generation=?,retry_at=?
              WHERE bank=? AND id=? AND revision=? AND removed=0 AND ?=coalesce(
                  (SELECT generation FROM memory_bank_generations WHERE bank=?),0)
              AND EXISTS(SELECT 1 FROM memory_learning_candidates WHERE id=?)",
             params![
-                answer.answer,
-                json!(answer.evidence).to_string(),
-                generation,
-                retry_at,
-                bank,
-                id,
-                revision,
-                generation,
-                bank,
-                turn
+                answer, evidence, generation, retry_at, bank, id, revision, generation, bank, turn
             ],
         )?;
     } else {
@@ -177,4 +182,50 @@ async fn refresh_question(state: &AppState) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turns::test_support::{checked, Fixture};
+
+    #[tokio::test]
+    async fn antigravity_keeps_raw_memory_and_ends_pending_work_without_a_provider(
+    ) -> crate::db::Result<()> {
+        let fixture = Fixture::antigravity()?;
+        {
+            let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+            initialize(&guard.connection)?;
+            guard.connection.execute_batch(
+                "UPDATE turns SET status='done' WHERE id='root';
+                 INSERT INTO memory_mental_models(bank,id,question)
+                 VALUES('agents:agent','standing','What is the goal?');",
+            )?;
+        }
+        assert!(checked(step(&fixture.state).await)?);
+        assert!(!checked(step(&fixture.state).await)?);
+        checked(refresh_question(&fixture.state).await)?;
+        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+        let db = &guard.connection;
+        let extraction = checked(one(
+            db,
+            "SELECT q.done,q.attempts,u.text FROM memory_extraction q
+            JOIN memory_units u ON u.id=q.raw WHERE u.source_id='root' AND u.removed=0",
+            [],
+        ))?
+        .ok_or("Raw memory missing")?;
+        assert_eq!(
+            extraction,
+            json!({"done":1,"attempts":0,"text":"Goal target"})
+        );
+        let standing = checked(one(
+            db,
+            "SELECT answer,generation FROM memory_mental_models WHERE id='standing'",
+            [],
+        ))?
+        .ok_or("Standing question missing")?;
+        assert_eq!(standing, json!({"answer":"","generation":0}));
+        assert!(!checked(exists(db, "SELECT 1 FROM provider_calls", []))?);
+        Ok(())
+    }
 }

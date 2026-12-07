@@ -38,6 +38,35 @@ fn decision(existing: Value, new: &[&str]) -> Value {
 }
 
 #[test]
+fn skipped_consolidation_keeps_the_extracted_fact_and_ends_work() -> Result<()> {
+    let db = fixture()?;
+    let store = Store::new(&db);
+    raw(&db, "Atlas is owned by Ada.", 3000, "prompt")?;
+    respond(
+        &store,
+        true,
+        json!({"facts":[world("Atlas is owned by Ada.")]}),
+    )?;
+    let work = store
+        .pending_work(0)?
+        .ok_or("Expected consolidation work")?;
+    assert!(!work.extracting());
+    store.skip_work(&work)?;
+    assert!(store.pending_work(60_000)?.is_none());
+    let hits = store.keyword(&Query {
+        bank: "bank",
+        text: "Atlas",
+        budget: 6,
+        durable_only: true,
+        ..Query::default()
+    })?;
+    assert!(hits
+        .iter()
+        .any(|hit| hit.unit.text == "Atlas is owned by Ada."));
+    Ok(())
+}
+
+#[test]
 fn fake_model_extracts_and_reconciles_observations_with_evidence() -> Result<()> {
     let db = fixture()?;
     let store = Store::new(&db);

@@ -32,11 +32,11 @@ pub async fn reflect<Recall, Complete, Completed>(
     question: &str,
     mut recall: Recall,
     mut complete: Complete,
-) -> Result<Reflection>
+) -> Result<Option<Reflection>>
 where
     Recall: FnMut(&str) -> Result<Vec<Evidence>>,
     Complete: FnMut(&'static str, Value) -> Completed,
-    Completed: std::future::Future<Output = Result<String>>,
+    Completed: std::future::Future<Output = Result<Option<String>>>,
 {
     let mut evidence = Vec::<Evidence>::new();
     let mut queries = Vec::new();
@@ -53,11 +53,11 @@ where
             }
         }
         queries.push(query);
-        let response = complete(
+        let Some(response) = complete(
             INSTRUCTIONS,
             serde_json::json!({"question":question,"searched":queries,"evidence":evidence,"can_recall":round<2}),
         )
-        .await?;
+        .await? else { return Ok(None) };
         let response = response.trim();
         let response = response
             .strip_prefix("```json")
@@ -73,13 +73,13 @@ where
                 {
                     return Err("Reflection cited unavailable memory".into());
                 }
-                return Ok(Reflection {
+                return Ok(Some(Reflection {
                     answer: text,
                     evidence: evidence
                         .into_iter()
                         .filter(|hit| citations.contains(&hit.id))
                         .collect(),
-                });
+                }));
             }
             Decision::Recall { query: next }
                 if !next.trim().is_empty()

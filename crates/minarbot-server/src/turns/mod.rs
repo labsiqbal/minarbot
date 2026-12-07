@@ -3,6 +3,8 @@ pub(crate) use admission::prepare as prepare_script;
 pub(crate) use admission::route as script_route;
 pub(crate) use history::{inspect, readable_file, requested_files};
 pub(crate) mod admission;
+#[cfg(test)]
+mod background_tests;
 mod compaction;
 mod coordination;
 pub(crate) mod decisions;
@@ -26,6 +28,8 @@ mod queue;
 pub(crate) mod room;
 mod routing;
 mod shell;
+#[cfg(test)]
+mod test_support;
 pub(crate) mod tools;
 pub(crate) use crate::media::transcription;
 mod verification;

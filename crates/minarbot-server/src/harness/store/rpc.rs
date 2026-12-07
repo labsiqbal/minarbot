@@ -12,6 +12,19 @@ pub(in crate::harness) async fn rpc(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    let value = response(process, seq, method, params).await?;
+    if let Some(failure) = value.get("error") {
+        return Err(rejected(method, failure));
+    }
+    Ok(value["result"].clone())
+}
+
+pub(in crate::harness) async fn response(
+    process: &mut Process,
+    seq: &mut i64,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     *seq += 1;
     let id = *seq;
     process
@@ -21,10 +34,7 @@ pub(in crate::harness) async fn rpc(
         loop {
             let value = process.next().await?;
             if value["id"] == id {
-                if let Some(failure) = value.get("error") {
-                    return Err(rejected(method, failure));
-                }
-                return Ok(value["result"].clone());
+                return Ok(value);
             }
         }
     })

@@ -250,7 +250,7 @@ pub(super) async fn reflect(
     query: &str,
     budget: usize,
     phase: &str,
-) -> Result<Reflection> {
+) -> Result<Option<Reflection>> {
     let model = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         string(
@@ -278,7 +278,7 @@ pub(super) async fn reflect(
             let secrets = &secrets;
             let model = model.clone();
             async move {
-                let text = provider::call(
+                let text = provider::background(
                     state,
                     turn,
                     &model,
@@ -290,7 +290,7 @@ pub(super) async fn reflect(
                 )
                 .await
                 .map_err(|e| e.message)?;
-                Ok(crate::mcp::secrets::redact(&text, secrets, false))
+                Ok(text.map(|text| crate::mcp::secrets::redact(&text, secrets, false)))
             }
         },
     )
@@ -351,7 +351,7 @@ pub(super) async fn tool(
         }
         bank
     };
-    let answer = Box::pin(reflect(
+    if let Some(answer) = Box::pin(reflect(
         state,
         turn_id,
         &bank,
@@ -359,8 +359,22 @@ pub(super) async fn tool(
         budget,
         "memory_reflect",
     ))
-    .await?;
-    Ok(json!(answer))
+    .await?
+    {
+        return Ok(json!(answer));
+    }
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    Ok(json!(Reflection {
+        answer: provider::BACKGROUND_UNAVAILABLE.into(),
+        evidence: evidence(
+            &guard.connection,
+            &bank,
+            turn_id,
+            &query,
+            budget,
+            Search::Recall
+        )?,
+    }))
 }
 
 pub(crate) fn completion_agent(db: &Connection, turn: &str, phase: &str) -> Result<Value> {
