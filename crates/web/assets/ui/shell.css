@@ -64,7 +64,7 @@
 .sidebar__footer .provider-status { min-width: 24px; padding: 0 8px; }
 .sidebar__footer .k-icon-btn { flex-shrink: 0; width: 32px; height: 36px; }
 .sidebar__automation { display: flex; flex-direction: column; gap: 2px; margin: 4px 10px 6px; padding-top: 8px; border-top: 0.5px solid var(--color-border-tertiary); flex-shrink: 0; }
-.sidebar__automation-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-tertiary); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer; }
+.sidebar__automation-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; cursor: pointer; }
 .sidebar__automation-head:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
 .sidebar__automation-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
 .sidebar__automation-head svg { width: 13px; height: 13px; color: var(--color-icon-secondary); transition: rotate 160ms var(--ease-out); }
@@ -82,7 +82,7 @@
 
 .sidebar__section { margin: 0 10px 8px; }
 .sidebar__section + .sidebar__section { padding-top: 8px; border-top: 0.5px solid var(--color-border-tertiary); }
-.sidebar__section-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; margin-bottom: 4px; border-radius: 7px; color: var(--color-text-tertiary); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer; list-style: none; user-select: none; }
+.sidebar__section-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; margin-bottom: 4px; border-radius: 7px; color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
 .sidebar__section-head::-webkit-details-marker { display: none; }
 .sidebar__section-head:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
 .sidebar__section-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }

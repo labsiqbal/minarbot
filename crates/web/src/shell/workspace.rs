@@ -267,7 +267,7 @@ pub(crate) fn WorkspaceShell(
                 on:click=move |_| {
                     narrow_open.set(false);
                     crate::router::open(path);
-                }><span class="appearance-icon" inner_html=icon></span>{label}</button>
+                }><span class="appearance-icon" inner_html=icon></span>{if label == "Automation calendar" { "Calendar" } else { label }}</button>
         }
     };
     let filters = NodeRef::<leptos::html::Div>::new();
@@ -548,6 +548,16 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
                     <div class="sidebar__scroll">
+                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-count">{project_count}</span></summary>
+                            <nav class="project-navigation" aria-label="Projects">
+                                {project_rows}
+                                <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
+                                    <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
+                                </button>
+                                {move || management::archived_projects(project_commands)}
+                                {project_commands.recovery()}
+                            </nav>
+                        </details>
                         <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Agents"</span><span class="sidebar__section-count">{agent_count}</span></summary>
                             <nav class="machine-groups" aria-label="Machines">
                                 <details class="machine-group" open>
@@ -572,16 +582,6 @@ pub(crate) fn WorkspaceShell(
                                     <span class="appearance-icon" inner_html=monitor.clone()></span><span><span class="bot-row__name">"Pair a machine"</span></span>
                                 </a>
                                 {hidden_agents}
-                            </nav>
-                        </details>
-                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-count">{project_count}</span></summary>
-                            <nav class="project-navigation" aria-label="Projects">
-                                {project_rows}
-                                <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
-                                    <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
-                                </button>
-                                {move || management::archived_projects(project_commands)}
-                                {project_commands.recovery()}
                             </nav>
                         </details>
                     </div>
