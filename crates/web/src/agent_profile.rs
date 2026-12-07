@@ -1,6 +1,8 @@
 mod avatar;
 #[cfg(not(feature = "hub"))]
 mod form;
+#[cfg(not(feature = "hub"))]
+mod validation;
 mod journal;
 #[cfg(not(feature = "hub"))]
 mod resources;
@@ -36,6 +38,8 @@ pub(crate) struct Profile {
     pub tool_budget: Option<u64>,
     pub web_access: Option<u8>,
     pub learn_from_conversations: Option<u8>,
+    #[serde(alias = "isolationMode")]
+    pub isolation_mode: String,
 }
 
 #[derive(Clone)]

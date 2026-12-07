@@ -187,6 +187,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE harness_session_context(session TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(session,key)) STRICT;",
     )?;
+    // Per-agent isolation mode (#99).
+    db.execute_batch(
+        "CREATE TABLE agent_isolation(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,mode TEXT NOT NULL DEFAULT 'personal' CHECK(mode IN('personal','sandboxed'))) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

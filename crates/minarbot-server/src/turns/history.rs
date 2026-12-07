@@ -321,11 +321,19 @@ pub fn inspect(
          WHERE turn=? ORDER BY seq DESC LIMIT 1",
         [id],
     )?;
+    let isolation_mode = turn["agent"]
+        .as_str()
+        .and_then(|agent| crate::data::agents::isolation::get(db, agent).ok())
+        .unwrap_or(crate::data::agents::isolation::PERSONAL);
+    let filesystem_sandbox = isolation_mode == crate::data::agents::isolation::SANDBOXED
+        && crate::harness::sandbox::bwrap_available();
     Ok(crate::json_response(
         200,
         json!({
             "status": turn["status"],
             "error": super::diagnostics::display(&turn["error"], &secrets),
+            "isolationMode": isolation_mode,
+            "filesystemSandbox": filesystem_sandbox,
             "tools": tools,
             "harness": harness,
             "providers": providers,

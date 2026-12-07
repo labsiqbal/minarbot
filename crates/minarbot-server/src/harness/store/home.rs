@@ -1,15 +1,20 @@
 //! The private home folder a harness runs in.
 
+#[cfg(test)]
 use crate::data::{self, error};
+#[cfg(test)]
 use crate::harness::{config, Result};
+#[cfg(test)]
 use crate::web::Failure;
+#[cfg(test)]
 use serde_json::json;
+use std::{collections::HashMap, path::PathBuf};
+#[cfg(test)]
 use std::{
-    collections::HashMap,
     fs::{DirBuilder, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 pub struct Home {
@@ -22,6 +27,7 @@ impl Drop for Home {
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }
+#[cfg(test)]
 fn private(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -31,6 +37,7 @@ fn private(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| Failure::storage())?;
     file.write_all(bytes).map_err(|_| Failure::storage())
 }
+#[cfg(test)]
 pub(in crate::harness) fn home(
     root: &Path,
     runtime: &str,

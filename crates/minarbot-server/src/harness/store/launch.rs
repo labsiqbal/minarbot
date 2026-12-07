@@ -72,6 +72,7 @@ pub(super) fn spawn<'a>(
     executable: &Path,
     args: &[String],
     env: &HashMap<String, String>,
+    sandbox_home: Option<&Path>,
 ) -> Result<TurnProcess<'a>> {
     let TurnContext {
         state,
@@ -83,16 +84,23 @@ pub(super) fn spawn<'a>(
     } = *ctx;
     let workspace = &binding.directory;
     let turn_id = string(turn, "id");
+    let wrapped = sandbox_home.and_then(|home| {
+        crate::harness::sandbox::wrap_command(executable, args, workspace, binding.write, home, env)
+    });
+    let (launch_bin, launch_args): (&Path, &[String]) = match &wrapped {
+        Some((bin, wrapped_args)) => (bin.as_path(), wrapped_args.as_slice()),
+        None => (executable, args),
+    };
     Ok(TurnProcess {
         process: Some({
             // Serialize the final state check and spawn with Stop.
             let db = state.database.lock().map_err(|_| Failure::storage())?;
             if memory {
                 turns::memory::completion_agent(&db.connection, turn_id, phase)?;
-                Process::launch(executable, args, workspace, env)?
+                Process::launch(launch_bin, launch_args, workspace, env)?
             } else {
                 launch_turn(&db.connection, turn_id, || {
-                    Process::launch(executable, args, workspace, env)
+                    Process::launch(launch_bin, launch_args, workspace, env)
                 })?
             }
         }),
