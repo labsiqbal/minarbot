@@ -34,23 +34,6 @@ pub(crate) fn WorkspaceShell(
             crate::router::Router::page_path,
         )
     });
-    let tab_for = |path: &str| {
-        if path.starts_with("/projects/") || path.starts_with("/rooms/") {
-            Some("projects")
-        } else if path.starts_with("/agents/") || path.starts_with("/machines/") {
-            Some("agents")
-        } else {
-            None
-        }
-    };
-    let route_tab = route_path.with_untracked(|path| tab_for(path));
-    if let Some(tab) = route_tab {
-        save_preference(TAB, tab);
-    }
-    let projects_tab = RwSignal::new(route_tab.map_or_else(
-        || preference(TAB).as_deref() == Some("projects"),
-        |tab| tab == "projects",
-    ));
     let collapsed = RwSignal::new(preference(COLLAPSED).as_deref() == Some("1"));
     let narrow = || {
         window()
@@ -131,10 +114,6 @@ pub(crate) fn WorkspaceShell(
             save_preference(COLLAPSED, if collapsed.get_untracked() { "1" } else { "0" });
         }
     };
-    let choose_tab = move |projects| {
-        projects_tab.set(projects);
-        save_preference(TAB, if projects { "projects" } else { "agents" });
-    };
     let refresh_directory = move || {
         leptos::task::spawn_local(async move {
             directory.try_set(Some(api::read("/api/agents").await));
@@ -200,15 +179,9 @@ pub(crate) fn WorkspaceShell(
         },
         refresh_machines,
     );
-    let agent_search = RwSignal::new(String::new());
-    let project_search = RwSignal::new(String::new());
-    let search = move || {
-        if projects_tab.get() {
-            project_search
-        } else {
-            agent_search
-        }
-    };
+    let search = RwSignal::new(String::new());
+    let agent_search = search;
+    let project_search = search;
     let online = RwSignal::new(false);
     let attention = RwSignal::new(false);
     let viewport = RwSignal::new(narrow());
@@ -250,8 +223,6 @@ pub(crate) fn WorkspaceShell(
         }
         match key.as_str() {
             "b" => toggle_sidebar(),
-            "1" => choose_tab(false),
-            "2" => choose_tab(true),
             "k" => open_switcher(),
             "," if !event.shift_key() => {
                 if let Ok(Some(link)) = document().query_selector(".sidebar-settings") {
@@ -267,24 +238,10 @@ pub(crate) fn WorkspaceShell(
     on_cleanup(move || keys.remove());
     #[cfg(feature = "workspace")]
     let project_conversation = use_context::<crate::conversation::ProjectConversation>();
-    // A project's conversation keeps the sidebar on Projects, where it was
-    // opened from.
-    #[cfg(feature = "workspace")]
-    if let Some(crate::conversation::ProjectConversation(active)) = project_conversation {
-        Effect::new(move |_| {
-            if active.get() && !projects_tab.get_untracked() {
-                projects_tab.set(true);
-            }
-        });
-    }
     Effect::new(move |previous: Option<String>| {
         let path = route_path.get();
         if previous.as_ref().is_some_and(|previous| previous != &path) {
             narrow_open.set(false);
-            if let Some(tab) = tab_for(&path) {
-                projects_tab.set(tab == "projects");
-                save_preference(TAB, tab);
-            }
         }
         path
     });
@@ -513,22 +470,6 @@ pub(crate) fn WorkspaceShell(
             .is_some_and(|id| directory.with(|result| matches!(result, Some(Ok(data)) if data.agents.iter().any(|agent| agent.id == id && !agent.hidden))))
     });
     let plus = icons.plus.clone();
-    let tabs = [("Agents", "agents", false), ("Projects", "projects", true)]
-        .into_iter()
-        .map(|(label, id, project)| {
-            let selected = move || projects_tab.get() == project;
-            view! {
-                <button type="button" role="tab" class="k-tabs__tab"
-                    id=format!("workspace-tab-{id}") aria-controls=format!("workspace-panel-{id}")
-                    tabindex=move || if selected() { 0 } else { -1 }
-                    aria-selected=move || if selected() { "true" } else { "false" }
-                    data-state=move || if selected() { "active" } else { "inactive" }
-                    on:click=move |_| choose_tab(project)>{label}
-                    <span class="k-tabs__count">{move || if project { project_count() } else { agent_count() }}</span>
-                </button>
-            }
-        })
-        .collect_view();
     let switcher_icons = icons.clone();
     let switcher_data = switcher::Data {
         directory,
@@ -585,18 +526,15 @@ pub(crate) fn WorkspaceShell(
                     </div>
                 </div>
                 <div class="sidebar__tabs"><div class="k-tabs">
-                    <div class="k-tabs__list" role="tablist" aria-label="Sidebar"
-                        on:keydown=move |event| settings::move_focus(&event, "[role=tablist]", true)>{tabs}</div>
                     <div class="sidebar__search">
                         <span class="appearance-icon" inner_html=icons.search></span>
                         <input class="k-input" type="search"
-                            aria-label=move || if projects_tab.get() { "Search projects" } else { "Search agents" }
-                            placeholder=move || if projects_tab.get() { "Search projects" } else { "Search agents" }
-                            prop:value=move || search().get()
-                            on:input=move |event| search().set(event_target_value(&event)) />
+                            aria-label="Search agents and projects"
+                            placeholder="Search agents & projects"
+                            prop:value=move || search.get()
+                            on:input=move |event| search.set(event_target_value(&event)) />
                         <button type="button" class="k-icon-btn" aria-label="Filter sidebar" popovertarget="workspace-filters" node_ref=filters_trigger
                             aria-pressed=move || if online.get() || attention.get() { "true" } else { "false" }
-                            hidden=move || projects_tab.get()
                             on:click=move |event| {
                                 event.prevent_default();
                                 if let (Some(trigger), Some(menu)) = (filters_trigger.get_untracked(), filters.get_untracked()) {
@@ -610,7 +548,7 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
                     <div class="sidebar__scroll">
-                        <div id="workspace-panel-agents" role="tabpanel" aria-labelledby="workspace-tab-agents" hidden=projects_tab>
+                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Agents"</span><span class="sidebar__section-count">{agent_count}</span></summary>
                             <nav class="machine-groups" aria-label="Machines">
                                 <details class="machine-group" open>
                                     <summary class="machine-group__header">
@@ -635,17 +573,17 @@ pub(crate) fn WorkspaceShell(
                                 </a>
                                 {hidden_agents}
                             </nav>
-                        </div>
-                        <div id="workspace-panel-projects" role="tabpanel" aria-labelledby="workspace-tab-projects" hidden=move || !projects_tab.get()>
+                        </details>
+                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head"><span>"Projects"</span><span class="sidebar__section-count">{project_count}</span></summary>
                             <nav class="project-navigation" aria-label="Projects">
                                 {project_rows}
                                 <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
                                     <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
                                 </button>
-                                <Show when=move || projects_tab.get()>{move || management::archived_projects(project_commands)}</Show>
+                                {move || management::archived_projects(project_commands)}
                                 {project_commands.recovery()}
                             </nav>
-                        </div>
+                        </details>
                     </div>
                 </div></div>
                 <nav class="sidebar__automation" aria-label="Automation" class:is-folded=move || !automation_open.get()>
