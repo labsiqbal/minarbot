@@ -62,6 +62,29 @@ pub fn sync_dir(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
 }
+pub fn durable_copy(source: &Path, path: &Path) -> Result<()> {
+    let temporary = path.with_file_name(format!(
+        "{}.tmp-{}",
+        path.file_name()
+            .ok_or("Invalid file path")?
+            .to_string_lossy(),
+        Uuid::new_v4()
+    ));
+    let result = (|| {
+        let mut reader = File::open(source)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        std::io::copy(&mut reader, &mut file)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)?;
+        sync_dir(path.parent().ok_or("Invalid file path")?)
+    })();
+    let _ = fs::remove_file(temporary);
+    result
+}
 pub fn durable(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_file_name(format!(
         "{}.tmp-{}",

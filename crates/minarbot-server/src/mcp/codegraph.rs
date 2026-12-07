@@ -17,10 +17,30 @@ const SHELL: &str = "/bin/sh";
 const BWRAP: &str = "/usr/bin/bwrap";
 const CACHE: &str = "codegraph-v1";
 const DATABASE: &str = "/index/codegraph.db";
+const SYNC_DATABASE: &str = "/index/codegraph.sync.db";
 const STATUS: &str = "status.json";
 const PROJECT: &str = "/workspace";
-// Bound concurrent indexing memory and avoid racing init/sync for a shared project.
-static INDEXING: Mutex<()> = Mutex::const_new(());
+const PREPARE_BUDGET: Duration = Duration::from_millis(1500);
+// Bound concurrent indexing memory across projects while coordinating each project independently.
+static INDEXING_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static PROJECT_LOCKS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
+> = std::sync::OnceLock::new();
+
+fn project_lock(cache: &Path) -> std::sync::Arc<Mutex<()>> {
+    let map = PROJECT_LOCKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    match map.lock() {
+        Ok(mut guard) => guard
+            .entry(cache.to_path_buf())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+            .clone(),
+        Err(poisoned) => poisoned
+            .into_inner()
+            .entry(cache.to_path_buf())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+            .clone(),
+    }
+}
 
 fn unavailable() -> Failure {
     error(502, "CodeGraph is unavailable for this turn.")
@@ -38,7 +58,7 @@ fn executable() -> Option<PathBuf> {
     Some(path)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     directory: PathBuf,
     cache: PathBuf,
@@ -79,21 +99,54 @@ impl Project {
     }
 
     pub async fn prepare(&self) -> Result<Server> {
-        self.sync(false).await?;
+        let ready = self.cache.join("codegraph.db").is_file();
+        let project = self.clone();
+        let refresh = tokio::spawn(async move { project.sync(false).await });
+        if ready {
+            if let Ok(outcome) = tokio::time::timeout(PREPARE_BUDGET, refresh).await {
+                let _ = outcome;
+            }
+        } else {
+            refresh.await.map_err(|_| unavailable())??;
+        }
         self.launch("stdio")
     }
 
     async fn sync(&self, first_index: bool) -> Result<()> {
-        let _guard = INDEXING.lock().await;
+        let lock = project_lock(&self.cache);
+        let _project_guard = lock.lock().await;
         if first_index && !self.needs_first_index() {
             return Ok(());
         }
+        let _slot = INDEXING_SLOTS.acquire().await.map_err(|_| unavailable())?;
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&self.cache)
             .map_err(|_| unavailable())?;
-        let result = self.run_sync().await;
+        let live = self.cache.join("codegraph.db");
+        let staging = self.cache.join("codegraph.sync.db");
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let _ = fs::remove_file(self.cache.join(format!("codegraph.sync.db{suffix}")));
+        }
+        if live.is_file() {
+            let live_clone = live.clone();
+            let staging_clone = staging.clone();
+            tokio::task::spawn_blocking(move || fs::copy(live_clone, staging_clone))
+                .await
+                .map_err(|_| unavailable())?
+                .map_err(|_| unavailable())?;
+        }
+        let mut result = self.run_sync().await;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let _ = fs::remove_file(self.cache.join(format!("codegraph.sync.db{suffix}")));
+        }
+        if result.is_ok() && fs::rename(&staging, &live).is_err() {
+            result = Err(unavailable());
+        }
+        if result.is_err() {
+            let _ = fs::remove_file(&staging);
+        }
         let status = match &result {
             Ok(stats) => json!({"state":"ready","files":stats["files"],"errors":stats["errors"]}),
             Err(_) => json!({"state":"error"}),
@@ -138,8 +191,13 @@ impl Project {
             fd_path(&index),
             BWRAP.into(),
         ];
+        let target = if mode == "sync" {
+            SYNC_DATABASE
+        } else {
+            DATABASE
+        };
         args.extend(sandbox(&binary, mode == "sync")?);
-        args.extend(["codegraph", mode, PROJECT, DATABASE].map(str::to_owned));
+        args.extend(["codegraph", mode, PROJECT, target].map(str::to_owned));
         Ok(Server {
             args,
             _mounts: [root, index],

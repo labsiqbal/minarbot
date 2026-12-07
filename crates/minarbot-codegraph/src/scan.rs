@@ -340,12 +340,46 @@ fn source_error(path: &Path, source: io::Error) -> Error {
     }
 }
 
+const RACY_WINDOW_MS: i64 = 2_000;
+
+fn stat_unchanged(
+    path: &Path,
+    previous: &store::PreviousFile,
+    now: i64,
+) -> io::Result<Option<bool>> {
+    let result = (|| -> io::Result<Option<bool>> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || path.canonicalize()? != path {
+            return Ok(None);
+        }
+        let size = meta.len();
+        let modified_at = store::timestamp(meta.modified()?);
+        let settled = modified_at.saturating_add(RACY_WINDOW_MS) < previous.indexed_at
+            && now.saturating_sub(modified_at) >= RACY_WINDOW_MS;
+        Ok(Some(
+            settled && previous.size == size && previous.modified_at == modified_at,
+        ))
+    })();
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other,
+    }
+}
+
 pub(crate) fn extract(
     root: &Path,
     file: &FilePath,
-    previous: Option<&(String, String)>,
+    previous: Option<&store::PreviousFile>,
+    now: i64,
 ) -> Result<Outcome> {
     let path = root.join(&file.path);
+    if let Some(prev) = previous {
+        match stat_unchanged(&path, prev, now).map_err(|source| source_error(&path, source))? {
+            None => return Ok(Outcome::Missing),
+            Some(true) => return Ok(Outcome::Unchanged),
+            Some(false) => {}
+        }
+    }
     let read = read_source(&path).map_err(|source| source_error(&path, source))?;
     let Some((size, modified_at, bytes)) = read else {
         return Ok(Outcome::Missing);
@@ -360,9 +394,7 @@ pub(crate) fn extract(
     } else {
         format!("{:x}", Sha256::digest(text.as_bytes()))
     };
-    if previous
-        .is_some_and(|(before, previous_language)| before == &hash && previous_language == language)
-    {
+    if previous.is_some_and(|prev| prev.hash == hash && prev.language == language) {
         return Ok(Outcome::Unchanged);
     }
 
