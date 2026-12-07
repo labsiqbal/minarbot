@@ -434,10 +434,10 @@ pub async fn incoming(state: &AppState, request: Request) -> Result<Response> {
 }
 pub async fn wait(state: &AppState, request: Request) -> Result<Response> {
     let p: Vec<_> = request.uri().path().split('/').collect();
-    let run = p[3].to_owned();
-    let seq = p[4]
-        .parse::<i64>()
-        .ok()
+    let run = p.get(3).copied().unwrap_or("").to_owned();
+    let seq = p
+        .get(4)
+        .and_then(|s| s.parse::<i64>().ok())
         .filter(|n| *n > 0)
         .ok_or_else(|| error(400, "Invalid wait step identity."))?;
     if !uuid(&run) || request.uri().query().is_some() {

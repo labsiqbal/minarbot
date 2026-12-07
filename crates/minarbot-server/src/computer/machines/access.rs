@@ -53,7 +53,38 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
         ["api", "agents"] => true,
-        ["api", "agents", id, rest @ ..] => !id.is_empty() && rest.first() != Some(&"computer"),
+        ["api", "agents", id, rest @ ..] if !id.is_empty() => match rest {
+            [] => read,
+            ["folder"] => read,
+            ["folder", "reset"] => *method == Method::POST,
+            ["turns"
+            | "threads"
+            | "dispatch"
+            | "compaction"
+            | "queue"
+            | "files"
+            | "sites"
+            | "skills"
+            | "skill-packs"
+            | "workspace"
+            | "git"
+            | "panel"
+            | "memory"
+            | "history"
+            | "edit"
+            | "delete"
+            | "visibility"
+            | "avatar"
+            | "template"
+            | "runtimes"
+            | "scripts"
+            | "routines"
+            | "workflows"
+            | "connected-apps"
+            | "connected-app-policies"
+            | "mcp", ..] => true,
+            _ => false,
+        },
         ["api", "threads", id, ..] | ["api", "turns", id, ..] | ["api", "turn-waits", id] => {
             !id.is_empty()
         }
@@ -382,11 +413,16 @@ mod tests {
         }
         assert!(forwardable(&get, "/api/provider-instances/p1/models"));
         assert!(forwardable(&get, "/api/environment"));
+        assert!(forwardable(&get, "/api/agents/a1/folder"));
+        assert!(forwardable(&post, "/api/agents/a1/folder/reset"));
         for (method, path) in [
             (&post, "/api/provider-instances"),
             (&post, "/api/environment"),
             (&get, "/api/agents/a1/computer"),
             (&get, "/api/agents/a1/computer/vnc"),
+            (&post, "/api/agents/a1/folder"),
+            (&get, "/api/agents/a1/email"),
+            (&get, "/api/agents/a1/unknown"),
             (&get, "/api/vault"),
             (&get, "/api/machines"),
             (&get, "/api/settings/decisions"),
