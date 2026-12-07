@@ -3,7 +3,6 @@
 //! the turn's deadline.
 
 use super::execute::{execute, Launch, TurnContext};
-use super::home::home;
 use crate::config::WorkspaceConfig;
 use crate::data::{self, agents, error, exists, one, string};
 use crate::harness::{config, label, process, Result};
@@ -11,10 +10,6 @@ use crate::hub::meter::Handle;
 use crate::{turns, web::Failure, AppState};
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::DirBuilder, os::unix::fs::DirBuilderExt, time::Duration};
-
-/// Whether a call runs in a private home. Claude on the device sign-in runs
-/// with the real HOME; see logins::device_environment.
-const ISOLATED_HOME: bool = false;
 
 /// The turn's MCP session. Dropping it revokes the session.
 struct Lease {
@@ -132,7 +127,16 @@ pub async fn run(
         .as_str()
         .or(turn["thread"].as_str())
         .unwrap_or("direct");
-    let key = home_key(&turn, conversation, runtime, &binding, memory, judging);
+    let sandboxed = !judging && !memory && string(&profile, "isolationMode") == "sandboxed";
+    let key = home_key(
+        &turn,
+        conversation,
+        runtime,
+        &binding,
+        memory,
+        judging,
+        sandboxed,
+    );
     let fingerprint = home_fingerprint(&instance, instance_id, model)?;
     let mut env = environment(state, &turn, turn_id, judging, &instance_environment)?;
     let test_gateway = state.config.harness.test_mode && instance_id == "codex-test-gateway";
@@ -149,8 +153,16 @@ pub async fn run(
         meter_environment(&mut env, meter, runtime, test_gateway);
     }
     tool_budget(state, &profile, turn_id, &mut env)?;
-    let same_home =
-        home_matches(state, &binding, runtime, model, &key, fingerprint, &mut env).await?;
+    let (same_home, sandbox_home) = home_matches(
+        state,
+        &binding,
+        runtime,
+        &key,
+        fingerprint,
+        sandboxed,
+        &mut env,
+    )
+    .await?;
     let saved = {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         if judging
@@ -161,7 +173,7 @@ pub async fn run(
             )?
         {
             None
-        } else if !ISOLATED_HOME || same_home {
+        } else if !sandboxed || same_home {
             one(&db.connection,"SELECT session FROM harness_sessions WHERE agent=? AND conversation=? AND runtime=? AND workspace=?",rusqlite::params![turn["agent"].as_str(),conversation,runtime,binding.directory.to_str()])?.map(|v|string(&v,"session").to_owned())
         } else {
             None
@@ -198,6 +210,7 @@ pub async fn run(
                 antigravity_account: crate::harness::antigravity::Account::from_environment(
                     &instance_environment,
                 ),
+                sandbox_home: sandbox_home.clone(),
             },
             clock,
         )
@@ -283,6 +296,7 @@ fn home_key(
     binding: &WorkspaceConfig,
     memory: bool,
     judging: bool,
+    sandboxed: bool,
 ) -> String {
     json!([
         turn["agent"],
@@ -294,7 +308,8 @@ fn home_key(
             conversation
         },
         runtime,
-        (!judging).then_some(&binding.directory)
+        (!judging).then_some(&binding.directory),
+        sandboxed
     ])
     .to_string()
 }
@@ -401,44 +416,37 @@ async fn home_matches(
     state: &AppState,
     binding: &WorkspaceConfig,
     runtime: &str,
-    model: &str,
     key: &str,
     fingerprint: String,
+    sandboxed: bool,
     env: &mut HashMap<String, String>,
-) -> Result<bool> {
-    let same_home;
-    {
-        let mut homes = state.config.harness.homes.lock().await;
-        same_home = homes.get(key).is_some_and(|h| h.fingerprint == fingerprint);
-        if ISOLATED_HOME {
-            if !same_home {
-                let root =
-                    config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
-                if std::iter::once(binding)
-                    .chain(&state.config.workspaces)
-                    .any(|workspace| {
-                        root.starts_with(&workspace.directory)
-                            || workspace.directory.starts_with(&root)
-                    })
-                {
-                    return Err(error(409, "Harness homes must be outside working folders."));
-                }
-                homes.remove(key);
-                homes.insert(
-                    key.to_owned(),
-                    home(&root, runtime, None, None, None, model, fingerprint)?,
-                );
+) -> Result<(bool, Option<std::path::PathBuf>)> {
+    let mut homes = state.config.harness.homes.lock().await;
+    let same_home = homes.get(key).is_some_and(|h| h.fingerprint == fingerprint);
+    let mut sandbox_path = None;
+    if sandboxed {
+        if !same_home {
+            let root =
+                config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
+            if std::iter::once(binding)
+                .chain(&state.config.workspaces)
+                .any(|workspace| {
+                    root.starts_with(&workspace.directory) || workspace.directory.starts_with(&root)
+                })
+            {
+                return Err(error(409, "Harness homes must be outside working folders."));
             }
-            env.extend(
-                homes
-                    .get(key)
-                    .ok_or_else(Failure::storage)?
-                    .environment
-                    .clone(),
+            homes.remove(key);
+            homes.insert(
+                key.to_owned(),
+                crate::harness::sandbox::prepare_home(&root, runtime, env, fingerprint)?,
             );
         }
+        let home = homes.get(key).ok_or_else(Failure::storage)?;
+        sandbox_path = Some(home.path.clone());
+        env.extend(home.environment.clone());
     }
-    Ok(same_home)
+    Ok((same_home, sandbox_path))
 }
 
 /// Marks the turn running and records the pending provider call. Returns

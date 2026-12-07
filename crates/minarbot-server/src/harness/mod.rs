@@ -5,6 +5,7 @@ pub(crate) mod model_catalog;
 pub(crate) mod pdf;
 pub(crate) mod process;
 mod protocol;
+pub(crate) mod sandbox;
 mod snapshot;
 mod store;
 pub use store::steers;

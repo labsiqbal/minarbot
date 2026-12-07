@@ -64,7 +64,7 @@
 2233 crates/minarbot-server/src/computer/hub.rs
 1482 crates/minarbot-server/src/connectors/composio.rs
 804 crates/minarbot-server/src/data.rs
-972 crates/minarbot-server/src/data/agents.rs
+941 crates/minarbot-server/src/data/agents.rs
 1021 crates/minarbot-server/src/data/provider_instances.rs
 1592 crates/minarbot-server/src/files/git_writes.rs
 933 crates/minarbot-server/src/files/writes.rs
@@ -82,7 +82,7 @@
 1149 crates/minarbot-testkit/src/fake/native.rs
 972 crates/minarbot-testkit/src/server.rs
 1209 crates/minarbot-testkit/tests/fakes.rs
-1056 crates/web/src/agent_profile/form.rs
+933 crates/web/src/agent_profile/form.rs
 1463 crates/web/src/automation/calendar.rs
 1476 crates/web/src/automation/routines.rs
 978 crates/web/src/connection_ui.rs

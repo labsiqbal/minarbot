@@ -180,6 +180,7 @@ fn validate_agent_create(agent: &Value) -> Result<()> {
             "role",
             "threadLimit",
             "toolBudget",
+            "isolationMode",
         ],
     )?;
     request_id(&agent["id"])?;

@@ -44,6 +44,7 @@ pub(super) struct Launch<'a> {
     pub(super) env: HashMap<String, String>,
     pub(super) args: Option<Vec<String>>,
     pub(super) antigravity_account: crate::harness::antigravity::Account,
+    pub(super) sandbox_home: Option<std::path::PathBuf>,
 }
 
 /// The state of the harness stream across prompts.
@@ -95,7 +96,13 @@ pub(super) async fn execute(
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let args = launch::args(&ctx, &prepared, &session, launch.args)?;
-    let mut child = launch::spawn(&ctx, executable, &args, &launch.env)?;
+    let mut child = launch::spawn(
+        &ctx,
+        executable,
+        &args,
+        &launch.env,
+        launch.sandbox_home.as_deref(),
+    )?;
     let process = child.process.as_mut().ok_or_else(Failure::storage)?;
     if !ctx.judging {
         process.record_stderr(ctx.state, ctx.call, &ctx.secrets);

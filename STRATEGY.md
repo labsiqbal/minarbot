@@ -16,12 +16,11 @@ Work also starts without the owner: on a schedule, or from events in the tools t
 An agent checks its own work before it calls a task done.
 Minarbot is judged by how many real tasks its agents finish, not by how many features it has.
 
-### Agents start from zero and grow
+### Personal by default, sandboxed on demand
 
-Every agent starts clean, with Minarbot's built-in abilities and what the owner gives it, nothing else.
-The owner's personal CLI setup never leaks into an agent, so an agent behaves the same on every machine.
-An agent gets better from its own work: what it learns becomes memory and skills the owner approves.
-This is what makes a Minarbot agent more than the coding CLI underneath it.
+On the owner's own machine, a default **Personal** agent works immediately with the owner's signed-in CLI and local developer toolchain (`git`, `gh`, `cargo`, `mise`), with no duplicate login or copied setup, while Minarbot wires in its own memory, skills and MCP tools cleanly.
+When an agent handles untrusted external inputs or invited guests, the owner switches that agent to **Sandboxed** mode: it runs in a private agent home and filesystem boundary (`bwrap` on Linux, isolated home elsewhere) where personal CLI configs, personal skills/MCPs and protected `$HOME` folders are unreachable.
+In both modes, an agent gets better from its own work: what it learns becomes memory and skills the owner approves.
 
 ### One workspace across the owner's machines
 
@@ -50,4 +49,4 @@ It is not a messaging bot and has no chat app connections.
 It is not a public hosted service.
 
 A change aligns when it lets agents finish more real work on their own, makes the workspace easier to use every day from the desktop or mobile app, or lets the owner choose an engine, a model or an update without giving up anything.
-A change should be resisted when it ties Minarbot to one agent product, works around an engine's terms, hands agents the owner's personal setup, adds configuration for something that should just work, or opens Minarbot to the public.
+A change should be resisted when it ties Minarbot to one agent product, works around an engine's terms, exposes the owner's personal setup inside a sandboxed agent, adds configuration for something that should just work, or opens Minarbot to the public.

@@ -1,3 +1,5 @@
+#[path = "agent_isolation.rs"]
+pub(crate) mod isolation;
 use super::*;
 use axum::response::IntoResponse;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -17,6 +19,7 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
     )?
     .map(|row| row["kind"].clone())
     .unwrap_or(Value::Null);
+    agent["isolationMode"] = json!(isolation::get(db, id)?);
     agent["provider_account"] = json!("");
     agent["backup_model"] = json!("");
     Ok(agent)
@@ -59,58 +62,7 @@ pub(super) fn reset_harness(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn device_provider_status(device: &str, account: &Value) -> Value {
-    let runnable = account.is_string();
-    json!({
-        "provider_instance": account,
-        "runnable": runnable,
-        "blocked_reason": (!runnable).then(|| format!("No provider on {device}"))
-    })
-}
-
-pub(crate) fn device_binding_account<'a>(
-    accounts: &'a Value,
-    binding: &Value,
-) -> Option<&'a Value> {
-    let account = binding["provider_account_id"].as_str()?;
-    let id = binding["id"].as_str()?;
-    let family = binding["provider_id"].as_str()?;
-    accounts
-        .as_array()?
-        .iter()
-        .filter(|a| a["provider"] == family && (a["id"] == account || a["id"] == id))
-        .min_by_key(|a| a["id"] != account)
-}
-
-pub(crate) fn device_bindings(
-    db: &Connection,
-    device: &str,
-    owner: &str,
-    name: &str,
-    accounts: &Value,
-    complete: bool,
-) -> Result<Value> {
-    let agents = all(db,"SELECT a.id AS agent,a.model,p.id,p.provider_account_id,p.provider_id FROM agents a JOIN agent_authority h ON h.agent=a.id LEFT JOIN provider_bindings p ON p.id=h.provider_binding AND p.device=h.home_device AND p.owner_account=h.owner_account AND p.readiness='ready' WHERE h.home_device=? AND h.owner_account=? ORDER BY a.id",[device,owner])?;
-    let bindings = agents
-        .iter()
-        .filter_map(|agent| {
-            let account = device_binding_account(accounts, agent);
-            if !complete && account.is_none() && !agent["id"].is_null() {
-                return None;
-            }
-            let id = account.map_or(&Value::Null, |account| &account["id"]);
-            let mut status = device_provider_status(name, id);
-            status["binding"] = agent["id"].clone();
-            status["model"] = if string(agent, "model").is_empty() {
-                account.map_or(Value::Null, |account| account["defaultModel"].clone())
-            } else {
-                agent["model"].clone()
-            };
-            Some((string(agent, "agent").to_owned(), status))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    Ok(json!(bindings))
-}
+pub(crate) use isolation::{device_binding_account, device_bindings, device_provider_status};
 
 fn runtime_blocked_reason(
     state: &AppState,
@@ -215,6 +167,7 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
         a["runnable"] = json!(blocked_reason.is_none());
         a["blocked_reason"] = json!(blocked_reason);
         a["hidden"] = json!(hidden(db, &id)?);
+        a["isolationMode"] = json!(isolation::get(db, &id)?);
         a["providerInstance"] = a["provider_instance"].clone();
         a["modelOptions"] =
             serde_json::from_str(string(a, "model_options")).unwrap_or_else(|_| json!({}));
@@ -399,6 +352,7 @@ pub fn create(
         (None, None) => default_provider_instance(state, db)?,
     };
     let model_options = model_options(v)?;
+    let isolation_mode = isolation::parse(v.get("isolationMode"))?;
     bounds(v)?;
     let mut request = json!({"name":name,"model":model,"instructions":instructions});
     if setup {
@@ -420,6 +374,9 @@ pub fn create(
     }
     if let Some(options) = &model_options {
         request["modelOptions"] = serde_json::from_str(options).map_err(|_| Failure::storage())?;
+    }
+    if let Some(mode) = isolation_mode {
+        request["isolationMode"] = json!(mode);
     }
     if let Some(old) = previous {
         if old != request {
@@ -449,6 +406,9 @@ pub fn create(
     let image = avatar.get(input)?;
     super::agent_folders::ensure_managed(state, id)?;
     db.execute("INSERT INTO agents(id,name,role,model,instructions,thread_limit,tool_budget,provider_instance,model_options) VALUES(?,?,?,?,?,?,?,?,?)",rusqlite::params![id,name,role,model,instructions,v["threadLimit"].as_i64().unwrap_or(2),v["toolBudget"].as_i64().unwrap_or(90),provider_instance.as_deref().unwrap_or(""),model_options.as_deref().unwrap_or("{}")])?;
+    if let Some(mode) = isolation_mode {
+        isolation::save(db, id, mode)?;
+    }
     crate::connectors::mailbox::register(db, id, &name)?;
     if setup {
         let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear working instructions. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{instructions}",json!(name));
@@ -511,6 +471,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         .map(str::to_owned)
         .or(test_runtime_instance(state, db, v)?);
     let model_options = model_options(v)?;
+    let isolation_mode = isolation::parse(v.get("isolationMode"))?;
     let instance_kind = provider_instance
         .as_deref()
         .map(|id| provider_instance_kind(db, id))
@@ -570,6 +531,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         "goalJudgeModel",
         "learnFromConversations",
         "memoryModel",
+        "isolationMode",
     ] {
         if let Some(value) = v.get(key) {
             request[key] = value.clone();
@@ -614,10 +576,14 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     let instance_changed = provider_instance
         .as_deref()
         .is_some_and(|instance| instance != string(&current, "providerInstance"));
-    if instance_changed {
+    let isolation_changed =
+        isolation_mode.is_some_and(|mode| mode != string(&current, "isolationMode"));
+    if instance_changed || isolation_changed {
         reset_harness(db, id)?;
     }
-
+    if let Some(mode) = isolation_mode {
+        isolation::save(db, id, mode)?;
+    }
     let binding_changed = instance_changed;
     let memory_model = memory_model.or(binding_changed.then_some(""));
     db.execute("UPDATE agents SET name=?,role=coalesce(?,role),model=?,instructions=?,thread_limit=coalesce(?,thread_limit),tool_budget=coalesce(?,tool_budget),provider_instance=coalesce(?,provider_instance),model_options=coalesce(?,model_options),web_access=coalesce(?,web_access),learn_from_conversations=coalesce(?,learn_from_conversations),memory_model=coalesce(?,memory_model),revision=revision+1 WHERE id=?",rusqlite::params![name,role,model,instructions,v["threadLimit"].as_i64(),v["toolBudget"].as_i64(),provider_instance,model_options,v["webAccess"].as_bool(),learn,memory_model,id])?;
@@ -705,6 +671,9 @@ pub fn template(db: &Connection, id: &str) -> Result<Value> {
     let mut out = json!({"format":"minarbot-agent","version":1,"name":a["name"],"role":a["role"],"model":a["model"],"instructions":a["instructions"],"threadLimit":a["thread_limit"]});
     if a["tool_budget"] != 90 {
         out["toolBudget"] = a["tool_budget"].clone();
+    }
+    if a["isolationMode"] == "sandboxed" {
+        out["isolationMode"] = json!("sandboxed");
     }
     if let Some(image) = image(db, id)? {
         out["avatar"] = json!(STANDARD.encode(image));

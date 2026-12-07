@@ -3,54 +3,8 @@ use crate::{
     connection_ui::{self as ui, query, query_request, ErrorNotice, Switch},
     shell::{Machines, RefreshMachines},
 };
-use journal::{bounded, command_id};
+use super::validation::*;
 use wasm_bindgen::JsCast;
-
-#[derive(Clone, Deserialize, PartialEq)]
-struct Model {
-    id: String,
-    label: String,
-    #[serde(default)]
-    default: bool,
-    #[serde(default)]
-    options: Vec<ModelOption>,
-}
-
-#[derive(Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct ModelOption {
-    id: String,
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    values: Vec<String>,
-}
-
-fn option_label(id: &str) -> String {
-    match id {
-        "reasoningEffort" => "Reasoning effort".into(),
-        "serviceTier" => "Service tier".into(),
-        "fastMode" => "Fast mode".into(),
-        _ => id
-            .chars()
-            .enumerate()
-            .fold(String::new(), |mut label, (index, ch)| {
-                if index > 0 && ch.is_uppercase() {
-                    label.push(' ');
-                }
-                if index == 0 {
-                    label.extend(ch.to_uppercase());
-                } else {
-                    label.extend(ch.to_lowercase());
-                }
-                label
-            }),
-    }
-}
-
-fn value_label(value: &str) -> String {
-    option_label(value)
-}
 
 #[derive(Clone, Deserialize, PartialEq)]
 struct Models {
@@ -90,98 +44,6 @@ struct AuthStatus {
 #[derive(Clone, Deserialize, PartialEq, Default)]
 struct ProviderInstances {
     providers: Vec<ProviderInstance>,
-}
-
-const DEFAULT_THREAD_LIMIT: u64 = 2;
-const DEFAULT_TOOL_BUDGET: u64 = 90;
-
-const CREATION_FIELDS: &[&str] = &[
-    "id",
-    "name",
-    "role",
-    "model",
-    "instructions",
-    "threadLimit",
-    "toolBudget",
-    "providerInstance",
-    "modelOptions",
-    "setup",
-];
-
-fn valid_base(value: &Value) -> bool {
-    bounded(&value["name"], 80, true)
-        && bounded(&value["model"], 160, true)
-        && bounded(&value["instructions"], 8000, true)
-        && value.get("role").is_none_or(|role| {
-            bounded(role, 60, false)
-                && role.as_str().is_some_and(|text| {
-                    !text
-                        .chars()
-                        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-                })
-        })
-        && value
-            .get("providerInstance")
-            .is_none_or(|instance| bounded(instance, 64, false))
-        && value
-            .get("modelOptions")
-            .is_none_or(|options| options.is_object())
-        && value["threadLimit"]
-            .as_u64()
-            .is_some_and(|value| (1..=32).contains(&value))
-        && value.get("toolBudget").is_none_or(|value| {
-            value
-                .as_u64()
-                .is_some_and(|value| (10..=200).contains(&value))
-        })
-}
-
-fn valid_creation(value: &Value) -> bool {
-    let mut allowed = CREATION_FIELDS.to_vec();
-    allowed.push("environmentId");
-    fields(value, &allowed)
-        && valid_base(value)
-        && value.get("environmentId").map_or_else(
-            || value.get("setup").is_none_or(Value::is_boolean),
-            |machine| {
-                command_id(machine)
-                    && value.get("setup").is_none()
-                    && bounded(&value["providerInstance"], 64, true)
-            },
-        )
-}
-
-fn valid_edit(value: &Value) -> bool {
-    let mut allowed = CREATION_FIELDS.to_vec();
-    allowed.extend([
-        "revision",
-        "webAccess",
-        "libraryDocsAccess",
-        "learnFromConversations",
-        "memoryModel",
-        "goalJudgeModel",
-    ]);
-    let pilot_change = fields(
-        value,
-        &["id", "revision", "name", "role", "model", "instructions"],
-    ) && bounded(&value["name"], 80, true)
-        && bounded(&value["role"], 80, false)
-        && bounded(&value["model"], 160, true)
-        && bounded(&value["instructions"], 8000, true);
-    revision(&value["revision"], 1)
-        && (pilot_change
-            || (fields(value, &allowed)
-                && valid_base(value)
-                && value.get("libraryDocsAccess").is_none_or(Value::is_boolean)
-                && ["webAccess", "learnFromConversations"]
-                    .iter()
-                    .all(|key| value[*key].is_boolean())
-                && ["memoryModel", "goalJudgeModel"].iter().all(|key| {
-                    value
-                        .get(*key)
-                        .is_none_or(|value| bounded(value, 160, false))
-                })
-                && value.get("setup").is_none()))
 }
 
 #[component]
@@ -417,6 +279,12 @@ pub(super) fn agent_form(
         saved["learnFromConversations"]
             .as_bool()
             .unwrap_or(profile.learn_from_conversations != Some(0)),
+    );
+    let sandboxed = RwSignal::new(
+        saved["isolationMode"]
+            .as_str()
+            .unwrap_or(profile.isolation_mode.as_str())
+            == "sandboxed",
     );
     let model_edited = RwSignal::new(editing || !saved.is_null());
     let instances = query::<ProviderInstances>(move || lifecycle.api("/api/provider-instances"));
@@ -681,6 +549,7 @@ pub(super) fn agent_form(
             body["revision"] = json!(revision);
             body["webAccess"] = json!(web.get_untracked());
             body["learnFromConversations"] = json!(learn.get_untracked());
+            body["isolationMode"] = json!(if sandboxed.get_untracked() { "sandboxed" } else { "personal" });
             body["memoryModel"] = json!(memory.get_untracked().trim());
             let changed_goal = goal.get_untracked();
             if original.with_value(|agent| {
@@ -694,8 +563,13 @@ pub(super) fn agent_form(
             }
         } else if remote {
             body["environmentId"] = json!(machine.get_untracked());
-        } else if drafting {
-            body["setup"] = json!(true);
+        } else {
+            if sandboxed.get_untracked() {
+                body["isolationMode"] = json!("sandboxed");
+            }
+            if drafting {
+                body["setup"] = json!(true);
+            }
         }
         send(body);
     };
@@ -894,6 +768,9 @@ pub(super) fn agent_form(
         view! {
             {number("threadLimit", "Parallel chats", threads, 1, 32, locked)}
             {number("toolBudget", "Tool step limit", budget, 10, 200, locked)}
+            <Show when=move || !remote.get()>
+                <Card>{switch_row("Sandboxed environment", sandboxed.into(), locked, Callback::new(move |value| sandboxed.set(value)))}</Card>
+            </Show>
         }
     };
     let recovery = view! {
