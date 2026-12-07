@@ -8,6 +8,10 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 mod ancestry;
 use ancestry::ancestry;
+#[cfg(test)]
+mod fixtures;
+#[cfg(test)]
+pub use fixtures::{fixture_build, fixture_parse};
 
 static VERSION: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"));
@@ -67,6 +71,15 @@ pub fn image_digest(value: &str) -> bool {
 }
 
 pub fn version(source: &Path) -> Result<String> {
+    if let Ok(override_ver) = env::var("MINARBOT_RELEASE_VERSION") {
+        let trimmed = override_ver.trim();
+        if !trimmed.is_empty() {
+            if !valid_version(trimmed) {
+                return Err("Invalid MINARBOT_RELEASE_VERSION.".into());
+            }
+            return Ok(trimmed.to_owned());
+        }
+    }
     Ok(files::json(&source.join("package.json"))?["version"]
         .as_str()
         .ok_or("Missing package version")?
@@ -154,6 +167,19 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
                 stage.join(name)
             };
             copy(&from, &to)?;
+        }
+    }
+    if let Ok(override_ver) = env::var("MINARBOT_RELEASE_VERSION") {
+        let trimmed = override_ver.trim();
+        if !trimmed.is_empty() && stage.join("package.json").is_file() {
+            if !valid_version(trimmed) {
+                return Err("Invalid MINARBOT_RELEASE_VERSION.".into());
+            }
+            let mut pkg = files::json(&stage.join("package.json"))?;
+            pkg["version"] = Value::String(trimmed.to_owned());
+            let mut out = serde_json::to_vec_pretty(&pkg)?;
+            out.push(b'\n');
+            durable(&stage.join("package.json"), &out, 0o644)?;
         }
     }
     Ok(())
@@ -751,63 +777,4 @@ pub(super) fn command_with_desktop(
 
 fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
-}
-
-#[cfg(test)]
-pub fn fixture_build(root: &Path, options: Value) -> Result<Info> {
-    let repository = options["repository"].as_str().map_or(root, Path::new);
-    let source = options["source"]
-        .as_str()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repository.join("app"));
-    let releases = options["releases"]
-        .as_str()
-        .ok_or("Missing releases directory")?;
-    let issues = match options.get("issues") {
-        None => Vec::new(),
-        Some(value) => value
-            .as_array()
-            .ok_or("Invalid issues")?
-            .iter()
-            .map(|n| {
-                n.as_u64()
-                    .filter(|n| (1..=9_007_199_254_740_991).contains(n))
-                    .ok_or("Invalid issues")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?,
-    };
-    let mut seen = BTreeSet::new();
-    let local = Local {
-        root: repository,
-        scripts_root: root,
-        source: &source,
-        releases: Path::new(releases),
-        allow_dirty: options["allowDirty"] == true,
-        notes: options["notes"].as_str(),
-        issues: issues
-            .into_iter()
-            .filter(|issue| seen.insert(*issue))
-            .collect(),
-        build: options["build"] != false,
-        local_gates: options["localGates"] == true,
-    };
-    local.build(None)
-}
-
-#[cfg(test)]
-pub fn fixture_parse(value: Value) -> Result<Info> {
-    if let Some(issues) = value.get("issues") {
-        if !issues.is_array()
-            || issues
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|issue| issue.as_u64().is_none())
-        {
-            return Err("Invalid release issues.".into());
-        }
-    }
-    let info = serde_json::from_value(value)?;
-    validate(&info)?;
-    Ok(info)
 }
