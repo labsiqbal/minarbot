@@ -97,6 +97,7 @@ pub(super) fn folder(agent: String) -> impl IntoView {
                     <ui::Select name="agent-folder-mode" value=mode.into() disabled=locked
                       options=Signal::stored(vec![("read-only".into(), "Read only".into()), ("read-write".into(), "Read and write".into())])
                       change=Callback::new(move |value| mode.set(value)) />
+                    <p class="k-field__hint">"Read only: inspect files without editing (ideal for QA & review). Read and write: can modify files."</p>
                 </ui::Field>
                 {error(journal.error)}
             </form>
