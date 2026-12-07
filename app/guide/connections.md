@@ -1,6 +1,6 @@
 # AI connections
 
-Open [[settings.providers]] and choose **Add provider** to add Codex, Claude or Antigravity. Codex signs in with **Continue with ChatGPT** and Claude with **Sign in with Claude**. Every provider also has **Configure manually**. The "On this machine" group lists installed providers to **Add**. A provider's detail has Status (**Re-check**, **Sign in**), Runtime (config directory and launch arguments), Environment variables (each can be secret), an **Enable** switch and **Delete instance**. In an agent, choose the **Provider**, then a **Model** and its options.
+Open [[settings.providers]] and choose **Add provider** to add Codex, Claude or Antigravity. Choose **Continue with ChatGPT** for Codex, **Sign in with Claude** for Claude, or **Sign in with Google** for Antigravity. For Antigravity you can also choose **Configure manually**, then add `GEMINI_API_KEY` under **Environment variables** in the provider's detail. The "On this machine" group lists installed providers to **Add**. A provider's detail has Status (**Re-check** and a sign-in action), Runtime (config directory and launch arguments), Environment variables (each can be secret), an **Enable** switch and **Delete instance**. In an agent, choose the **Provider**, then a **Model** and its options.
 
 # Connected apps
 

@@ -159,6 +159,24 @@ impl Store<'_> {
         Ok(())
     }
 
+    /// End work without replacing the raw message or its extracted facts.
+    pub fn skip_work(&self, work: &Work) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        if current(&tx, work)? {
+            match &work.input {
+                Input::Extract { .. } => {
+                    tx.execute(
+                        "UPDATE memory_extraction SET done=1 WHERE raw=?",
+                        [work.source.raw],
+                    )?;
+                }
+                Input::Consolidate(batch) => batch.skip(&tx)?,
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Retry a bounded number of times. A failed stage leaves the raw message
     /// and any facts already committed available for recall.
     pub fn retry_work(&self, work: &Work, now: i64) -> Result<()> {

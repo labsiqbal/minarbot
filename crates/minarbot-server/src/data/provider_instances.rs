@@ -10,7 +10,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::PathBuf,
 };
-use tokio::process::Command;
+mod auth;
 
 const KINDS: &[&str] = &harness::RUNTIMES;
 const SELECT: &str = "SELECT id,kind,display_name,enabled,binary_path,home_path,shadow_home_path,launch_args,environment,accent_color,revision,created,updated FROM provider_instances";
@@ -171,67 +171,6 @@ fn public_environment(raw: &str) -> Value {
     }).collect())
 }
 
-/// The model provider a Codex home's `config.toml` selects when that
-/// provider needs no ChatGPT sign-in (an API-key or local provider).
-fn codex_api_provider(home: &std::path::Path) -> Option<String> {
-    let file = fs::File::open(home.join("config.toml")).ok()?;
-    let bytes = crate::operator_file::bounded_read(file, 1024 * 1024).ok()?;
-    let config = toml_edit::Document::parse(String::from_utf8(bytes).ok()?).ok()?;
-    let name = config.get("model_provider")?.as_str()?;
-    if name == "openai" {
-        return None;
-    }
-    let provider = config
-        .get("model_providers")
-        .and_then(|providers| providers.get(name));
-    let requires_openai = provider
-        .and_then(|provider| provider.get("requires_openai_auth"))
-        .and_then(toml_edit::Item::as_bool)
-        .unwrap_or(false);
-    (!requires_openai).then(|| {
-        provider
-            .and_then(|provider| provider.get("name"))
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or(name)
-            .to_owned()
-    })
-}
-
-fn auth_status(_state: &AppState, row: &Value) -> Value {
-    let kind = string(row, "kind");
-    if !matches!(kind, "codex" | "claude") {
-        return json!({"status":"unknown"});
-    }
-    let home = if !string(row, "home_path").is_empty() {
-        Some(PathBuf::from(string(row, "home_path")))
-    } else {
-        crate::data::logins::device_folder(kind)
-    };
-    let Some(home) = home else {
-        return json!({"status":"unauthenticated","reason":"No managed home is configured."});
-    };
-    let credential = home.join(if kind == "codex" {
-        "auth.json"
-    } else {
-        ".credentials.json"
-    });
-    if kind == "codex" {
-        if let Some(provider) = codex_api_provider(&home) {
-            return json!({"status":"authenticated","method":provider});
-        }
-    }
-    match fs::metadata(&credential) {
-        Ok(metadata) if metadata.is_file() && metadata.len() > 0 => json!({
-            "status":"authenticated",
-            "method":if kind == "codex" { "ChatGPT" } else { "Claude" }
-        }),
-        Ok(_) => json!({"status":"unauthenticated","reason":"Credential file is empty."}),
-        Err(_) => {
-            json!({"status":"unauthenticated","reason":"No sign-in found in this instance home."})
-        }
-    }
-}
-
 fn public(state: &AppState, row: &Value) -> Value {
     let mut value = json!({
         "id":row["id"], "instanceId":row["id"], "kind":row["kind"],
@@ -257,7 +196,7 @@ fn public(state: &AppState, row: &Value) -> Value {
     } else {
         "not_installed"
     });
-    value["auth"] = auth_status(state, row);
+    value["auth"] = auth::local_status(row);
     value["models"] = json!([]);
     value
 }
@@ -273,6 +212,39 @@ pub(crate) fn instance(state: &AppState, id: &str) -> Result<Option<Value>> {
 
 pub(crate) fn instance_from_db(db: &Connection, id: &str) -> Result<Option<Value>> {
     row(db, id)
+}
+
+/// Minarbot's own background work stays off Antigravity. Use the first
+/// installed, enabled Codex or Claude Code provider in Settings order.
+pub(crate) fn background_target<'a>(
+    db: &Connection,
+    current: &Value,
+    model: &'a str,
+    executable: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Option<(String, &'a str)>> {
+    if current["kind"] != "antigravity" {
+        return Ok(Some((string(current, "id").to_owned(), model)));
+    }
+    let providers = all(
+        db,
+        "SELECT id,kind,binary_path FROM provider_instances WHERE enabled=1 AND kind IN('codex','claude') ORDER BY rowid",
+        [],
+    )?;
+    Ok(providers
+        .into_iter()
+        .find(|provider| {
+            let binary = string(provider, "binary_path");
+            let path = if binary.is_empty() {
+                executable(string(provider, "kind"))
+            } else {
+                Some(PathBuf::from(binary))
+            };
+            path.is_some_and(|path| {
+                path.metadata()
+                    .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+            })
+        })
+        .map(|provider| (string(&provider, "id").to_owned(), "")))
 }
 
 pub(crate) fn ready(state: &AppState, instance: Option<&Value>) -> Result<()> {
@@ -634,7 +606,12 @@ fn body_instance_id(body: &Value) -> Result<String> {
     Ok(id.to_owned())
 }
 
-fn save(state: &AppState, body: &Value, id: &str, previous: Option<Value>) -> Result<Response> {
+async fn save(
+    state: &AppState,
+    body: &Value,
+    id: &str,
+    previous: Option<Value>,
+) -> Result<Response> {
     let kind = parse_text(
         body,
         "kind",
@@ -708,29 +685,33 @@ fn save(state: &AppState, body: &Value, id: &str, previous: Option<Value>) -> Re
             "Provider instance changed. Reopen it before saving.",
         ));
     }
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let db = &guard.connection;
-    let changed = if let Some(revision) = revision {
-        db.execute(
-            "UPDATE provider_instances SET kind=?,display_name=?,enabled=?,binary_path=?,home_path=?,shadow_home_path=?,launch_args=?,environment=?,accent_color=?,revision=revision+1,updated=? WHERE id=? AND revision=?",
-            params![kind,name,enabled as i64,binary,home,shadow,args.to_string(),env,accent,now,id,revision],
-        )?
-    } else {
-        db.execute(
-            "INSERT INTO provider_instances(id,kind,display_name,enabled,binary_path,home_path,shadow_home_path,launch_args,environment,accent_color,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            params![id,kind,name,enabled as i64,binary,home,shadow,args.to_string(),env,accent,now,now],
-        )?
+    let mut saved = {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        let db = &guard.connection;
+        let changed = if let Some(revision) = revision {
+            db.execute(
+                "UPDATE provider_instances SET kind=?,display_name=?,enabled=?,binary_path=?,home_path=?,shadow_home_path=?,launch_args=?,environment=?,accent_color=?,revision=revision+1,updated=? WHERE id=? AND revision=?",
+                params![kind,name,enabled as i64,binary,home,shadow,args.to_string(),env,accent,now,id,revision],
+            )?
+        } else {
+            db.execute(
+                "INSERT INTO provider_instances(id,kind,display_name,enabled,binary_path,home_path,shadow_home_path,launch_args,environment,accent_color,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                params![id,kind,name,enabled as i64,binary,home,shadow,args.to_string(),env,accent,now,now],
+            )?
+        };
+        if changed == 0 {
+            return Err(error(
+                409,
+                "Provider instance changed. Reopen it before saving.",
+            ));
+        }
+        let saved = row(db, id)?.ok_or_else(Failure::storage)?;
+        public(state, &saved)
     };
-    if changed == 0 {
-        return Err(error(
-            409,
-            "Provider instance changed. Reopen it before saving.",
-        ));
-    }
-    let saved = row(db, id)?.ok_or_else(Failure::storage)?;
+    auth::hydrate(state, std::slice::from_mut(&mut saved), Some(id), false).await;
     Ok(json_response(
         if revision.is_some() { 200 } else { 201 },
-        public(state, &saved),
+        saved,
     ))
 }
 
@@ -741,80 +722,6 @@ fn remove(state: &AppState, id: &str) -> Result<Response> {
         return Err(error(404, "Provider instance not found."));
     }
     Ok(json_response(200, json!({"deleted":true})))
-}
-
-async fn sign_in(state: &AppState, id: &str) -> Result<Response> {
-    let row = instance(state, id)?.ok_or_else(|| error(404, "Provider instance not found."))?;
-    let kind = string(&row, "kind");
-    if !matches!(kind, "codex" | "claude") {
-        return Err(error(400, "This provider does not support sign-in."));
-    }
-    let configured = launch_config(state, id)?;
-    let executable = configured
-        .as_ref()
-        .and_then(|(_, binary, _, _)| binary.clone())
-        .or_else(|| harness::executable(state, kind))
-        .ok_or_else(|| error(503, "This provider is not installed on this host."))?;
-    let mut environment = state.config.harness.environment.clone();
-    let current_home = std::env::var("HOME").unwrap_or_default();
-    if !current_home.is_empty() {
-        environment.insert("HOME".into(), current_home);
-    }
-    if let Some((_, _, _, configured)) = configured {
-        environment.extend(configured);
-    }
-    if string(&row, "home_path").is_empty() {
-        if let Some((_, device_environment)) =
-            crate::data::logins::device_process_environment(kind, harness::path(state))
-        {
-            environment.extend(device_environment);
-        }
-    }
-    if !string(&row, "home_path").is_empty() {
-        // Sign in the home that readiness checks, not a Codex shadow home.
-        let variable = if kind == "codex" {
-            "CODEX_HOME"
-        } else {
-            "CLAUDE_CONFIG_DIR"
-        };
-        environment.insert(variable.into(), string(&row, "home_path").to_owned());
-    }
-    let working_directory = if !string(&row, "home_path").is_empty() {
-        PathBuf::from(string(&row, "home_path"))
-    } else {
-        crate::data::logins::device_process_environment(kind, harness::path(state))
-            .map(|(directory, _)| directory)
-            .unwrap_or_else(|| PathBuf::from("."))
-    };
-    environment.insert("PATH".into(), harness::path(state));
-    // Device-code sign-in works from a browser on any machine.
-    let args: &[&str] = if kind == "codex" {
-        &["login", "--device-auth"]
-    } else {
-        &["auth", "login"]
-    };
-    // Keep the CLI from opening a browser on this host.
-    environment.insert("BROWSER".into(), "true".into());
-    let mut command = Command::new(&executable);
-    command
-        .args(args)
-        .env_clear()
-        .envs(&environment)
-        .current_dir(working_directory);
-    let started = super::provider_sign_in::start(id, kind, command).await?;
-    Ok(json_response(200, started))
-}
-
-async fn sign_in_code(state: &AppState, id: &str, body: &Value) -> Result<Response> {
-    if !closed(body, &["id", "instanceId", "code"]) {
-        return Err(error(400, "Invalid sign-in code request."));
-    }
-    let code = body["code"]
-        .as_str()
-        .ok_or_else(|| error(400, "Paste the code from the sign-in page."))?;
-    super::provider_sign_in::submit(id, code).await?;
-    let row = instance(state, id)?.ok_or_else(|| error(404, "Provider instance not found."))?;
-    Ok(json_response(200, public(state, &row)))
 }
 
 /// Agent CLIs installed on this host that have no instance of their kind
@@ -891,10 +798,14 @@ pub async fn route(
         return Err(error(400, "Invalid provider instance parameters."));
     }
     if *method == Method::GET && parts.len() == 2 {
-        return Ok(json_response(200, list(state)?));
+        let mut result = list(state)?;
+        auth::hydrate_list(state, &mut result, None, false).await;
+        return Ok(json_response(200, result));
     }
     if *method == Method::GET && parts == ["api", "provider-instances", "detected"] {
-        return Ok(json_response(200, detected(state)?));
+        let mut result = detected(state)?;
+        auth::hydrate_list(state, &mut result, None, true).await;
+        return Ok(json_response(200, result));
     }
     if let ["api", "provider-instances", id, "models"] = parts {
         let requested = if *method == Method::GET {
@@ -919,45 +830,51 @@ pub async fn route(
         row(&guard.connection, &id)?
     };
     match parts {
-        ["api", "provider-instances"] if previous.is_none() => save(state, body, &id, None),
+        ["api", "provider-instances"] if previous.is_none() => save(state, body, &id, None).await,
         ["api", "provider-instances", instance, action] if *instance == id => match *action {
-            "edit" | "update" => save(
-                state,
-                body,
-                &id,
-                Some(previous.ok_or_else(|| error(404, "Provider instance not found."))?),
-            ),
+            "edit" | "update" => {
+                save(
+                    state,
+                    body,
+                    &id,
+                    Some(previous.ok_or_else(|| error(404, "Provider instance not found."))?),
+                )
+                .await
+            }
             "delete" if closed(body, &["id", "instanceId", "revision"]) => remove(state, &id),
-            "sign-in-code" => sign_in_code(state, &id, body).await,
+            "sign-in-code" => auth::sign_in_code(state, &id, body).await,
             "refresh" | "sign-in" | "signin" => {
                 if *action == "sign-in" || *action == "signin" {
-                    return sign_in(state, &id).await;
+                    return auth::sign_in(state, &id).await;
                 }
                 let mut result = list(state)?;
-                if *action == "refresh" {
+                auth::hydrate_list(state, &mut result, Some(&id), false).await;
+                let provider = result["providers"].as_array_mut().and_then(|providers| {
+                    providers.iter_mut().find(|provider| provider["id"] == id)
+                });
+                if let Some(provider) =
+                    provider.filter(|provider| provider["kind"] != "antigravity")
+                {
                     let catalog =
                         crate::harness::model_catalog::models_for_instance(state, &id, true)
                             .await
                             .unwrap_or_else(|_| json!({"models":[],"catalog":[]}));
-                    if let Some(provider) =
-                        result["providers"].as_array_mut().and_then(|providers| {
-                            providers.iter_mut().find(|provider| provider["id"] == id)
-                        })
-                    {
-                        provider["models"] = catalog["catalog"].clone();
-                        provider["modelIds"] = catalog["models"].clone();
-                    }
+                    provider["models"] = catalog["catalog"].clone();
+                    provider["modelIds"] = catalog["models"].clone();
                 }
                 Ok(json_response(200, result))
             }
             _ => Err(error(404, "Route not found.")),
         },
-        ["api", "provider-instances"] => save(
-            state,
-            body,
-            &id,
-            Some(previous.ok_or_else(|| error(404, "Provider instance not found."))?),
-        ),
+        ["api", "provider-instances"] => {
+            save(
+                state,
+                body,
+                &id,
+                Some(previous.ok_or_else(|| error(404, "Provider instance not found."))?),
+            )
+            .await
+        }
         _ => Err(error(404, "Route not found.")),
     }
 }
@@ -965,6 +882,30 @@ pub async fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_target_uses_the_first_installed_provider_and_its_default_model(
+    ) -> crate::db::Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("provider-instances.sql"))?;
+        let antigravity = json!({"id":"agy","kind":"antigravity"});
+        let codex = json!({"id":"codex","kind":"codex"});
+        let find = |kind: &str| (kind == "codex").then(|| PathBuf::from("/bin/sh"));
+        let target = |provider| {
+            background_target(&db, provider, "agent-model", find).map_err(|failure| failure.message)
+        };
+        assert_eq!(target(&antigravity)?, None);
+        db.execute_batch(
+            "INSERT INTO provider_instances(id,kind,display_name,enabled,binary_path) VALUES
+                ('disabled','claude','Disabled',0,'/bin/sh'),
+                ('missing','claude','Missing',1,'/does-not-exist'),
+                ('codex','codex','Codex',1,''),
+                ('claude','claude','Claude',1,'/bin/sh');",
+        )?;
+        assert_eq!(target(&antigravity)?, Some(("codex".into(), "")));
+        assert_eq!(target(&codex)?, Some(("codex".into(), "agent-model")));
+        Ok(())
+    }
 
     #[test]
     fn secret_environment_is_redacted() -> Result<()> {

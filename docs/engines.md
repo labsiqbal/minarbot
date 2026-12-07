@@ -20,8 +20,8 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 
 ## Sign-in and credentials
 
-- You sign in through the engine's own flow. Minarbot starts `codex login --device-auth` for Codex and `claude auth login` for Claude Code, and shows the link and one-time code the program prints. For Claude Code it passes the code you paste back to the program. Antigravity signs in with `agy acp --login` in a terminal on the machine; a sign-in button for it is not built yet ([#85](https://github.com/labsiqbal/minarbot/issues/85)).
-- Tokens stay where the engine stores them. To show whether you are signed in, Minarbot asks the program and checks that its credential file exists. It does not read, copy, refresh, forward or upload tokens.
+- Sign in through **Settings > Providers**. Minarbot starts `codex login --device-auth` for Codex, `claude auth login` for Claude Code, or `agy acp --login` for Antigravity. Follow the link the program prints. For Claude Code, paste the authorization code into Minarbot. For Antigravity, paste either the code or the full URL you land on. You can also use Antigravity with a Gemini API key by adding `GEMINI_API_KEY` to the provider's environment variables.
+- Tokens stay where the engine stores them. Minarbot checks the instance's sign-in files for Codex and Claude Code. For Antigravity, Minarbot asks `agy acp` for its session list. Minarbot does not read, copy, refresh, forward or upload tokens.
 - A provider can carry environment variables you add, such as an API key or a base URL. Secret values are encrypted at rest and passed only to that engine's process.
 - Minarbot does not call a provider's account, quota or billing endpoints. The token counts it shows are the ones the engine reports in its own output.
 
@@ -32,9 +32,9 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 
 ## Background work
 
-Minarbot also asks an engine for short text with tools turned off: conversation titles and summaries, memory notes, choosing which agent takes a request, and checking a goal. These requests go through the engine of the agent that needs them, in a throwaway session.
+Minarbot asks an engine to summarize conversations, write memory notes, choose which agent handles a request, and check goals. It runs these requests in separate sessions with tools turned off.
 
-For Antigravity this is a problem. Its [terms](https://antigravity.google/terms) do not allow the program to be used as a plain model endpoint for another agent's loop. Until [#85](https://github.com/labsiqbal/minarbot/issues/85) moves background work off Antigravity, do not run agents on an Antigravity provider that is signed in with a personal Google account.
+For an Antigravity agent, this work goes to the first enabled and installed Codex or Claude Code provider in Settings. It uses that provider's default model. If neither is available, Minarbot skips the background request and the agent can still answer.
 
 ## Work that starts without you
 

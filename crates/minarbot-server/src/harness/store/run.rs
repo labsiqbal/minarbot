@@ -74,27 +74,39 @@ pub async fn run(
     model: &str,
     messages: &[Value],
     phase: &str,
-) -> Result<String> {
-    let memory = phase.starts_with("memory_");
-    // Private calls run in a throwaway session with no tools, so a routing
-    // choice or a compaction transcript never lands in the agent's session.
-    let judging = memory || [turns::goals::JUDGE, "routing", "compaction"].contains(&phase);
+    judging: bool,
+) -> Result<Option<String>> {
+    let memory = judging && phase.starts_with("memory_");
     let judge_home = judging
         .then(process::ProbeHome::new)
         .transpose()
         .map_err(|_| Failure::storage())?;
     let (turn, profile, binding) = load(state, turn_id, phase, memory, judge_home.as_ref())?;
-    let instance_id = string(&profile, "provider_instance");
-    if data::provider_instances::instance(state, instance_id)?
-        .is_some_and(|row| row["enabled"] != 1)
-    {
-        return Err(error(503, "This provider instance is disabled."));
-    }
-    let instance = if instance_id.is_empty() {
-        None
-    } else {
-        data::provider_instances::launch_config(state, instance_id)?
+    let original = string(&profile, "provider_instance");
+    let (instance_id, instance, model) = {
+        use data::provider_instances::{
+            background_target, instance_from_db, launch_config_from_db,
+        };
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        let current = instance_from_db(&db.connection, original)?
+            .ok_or_else(|| error(503, "Choose a provider instance before starting this task."))?;
+        let selected = if judging {
+            background_target(&db.connection, &current, model, |kind| {
+                crate::harness::executable(state, kind)
+            })?
+        } else {
+            Some((original.to_owned(), model))
+        };
+        let Some((id, model)) = selected else {
+            return Ok(None);
+        };
+        if id == original && current["enabled"] != 1 {
+            return Err(error(503, "This provider instance is disabled."));
+        }
+        let instance = launch_config_from_db(state, &db.connection, &id)?;
+        (id, instance, model)
     };
+    let instance_id = instance_id.as_str();
     let runtime = instance
         .as_ref()
         .map(|instance| instance.0.as_str())
@@ -110,8 +122,11 @@ pub async fn run(
         .as_ref()
         .map(|instance| instance.3.clone())
         .unwrap_or_default();
-    let model_options =
-        serde_json::from_str(string(&profile, "model_options")).unwrap_or_else(|_| json!({}));
+    let model_options = if instance_id == original {
+        serde_json::from_str(string(&profile, "model_options")).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
     let mise = executable.as_deref().is_some_and(process::mise_shim);
     let conversation = turn["channel"]
         .as_str()
@@ -180,6 +195,9 @@ pub async fn run(
                 executable: executable.as_deref(),
                 env,
                 args: instance_args.clone(),
+                antigravity_account: crate::harness::antigravity::Account::from_environment(
+                    &instance_environment,
+                ),
             },
             clock,
         )
@@ -214,7 +232,7 @@ pub async fn run(
         bridge(state, "revoke", json!({"id":lease.id})).await?;
         lease.external = false;
     }
-    result
+    result.map(Some)
 }
 
 /// Reads the turn, its agent and the folder the harness works in.

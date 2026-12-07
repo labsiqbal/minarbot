@@ -10,6 +10,154 @@ use minarbot_testkit::{
     fakes::{self, Fake},
     prelude::*,
 };
+use std::os::unix::fs::PermissionsExt;
+
+#[tokio::test]
+async fn antigravity_checks_sign_in_and_accepts_the_landed_google_url() -> Result<()> {
+    let root = TestRoot::new()?;
+    let binary = root.dir("antigravity")?.join("agy");
+    // Sign-in text and signed-out/API-key handshake recorded from agy 1.5.25.
+    // The fixture returns status 0 when handed the pasted test URL.
+    std::fs::write(
+        &binary,
+        r#"#!/bin/sh
+set -eu
+[ "$1" = acp ]
+if [ "$#" = 2 ]; then
+    [ "$2" = --login ] && [ "$BROWSER" = true ]
+    printf '%s\n' \
+      'Open this link in a browser to log in with Google:' \
+      '' \
+      '  https://accounts.google.com/o/oauth2/auth?access_type=offline&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code' \
+      '' \
+      'Then paste the authorization code, or the full URL of the page you land on, and press Enter:'
+    IFS= read -r code || code=
+    if [ "$code" = 'https://antigravity.google/oauth-callback?code=fixture' ]; then
+        exit 0
+    fi
+    printf '%s\n' 'login cancelled: no authorization code was entered' >&2
+    exit 1
+fi
+read -r message
+case "$message" in
+  *'"name":"minarbot","version":"0.1.0"'*) exit 1 ;;
+  *'"id":1'*'"method":"initialize"'*'"protocolVersion":1'*) ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.25"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google","description":"Log in with your Google account"},{"id":"oauth-business","name":"Log in with Gemini Enterprise","description":"Log in with your Gemini Enterprise account"},{"id":"gemini-api-key","name":"Gemini API key","description":"Use an API key with Gemini Developer API"},{"id":"agent-platform","name":"Gemini Enterprise Agent Platform","description":"Use Gemini Enterprise Agent Platform (formerly Vertex AI) with Application Default Credentials"}],"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true},"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}},"auth":{"logout":{}},"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true},"autoReview":true}}}}}'
+read -r message
+if [ -n "${GEMINI_API_KEY:-}" ]; then
+    [ "$GEMINI_API_KEY" = fixture-key ]
+    case "$message" in
+      *'"id":2'*'"method":"authenticate"'*'"methodId":"gemini-api-key"'*) ;;
+      *) exit 1 ;;
+    esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+    read -r message
+    case "$message" in
+      *'"id":3'*'"method":"session/list"'*'"params":{}'*) ;;
+      *) exit 1 ;;
+    esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessions":[]}}'
+    exit 0
+fi
+case "$message" in
+  *'"id":2'*'"method":"session/list"'*'"params":{}'*|*'"id":2'*'"method":"session/new"'*) ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","error":{"code":-32000,"message":"Authentication required"},"id":2}'
+case "$message" in
+  *'"method":"session/new"'*)
+    read -r message
+    case "$message" in
+      *'"id":3'*'"method":"authenticate"'*'"methodId":"oauth-personal"'*) ;;
+      *) exit 1 ;;
+    esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"No browser is available here. Run agy acp --login in a terminal on this machine, then retry; or use a Gemini API key."}}'
+  ;;
+esac
+"#,
+    )?;
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))?;
+    let app = root.start(ServerConfig::new()).await?;
+    let base = "/api/provider-instances";
+    let created = app
+        .post_expect(
+            base,
+            json!({
+                "id":new_id(),"instanceId":"google","kind":"antigravity","binaryPath":binary,
+            }),
+            201,
+        )
+        .await?;
+    ensure!(created["auth"]["status"] == "unauthenticated", "{created}");
+    let models = app
+        .get_expect(&format!("{base}/google/models"), 502)
+        .await?;
+    ensure!(
+        message(&models) == "Sign in to Antigravity in Settings > Providers.",
+        "{models}"
+    );
+    let start = app
+        .post_expect(
+            &format!("{base}/google/sign-in"),
+            json!({
+                "id":new_id(),"instanceId":"google",
+            }),
+            200,
+        )
+        .await?;
+    ensure!(
+        start["needsCode"] == true
+            && start["url"].as_str().is_some_and(|url| url
+                .starts_with("https://accounts.google.com/o/oauth2/auth?access_type=offline&")),
+        "{start}"
+    );
+    app.post_expect(&format!("{base}/google/sign-in-code"), json!({
+        "id":new_id(),"instanceId":"google","code":"https://antigravity.google/oauth-callback?code=fixture",
+    }), 200).await?;
+
+    let key = app
+        .post_expect(
+            base,
+            json!({
+                "id":new_id(),"instanceId":"gemini","kind":"antigravity","binaryPath":binary,
+                "environment":{"GEMINI_API_KEY":{"value":"fixture-key","secret":true}},
+            }),
+            201,
+        )
+        .await?;
+    ensure!(
+        key["auth"] == json!({"status":"authenticated","method":"Gemini API key"}),
+        "{key}"
+    );
+    ensure!(
+        !key.to_string().contains("fixture-key"),
+        "API key in response"
+    );
+    app.post_expect(
+        &format!("{base}/gemini/sign-in"),
+        json!({
+            "id":new_id(),"instanceId":"gemini",
+        }),
+        400,
+    )
+    .await?;
+    let refreshed = app
+        .post_expect(
+            &format!("{base}/gemini/refresh"),
+            json!({
+                "id":new_id(),"instanceId":"gemini",
+            }),
+            200,
+        )
+        .await?;
+    ensure!(
+        row(&refreshed, "gemini")?["auth"] == key["auth"],
+        "{refreshed}"
+    );
+    Ok(())
+}
 
 async fn instance(app: &Server, id: &str, fake: Fake, home: &std::path::Path) -> Result<Value> {
     let kind = if fake == Fake::Claude {

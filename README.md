@@ -16,7 +16,7 @@ Minarbot is free and open source under the [Apache License 2.0](LICENSE).
 - **Projects** group agents around one piece of work. **Sections** inside a project are group chats for different kinds of work, such as design or backend.
 
 **Agent engines**
-- Add Codex, Claude Code or Antigravity as providers in **Settings > Providers**. Codex and Claude Code sign in with a ChatGPT or Claude account, so no API key is needed.
+- Add Codex, Claude Code or Antigravity in **Settings > Providers**. Sign in with a ChatGPT, Claude or Google account, respectively. Antigravity can also use a Gemini API key.
 - An agent picks a provider, one of its models, and model options such as reasoning effort.
 - Shared base instructions and a self-check before an agent reports a task as done.
 - Web fetch for every agent; web search comes from the agent's own brain, such as Codex or Claude Code.

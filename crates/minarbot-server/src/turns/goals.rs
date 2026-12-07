@@ -543,11 +543,12 @@ pub async fn judge(
         };
         (result, messages, evidence, selected.to_owned(), secrets)
     };
-    match provider::call(state, id, &model, &messages, JUDGE).await {
-        Ok(raw) => {
+    match provider::background(state, id, &model, &messages, JUDGE).await {
+        Ok(Some(raw)) => {
             let parsed = Verdict::parse(&raw, &evidence);
             result.verdict = parsed;
         }
+        Ok(None) => result.skipped = Some("provider_unavailable"),
         Err(_) => {
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             let db = &guard.connection;
@@ -634,7 +635,9 @@ pub fn finish(state: &AppState, db: &Connection, turn: &Value, judgment: Judgmen
         )?;
     }
     if let Some(routine) = judgment.routine {
-        if let Some(verdict) = judgment.verdict.as_ref().filter(|v| v.met) {
+        if judgment.skipped == Some("provider_unavailable") {
+            crate::automation::finish_loop(db, &routine, id, provider::BACKGROUND_UNAVAILABLE)?;
+        } else if let Some(verdict) = judgment.verdict.as_ref().filter(|v| v.met) {
             crate::automation::finish_loop(db, &routine, id, &verdict.reason)?;
         } else if judgment.verdict.is_none() {
             crate::automation::finish_loop(
@@ -648,6 +651,9 @@ pub fn finish(state: &AppState, db: &Connection, turn: &Value, judgment: Judgmen
     }
     let Some(goal) = goal else { return Ok(()) };
     let goal_id = string(&goal, "id");
+    if judgment.skipped == Some("provider_unavailable") {
+        return terminal(db, goal_id, "stopped", provider::BACKGROUND_UNAVAILABLE);
+    }
     let tokens = usage(db, goal_id)?;
     if judgment.skipped == Some("token_limit")
         || tokens >= goal["max_tokens"].as_i64().ok_or_else(Failure::storage)?

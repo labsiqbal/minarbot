@@ -1,4 +1,4 @@
-//! Sign-in dialog for Codex and Claude provider instances. The CLI runs on
+//! Sign-in dialog for provider instances. The CLI runs on
 //! the Minarbot host; the dialog shows its sign-in link (and Codex's
 //! one-time code), so the browser can be on any machine.
 
@@ -48,6 +48,11 @@ pub(crate) struct Target {
 
 #[component]
 pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> impl IntoView {
+    let code_label = if target.kind == "antigravity" {
+        "Paste the authorization code or full URL"
+    } else {
+        "Paste the code it shows"
+    };
     let started = RwSignal::new(None::<Started>);
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -184,9 +189,9 @@ pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> im
                         </Show>
                         <Show when=needs_code>
                             <li>
-                                <label for="provider-sign-in-code">"Paste the code it shows"</label>
-                                <form id="provider-sign-in-form" on:submit=submit>
-                                    <input id="provider-sign-in-code" class="k-input" autocomplete="off" spellcheck="false" readonly=busy
+                                <label for="provider-sign-in-code">{code_label}</label>
+                                <form id="provider-sign-in-form" method="post" on:submit=submit>
+                                    <input id="provider-sign-in-code" type="text" name="code" class="k-input" autocomplete="off" autocapitalize="none" spellcheck="false" readonly=busy
                                         prop:value=code on:input=move |event| code.set(event_target_value(&event)) />
                                 </form>
                             </li>

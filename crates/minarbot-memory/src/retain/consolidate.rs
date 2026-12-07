@@ -135,6 +135,16 @@ impl Batch {
         Ok(())
     }
 
+    pub(super) fn skip(&self, db: &Connection) -> Result<()> {
+        for fact in &self.facts {
+            db.execute(
+                "UPDATE memory_facts SET consolidated=1 WHERE unit=?",
+                [fact.id],
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn apply(&self, db: &Connection, source: &Source, answer: &str) -> Result<()> {
         for observation in &self.candidates {
             if !db.query_row(

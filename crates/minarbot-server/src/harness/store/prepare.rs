@@ -33,15 +33,11 @@ fn native_model(ctx: &TurnContext<'_>) -> Result<String> {
     let TurnContext {
         state,
         turn,
-        profile,
         runtime,
         model,
-        judging,
         ..
     } = *ctx;
-    let native_model = if ["codex", "claude"].contains(&runtime)
-        || judging && !model.is_empty() && model != string(profile, "model")
-    {
+    let native_model = if ["codex", "claude"].contains(&runtime) {
         model.to_owned()
     } else {
         let db = state.database.lock().map_err(|_| Failure::storage())?;

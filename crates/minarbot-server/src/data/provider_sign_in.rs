@@ -1,7 +1,7 @@
-//! Sign-in for Codex and Claude provider instances from a browser that may
+//! Sign-in for provider instances from a browser that may
 //! be on another machine. The CLI runs on this host; its sign-in link (and
 //! Codex's one-time device code) are read from its output and returned, and
-//! Claude's pasted authorization code is written to its stdin.
+//! a pasted authorization code is written to its stdin.
 
 use super::{error, Result};
 use regex::Regex;
@@ -13,10 +13,10 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, Command},
     sync::{watch, Mutex},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 
 /// How long a started sign-in may wait for the user.
@@ -25,6 +25,9 @@ const LIFETIME: Duration = Duration::from_secs(15 * 60);
 const LINK_WAIT: Duration = Duration::from_secs(20);
 /// How long the CLI gets to exchange a pasted code.
 const CODE_WAIT: Duration = Duration::from_secs(30);
+const GOOGLE_INTRO: &str = "Open this link in a browser to log in with Google:";
+const GOOGLE_LINK: &str = "https://accounts.google.com/o/oauth2/auth?";
+const GOOGLE_CANCELLED: &str = "login cancelled: no authorization code was entered";
 
 static ANSI: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").ok());
@@ -39,9 +42,16 @@ struct Progress {
 }
 
 struct Session {
+    google: bool,
     stdin: Option<ChildStdin>,
     progress: watch::Receiver<Progress>,
     task: JoinHandle<()>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> =
@@ -59,6 +69,13 @@ fn clean(line: &str) -> String {
 
 /// The sign-in link and, for Codex, the one-time code, once printed.
 fn link(kind: &str, lines: &[String]) -> Option<(String, Option<String>)> {
+    if kind == "antigravity" {
+        let intro = lines.iter().position(|line| line == GOOGLE_INTRO)?;
+        return lines[intro + 1..]
+            .iter()
+            .find(|line| line.starts_with(GOOGLE_LINK) && !line.chars().any(char::is_whitespace))
+            .map(|url| (url.clone(), None));
+    }
     let url = URL.as_ref()?;
     let position = lines.iter().position(|line| url.is_match(line))?;
     let found = url.find(&lines[position])?.as_str().to_owned();
@@ -74,7 +91,15 @@ fn link(kind: &str, lines: &[String]) -> Option<(String, Option<String>)> {
 }
 
 /// The CLI's last message, for a failed sign-in.
-fn failure(lines: &[String]) -> String {
+fn failure(lines: &[String], google: bool) -> String {
+    if google {
+        // Antigravity may print the pasted value in an error.
+        return if lines.iter().any(|line| line == GOOGLE_CANCELLED) {
+            GOOGLE_CANCELLED.into()
+        } else {
+            "Google sign-in did not finish. Start it again.".into()
+        };
+    }
     lines
         .iter()
         .rev()
@@ -97,9 +122,8 @@ fn failure(lines: &[String]) -> String {
 /// an earlier sign-in for it, and returns the link to open.
 pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<Value> {
     let mut sessions = SESSIONS.lock().await;
-    if let Some(previous) = sessions.remove(id) {
-        previous.task.abort();
-    }
+    sessions.remove(id);
+    let google = kind == "antigravity";
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -110,7 +134,7 @@ pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<
     let stdin = child.stdin.take();
     let (sender, mut receiver) = watch::channel(Progress::default());
     let sender = Arc::new(sender);
-    let mut readers = Vec::new();
+    let mut readers = JoinSet::new();
     for stream in [
         child
             .stdout
@@ -125,29 +149,46 @@ pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<
     .flatten()
     {
         let sender = sender.clone();
-        readers.push(tokio::spawn(async move {
-            let mut lines = BufReader::new(stream).lines();
+        readers.spawn(async move {
+            let mut lines = BufReader::new(stream.take(128 * 1024)).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = clean(&line);
+                if google
+                    && !(line.starts_with(GOOGLE_LINK)
+                        || line == GOOGLE_INTRO
+                        || line == GOOGLE_CANCELLED)
+                {
+                    continue;
+                }
                 sender.send_modify(|progress| {
                     if progress.lines.len() < 200 {
-                        progress.lines.push(clean(&line));
+                        progress.lines.push(line);
                     }
                 });
             }
-        }));
+        });
     }
     let task = tokio::spawn(async move {
         let status = tokio::time::timeout(LIFETIME, child.wait()).await;
-        for reader in readers {
-            let _ = reader.await;
+        if status.is_err() {
+            let _ = child.kill().await;
         }
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            while readers.join_next().await.is_some() {}
+        })
+        .await;
         let code = match status {
             Ok(Ok(status)) => status.code().unwrap_or(-1),
             _ => -1,
         };
         sender.send_modify(|progress| progress.exit = Some(code));
-        drop(child);
     });
+    let session = Session {
+        google,
+        stdin,
+        progress: receiver.clone(),
+        task,
+    };
     let result = tokio::time::timeout(LINK_WAIT, async {
         loop {
             let found = {
@@ -160,7 +201,7 @@ pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<
             };
             match found {
                 (Some(found), _, _) => return Ok(found),
-                (None, Some(_), lines) => return Err(failure(&lines)),
+                (None, Some(_), lines) => return Err(failure(&lines, google)),
                 _ => {}
             }
             if receiver.changed().await.is_err() {
@@ -171,24 +212,11 @@ pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<
     .await;
     let (url, code) = match result {
         Ok(Ok(found)) => found,
-        Ok(Err(message)) => {
-            task.abort();
-            return Err(error(502, message));
-        }
-        Err(_) => {
-            task.abort();
-            return Err(error(504, "The provider did not show a sign-in link."));
-        }
+        Ok(Err(message)) => return Err(error(502, message)),
+        Err(_) => return Err(error(504, "The provider did not show a sign-in link.")),
     };
-    sessions.insert(
-        id.to_owned(),
-        Session {
-            stdin,
-            progress: receiver,
-            task,
-        },
-    );
-    Ok(json!({"started":true,"url":url,"code":code,"needsCode":kind == "claude"}))
+    sessions.insert(id.to_owned(), session);
+    Ok(json!({"started":true,"url":url,"code":code,"needsCode":kind == "claude" || google}))
 }
 
 /// Sends a pasted authorization code to the running sign-in for `id` and
@@ -198,7 +226,7 @@ pub(crate) async fn submit(id: &str, code: &str) -> Result<()> {
     if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {
         return Err(error(400, "Paste the code from the sign-in page."));
     }
-    let mut receiver = {
+    let (mut receiver, google) = {
         let mut sessions = SESSIONS.lock().await;
         let session = sessions
             .get_mut(id)
@@ -212,12 +240,15 @@ pub(crate) async fn submit(id: &str, code: &str) -> Result<()> {
             stdin.write_all(b"\n").await?;
             stdin.flush().await
         };
-        if written.await.is_err() {
+        if !tokio::time::timeout(CODE_WAIT, written)
+            .await
+            .is_ok_and(|result| result.is_ok())
+        {
             sessions.remove(id);
             return Err(error(409, "This sign-in expired. Start it again."));
         }
         session.stdin = None;
-        session.progress.clone()
+        (session.progress.clone(), session.google)
     };
     let finished = tokio::time::timeout(CODE_WAIT, async {
         loop {
@@ -231,10 +262,16 @@ pub(crate) async fn submit(id: &str, code: &str) -> Result<()> {
         }
     })
     .await;
-    SESSIONS.lock().await.remove(id);
+    let mut sessions = SESSIONS.lock().await;
+    if sessions
+        .get(id)
+        .is_some_and(|session| receiver.same_channel(&session.progress))
+    {
+        sessions.remove(id);
+    }
     match finished {
         Ok((0, _)) => Ok(()),
-        Ok((_, lines)) => Err(error(400, failure(&lines))),
+        Ok((_, lines)) => Err(error(400, failure(&lines, google))),
         Err(_) => Err(error(504, "Sign-in did not finish. Start it again.")),
     }
 }
@@ -285,9 +322,34 @@ mod tests {
         }
         let failed =
             lines("Paste code here if prompted > Couldn't log in: That code wasn't accepted.\n");
-        if failure(&failed) != "That code wasn't accepted." {
-            return Err(failure(&failed));
+        if failure(&failed, false) != "That code wasn't accepted." {
+            return Err(failure(&failed, false));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn antigravity_link_can_be_read_before_the_paste_prompt() -> std::result::Result<(), String> {
+        // Recorded from agy 1.5.25 with the session-specific query values removed.
+        let url = "https://accounts.google.com/o/oauth2/auth?access_type=offline&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code";
+        let output = lines(&format!(
+            "Open this link in a browser to log in with Google:\n\n  {url}\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:"
+        ));
+        assert_eq!(link("antigravity", &output), Some((url.into(), None)));
+        assert_eq!(link("antigravity", &output[..4]), Some((url.into(), None)));
+        assert_eq!(link("antigravity", &output[..2]), None);
+        let cancelled = lines("login cancelled: no authorization code was entered");
+        assert_eq!(
+            failure(&cancelled, true),
+            "login cancelled: no authorization code was entered"
+        );
+        let rejected = lines(&format!(
+            "could not exchange https://antigravity.google/oauth-callback?code=fixture\n{url}"
+        ));
+        assert_eq!(
+            failure(&rejected, true),
+            "Google sign-in did not finish. Start it again."
+        );
         Ok(())
     }
 }

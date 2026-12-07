@@ -66,7 +66,7 @@ while read -r request; do :; done
         turns: turns::Runtime::default(),
         trial_pending: Arc::default(),
     };
-    let Err(failure) = run(&state, "turn", "", &[], "answer").await else {
+    let Err(failure) = run(&state, "turn", "", &[], "answer", false).await else {
         panic!("silent harness completed");
     };
     assert!(

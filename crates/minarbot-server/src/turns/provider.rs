@@ -1,5 +1,8 @@
 use super::*;
 
+pub(super) const BACKGROUND_UNAVAILABLE: &str =
+    "Antigravity agents need a Codex or Claude Code provider for this check.";
+
 /// Run every model request through its configured provider-instance CLI and
 /// return the answer text. The harness runs tools itself, inside the call.
 pub async fn call(
@@ -9,24 +12,27 @@ pub async fn call(
     messages: &[Value],
     phase: &str,
 ) -> Result<String> {
-    let messages = with_awareness(state, turn, messages, phase)?;
-    crate::harness::run(state, turn, model, &messages, phase).await
+    let messages = with_awareness(state, turn, messages)?;
+    crate::harness::run(state, turn, model, &messages, phase, false)
+        .await?
+        .ok_or_else(Failure::storage)
+}
+
+/// Minarbot's background work uses a throwaway session with tools disabled.
+pub(super) async fn background(
+    state: &AppState,
+    turn: &str,
+    model: &str,
+    messages: &[Value],
+    phase: &str,
+) -> Result<Option<String>> {
+    crate::harness::run(state, turn, model, messages, phase, true).await
 }
 
 /// Answer turns that may message teammates get the team roster
-/// (`messaging::awareness`) after their system prompt. Memory, compaction,
-/// goal-judge and routing calls do not, nor do profile setup turns.
-fn with_awareness(
-    state: &AppState,
-    turn: &str,
-    messages: &[Value],
-    phase: &str,
-) -> Result<Vec<Value>> {
+/// (`messaging::awareness`) after their system prompt.
+fn with_awareness(state: &AppState, turn: &str, messages: &[Value]) -> Result<Vec<Value>> {
     let mut messages = messages.to_vec();
-    let private = phase.starts_with("memory_") || phase == "compaction" || phase == goals::JUDGE;
-    if private || phase == "routing" {
-        return Ok(messages);
-    }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let db = &guard.connection;
     let Some(row) = one(db, "SELECT * FROM turns WHERE id=?", [turn])? else {

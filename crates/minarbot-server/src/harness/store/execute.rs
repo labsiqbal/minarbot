@@ -43,6 +43,7 @@ pub(super) struct Launch<'a> {
     pub(super) executable: Option<&'a Path>,
     pub(super) env: HashMap<String, String>,
     pub(super) args: Option<Vec<String>>,
+    pub(super) antigravity_account: crate::harness::antigravity::Account,
 }
 
 /// The state of the harness stream across prompts.
@@ -105,8 +106,15 @@ pub(super) async fn execute(
         "codex" => session = codex::start(&ctx, process, &mut seq, &prepared).await?,
         "claude" => claude::start(&ctx, process).await?,
         _ => {
-            session =
-                acp::start(&ctx, process, &mut seq, &mut child.notification, &prepared).await?
+            session = acp::start(
+                &ctx,
+                process,
+                &mut seq,
+                &mut child.notification,
+                &prepared,
+                launch.antigravity_account,
+            )
+            .await?
         }
     }
     if !ctx.judging {

@@ -1,4 +1,5 @@
 use super::{
+    antigravity::{self, Account},
     executable, mise_environment,
     process::{ProbeHome, Process},
     store, Result,
@@ -55,6 +56,7 @@ pub(crate) async fn models_for_instance(
     let config = crate::data::provider_instances::launch_config(state, instance_id)?
         .ok_or_else(|| error(404, "Provider instance not found."))?;
     let (runtime, binary, configured_args, configured_environment) = config;
+    let account = Account::from_environment(&configured_environment);
     let executable = binary.unwrap_or_else(|| {
         executable(state, &runtime).unwrap_or_else(|| Path::new(&runtime).to_path_buf())
     });
@@ -85,7 +87,7 @@ pub(crate) async fn models_for_instance(
             .map_err(|_| launch_error(&runtime))?;
         timeout(
             Duration::from_secs(20),
-            acp_models(process, &runtime, &scratch.0),
+            acp_models(process, account, &scratch.0),
         )
         .await
         .map_err(|_| {
@@ -131,34 +133,21 @@ pub(crate) async fn models_for_instance(
 }
 
 /// Antigravity can advertise models during initialization or session setup.
-async fn acp_models(mut process: Process, runtime: &str, cwd: &Path) -> Result<Vec<Model>> {
-    async fn reply(process: &mut Process, id: i64, runtime: &str) -> Result<Value> {
-        loop {
-            let value = process.next().await.map_err(|_| launch_error(runtime))?;
-            if value["id"] == id {
-                if value.get("error").is_some() || value["success"] == false {
-                    return Err(launch_error(runtime));
-                }
-                return Ok(value);
-            }
-        }
+async fn acp_models(mut process: Process, account: Account, cwd: &Path) -> Result<Vec<Model>> {
+    let mut seq = 0;
+    let initialized = antigravity::initialize(&mut process, &mut seq, false).await?;
+    let session = antigravity::session(
+        &mut process,
+        &mut seq,
+        account,
+        "session/new",
+        json!({"cwd":cwd,"mcpServers":[]}),
+    )
+    .await?;
+    let mut rows = super::protocol::models(&session);
+    if rows.as_array().is_none_or(Vec::is_empty) {
+        rows = super::protocol::models(&initialized);
     }
-    process
-        .send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"minarbot","version":"0.1.0"},"clientCapabilities":{"terminal":false}}}))
-        .await
-        .map_err(|_| launch_error(runtime))?;
-    let initialized = reply(&mut process, 1, runtime).await?;
-    let listed = super::protocol::models(&initialized["result"]);
-    let rows = if listed.as_array().is_some_and(|rows| !rows.is_empty()) {
-        listed
-    } else {
-        process
-            .send(json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":cwd,"mcpServers":[]}}))
-            .await
-            .map_err(|_| launch_error(runtime))?;
-        let session = reply(&mut process, 2, runtime).await?;
-        super::protocol::models(&session["result"])
-    };
     Ok(rows
         .as_array()
         .into_iter()
