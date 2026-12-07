@@ -89,7 +89,7 @@ Chrome uses the same profile after each start. For encryption at rest on Linux, 
 
 ### Library docs
 
-Minarbot reads manifests and lockfiles in the agent's current working folder. It adds a short summary of detected versions to the turn and exposes `project_stack` and `library_docs` in API, Codex, Claude Code, and ACP turns. `library_docs` uses the detected version if there is exactly one. Use `version` to select among multiple versions. The tool labels the source and returns `source_version: null` when the source cannot verify its version.
+Minarbot reads manifests and lockfiles in the agent's current working folder. It adds a short summary of detected versions to the turn and exposes `project_stack` and `library_docs` in Codex, Claude Code, and Antigravity turns. `library_docs` uses the detected version if there is exactly one. Use `version` to select among multiple versions. The tool labels the source and returns `source_version: null` when the source cannot verify its version.
 
 Library docs and the stack summary follow the agent's **Web access** setting. Minarbot indexes project folders with CodeGraph on supported Linux hosts. Craft Anything uses Computer and installs its signed engine on first use. Actions that need permission prompt in the conversation.
 

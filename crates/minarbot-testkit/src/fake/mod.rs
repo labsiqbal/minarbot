@@ -5,6 +5,7 @@
 //! behaviour checklist lives in `docs/testing.md`; `tests/fakes.rs` proves
 //! each item by driving the binaries directly over stdio.
 
+pub mod antigravity;
 pub mod gateway;
 pub mod native;
 pub mod stdio_mcp;

@@ -30,6 +30,8 @@ struct Model {
 #[derive(Clone, Deserialize, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 struct Environment {
+    #[serde(skip)]
+    row_id: u64,
     name: String,
     #[serde(default)]
     value: String,
@@ -214,10 +216,17 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
             selected.set(Some(id));
         }
     });
+    let checking = RwSignal::new(false);
+    Effect::new(move |_| {
+        if checking.get() && !providers.busy.get() && !detected.busy.get() {
+            checking.set(false);
+            checked.set("Checked just now".into());
+        }
+    });
     let refresh = UiAction::new(move |()| {
         checked.set("Checking now…".into());
         reload.run(());
-        checked.set("Checked just now".into());
+        checking.set(true);
     });
     let current = move || {
         providers.data.with(|data| {
@@ -318,7 +327,7 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                                     <span class="provider-instance-row__icon"><ProviderMark kind=provider.kind.clone() /></span>
                                                     <span class="provider-instance-row__main">
                                                         <strong>{provider.display_name.clone()}</strong>
-                                                        <small>{if matches!(provider.kind.as_str(), "codex" | "claude") && provider.auth.status != "authenticated" { "Installed · Not signed in" } else { "Installed" }}</small>
+                                                        <small>{if matches!(provider.kind.as_str(), "codex" | "claude" | "antigravity") && provider.auth.status != "authenticated" { "Installed · Not signed in" } else { "Installed" }}</small>
                                                     </span>
                                                 </span>
                                                 <Button label="Add" aria=format!("Add {}", provider.display_name) size="sm"
@@ -367,7 +376,17 @@ fn detail(
     let home = RwSignal::new(provider.home_path.clone());
     let shadow = RwSignal::new(provider.shadow_home_path.clone());
     let args = RwSignal::new(provider.launch_args.join("\n"));
-    let environment = RwSignal::new(provider.environment.clone());
+    let initial_env = provider
+        .environment
+        .iter()
+        .enumerate()
+        .map(|(i, row)| Environment {
+            row_id: i as u64 + 1,
+            ..row.clone()
+        })
+        .collect::<Vec<_>>();
+    let next_env_id = RwSignal::new(initial_env.len() as u64 + 1);
+    let environment = RwSignal::new(initial_env);
     let busy = RwSignal::new(false);
     let confirm_open = RwSignal::new(false);
     let save_id = provider.id.clone();
@@ -487,15 +506,18 @@ fn detail(
                     {(!shadow_path.is_empty() || provider_kind_view == "codex").then(|| view! { <label class="provider-field"><span>Shadow home path</span><input class="k-input" name="shadowHomePath" prop:value=shadow on:input=move |event| shadow.set(event_target_value(&event)) /></label> })}
                     <label class="provider-field"><span>Launch arguments</span><textarea class="k-input k-textarea provider-args" name="launchArgs" prop:value=args on:input=move |event| args.set(event_target_value(&event)) placeholder="One argument per line"></textarea></label>
                 </Section>
-                <Section title="Environment" actions=Box::new(move || view! { <Button label="Add variable" icon="plus" click=UiAction::new(move |()| environment.update(|rows| rows.push(Environment { name: format!("VARIABLE_{}", rows.len() + 1), ..Environment::default() }))) /> }.into_any())>
+                <Section title="Environment" actions=Box::new(move || view! { <Button label="Add variable" icon="plus" click=UiAction::new(move |()| { let id = next_env_id.get_untracked(); next_env_id.set(id + 1); environment.update(|rows| rows.push(Environment { row_id: id, name: format!("VARIABLE_{}", rows.len() + 1), ..Environment::default() })); }) /> }.into_any())>
                     <div class="provider-environment-list">
-                        <For each=move || { environment.get().into_iter().enumerate().collect::<Vec<_>>() } key=|(index, row)| format!("{index}-{}", row.name) children=move |(index, row)| {
-                            let secret = row.secret || row.value_redacted;
+                        <For each=move || environment.get() key=|row| row.row_id children=move |initial| {
+                            let id = initial.row_id;
+                            let is_secret = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).is_some_and(|r| r.secret || r.value_redacted));
+                            let name_val = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).map(|r| r.name.clone()).unwrap_or_default());
+                            let value_val = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).map(|r| if r.secret || r.value_redacted { String::new() } else { r.value.clone() }).unwrap_or_default());
                             view! { <div class="provider-env-row">
-                                <input class="k-input provider-env-name" aria-label="Variable name" prop:value=row.name.clone() on:input=move |event| environment.update(|rows| if let Some(item) = rows.get_mut(index) { item.name = event_target_value(&event); }) />
-                                <input class="k-input provider-env-value" aria-label=format!("Value for {}", row.name) type=if secret { "password" } else { "text" } prop:value=if secret { String::new() } else { row.value.clone() } placeholder=secret.then_some("Secret value saved") on:input=move |event| environment.update(|rows| if let Some(item) = rows.get_mut(index) { item.value = event_target_value(&event); item.value_redacted = false; }) />
-                                <label class="provider-env-secret"><input type="checkbox" prop:checked=secret on:change=move |event| environment.update(|rows| if let Some(item) = rows.get_mut(index) { item.secret = event_target_checked(&event); item.value_redacted = item.secret; }) />"Secret"</label>
-                                <Button label="Remove" aria="Remove variable" icon="trash" click=UiAction::new(move |()| environment.update(|rows| { if index < rows.len() { rows.remove(index); } })) />
+                                <input class="k-input provider-env-name" aria-label="Variable name" prop:value=name_val on:input=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.name = event_target_value(&event); }) />
+                                <input class="k-input provider-env-value" aria-label=move || format!("Value for {}", name_val()) type=move || if is_secret() { "password" } else { "text" } prop:value=value_val placeholder=move || is_secret().then_some("Secret value saved") on:input=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.value = event_target_value(&event); item.value_redacted = false; }) />
+                                <label class="provider-env-secret"><input type="checkbox" prop:checked=is_secret on:change=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.secret = event_target_checked(&event); item.value_redacted = item.secret; }) />"Secret"</label>
+                                <Button label="Remove" aria="Remove variable" icon="trash" click=UiAction::new(move |()| environment.update(|rows| rows.retain(|r| r.row_id != id))) />
                             </div> }
                         } />
                     </div>
@@ -605,8 +627,19 @@ pub(crate) fn AddProvider(
         <Modal title="Add provider".to_owned() size="lg" busy=busy close=close
             footer=Box::new(move || view! {
                 <Button label="Cancel" disabled=busy click=close />
+                <Show when=move || { step.get() > 0 }><Button label="Back" disabled=busy click=UiAction::new(move |()| { error.set(String::new()); step.update(|value| *value = value.saturating_sub(1)); }) /></Show>
                 <Show when=move || step.get() == 0><Button label="Continue" variant="primary" click=UiAction::new(move |()| step.update(|value| *value = (*value + 1).min(2))) /></Show>
                 <Show when=move || step.get() == 1 || step.get() == 2>
+                    <Show when=move || step.get() == 1 && kind.get() != "antigravity">
+                        <Button label="Paths & args" click=UiAction::new(move |()| {
+                            if name.with(|name| name.trim().is_empty()) {
+                                error.set("Display name is required.".into());
+                            } else {
+                                error.set(String::new());
+                                step.set(2);
+                            }
+                        }) />
+                    </Show>
                     <Show when=move || kind.get() == "antigravity" && step.get() == 1
                         fallback=move || view! { <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
                         <Button label="Configure manually" click=UiAction::new(move |()| {

@@ -49,7 +49,7 @@ pub(crate) struct Connection {
 fn ready(instance: &ProviderInstance) -> bool {
     instance.enabled
         && instance.installed
-        && (instance.kind != "codex" && instance.kind != "claude"
+        && (!matches!(instance.kind.as_str(), "codex" | "claude" | "antigravity")
             || instance.auth.status == "authenticated")
 }
 
@@ -66,7 +66,7 @@ pub(crate) async fn connections() -> Result<(Vec<Connection>, Option<String>), S
             } else if !instance.installed {
                 "Provider is not installed".into()
             } else if instance.auth.status != "authenticated"
-                && (instance.kind == "codex" || instance.kind == "claude")
+                && matches!(instance.kind.as_str(), "codex" | "claude" | "antigravity")
             {
                 instance
                     .auth

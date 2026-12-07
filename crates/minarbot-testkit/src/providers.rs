@@ -31,6 +31,7 @@ pub async fn fake_instance(app: &Server, instance: &str, fake: fakes::Fake) -> R
     let kind = match fake {
         fakes::Fake::Codex | fakes::Fake::Gateway => "codex",
         fakes::Fake::Claude => "claude",
+        fakes::Fake::Antigravity => "antigravity",
         fakes::Fake::Ssh | fakes::Fake::Tailscale => return Err("not a provider fake".into()),
     };
     create_instance(app, instance, kind, fakes::path(fake)?).await

@@ -58,6 +58,7 @@ mod pr_updates;
 mod provider_sign_in;
 mod push;
 mod questions;
+mod rg_antigravity;
 mod rg_craft_anything;
 mod rg_mcp_feature_tools;
 mod rg_mcp_server;

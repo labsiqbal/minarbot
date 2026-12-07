@@ -202,7 +202,7 @@ fn without(snapshot: &Value, tables: &[&str]) -> Value {
 
 /// Legacy provider storage #87 removed: upgrades drop these tables (and the
 /// `agents` columns `runtime`, `provider_account`, `backup_model`).
-const DROPPED_BY_UPGRADE: &[&str] = &["provider_accounts", "engine_logins"];
+const DROPPED_BY_UPGRADE: &[&str] = &["provider_accounts", "engine_logins", "harness_models"];
 /// Also never created by a fresh #87 server; upgrades keep their rows so old
 /// turns still show their fallback model and account-change questions.
 const NOT_CREATED: &[&str] = &[
@@ -212,6 +212,7 @@ const NOT_CREATED: &[&str] = &[
     "provider_account_changes",
     // The built-in web search went; upgrades keep the table unused.
     "web_search_settings",
+    "harness_models",
 ];
 
 const RETIRED_CHAT_TABLES: &[&str] = &[
