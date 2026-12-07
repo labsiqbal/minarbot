@@ -68,20 +68,12 @@ pub(super) async fn start(
         *notification =
             Some(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}));
     }
-    let models = setup["models"]["availableModels"]
-        .as_array()
-        .unwrap_or(&Vec::new())
-        .iter()
-        .map(|v| json!({"id":v["modelId"],"label":v["name"]}))
-        .collect::<Vec<_>>();
+    let models = antigravity::session_models(&setup);
     {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         db.connection.execute("INSERT INTO harness_catalog VALUES(?,?) ON CONFLICT(runtime) DO UPDATE SET models=excluded.models",[runtime,json!(models).to_string().as_str()])?;
     }
-    if setup["modes"]["availableModes"]
-        .as_array()
-        .is_some_and(|v| v.iter().any(|v| v["id"] == "default"))
-    {
+    if antigravity::supervised(&setup) {
         rpc(
             process,
             seq,

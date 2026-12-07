@@ -137,9 +137,57 @@ pub(super) async fn session(
     })
 }
 
+/// Models a new session offers, as the model list stores them.
+pub(super) fn session_models(setup: &Value) -> Vec<Value> {
+    setup["models"]["availableModels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|model| json!({"id":model["modelId"],"label":model["name"]}))
+        .collect()
+}
+
+/// Whether the session offers the mode that asks before edits and commands.
+/// Minarbot answers those requests from the owner's approval settings.
+pub(super) fn supervised(setup: &Value) -> bool {
+    setup["modes"]["availableModes"]
+        .as_array()
+        .is_some_and(|modes| modes.iter().any(|mode| mode["id"] == "default"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `session/new` result of a signed-in agy 1.5.25, recorded with the
+    /// session ID replaced and the account's plan details removed.
+    const SESSION: &str = include_str!("antigravity/session-new.json");
+
+    #[test]
+    fn recorded_session_offers_models_and_the_supervised_mode() -> Result<()> {
+        let setup: Value = serde_json::from_str(SESSION).map_err(|_| Failure::storage())?;
+        assert!(supervised(&setup));
+        assert!(!supervised(
+            &json!({"modes":{"availableModes":[{"id":"auto"}]}})
+        ));
+        let models = session_models(&setup);
+        assert_eq!(models.len(), 20);
+        assert_eq!(
+            models[0],
+            json!({"id":"gemini-4-neon-high","label":"Gemini 4 Neon (High)"})
+        );
+        // The model list also offers each family without a thought level.
+        let listed = crate::harness::protocol::models(&setup);
+        let ids: Vec<&str> = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|model| model["id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), 25);
+        assert!(ids.contains(&"gemini-4-neon-high") && ids.contains(&"gemini-4-neon"));
+        Ok(())
+    }
 
     #[test]
     fn session_list_reports_sign_in() -> Result<()> {
