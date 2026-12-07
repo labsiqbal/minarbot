@@ -64,56 +64,8 @@ pub(super) fn reset_harness(db: &Connection, id: &str) -> Result<()> {
 
 pub(crate) use isolation::{device_binding_account, device_bindings, device_provider_status};
 
-fn runtime_blocked_reason(
-    state: &AppState,
-    db: &Connection,
-    id: &str,
-    instance: &str,
-    runtime: &str,
-    workspace_connected: bool,
-) -> Result<Option<&'static str>> {
-    // Same rule as `provider_instances::ready`: the instance's own binary
-    // path, else the engine on PATH.
-    let binary = one(
-        db,
-        "SELECT binary_path FROM provider_instances WHERE id=?",
-        [instance],
-    )?
-    .is_some_and(|row| !string(&row, "binary_path").is_empty());
-    if !binary && executable(state, runtime).is_none() {
-        return Ok(Some("This engine is unavailable on this host."));
-    }
-    // ponytail: use the existing probe result when present, without probing on directory polls.
-    if state
-        .config
-        .harness
-        .cache
-        .try_lock()
-        .ok()
-        .is_some_and(|cache| {
-            cache.as_ref().is_some_and(|(at, catalog)| {
-                at.elapsed() < std::time::Duration::from_secs(30)
-                    && catalog["choices"].as_array().is_some_and(|choices| {
-                        choices.iter().any(|choice| {
-                            choice["runtime"] == runtime
-                                && (choice["available"] == false || choice["signedIn"] == false)
-                        })
-                    })
-            })
-        })
-    {
-        return Ok(Some("Check this engine in Settings > Engines."));
-    }
-    if !workspace_connected
-        && !exists(db,
-            "SELECT 1 FROM local_project_members m JOIN local_projects p ON p.id=m.project WHERE m.agent=? AND p.deleted=0 AND p.archived=0",
-            [id],
-        )?
-    {
-        return Ok(Some("This agent needs a workspace folder."));
-    }
-    Ok(None)
-}
+use isolation::runtime_blocked_reason;
+
 pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
     let mut rows = all(
         db,

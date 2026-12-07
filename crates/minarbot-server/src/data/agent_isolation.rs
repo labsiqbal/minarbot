@@ -114,3 +114,59 @@ pub(crate) fn device_bindings(
         .collect::<serde_json::Map<_, _>>();
     Ok(json!(bindings))
 }
+
+pub(super) fn runtime_blocked_reason(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    instance: &str,
+    runtime: &str,
+    workspace_connected: bool,
+) -> Result<Option<&'static str>> {
+    if runtime == super::super::provider_instances::openai::KIND {
+        let ok = super::super::provider_instances::instance_from_db(db, instance)?
+            .is_some_and(|row| super::super::provider_instances::openai::ready_row(&row));
+        return Ok((!ok).then_some("Configure a Base URL in Settings > Providers."));
+    }
+    // Same rule as `provider_instances::ready`: the instance's own binary
+    // path, else the engine on PATH.
+    let binary = super::super::one(
+        db,
+        "SELECT binary_path FROM provider_instances WHERE id=?",
+        [instance],
+    )?
+    .is_some_and(|row| !super::super::string(&row, "binary_path").is_empty());
+    if !binary && super::executable(state, runtime).is_none() {
+        return Ok(Some("This engine is unavailable on this host."));
+    }
+    // ponytail: use the existing probe result when present, without probing on directory polls.
+    if state
+        .config
+        .harness
+        .cache
+        .try_lock()
+        .ok()
+        .is_some_and(|cache| {
+            cache.as_ref().is_some_and(|(at, catalog)| {
+                at.elapsed() < std::time::Duration::from_secs(30)
+                    && catalog["choices"].as_array().is_some_and(|choices| {
+                        choices.iter().any(|choice| {
+                            choice["runtime"] == runtime
+                                && (choice["available"] == false || choice["signedIn"] == false)
+                        })
+                    })
+            })
+        })
+    {
+        return Ok(Some("Check this engine in Settings > Engines."));
+    }
+    if !workspace_connected
+        && !super::super::exists(db,
+            "SELECT 1 FROM local_project_members m JOIN local_projects p ON p.id=m.project WHERE m.agent=? AND p.deleted=0 AND p.archived=0",
+            [id],
+        )?
+    {
+        return Ok(Some("This agent needs a workspace folder."));
+    }
+    Ok(None)
+}

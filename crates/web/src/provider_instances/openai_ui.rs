@@ -1,0 +1,308 @@
+use super::{Environment, Envelope, Instance, PATH};
+use crate::{api, connection_ui::*};
+use leptos::{prelude::*, task::spawn_local};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+pub(super) const KIND: &str = "openai-compatible";
+pub(super) const ENV_BASE_URL: &str = "OPENAI_BASE_URL";
+pub(super) const ENV_API_KEY: &str = "OPENAI_API_KEY";
+pub(super) const ENV_DEFAULT_MODEL: &str = "OPENAI_DEFAULT_MODEL";
+
+#[derive(Clone, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+struct BackgroundSettings {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    provider_instance: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    revision: i64,
+}
+
+#[derive(Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TestResult {
+    #[serde(default)]
+    models_count: usize,
+    #[serde(default)]
+    sample_model: Option<String>,
+    #[serde(default)]
+    milliseconds: u64,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Default)]
+struct ModelList {
+    #[serde(default)]
+    models: Vec<String>,
+}
+
+pub(super) fn build_initial_environment(
+    base_url: &str,
+    api_key: &str,
+    default_model: &str,
+) -> Vec<Value> {
+    let mut env = vec![json!({
+        "name": ENV_BASE_URL,
+        "value": base_url.trim(),
+        "secret": false,
+    })];
+    if !api_key.trim().is_empty() {
+        env.push(json!({
+            "name": ENV_API_KEY,
+            "value": api_key.trim(),
+            "secret": true,
+        }));
+    }
+    if !default_model.trim().is_empty() {
+        env.push(json!({
+            "name": ENV_DEFAULT_MODEL,
+            "value": default_model.trim(),
+            "secret": false,
+        }));
+    }
+    env
+}
+
+fn upsert_env(
+    rows: &mut Vec<Environment>,
+    next_id: RwSignal<u64>,
+    name: &str,
+    value: String,
+    secret: bool,
+) {
+    if let Some(existing) = rows.iter_mut().find(|r| r.name == name) {
+        existing.value = value;
+        existing.secret = secret;
+        existing.value_redacted = false;
+    } else if !value.is_empty() {
+        let id = next_id.get_untracked();
+        next_id.set(id + 1);
+        rows.push(Environment {
+            row_id: id,
+            name: name.to_owned(),
+            value,
+            secret,
+            value_redacted: false,
+        });
+    }
+}
+
+pub(super) fn test_action(
+    provider_id: String,
+    busy: RwSignal<bool>,
+    error: RwSignal<String>,
+    saved: RwSignal<String>,
+) -> UiAction {
+    UiAction::new(move |()| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        error.set(String::new());
+        let id = provider_id.clone();
+        spawn_local(async move {
+            match api::command::<TestResult>(
+                &format!("{PATH}/{id}/test"),
+                json!({"instanceId": id}),
+            )
+            .await
+            {
+                Ok(res) => {
+                    let sample = res
+                        .sample_model
+                        .map(|m| format!(" ({m})"))
+                        .unwrap_or_default();
+                    saved.set(format!(
+                        "Connected · {} model(s){} in {} ms",
+                        res.models_count, sample, res.milliseconds
+                    ));
+                }
+                Err(msg) => error.set(msg),
+            }
+            busy.set(false);
+        });
+    })
+}
+
+#[component]
+pub(super) fn EndpointSection(
+    environment: RwSignal<Vec<Environment>>,
+    next_env_id: RwSignal<u64>,
+) -> impl IntoView {
+    let base_val = move || {
+        environment.with(|rows| {
+            rows.iter()
+                .find(|r| r.name == ENV_BASE_URL)
+                .map(|r| r.value.clone())
+                .unwrap_or_default()
+        })
+    };
+    let model_val = move || {
+        environment.with(|rows| {
+            rows.iter()
+                .find(|r| r.name == ENV_DEFAULT_MODEL)
+                .map(|r| r.value.clone())
+                .unwrap_or_default()
+        })
+    };
+    let key_redacted = move || {
+        environment.with(|rows| {
+            rows.iter()
+                .find(|r| r.name == ENV_API_KEY)
+                .is_some_and(|r| r.value_redacted)
+        })
+    };
+    let key_val = move || {
+        environment.with(|rows| {
+            rows.iter()
+                .find(|r| r.name == ENV_API_KEY)
+                .filter(|r| !r.value_redacted)
+                .map(|r| r.value.clone())
+                .unwrap_or_default()
+        })
+    };
+    view! {
+        <Section title="Endpoint">
+            <label class="provider-field">
+                <span>"Base URL"</span>
+                <input class="k-input" name="openaiBaseUrl" placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1"
+                    prop:value=base_val
+                    on:input=move |ev| {
+                        let v = event_target_value(&ev);
+                        environment.update(|rows| upsert_env(rows, next_env_id, ENV_BASE_URL, v, false));
+                    } />
+            </label>
+            <label class="provider-field">
+                <span>"API key (optional, stored encrypted)"</span>
+                <input class="k-input" type="password" name="openaiApiKey" autocomplete="off"
+                    placeholder=move || if key_redacted() { "Encrypted key saved — type to replace" } else { "Optional for local vLLM / Ollama" }
+                    prop:value=key_val
+                    on:input=move |ev| {
+                        let v = event_target_value(&ev);
+                        environment.update(|rows| upsert_env(rows, next_env_id, ENV_API_KEY, v, true));
+                    } />
+            </label>
+            <label class="provider-field">
+                <span>"Default model ID (optional fallback)"</span>
+                <input class="k-input" name="openaiDefaultModel" placeholder="e.g. Qwen/Qwen3-32B or openai/gpt-4.1-mini"
+                    prop:value=model_val
+                    on:input=move |ev| {
+                        let v = event_target_value(&ev);
+                        environment.update(|rows| upsert_env(rows, next_env_id, ENV_DEFAULT_MODEL, v, false));
+                    } />
+            </label>
+        </Section>
+    }
+}
+
+#[component]
+pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl IntoView {
+    let bg = query::<BackgroundSettings>(|| format!("{PATH}/background"));
+    let enabled = RwSignal::new(false);
+    let instance_id = RwSignal::new(String::new());
+    let model = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(String::new());
+    let notice = RwSignal::new(String::new());
+
+    Effect::new(move |_| {
+        if let Some(data) = bg.data.get() {
+            enabled.set(data.enabled);
+            instance_id.set(data.provider_instance);
+            model.set(data.model);
+        }
+    });
+
+    let models = query::<ModelList>(move || {
+        let id = instance_id.get();
+        if id.is_empty() {
+            String::new()
+        } else {
+            format!("{PATH}/{id}/models")
+        }
+    });
+
+    let save = UiAction::new(move |()| {
+        if busy.get_untracked() {
+            return;
+        }
+        let revision = bg.data.with_untracked(|d| d.as_ref().map_or(0, |d| d.revision));
+        let body = json!({
+            "enabled": enabled.get_untracked(),
+            "providerInstance": instance_id.get_untracked().trim(),
+            "model": model.get_untracked().trim(),
+            "revision": revision,
+        });
+        busy.set(true);
+        error.set(String::new());
+        notice.set(String::new());
+        spawn_local(async move {
+            match api::command::<BackgroundSettings>(&format!("{PATH}/background"), body).await {
+                Ok(saved) => {
+                    bg.data.set(Some(saved));
+                    notice.set("Saved background model".into());
+                }
+                Err(msg) => error.set(msg),
+            }
+            busy.set(false);
+        });
+    });
+
+    let eligible = Signal::derive(move || {
+        providers.with(|list| {
+            list.iter()
+                .filter(|p| p.enabled && p.kind != "antigravity")
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+
+    view! {
+        <section class="k-card k-stack" aria-label="Background model">
+            <Section title="Background model"
+                actions=Box::new(move || view! {
+                    <Switch label="Route background memory, summaries, and routing to a dedicated provider".to_owned()
+                        checked=enabled disabled=busy
+                        change=Callback::new(move |on| { notice.set(String::new()); enabled.set(on); }) />
+                }.into_any())>
+                <p class="k-field__hint">"Offload memory extraction, conversation compaction, and routing to a local or OpenAI-compatible endpoint so primary Codex, Claude Code, and Antigravity sessions keep their interactive quota."</p>
+                <div class="k-grid-2">
+                    <label class="k-field">
+                        <span class="k-field__label">"Background provider"</span>
+                        <select class="k-input" prop:value=instance_id
+                            on:change=move |ev| { notice.set(String::new()); instance_id.set(event_target_value(&ev)); }>
+                            <option value="">"Choose a provider…"</option>
+                            <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
+                                let pid = p.id.clone();
+                                let selected = move || instance_id.with(|cur| cur == &pid);
+                                view! { <option value=p.id.clone() selected=selected>{format!("{} ({})", p.display_name, super::kind_label(&p.kind))}</option> }
+                            } />
+                        </select>
+                    </label>
+                    <label class="k-field">
+                        <span class="k-field__label">"Background model ID"</span>
+                        <input class="k-input" list="background-provider-models" placeholder="Select or type a model ID"
+                            prop:value=model
+                            on:input=move |ev| { notice.set(String::new()); model.set(event_target_value(&ev)); } />
+                        <datalist id="background-provider-models">
+                            <For each=move || models.data.with(|d| d.as_ref().map(|m| m.models.clone()).unwrap_or_default())
+                                key=|m| m.clone()
+                                children=move |m| view! { <option value=m></option> } />
+                        </datalist>
+                    </label>
+                </div>
+                <ErrorNotice error=error.into() />
+                <div class="provider-detail-footer">
+                    <span role="status">{notice}</span>
+                    <Button label="Save background model" variant="primary" click=save busy=busy />
+                </div>
+            </Section>
+        </section>
+    }
+}
+
+#[allow(dead_code)]
+fn _keep_envelope(_: Option<Envelope>) {}

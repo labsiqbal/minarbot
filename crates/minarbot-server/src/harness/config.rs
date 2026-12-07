@@ -156,7 +156,7 @@ impl TurnClock {
         }
     }
 
-    pub(super) fn activity(&self) {
+    pub(crate) fn activity(&self) {
         self.deadlines.send_if_modified(|d| {
             let now = ClockInstant::now();
             if d.waiting_since.is_some() || now >= d.next() {

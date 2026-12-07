@@ -29,6 +29,10 @@ pub(crate) struct Model {
 }
 
 impl Model {
+    pub(crate) fn id_str(&self) -> &str {
+        &self.id
+    }
+
     pub(crate) fn new(id: &str, label: &str, preferred: bool) -> Self {
         Self {
             id: id.into(),
@@ -56,6 +60,29 @@ pub(crate) async fn models_for_instance(
     let config = crate::data::provider_instances::launch_config(state, instance_id)?
         .ok_or_else(|| error(404, "Provider instance not found."))?;
     let (runtime, binary, configured_args, configured_environment) = config;
+    if runtime == crate::data::provider_instances::openai::KIND {
+        let catalog =
+            crate::data::provider_instances::openai::discover_models(&configured_environment)
+                .await?;
+        let mut result = response(catalog);
+        let secrets = crate::data::provider_instances::secret_values(state, instance_id)?;
+        if secrets
+            .iter()
+            .filter(|secret| secret.len() >= 8)
+            .any(|secret| result.to_string().contains(secret.as_str()))
+        {
+            return Err(error(
+                502,
+                "The provider returned an invalid model catalog. Check the /models endpoint response.",
+            ));
+        }
+        if let Some(models) = result["catalog"].as_array_mut() {
+            for model in models {
+                model["options"] = json!([]);
+            }
+        }
+        return Ok(result);
+    }
     let account = Account::from_environment(&configured_environment);
     let executable = binary.unwrap_or_else(|| {
         executable(state, &runtime).unwrap_or_else(|| Path::new(&runtime).to_path_buf())

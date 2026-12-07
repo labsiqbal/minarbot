@@ -120,6 +120,9 @@ fn codex_api_provider(home: &std::path::Path) -> Option<String> {
 
 pub(super) fn local_status(row: &Value) -> Value {
     let kind = string(row, "kind");
+    if kind == super::openai::KIND {
+        return super::openai::local_status(row);
+    }
     if !matches!(kind, "codex" | "claude") {
         return json!({"status":"unknown"});
     }

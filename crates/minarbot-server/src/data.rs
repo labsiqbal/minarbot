@@ -286,7 +286,8 @@ pub fn handles(path: &str) -> bool {
                 | "signin"
                 | "sign-in-code"
                 | "models"
-        ] | ["api", "provider-instances", "detected"]
+                | "test"
+        ] | ["api", "provider-instances", "detected" | "background"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
             | ["api", "settings", "library-docs" | "decisions"]
@@ -764,17 +765,12 @@ pub fn routes() -> Router<AppState> {
         .route("/api/sidebar/summary", any(crate::dispatch))
         .route("/api/usage", any(crate::dispatch))
         .route("/api/provider-instances", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/edit", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/update", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/delete", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/refresh", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/sign-in", any(crate::dispatch))
+        .route("/api/provider-instances/detected", any(crate::dispatch))
+        .route("/api/provider-instances/background", any(crate::dispatch))
         .route(
-            "/api/provider-instances/{id}/sign-in-code",
+            "/api/provider-instances/{id}/{action}",
             any(crate::dispatch),
         )
-        .route("/api/provider-instances/detected", any(crate::dispatch))
-        .route("/api/provider-instances/{id}/models", any(crate::dispatch))
         .route("/api/conversations/settings", any(crate::dispatch))
         .route("/api/settings/library-docs", any(crate::dispatch))
         .route("/api/settings/decisions", any(crate::dispatch))

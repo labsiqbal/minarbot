@@ -6,11 +6,14 @@ const CODEX: &str = r#"<svg viewBox="100 100 411 411" aria-hidden="true"><path f
 const CLAUDE: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.304 3.541h-3.672l6.696 16.918H24L17.304 3.541ZM6.696 3.541 0 20.459h3.744l1.369-3.553h7.005l1.369 3.553h3.744L10.536 3.541H6.696Zm-.371 10.223 2.291-5.946 2.292 5.946H6.325Z"/></svg>"#;
 const ANTIGRAVITY: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5c2.2 0 4.13 1.1 5.32 2.77-1.14-.36-2.4-.3-3.55.27A5.9 5.9 0 0 0 12 9.1a5.9 5.9 0 0 0-1.77-3.56 5.12 5.12 0 0 0-3.55-.27A6.34 6.34 0 0 1 12 2.5Zm0 19c-2.2 0-4.13-1.1-5.32-2.77 1.14.36 2.4.3 3.55-.27A5.9 5.9 0 0 0 12 14.9a5.9 5.9 0 0 0 1.77 3.56c1.15.57 2.41.63 3.55.27A6.34 6.34 0 0 1 12 21.5Zm-9.5-9.5c0-2.2 1.1-4.13 2.77-5.32-.36 1.14-.3 2.4.27 3.55A5.9 5.9 0 0 0 9.1 12a5.9 5.9 0 0 0-3.56 1.77c-.57 1.15-.63 2.41-.27 3.55A6.34 6.34 0 0 1 2.5 12Zm19 0c0 2.2-1.1 4.13-2.77 5.32.36-1.14.3-2.4-.27-3.55A5.9 5.9 0 0 0 14.9 12a5.9 5.9 0 0 0 3.56-1.77c.57-1.15.63-2.41.27-3.55A6.34 6.34 0 0 1 21.5 12Z"/></svg>"#;
 
+const OPENAI_COMPATIBLE: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 4a3 3 0 0 0-3 3v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3H5Zm1 3.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM5 13a3 3 0 0 0-3 3v1a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-1a3 3 0 0 0-3-3H5Zm1 2.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg>"#;
+
 fn mark(kind: &str) -> &'static str {
     match kind {
         "codex" => CODEX,
         "claude" => CLAUDE,
         "antigravity" => ANTIGRAVITY,
+        "openai-compatible" => OPENAI_COMPATIBLE,
         _ => "",
     }
 }

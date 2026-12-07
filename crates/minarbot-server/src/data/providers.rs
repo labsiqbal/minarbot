@@ -45,6 +45,51 @@ pub struct Account {
     pub source: &'static str,
 }
 
+pub fn openai_address(base: &str) -> crate::db::Result<url::Url> {
+    let url = url::Url::parse(base)
+        .map_err(|_| "Invalid OpenAI-compatible Base URL. Use an absolute URL.")?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.scheme(), "https" | "http")
+    {
+        return Err("Invalid OpenAI-compatible Base URL.".into());
+    }
+    let Some(host) = url.host() else {
+        return Err("Invalid OpenAI-compatible Base URL.".into());
+    };
+    let private_or_local = match host {
+        url::Host::Ipv4(ip) => {
+            if ip.is_link_local() {
+                return Err("Link-local addresses are not permitted.".into());
+            }
+            let oct = ip.octets();
+            ip.is_loopback() || ip.is_private() || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+        }
+        url::Host::Ipv6(ip) => {
+            if ip.is_unicast_link_local() {
+                return Err("Link-local addresses are not permitted.".into());
+            }
+            ip.is_loopback() || ip.is_unique_local()
+        }
+        url::Host::Domain(domain) => {
+            let d = domain.to_ascii_lowercase();
+            if d == "metadata.google.internal" {
+                return Err("Cloud metadata hosts are not permitted.".into());
+            }
+            d == "localhost"
+                || d.ends_with(".localhost")
+                || d.ends_with(".local")
+                || d.ends_with(".ts.net")
+        }
+    };
+    if url.scheme() == "http" && !private_or_local {
+        return Err("Public OpenAI-compatible endpoints must use HTTPS.".into());
+    }
+    Ok(url)
+}
+
 pub fn address(base: &str) -> crate::db::Result<url::Url> {
     let url = url::Url::parse(base)
         .map_err(|_| "Invalid provider instance address. Use an absolute URL.")?;
@@ -199,6 +244,29 @@ pub(crate) fn format_timeout(timeout: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openai_address_allows_https_and_private_http_but_blocks_link_local() {
+        for ok_url in [
+            "http://127.0.0.1:8000/v1",
+            "http://localhost:11434/v1",
+            "http://192.168.1.25:8000/v1",
+            "http://100.101.102.103:8000/v1",
+            "http://nuc.tailcf7779.ts.net:8000/v1",
+            "https://openrouter.ai/api/v1",
+        ] {
+            assert!(openai_address(ok_url).is_ok(), "{ok_url}");
+        }
+        for bad_url in [
+            "http://openrouter.ai/api/v1",
+            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.169.254/v1",
+            "https://user:pass@openrouter.ai/api/v1",
+            "https://openrouter.ai/api/v1?key=secret",
+        ] {
+            assert!(openai_address(bad_url).is_err(), "{bad_url}");
+        }
+    }
 
     #[test]
     fn provider_address_rejects_credentials_and_public_http() {

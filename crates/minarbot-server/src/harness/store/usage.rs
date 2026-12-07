@@ -39,6 +39,26 @@ impl std::ops::Sub for Usage {
 }
 
 impl Usage {
+    /// OpenAI `/v1/chat/completions` usage (`prompt_tokens` includes cached tokens).
+    pub(super) fn openai(usage: &Value) -> Option<Usage> {
+        let input = usage["prompt_tokens"]
+            .as_i64()
+            .or_else(|| usage["input_tokens"].as_i64())?;
+        let output = usage["completion_tokens"]
+            .as_i64()
+            .or_else(|| usage["output_tokens"].as_i64())?;
+        let cache_read = usage["prompt_tokens_details"]["cached_tokens"]
+            .as_i64()
+            .or_else(|| usage["cache_read_input_tokens"].as_i64())
+            .unwrap_or(0);
+        Some(Usage {
+            input,
+            output,
+            cache_read,
+            cache_write: 0,
+        })
+    }
+
     /// Claude Code's `result` sums the prompt's model calls. Its input count
     /// excludes cache reads and writes.
     pub(super) fn claude(usage: &Value) -> Option<Usage> {
