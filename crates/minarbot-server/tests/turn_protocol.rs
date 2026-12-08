@@ -161,7 +161,7 @@ async fn seeded_sse_frames_wake_after_visibility_and_file_lane_commits() -> Resu
             "INSERT INTO provider_streams VALUES(?,'Saved answer')",
             [call],
         )?;
-        db.execute("INSERT INTO provider_stream_segments VALUES(?,0,'text-0','text','Saved answer','',1,3)", [call])?;
+        db.execute("INSERT INTO provider_stream_segments(call,ordinal,id,kind,text,state,final,revision) VALUES(?,0,'text-0','text','Saved answer','',1,3)", [call])?;
         call
     };
     let app = root.start(json!({})).await?;

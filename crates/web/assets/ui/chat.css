@@ -240,6 +240,13 @@
 .turn-activity__header { display: flex; align-items: center; border-bottom: 1px solid var(--color-border-secondary); }
 .turn-activity__header > .k-collapsible__trigger { flex: 1; min-width: 0; }
 .turn-activity__header > .activity-label { padding: 4px 4px 8px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.turn-timeline { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.turn-timeline[hidden] { display: none; }
+.timeline-work-row { margin-bottom: 0; }
+.timeline-work > .turn-activity__header { border-bottom: 0; }
+.timeline-work > .turn-activity__header > .k-collapsible__trigger { padding: 2px 4px; min-height: 24px; color: var(--color-text-secondary); }
+.timeline-commentary { width: 100%; font-size: var(--text-message); line-height: 1.625; overflow-wrap: anywhere; }
+.timeline-commentary .legacy { font-size: inherit; line-height: inherit; color: inherit; }
 .composer__toolbar > .k-select { width: auto; max-width: 180px; }
 
 .fork-history { width: 100%; opacity: .72; }

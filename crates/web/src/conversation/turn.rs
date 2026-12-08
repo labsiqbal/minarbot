@@ -4,6 +4,10 @@ pub(super) fn body(text: String, base: String) -> impl IntoView {
     view! { <div class="markdown" inner_html=markdown(&text, &base, None)></div> }
 }
 
+pub(super) fn body_reply(text: String, base: String) -> impl IntoView {
+    view! { <div class="markdown" inner_html=markdown_reply(&text, &base, None)></div> }
+}
+
 /// A readable name for a tool step: a shell command or file edit by its
 /// action, any other tool by its own name in sentence case.
 pub(super) fn step_title(name: &str) -> String {
@@ -211,6 +215,7 @@ pub(super) fn turn_view(
     let inspect = move |_| chat.inspect(inspect_id.clone());
     let inspect_icon = StoredValue::new(icons.inspect.clone());
     let inspect = Callback::new(inspect);
+    let chevron = StoredValue::new(icons.chevron.clone());
     let computer_wait = Memo::new(move |_| {
         row.with(|turn| {
             let wait = turn.computer_wait.clone()?;
@@ -224,18 +229,39 @@ pub(super) fn turn_view(
             Some((wait, turn.agent.clone(), name))
         })
     });
+    let timeline = Memo::new(move |_| {
+        if room_root() {
+            return Vec::new();
+        }
+        row.with(timeline::build)
+    });
+    let has_work_groups = Memo::new(move |_| {
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .any(|block| matches!(block, timeline::TimelineBlock::Work(_)))
+        })
+    });
+    let timeline_keys = Memo::new(move |_| {
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final))
+                .map(timeline::TimelineBlock::key)
+                .collect::<Vec<_>>()
+        })
+    });
     let answer = Memo::new(move |_| {
         if room_root() {
             return String::new();
         }
-        row.with(|turn| {
-            turn.reply
-                .clone()
-                .or_else(|| {
-                    (turn.streaming() || turn.status == "cancelled")
-                        .then_some(turn.partial.as_ref())
-                        .flatten()
-                        .map(|partial| partial.text.clone())
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .rev()
+                .find_map(|block| match block {
+                    timeline::TimelineBlock::Commentary(c) if c.is_final => Some(c.text.clone()),
+                    _ => None,
                 })
                 .unwrap_or_default()
         })
@@ -250,93 +276,6 @@ pub(super) fn turn_view(
                 .into_iter()
                 .enumerate()
                 .collect::<Vec<_>>()
-        })
-    });
-    let activity = Memo::new(move |_| {
-        if room_root() {
-            return Vec::new();
-        }
-        row.with(|turn| {
-            let mut steps = turn
-                .activity
-                .stream
-                .iter()
-                .filter(|step| {
-                    step.finished == 0
-                        && !step.text.is_empty()
-                        && (step.kind == "tool"
-                            || !turn.partial.as_ref().is_some_and(|p| {
-                                p.seq == step.seq && p.segment.as_deref() == Some(step.id.as_str())
-                            }))
-                })
-                .map(|step| match step.kind.as_str() {
-                    "tool" => (false, step_title(&step.text)),
-                    kind => (kind == "text", step.text.clone()),
-                })
-                .collect::<Vec<_>>();
-            if turn.room.is_none() {
-                if let Some(routing) = turn.routing.as_deref() {
-                    let label = match routing {
-                        "pending" => "Selecting recipient".into(),
-                        "clarify" => "Requested routing clarification".into(),
-                        "none" => "No task needed".into(),
-                        "released" => "Waiting for an available recipient".into(),
-                        _ => format!(
-                            "Recipient selected: {}",
-                            turn.agent_name.as_deref().unwrap_or("Agent")
-                        ),
-                    };
-                    steps.push((false, label));
-                } else if turn.recipient.is_some() {
-                    steps.push((
-                        false,
-                        format!(
-                            "Recipient selected: {}",
-                            turn.agent_name.as_deref().unwrap_or("Agent")
-                        ),
-                    ));
-                }
-            }
-            if let Some(model) = &turn.activity.fallback_model {
-                steps.push((false, format!("Fallback model used: {model}")));
-            }
-            steps.extend(turn.coordination.iter().map(|action| {
-                let owner = action["owner_name"].as_str().unwrap_or("Agent");
-                let target = action["target_name"].as_str().unwrap_or("Agent");
-                let verb = if action["kind"] == "delegate_task" {
-                    "delegated to"
-                } else {
-                    "transferred to"
-                };
-                (false, format!("{owner} {verb} {target}"))
-            }));
-            for tool in turn.activity.tools.iter().chain(&turn.activity.harness) {
-                let name = tool["name"].as_str().unwrap_or_default();
-                if name.is_empty()
-                    || matches!(
-                        name,
-                        "userMessage"
-                            | "agentMessage"
-                            | "assistantMessage"
-                            | "reasoning"
-                            | "plan"
-                            | "contextCompaction"
-                            | "verificationReminder"
-                    )
-                {
-                    continue;
-                }
-                let title = tool["title"]
-                    .as_str()
-                    .filter(|title| !title.is_empty())
-                    .map_or_else(|| step_title(name), str::to_owned);
-                if !steps.iter().any(|(prose, text)| {
-                    !prose && (text == name || *text == title || *text == step_title(name))
-                }) {
-                    steps.push((false, title));
-                }
-            }
-            steps
         })
     });
     let prompt = Memo::new(move |_| row.with(|turn| turn.text.clone()));
@@ -422,48 +361,22 @@ pub(super) fn turn_view(
                     <div class="agent-identity" hidden=move || chat.config.with_value(|config| !config.channel || config.members.len() < 2)>
                         <strong class="message-name">{move || row.with(|turn| turn.agent_name.clone()).unwrap_or_else(|| chat.config.with_value(|c| c.name.clone()))}</strong>
                     </div>
-                    <div class="turn-activity">
-                        {move || {
-                            if activity.with(Vec::is_empty) {
-                                view! {
-                                    <div class="turn-activity__header">
-                                        <span class="activity-label">
-                                            <span class="activity-working" aria-hidden="true" hidden=move || !working()></span>
-                                            {move || row.with(|turn| activity_label(turn, now.get()))}
-                                        </span>
-                                        <button type="button" class="link-btn link-btn--small turn-activity__inspect" aria-label="Inspect run" hidden=move || !failed() on:click=move |event| inspect.run(event)>"Inspect"</button>
-                                    </div>
-                                }.into_any()
-                            } else {
-                                view! {
-                                    <details class="turn-activity__details">
-                                        <summary class="turn-activity__header" role="button">
-                                            <span class="k-collapsible__trigger">
-                                            <span class="activity-label">
-                                                <span class="activity-working" aria-hidden="true" hidden=move || !working()></span>
-                                                {move || row.with(|turn| activity_label(turn, now.get()))}
-                                            </span>
-                                            <span class="appearance-icon k-collapsible__chev" inner_html=icons.chevron.clone()></span>
-                                            </span>
-                                        </summary>
-                                        <ol class="activity-list" aria-label="Turn activity">
-                                            {move || activity.get().into_iter().map(|(prose, text)| {
-                                                if prose {
-                                                    view! { <li><div class="legacy">{body(text, chat.base())}</div></li> }.into_any()
-                                                } else {
-                                                    view! { <li><span>{text}</span></li> }.into_any()
-                                                }
-                                            }).collect_view()}
-                                        </ol>
-                                    </details>
-                                }.into_any()
-                            }
-                        }}
-                        <button type="button" class="link-btn link-btn--small conversation-inspect" aria-label="Inspect run" title="Inspect run"
-                            hidden=move || failed() && activity.with(Vec::is_empty) on:click=move |event| inspect.run(event)>
-                            <span class="appearance-icon" inner_html=inspect_icon.get_value()></span>
-                        </button>
-                    </div>
+                    <Show when=move || !has_work_groups.get()>
+                        <div class="turn-activity">
+                            <div class="turn-activity__header">
+                                <span class="activity-label">
+                                    <span class="activity-working" aria-hidden="true" hidden=move || !working()></span>
+                                    {move || row.with(|turn| activity_label(turn, now.get()))}
+                                </span>
+                                <button type="button" class="link-btn link-btn--small turn-activity__inspect" aria-label="Inspect run" hidden=move || !failed() on:click=move |event| inspect.run(event)>"Inspect"</button>
+                            </div>
+                            <button type="button" class="link-btn link-btn--small conversation-inspect" aria-label="Inspect run" title="Inspect run"
+                                hidden=failed on:click=move |event| inspect.run(event)>
+                                <span class="appearance-icon" inner_html=inspect_icon.get_value()></span>
+                            </button>
+                        </div>
+                    </Show>
+                    {render_timeline(timeline, timeline_keys, row, now, Some((inspect, inspect_icon)), chevron, text_base.clone())}
                     <div class="message-body" hidden=move || answer.with(String::is_empty) && outputs.with(Vec::is_empty) && row.with(|turn| turn.html.is_empty() && turn.apps.is_empty() && turn.components.is_empty() && turn.error.is_none() && turn.dispatch_label.is_none() && turn.approval_subject().is_none() && turn.events.is_empty() && turn.waiting_for.is_none())>
                         {panels::rich_replies(chat, row)}
                         {move || row.with(|turn| (turn.dispatch_mode.as_deref() == Some("steer") && turn.active())
@@ -477,7 +390,7 @@ pub(super) fn turn_view(
                                 <For each=move || blocks.get() key=|(index, block): &(usize, String)| (*index, block.clone())
                                     children=move |(_, block)| {
                                         let scope = text_base.clone();
-                                        view! { <div class="markdown" inner_html=move || markdown(&block, &scope, serde_json::to_string(&outputs.get()).ok().as_deref())></div> }
+                                        view! { <div class="markdown" inner_html=move || markdown_reply(&block, &scope, serde_json::to_string(&outputs.get()).ok().as_deref())></div> }
                                     } />
                             </div>
                             <span class="stream-caret" aria-hidden="true" hidden=move || !streaming.get()></span>
@@ -525,4 +438,154 @@ pub(super) fn turn_view(
             </div>
         </article>
     }.into_any()
+}
+
+pub(super) fn render_timeline(
+    timeline: Memo<Vec<timeline::TimelineBlock>>,
+    keys: Memo<Vec<String>>,
+    row: RwSignal<Turn>,
+    now: RwSignal<f64>,
+    inspect: Option<(Callback<web_sys::MouseEvent>, StoredValue<String>)>,
+    chevron: StoredValue<String>,
+    scope: String,
+) -> impl IntoView {
+    let first_work_key = move || {
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .find_map(|block| matches!(block, timeline::TimelineBlock::Work(_)).then(|| block.key()))
+        })
+    };
+    let last_work_key = move || {
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .rev()
+                .find_map(|block| matches!(block, timeline::TimelineBlock::Work(_)).then(|| block.key()))
+        })
+    };
+    view! {
+        <div class="turn-timeline" hidden=move || keys.with(Vec::is_empty)>
+            <For each=move || keys.get() key=|key| key.clone()
+                children=move |key| {
+                    if key.starts_with("work:") {
+                        let work_key = StoredValue::new(key);
+                        let with_group = move |f: &dyn Fn(&timeline::WorkGroup) -> String| {
+                            let wk = work_key.get_value();
+                            timeline.with(|blocks| {
+                                blocks
+                                    .iter()
+                                    .find_map(|block| match block {
+                                        timeline::TimelineBlock::Work(g) if block.key() == wk => {
+                                            Some(f(g))
+                                        }
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default()
+                            })
+                        };
+                        let live_group = move || {
+                            let wk = work_key.get_value();
+                            timeline.with(|blocks| {
+                                blocks.iter().any(|block| {
+                                    matches!(
+                                        block,
+                                        timeline::TimelineBlock::Work(g)
+                                            if block.key() == wk
+                                                && g.live
+                                                && row.with(|turn| turn.status == "running" && turn.live_activity())
+                                    )
+                                })
+                            })
+                        };
+                        let steps_view = move || {
+                            let wk = work_key.get_value();
+                            timeline.with(|blocks| {
+                                blocks.iter().find_map(|block| match block {
+                                    timeline::TimelineBlock::Work(g) if block.key() == wk => Some(
+                                        g.steps
+                                            .iter()
+                                            .map(|step| {
+                                                let summary = step.summary.clone();
+                                                let title = step.title.clone();
+                                                view! { <li><span title=summary>{title}</span></li> }
+                                            })
+                                            .collect_view(),
+                                    ),
+                                    _ => None,
+                                })
+                            })
+                        };
+                        view! {
+                            <div class="turn-activity timeline-work-row">
+                                <details class="turn-activity__details timeline-work">
+                                    <summary class="turn-activity__header" role="button">
+                                        <span class="k-collapsible__trigger">
+                                            <span class="activity-label">
+                                                <span class="activity-working" aria-hidden="true" hidden=move || !live_group()></span>
+                                                {move || with_group(&|g| {
+                                                    let is_last = last_work_key().as_deref() == Some(work_key.get_value().as_str());
+                                                    row.with(|turn| timeline::group_label(turn, g, is_last, now.get()))
+                                                })}
+                                            </span>
+                                            <span class="appearance-icon k-collapsible__chev" inner_html=chevron.get_value()></span>
+                                        </span>
+                                    </summary>
+                                    <ol class="activity-list" aria-label="Turn activity">
+                                        {steps_view}
+                                    </ol>
+                                </details>
+                                {inspect.map(|(inspect_cb, inspect_icon)| {
+                                    view! {
+                                        <button type="button" class="link-btn link-btn--small conversation-inspect" aria-label="Inspect run" title="Inspect run"
+                                            hidden=move || first_work_key().as_deref() != Some(work_key.get_value().as_str())
+                                            on:click=move |event| inspect_cb.run(event)>
+                                            <span class="appearance-icon" inner_html=inspect_icon.get_value()></span>
+                                        </button>
+                                    }
+                                })}
+                            </div>
+                        }.into_any()
+                    } else {
+                        let comment_key = key.clone();
+                        let scope = scope.clone();
+                        let text = move || {
+                            timeline.with(|blocks| {
+                                blocks
+                                    .iter()
+                                    .find_map(|block| match block {
+                                        timeline::TimelineBlock::Commentary(c)
+                                            if block.key() == comment_key =>
+                                        {
+                                            Some(markdown_reply(&c.text, &scope, None))
+                                        }
+                                        _ => None,
+                                    })
+                                    .unwrap_or_default()
+                            })
+                        };
+                        let caret_key = key.clone();
+                        let streaming = move || {
+                            timeline.with(|blocks| {
+                                blocks.iter().any(|block| {
+                                    matches!(
+                                        block,
+                                        timeline::TimelineBlock::Commentary(c)
+                                            if block.key() == caret_key && c.streaming
+                                    )
+                                })
+                            })
+                        };
+                        view! {
+                            <div class="timeline-commentary">
+                                <div class="legacy stream-markdown">
+                                    <div class="markdown" inner_html=text></div>
+                                </div>
+                                <span class="stream-caret" aria-hidden="true" hidden=move || !streaming()></span>
+                            </div>
+                        }.into_any()
+                    }
+                } />
+        </div>
+    }
 }

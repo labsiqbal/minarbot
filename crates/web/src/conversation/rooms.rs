@@ -497,11 +497,44 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
                 .and_then(|item| item.text.clone())
         })
     });
+    let timeline = Memo::new(move |_| row.with(timeline::build));
+    let has_interleaved = Memo::new(move |_| {
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .any(|block| matches!(block, timeline::TimelineBlock::Commentary(c) if !c.is_final))
+        })
+    });
+    let timeline_keys = Memo::new(move |_| {
+        if !has_interleaved.get() {
+            return Vec::new();
+        }
+        timeline.with(|blocks| {
+            blocks
+                .iter()
+                .filter(|block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final))
+                .map(timeline::TimelineBlock::key)
+                .collect::<Vec<_>>()
+        })
+    });
     let text = Memo::new(move |_| {
-        answer
-            .get()
-            .or_else(|| row.with(|turn| turn.partial.as_ref().map(|partial| partial.text.clone())))
-            .unwrap_or_default()
+        if has_interleaved.get() {
+            timeline.with(|blocks| {
+                blocks
+                    .iter()
+                    .rev()
+                    .find_map(|block| match block {
+                        timeline::TimelineBlock::Commentary(c) if c.is_final => Some(c.text.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            })
+        } else {
+            answer
+                .get()
+                .or_else(|| row.with(|turn| turn.partial.as_ref().map(|partial| partial.text.clone())))
+                .unwrap_or_default()
+        }
     });
     let blocks = Memo::new(move |_| {
         text.with(|text| {
@@ -585,10 +618,11 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
                 </div>
             </Show>
             {panels::rich_replies(chat, row)}
+            {turn::render_timeline(timeline, timeline_keys, row, now, None, chevron, base.get_value())}
             <Show when=move || !text.with(String::is_empty)><div class="message-body" aria-label=result_name>
                 <div class="legacy stream-markdown">
                     <For each=move || blocks.get() key=|(index, text)| (*index, text.clone())
-                        children=move |(_, text)| body(text, base.get_value()) />
+                        children=move |(_, text)| turn::body_reply(text, base.get_value()) />
                 </div>
             </div></Show>
             {move || row.with(|turn| turn.generated.clone()).into_iter().filter(|file| !file.deleted).map(|file| attachment(file, base.get_value())).collect_view()}

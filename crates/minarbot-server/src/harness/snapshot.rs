@@ -176,7 +176,7 @@ impl Snapshot {
                      ON CONFLICT(turn,id) DO UPDATE SET started=coalesce(started,excluded.started),
                      finished=coalesce(excluded.finished,finished),arguments=coalesce(excluded.arguments,arguments),
                      result=coalesce(excluded.result,result),failed=max(failed,excluded.failed)",
-                    rusqlite::params![self.turn, id, (!terminal).then_some(&now), terminal.then_some(&now), arguments, result, failed],
+                    rusqlite::params![self.turn, id, Some(&now), terminal.then_some(&now), arguments, result, failed],
                 )?;
                 Ok(())
             })?;
@@ -193,13 +193,14 @@ impl Snapshot {
         self.revision += 1;
         let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
+        let now = crate::data::iso(db, self.state.config.now())?;
         transaction(db, || {
             for index in &self.dirty {
                 let s = &self.segments[*index];
                 // Only streaming text can end in the start of a secret; a tool
                 // name arrives whole.
                 let streaming = s["kind"] == "text" && s["final"] != 1;
-                db.execute("INSERT INTO provider_stream_segments VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(call,ordinal) DO UPDATE SET text=excluded.text,state=excluded.state,final=excluded.final,revision=excluded.revision",rusqlite::params![self.call,*index as i64,string(s,"id"),string(s,"kind"),redact(string(s,"text"),&self.secrets,streaming),string(s,"state"),s["final"].as_i64(),self.revision])?;
+                db.execute("INSERT INTO provider_stream_segments(call,ordinal,id,kind,text,state,final,revision,started,finished) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call,ordinal) DO UPDATE SET text=excluded.text,state=excluded.state,final=excluded.final,revision=excluded.revision,started=coalesce(provider_stream_segments.started,excluded.started),finished=excluded.finished",rusqlite::params![self.call,*index as i64,string(s,"id"),string(s,"kind"),redact(string(s,"text"),&self.secrets,streaming),string(s,"state"),s["final"].as_i64(),self.revision,&now,&now])?;
             }
             db.execute("INSERT INTO provider_streams VALUES(?,?) ON CONFLICT(call) DO UPDATE SET text=excluded.text",rusqlite::params![self.call,redact(self.current(),&self.secrets,self.segments.last().is_none_or(|s|s["final"]!=1))])?;
             Ok(())
