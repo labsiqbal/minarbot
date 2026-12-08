@@ -21,6 +21,39 @@ fn fail(db: &Connection, id: &str, reason: &str) -> Result<()> {
     )?;
     Ok(())
 }
+fn clamp_title(text: &str) -> String {
+    let mut count = 0;
+    text.chars()
+        .take_while(|c| {
+            count += c.len_utf16();
+            count <= 80
+        })
+        .collect()
+}
+fn thread_name(db: &Connection, run: &Value, step_id: &str) -> String {
+    let workflow_name = one(
+        db,
+        "SELECT name FROM workflows WHERE id=?",
+        [string(run, "workflow")],
+    )
+    .ok()
+    .flatten()
+    .and_then(|row| {
+        row["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    });
+    let step_id = step_id.trim();
+    let title = match (workflow_name, !step_id.is_empty()) {
+        (Some(name), true) => format!("Workflow · {name} ({step_id})"),
+        (Some(name), false) => format!("Workflow · {name}"),
+        (None, true) => format!("Workflow · ({step_id})"),
+        (None, false) => "Workflow".to_owned(),
+    };
+    clamp_title(&title)
+}
 fn step(
     state: &AppState,
     db: &Connection,
@@ -55,7 +88,8 @@ fn step(
             },
         ));
     }
-    let (turn, _) = enqueue(state, db, agent, "Workflow", &prompt)?;
+    let title = thread_name(db, run, string(n, "id"));
+    let (turn, _) = enqueue(state, db, agent, &title, &prompt)?;
     db.execute("INSERT INTO workflow_steps(run,seq,node,turn,model,status,settings,parallel_group,parallel_branch) VALUES(?,?,?,?,?,'waiting',?,?,?)",params![string(run,"id"),seq,string(n,"id"),turn,if n["kind"]=="agent"{None}else{n["model"].as_str()},n.to_string(),group,branch])?;
     Ok(())
 }
@@ -243,13 +277,9 @@ pub fn retry(state: &AppState, db: &Connection, run: &Value, v: &Value) -> Resul
             if r["status"] != "done" {
                 seq += 1;
                 step = seq;
-                let (turn, _) = enqueue(
-                    state,
-                    db,
-                    string(&r, "agent"),
-                    "Workflow",
-                    string(&r, "text"),
-                )?;
+                let title = thread_name(db, run, string(&n, "id"));
+                let (turn, _) =
+                    enqueue(state, db, string(&r, "agent"), &title, string(&r, "text"))?;
                 db.execute("INSERT INTO workflow_steps(run,seq,node,turn,model,status,settings,parallel_group,parallel_branch) VALUES(?,?,?,?,?,'waiting',?,?,?)",params![id,step,string(&n,"id"),turn,r["model"].as_str(),r["settings"].as_str(),group,r["branch"].as_i64()])?;
             }
             db.execute(

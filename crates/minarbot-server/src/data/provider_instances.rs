@@ -13,6 +13,7 @@ use std::{
 mod auth;
 mod background;
 pub(crate) mod openai;
+pub(crate) use auth::default_instance;
 pub(crate) use background::background_target;
 
 const KINDS: &[&str] = &["codex", "claude", "antigravity", "openai-compatible"];
@@ -121,10 +122,6 @@ fn parse_environment(value: Option<&Value>, fallback: &str) -> Result<Vec<Value>
         result.push(json!({"name":name,"value":raw,"secret":secret,"valueRedacted":entry["valueRedacted"] == true}));
     }
     Ok(result)
-}
-
-fn default_name(kind: &str) -> String {
-    harness::label(kind).to_owned()
 }
 
 fn secret_environment(
@@ -605,7 +602,7 @@ async fn save(
         return Err(error(400, "Field kind is not supported."));
     }
     let default_display_name = previous.as_ref().map_or_else(
-        || default_name(&kind),
+        || harness::label(&kind).to_owned(),
         |v| string(v, "display_name").to_owned(),
     );
     let name = parse_text(body, "displayName", 80, &default_display_name)?;
@@ -654,6 +651,9 @@ async fn save(
         body.get("environment"),
         previous.as_ref().map_or("[]", |v| string(v, "environment")),
     )?;
+    // Validate OpenAI-compatible Base URL scheme and host before persisting
+    // the provider instance environment.
+    openai::validate_environment(&kind, &env)?;
     let env = secret_environment(
         state,
         id,

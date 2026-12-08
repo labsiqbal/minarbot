@@ -118,6 +118,38 @@ fn codex_api_provider(home: &std::path::Path) -> Option<String> {
     })
 }
 
+pub(crate) fn default_instance(
+    state: &AppState,
+    db: &rusqlite::Connection,
+) -> Result<Option<String>> {
+    let rows = crate::data::all(
+        db,
+        &format!(
+            "{} WHERE enabled=1 ORDER BY CASE kind WHEN 'codex' THEN 0 WHEN 'claude' THEN 1 ELSE 2 END,rowid",
+            super::SELECT
+        ),
+        [],
+    )?;
+    let installed = |row: &Value| {
+        let kind = string(row, "kind");
+        if kind == super::openai::KIND {
+            super::openai::ready_row(row)
+        } else {
+            !string(row, "binary_path").is_empty() || harness::executable(state, kind).is_some()
+        }
+    };
+    let authenticated = |row: &Value| {
+        (state.config.harness.test_mode && string(row, "id") == "codex-test-gateway")
+            || local_status(row)["status"] == "authenticated"
+    };
+    Ok(rows
+        .iter()
+        .find(|row| installed(row) && authenticated(row))
+        .or_else(|| rows.iter().find(|row| installed(row)))
+        .or_else(|| rows.first())
+        .map(|row| string(row, "id").to_owned()))
+}
+
 pub(super) fn local_status(row: &Value) -> Value {
     let kind = string(row, "kind");
     if kind == super::openai::KIND {

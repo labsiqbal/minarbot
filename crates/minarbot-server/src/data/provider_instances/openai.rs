@@ -237,6 +237,22 @@ fn has_api_key(row: &Value) -> bool {
     })
 }
 
+pub(super) fn validate_environment(kind: &str, env: &[Value]) -> Result<()> {
+    let base = env
+        .iter()
+        .find(|entry| string(entry, "name") == ENV_BASE_URL)
+        .map(|entry| string(entry, "value").trim());
+    if let Some(raw) = base.filter(|s| !s.is_empty()) {
+        providers::openai_address(raw).map_err(|reason| error(400, reason.to_string()))?;
+    } else if kind == KIND {
+        return Err(error(
+            400,
+            "Base URL is required for OpenAI-compatible providers (use http:// or https://).",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn local_status(row: &Value) -> Value {
     let Some(base) = raw_env(row, ENV_BASE_URL) else {
         return json!({

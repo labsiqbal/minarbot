@@ -245,17 +245,13 @@ fn test_runtime_instance(state: &AppState, db: &Connection, v: &Value) -> Result
     )?;
     Ok(Some(id.to_owned()))
 }
+/// Resolves the default provider instance when creating or importing an agent
+/// without an explicit `providerInstance`, preferring an enabled and
+/// authenticated provider instance before falling back to installed binaries
+/// on `PATH` and finally the first enabled instance in the database.
 fn default_provider_instance(state: &AppState, db: &Connection) -> Result<Option<String>> {
-    let rows = all(
-        db,
-        "SELECT id,kind FROM provider_instances WHERE enabled=1 ORDER BY CASE kind WHEN 'codex' THEN 0 WHEN 'claude' THEN 1 ELSE 2 END,rowid",
-        [],
-    )?;
-    Ok(rows
-        .iter()
-        .find(|row| executable(state, string(row, "kind")).is_some())
-        .or_else(|| rows.first())
-        .map(|row| string(row, "id").to_owned()))
+    // Delegate to provider_instances so local auth metadata is checked.
+    super::provider_instances::default_instance(state, db)
 }
 fn bounds(v: &Value) -> Result<()> {
     if v.get("threadLimit").is_some_and(|v| !integer(v, 1, 32)) {
@@ -888,6 +884,10 @@ mod tests {
                 json!({"queue": true, "restart": true, "steer": steer})
             );
         }
+        assert_eq!(
+            capabilities("openai-compatible"),
+            json!({"queue": true, "restart": true, "steer": false})
+        );
         Ok(())
     }
 }

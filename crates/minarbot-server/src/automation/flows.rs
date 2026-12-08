@@ -216,7 +216,38 @@ pub fn settle(state: &AppState, db: &Connection) -> Result<()> {
                 let mut data=Vec::new();for r in inputs {let name=data::agents::read(db,string(r,"agent"))?["name"].clone();data.push(json!({"agent":r["agent"],"status":r["status"],"text":r["result"],"name":name}));}
                 let text=format!("Continue this routine flow using the completed upstream results. Failed inputs are context, not successful work. Follow your own instructions and permissions.\n\n{}",json!(data));
                 if text.len()>256*1024{db.execute("UPDATE flow_steps SET status='failed',result='Combined flow input exceeds 256 KiB. Summarize source results before starting a new flow.' WHERE root_turn=? AND agent=?",[root,agent])?;continue;}
-                let (turn,_)=enqueue(state,db,agent,"Routine flow",&text)?;db.execute("UPDATE flow_steps SET turn=?,status='queued' WHERE root_turn=? AND agent=?",params![turn,root,agent])?;changed=true;
+                let routine_name = one(
+                    db,
+                    "SELECT name FROM routines WHERE id=?",
+                    [string(&run, "routine")],
+                )
+                .ok()
+                .flatten()
+                .and_then(|row| {
+                    row["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                });
+                let raw_title = match routine_name {
+                    Some(name) => format!("Flow · {name}"),
+                    None => "Routine flow".to_owned(),
+                };
+                let mut count = 0;
+                let title: String = raw_title
+                    .chars()
+                    .take_while(|c| {
+                        count += c.len_utf16();
+                        count <= 80
+                    })
+                    .collect();
+                let (turn, _) = enqueue(state, db, agent, &title, &text)?;
+                db.execute(
+                    "UPDATE flow_steps SET turn=?,status='queued' WHERE root_turn=? AND agent=?",
+                    params![turn, root, agent],
+                )?;
+                changed = true;
             }
 if !changed{break;}
         }

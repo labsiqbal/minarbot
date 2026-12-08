@@ -28,7 +28,17 @@ fn id(v: &Value) -> Result<String> {
 fn edges(n: &Value) -> Vec<&str> {
     match string(n, "kind") {
         "output" => vec![],
-        "approval" => vec![string(n, "yes")],
+        "approval" => {
+            let mut out = vec![string(n, "yes")];
+            if let Some(no) = n
+                .get("no")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                out.push(no);
+            }
+            out
+        }
         "condition" => vec![string(n, "yes"), string(n, "no")],
         _ => vec![string(n, "next")],
     }
@@ -153,8 +163,10 @@ pub fn validate_scope(db: &Connection, g: &Value, project: Option<&str>) -> Resu
             "approval" => {
                 keys(n, &["id", "kind", "prompt", "yes", "no"])?;
                 let mut x = json!({"id":name,"kind":kind,"prompt":text(&n["prompt"],4000,false)?,"yes":id(&n["yes"])?});
-                if n.get("no").is_some() {
-                    x["no"] = json!(id(&n["no"])?);
+                if let Some(no) = n.get("no") {
+                    if !no.is_null() && no.as_str() != Some("") {
+                        x["no"] = json!(id(no)?);
+                    }
                 }
                 x
             }
@@ -243,7 +255,12 @@ pub fn transition(n: &Value, result: &str) -> Result<String> {
         "equals" => result == string(n, "value"),
         "contains" => result.contains(string(n, "value")),
         _ => {
-            let v = result.trim().to_lowercase();
+            let v = result
+                .trim_matches(|c: char| {
+                    c.is_whitespace()
+                        || matches!(c, '.' | '!' | ',' | ':' | ';' | '"' | '\'' | '*' | '`')
+                })
+                .to_lowercase();
             if !["yes", "no"].contains(&v.as_str()) {
                 return Err(error(400, "Model condition must answer yes or no."));
             }
@@ -268,6 +285,49 @@ mod tests {
         assert_eq!(transition(&contains, "DATA")?, "yes");
         contains["value"] = json!("a");
         assert_eq!(transition(&contains, "DATA")?, "no");
+        Ok(())
+    }
+
+    #[test]
+    fn model_conditions_trim_punctuation_and_markdown() -> Result<()> {
+        let cond = json!({"kind":"condition","operator":"model","model":"haiku","value":"Is valid?","yes":"pass","no":"fail"});
+        for yes in ["yes", "Yes.", "  YES! ", "**Yes.**", "`yes`:", "\"Yes\""] {
+            assert_eq!(transition(&cond, yes)?, "pass", "{yes}");
+        }
+        for no in ["no", "No.", " NO! ", "*No*", "'no';", "`No.`"] {
+            assert_eq!(transition(&cond, no)?, "fail", "{no}");
+        }
+        assert!(transition(&cond, "maybe").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn approval_validates_no_branch_target_and_reachability() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE agents(id TEXT PRIMARY KEY); INSERT INTO agents VALUES('a');",
+        )?;
+        let bad = json!({
+            "entry": "ask",
+            "maxSteps": 4,
+            "nodes": [
+                {"id": "ask", "kind": "approval", "prompt": "Approve?", "yes": "out", "no": "missing"},
+                {"id": "out", "kind": "output"}
+            ]
+        });
+        assert!(validate(&db, &bad).is_err());
+
+        let good = json!({
+            "entry": "ask",
+            "maxSteps": 4,
+            "nodes": [
+                {"id": "ask", "kind": "approval", "prompt": "Approve?", "yes": "out", "no": "fallback"},
+                {"id": "fallback", "kind": "agent", "agent": "a", "prompt": "Handle rejection", "next": "out"},
+                {"id": "out", "kind": "output"}
+            ]
+        });
+        let validated = validate(&db, &good)?;
+        assert_eq!(validated["nodes"][0]["no"], "fallback");
         Ok(())
     }
 }

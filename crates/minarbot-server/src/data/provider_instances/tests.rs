@@ -165,3 +165,64 @@ fn migrates_018_legacy_bindings_and_drops_legacy_storage() -> crate::db::Result<
     fs::remove_dir_all(directory)?;
     Ok(())
 }
+
+#[test]
+fn openai_environment_validation_checks_base_url_scheme_and_host() {
+    let ok =
+        vec![json!({"name":"OPENAI_BASE_URL","value":"http://127.0.0.1:8000/v1","secret":false})];
+    assert!(openai::validate_environment(openai::KIND, &ok).is_ok());
+    let ok_https = vec![
+        json!({"name":"OPENAI_BASE_URL","value":"https://openrouter.ai/api/v1","secret":false}),
+    ];
+    assert!(openai::validate_environment(openai::KIND, &ok_https).is_ok());
+    let bad_scheme =
+        vec![json!({"name":"OPENAI_BASE_URL","value":"ftp://example.com/v1","secret":false})];
+    assert!(openai::validate_environment(openai::KIND, &bad_scheme).is_err());
+    let bad_public_http = vec![
+        json!({"name":"OPENAI_BASE_URL","value":"http://openrouter.ai/api/v1","secret":false}),
+    ];
+    assert!(openai::validate_environment(openai::KIND, &bad_public_http).is_err());
+    let bad_not_url = vec![json!({"name":"OPENAI_BASE_URL","value":"not-a-url","secret":false})];
+    assert!(openai::validate_environment(openai::KIND, &bad_not_url).is_err());
+    assert!(openai::validate_environment(openai::KIND, &[]).is_err());
+    assert!(openai::validate_environment("claude", &[]).is_ok());
+}
+
+#[test]
+fn default_instance_prefers_authenticated_provider_over_unauthenticated_codex(
+) -> crate::db::Result<()> {
+    let directory = std::env::temp_dir().join(format!(
+        "minarbot-default-provider-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let codex_home = directory.join("codex-home");
+    let claude_home = directory.join("claude-home");
+    fs::create_dir_all(&codex_home)?;
+    fs::create_dir_all(&claude_home)?;
+    fs::write(claude_home.join(".credentials.json"), r#"{"token":"ok"}"#)?;
+    let config: crate::config::Config =
+        serde_json::from_value(json!({"database": directory.join("app.sqlite")}))?;
+    let database = crate::db::open(&config.database, false, 0)?;
+    let state = crate::AppState {
+        computer: std::sync::Arc::new(crate::computer::Manager::new(&config)?),
+        config: std::sync::Arc::new(config),
+        database: std::sync::Arc::new(crate::db::Shared::new(database)),
+        origin: "http://127.0.0.1".to_owned(),
+        auth: None,
+        events: crate::events::Hub::new(),
+        turns: crate::turns::Runtime::default(),
+        trial_pending: std::sync::Arc::default(),
+    };
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "CREATE TABLE provider_instances(id TEXT PRIMARY KEY,kind TEXT NOT NULL,display_name TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,binary_path TEXT NOT NULL DEFAULT '',home_path TEXT NOT NULL DEFAULT '',shadow_home_path TEXT NOT NULL DEFAULT '',launch_args TEXT NOT NULL DEFAULT '[]',environment TEXT NOT NULL DEFAULT '[]',accent_color TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL DEFAULT '',updated TEXT NOT NULL DEFAULT '');",
+    )?;
+    db.execute(
+        "INSERT INTO provider_instances(id,kind,display_name,enabled,binary_path,home_path) VALUES('codex','codex','Codex',1,'/bin/true',?),('claude','claude','Claude',1,'/bin/true',?)",
+        params![codex_home.to_string_lossy(), claude_home.to_string_lossy()],
+    )?;
+    let chosen = default_instance(&state, &db).map_err(|e| e.message)?;
+    assert_eq!(chosen.as_deref(), Some("claude"));
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}
