@@ -32,10 +32,76 @@ const TIMEOUT_MS: i32 = 15_000;
 /// The longest desktop clipboard text the screen hands to the page.
 const CLIPBOARD_LIMIT: usize = 4000;
 
-#[wasm_bindgen(inline_js = "export function importModule(url) { return import(url); }")]
+#[wasm_bindgen(inline_js = "
+export function importModule(url) { return import(url); }
+export function configureCursor(rfbClass, client, target, control) {
+    if (rfbClass?.cursors?.dot && rfbClass.cursors.dot.w < 12) {
+        const rows = [
+            'XX',
+            'X.X',
+            'X..X',
+            'X...X',
+            'X....X',
+            'X.....X',
+            'X......X',
+            'X.......X',
+            'X........X',
+            'X.........X',
+            'X..........X',
+            'X...........X',
+            'X.......XXXXX',
+            'X...X...X',
+            'X..X X...X',
+            'X.X   X...X',
+            'XX    X...X',
+            'X      X...X',
+            '       X...X',
+            '        X...X',
+            '        X...X',
+            '         XXX',
+        ];
+        const w = 16;
+        const h = rows.length;
+        const rgba = new Uint8Array(w * h * 4);
+        for (let y = 0; y < h; y++) {
+            const row = rows[y];
+            for (let x = 0; x < row.length && x < w; x++) {
+                const ch = row[x];
+                if (ch === ' ') continue;
+                const i = (y * w + x) * 4;
+                const c = ch === '.' ? 255 : 0;
+                rgba[i] = c;
+                rgba[i + 1] = c;
+                rgba[i + 2] = c;
+                rgba[i + 3] = 255;
+            }
+        }
+        rfbClass.cursors.dot = { rgbaPixels: rgba, w, h, hotx: 0, hoty: 0 };
+    }
+    const cursor = client?._cursor;
+    const cursorCanvas = cursor?._canvas;
+    if (!cursor) return;
+    if (!control) {
+        cursor._shouldShowCursor = () => false;
+        cursor._hideCursor?.();
+        return;
+    }
+    const topLayerHost = target?.closest?.('dialog:modal');
+    if (cursorCanvas && topLayerHost && cursorCanvas.parentNode === document.body) {
+        topLayerHost.appendChild(cursorCanvas);
+        const origDetach = cursor.detach.bind(cursor);
+        cursor.detach = () => {
+            cursorCanvas.remove();
+            return origDetach();
+        };
+    }
+}
+")]
 extern "C" {
     #[wasm_bindgen(js_name = importModule)]
     fn import_module(url: &str) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = configureCursor)]
+    fn configure_cursor(rfb_class: &JsValue, client: &Rfb, target: &HtmlElement, control: bool);
 }
 
 #[wasm_bindgen]
@@ -53,6 +119,8 @@ extern "C" {
     fn set_background(this: &Rfb, value: &str);
     #[wasm_bindgen(method, setter = focusOnClick)]
     fn set_focus_on_click(this: &Rfb, value: bool);
+    #[wasm_bindgen(method, setter = showDotCursor)]
+    fn set_show_dot_cursor(this: &Rfb, value: bool);
     #[wasm_bindgen(method, setter = qualityLevel)]
     fn set_quality_level(this: &Rfb, value: u8);
     #[wasm_bindgen(method, setter = compressionLevel)]
@@ -286,6 +354,8 @@ impl Inner {
         client.set_resize_session(false);
         client.set_background("transparent");
         client.set_focus_on_click(self.control);
+        configure_cursor(class, &client, &self.target, self.control);
+        client.set_show_dot_cursor(self.control);
         self.listen(&client, "connect", true, |inner, _| {
             inner.stop_timer();
             inner.status("Live");

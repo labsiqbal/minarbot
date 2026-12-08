@@ -340,6 +340,15 @@ impl Supervisor {
             true,
         )?;
         self.wait_for(&["getdisplaygeometry"], false).await?;
+        if super::runtime::program(&["xsetroot"]).is_some() {
+            let _ = self
+                .tool(
+                    "xsetroot",
+                    &["-cursor_name", "left_ptr"],
+                    Duration::from_secs(2),
+                )
+                .await;
+        }
         self.launch("xfwm4", &["--compositor=off", "--sm-client-disable"], true)?;
         sleep(Duration::from_millis(150)).await;
         self.launch(
