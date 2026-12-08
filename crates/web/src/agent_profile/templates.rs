@@ -1,5 +1,8 @@
+use super::providers::{
+    catalog_options, provider_options, recommended_model, ModelSelect, Models, ProviderInstances,
+};
 use super::*;
-use crate::connection_ui as ui;
+use crate::connection_ui::{self as ui, query, query_request, ErrorNotice, Switch};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use journal::bounded;
 use leptos::leptos_dom::helpers::set_timeout;
@@ -57,6 +60,7 @@ fn normalize(mut value: Value) -> Result<Value, &'static str> {
                 "instructions",
                 "threadLimit",
                 "toolBudget",
+                "isolationMode",
                 "avatar",
                 "libraryDocsAccess",
             ],
@@ -66,6 +70,7 @@ fn normalize(mut value: Value) -> Result<Value, &'static str> {
     }
     if let Some(fields) = value.as_object_mut() {
         fields.remove("libraryDocsAccess");
+        fields.remove("backupModel");
     }
     for (key, limit, message) in [
         ("name", 80, "Field name is invalid."),
@@ -103,15 +108,11 @@ fn normalize(mut value: Value) -> Result<Value, &'static str> {
     }) {
         return Err("Tool steps per task must be 10 to 200.");
     }
-    if let Some(backup) = value.get("backupModel") {
-        let Some(backup) = backup.as_str().filter(|backup| {
-            backup.encode_utf16().count() <= 160
-                && !backup.chars().any(char::is_control)
-                && Some(backup.trim()) != value["model"].as_str()
-        }) else {
-            return Err("Fallback model is invalid or matches the primary model.");
-        };
-        value["backupModel"] = json!(backup.trim());
+    if value
+        .get("isolationMode")
+        .is_some_and(|mode| !matches!(mode.as_str(), Some("personal" | "sandboxed")))
+    {
+        return Err("Isolation mode must be personal or sandboxed.");
     }
     if value
         .get("avatar")
@@ -123,7 +124,11 @@ fn normalize(mut value: Value) -> Result<Value, &'static str> {
 }
 
 fn valid_import(value: &Value) -> bool {
-    fields(value, &["id", "template"]) && normalize(value["template"].clone()).is_ok()
+    fields(value, &["id", "template", "providerInstance"])
+        && normalize(value["template"].clone()).is_ok()
+        && value
+            .get("providerInstance")
+            .is_none_or(|instance| bounded(instance, 64, false))
 }
 
 fn template_field(draft: RwSignal<Option<Value>>, field: &'static str) -> Signal<String> {
@@ -172,6 +177,77 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
             .as_ref()
             .and_then(|pending| normalize(pending["template"].clone()).ok())
     }));
+    let provider_instance = RwSignal::new(journal.pending.with_untracked(|pending| {
+        pending
+            .as_ref()
+            .and_then(|pending| pending["providerInstance"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }));
+    let model = RwSignal::new(draft.with_untracked(|draft| {
+        draft
+            .as_ref()
+            .and_then(|value| value["model"].as_str())
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }));
+    let model_edited = RwSignal::new(draft.with_untracked(Option::is_some));
+    let instances = query::<ProviderInstances>(move || lifecycle.api("/api/provider-instances"));
+    let instance_options = Signal::derive(move || {
+        instances
+            .data
+            .with(|data| data.as_ref().map(provider_options).unwrap_or_default())
+    });
+    Effect::new(move |_| {
+        if provider_instance.with_untracked(String::is_empty) {
+            let ready = instance_options.with(|options| {
+                options
+                    .iter()
+                    .find(|(_, _, ready, _)| *ready)
+                    .map(|(id, _, _, _)| id.clone())
+            });
+            if let Some(id) = ready {
+                provider_instance.set(id);
+            }
+        }
+    });
+    let models = query_request::<Models, _>(move || {
+        let instance = provider_instance.get_untracked();
+        if instance.is_empty() {
+            return None;
+        }
+        Some(async move {
+            api::read(&lifecycle.api(&format!(
+                "/api/provider-instances/{}/models",
+                ui::encode(&instance)
+            )))
+            .await
+        })
+    });
+    Effect::watch(
+        move || provider_instance.get(),
+        move |_, _, _| {
+            models.data.set(None);
+            models.reload.run(());
+        },
+        false,
+    );
+    Effect::new(move |_| {
+        if !model_edited.get_untracked() || model.with_untracked(String::is_empty) {
+            if let Some(recommended) = models
+                .data
+                .with(|data| data.as_ref().and_then(recommended_model))
+            {
+                model.set(recommended.clone());
+                edit_field(draft, "model", json!(recommended));
+            }
+        }
+    });
+    let catalog = Signal::derive(move || {
+        models
+            .data
+            .with(|data| data.as_ref().map(catalog_options).unwrap_or_default())
+    });
     let confirm = use_context::<Confirm>().unwrap_or_else(|| RwSignal::new(None));
     let processing = RwSignal::new(false);
     let locked = Signal::derive(move || journal.locked() || processing.get());
@@ -207,6 +283,9 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
             }
             match result {
                 Ok(value) => {
+                    let initial_model = value["model"].as_str().unwrap_or_default().to_owned();
+                    model_edited.set(!initial_model.is_empty());
+                    model.set(initial_model);
                     draft.set(Some(value));
                     request_animation_frame(move || {
                         if let Some(dialog) = file
@@ -231,11 +310,25 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
         let command = if journal.pending.with_untracked(Option::is_some) {
             Value::Null
         } else {
-            let Some(value) = draft.get_untracked() else {
+            let Some(mut value) = draft.get_untracked() else {
                 return;
             };
+            let provider = provider_instance.get_untracked();
+            if provider.is_empty() {
+                journal.error.set("Choose a provider.".into());
+                request_animation_frame(move || {
+                    if let Some(field) = document()
+                        .get_element_by_id("agent-template-provider")
+                        .and_then(|field| field.dyn_into::<web_sys::HtmlElement>().ok())
+                    {
+                        let _ = field.focus();
+                    }
+                });
+                return;
+            }
+            value["model"] = json!(model.get_untracked());
             match normalize(value) {
-                Ok(template) => json!({"template":template}),
+                Ok(template) => json!({"template":template, "providerInstance":provider}),
                 Err(message) => {
                     journal.error.set(message.into());
                     return;
@@ -249,6 +342,12 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                 if let Some(object) = body.as_object_mut() {
                     object.remove("format");
                     object.remove("version");
+                }
+                if let Some(provider) = command["providerInstance"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                {
+                    body["providerInstance"] = json!(provider);
                 }
                 body["id"] = command["id"].clone();
                 ("/api/agents".into(), body)
@@ -288,8 +387,39 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                                 </div>
                                 {preview_field(draft, "name", "Name", 80, true)}
                                 {preview_field(draft, "role", "Role", 60, false)}
-                                {preview_field(draft, "model", "Model", 160, true)}
-                                {preview_field(draft, "backupModel", "Fallback model", 160, false)}
+                                <ui::Field label="Provider" name="agent-template-provider">
+                                    <span class="connection-select"><select class="k-input" id="agent-template-provider" name="providerInstance" aria-label="Provider instance"
+                                        prop:value=provider_instance disabled=move || locked.get() || instances.busy.get()
+                                        on:change=move |event| {
+                                            journal.error.set(String::new());
+                                            models.invalidate();
+                                            models.data.set(None);
+                                            provider_instance.set(event_target_value(&event));
+                                            model.set(String::new());
+                                            edit_field(draft, "model", json!(""));
+                                            model_edited.set(false);
+                                        }>
+                                        <option value="">{move || if instances.busy.get() { "Loading providers..." } else { "Choose a provider" }}</option>
+                                        {move || instance_options.get().into_iter().map(|(id, label, available, reason)| {
+                                            let selected = id.clone();
+                                            view! { <option value=id prop:selected=move || provider_instance.with(|value| *value == selected) disabled=!available>{if available { label } else { format!("{label} · {reason}") }}</option> }
+                                        }).collect_view()}
+                                    </select><span class="k-select__chev" aria-hidden="true"><ui::Icon name="chevron-down" /></span></span>
+                                    <span class="k-field__hint" role="status" hidden=move || !instances.busy.get()>"Loading providers..."</span>
+                                    <ErrorNotice error=instances.error.into() retry=instances.reload />
+                                </ui::Field>
+                                <div class="k-stack agent-model-field">
+                                    <ModelSelect id="agent-template-model" label=text("Model") value=model
+                                        locked=Signal::derive(move || locked.get() || provider_instance.with(String::is_empty) || models.busy.get())
+                                        catalog required=true placeholder="Choose a model"
+                                        changed=Callback::new(move |()| {
+                                            journal.error.set(String::new());
+                                            model_edited.set(true);
+                                            edit_field(draft, "model", json!(model.get_untracked()));
+                                        }) />
+                                    <span class="k-field__hint" role="status" hidden=move || !models.busy.get()>"Loading models"</span>
+                                    <ErrorNotice error=models.error.into() retry=models.reload />
+                                </div>
                                 <p class="k-field__hint">"Models use the provider configured on this computer. Model IDs from another computer may be unavailable."</p>
                                 <ui::Field label="Instructions" name="agent-template-instructions">
                                     <textarea id="agent-template-instructions" class="k-input k-textarea" required maxlength="8000" rows="8" prop:value=template_field(draft,"instructions")
@@ -300,9 +430,17 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                                       prop:value=move || draft.with(|draft| draft.as_ref().map(|value| value["threadLimit"].to_string()).unwrap_or_default())
                                       on:input=move |event| edit_field(draft, "threadLimit", json!(event_target_value(&event).parse::<u64>().ok())) />
                                 </ui::Field>
+                                <Row title=text("Sandboxed environment") trailing=content(move || view! {
+                                    <Switch label="Sandboxed environment"
+                                        checked=Signal::derive(move || draft.with(|draft| draft.as_ref().is_some_and(|value| value["isolationMode"] == "sandboxed")))
+                                        disabled=locked
+                                        change=Callback::new(move |enabled: bool| {
+                                            edit_field(draft, "isolationMode", json!(if enabled { "sandboxed" } else { "personal" }));
+                                        }) />
+                                }) />
                             </fieldset></Card>
                             <div class="k-row-actions">
-                                <button type="submit" class="k-btn k-btn--md k-btn--primary" disabled=move || journal.busy.get() || processing.get()>
+                                <button type="submit" class="k-btn k-btn--md k-btn--primary" disabled=move || journal.busy.get() || processing.get() || models.busy.get()>
                                     {move || if journal.pending.with(Option::is_some) { "Retry creation" } else { "Create agent" }}
                                 </button>
                             </div>
@@ -326,10 +464,10 @@ impl serde::Serialize for ReviewedTemplate<'_> {
             "name",
             "role",
             "model",
-            "backupModel",
             "instructions",
             "threadLimit",
             "toolBudget",
+            "isolationMode",
             "avatar",
         ] {
             if let Some(value) = self.0.get(name) {

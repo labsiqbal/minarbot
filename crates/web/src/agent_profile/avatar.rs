@@ -1,7 +1,7 @@
 use super::*;
 use crate::connection_ui::{self as ui, query, ErrorNotice};
-pub(super) use crate::mascot::Look;
 use crate::mascot::looks;
+pub(super) use crate::mascot::Look;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use js_sys::Uint8Array;
 use wasm_bindgen::JsCast;
@@ -123,7 +123,11 @@ fn picker(
     locked: Signal<bool>,
     changed: Callback<()>,
 ) -> impl IntoView {
-    let color = move || look.with(|look| look.map_or(0, |look| look.color));
+    let color = move || {
+        look.with(|look| {
+            look.map_or_else(|| name.with(|name| Look::of(name).color), |look| look.color)
+        })
+    };
     let choose = move |next| {
         look.set(next);
         changed.run(());
@@ -173,11 +177,11 @@ fn picker(
             </div>
             <div class="k-avatar-picker__colors" role="radiogroup" aria-label="Avatar color" on:keydown=move |event| crate::settings::move_focus(&event, "[role=radiogroup]", true)>
                 {looks().colors.iter().enumerate().map(|(index, swatch)| {
-                    let selected = move || color() == index;
+                    let selected = move || look.with(|look| look.is_some_and(|look| look.color == index));
                     view! { <button type="button" class="k-avatar-picker__swatch" role="radio" aria-label=swatch.name title=swatch.name
                       disabled=locked aria-checked=move || selected().to_string() data-state=move || if selected() {"checked"} else {"unchecked"}
-                      tabindex=move || if selected() { 0 } else { -1 }
-                      on:click=move |_| choose(Some(Look { shape:look.with_untracked(|look| look.map_or(0, |look| look.shape)), color:index }))>
+                      tabindex=move || if selected() || index == 0 && look.with(Option::is_none) { 0 } else { -1 }
+                      on:click=move |_| choose(Some(Look { shape:look.with_untracked(|look| look.map_or_else(|| name.with_untracked(|name| Look::of(name).shape), |look| look.shape)), color:index }))>
                         <span style:background=swatch.fill><Show when=selected><span>{check_icon(14, "#1C1C1C")}</span></Show></span>
                     </button> }
                 }).collect_view()}
@@ -334,7 +338,7 @@ pub(super) fn editor(
                 <Card><Row title=text("Current avatar") trailing=content(move || view! {
                     {move || image.get().map(|src| view! { <img class="agent-avatar-current" src=src alt="Current agent avatar" width="64" height="64" /> })}
                 }) /></Card>
-                {picker(Signal::stored(String::new()), look, locked, file_changed)}
+                {picker(Signal::stored(agent.name.clone()), look, locked, file_changed)}
                 <div class="k-field"><span class="k-field__label">"Upload image"</span>
                   <input type="file" accept="image/png,image/jpeg,image/webp" node_ref=file hidden disabled=locked
                     on:change=move |_| {

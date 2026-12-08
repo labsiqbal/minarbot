@@ -208,6 +208,10 @@ pub(super) fn Editor(
             return;
         }
         error.set(String::new());
+        if !new && !dirty() {
+            select.run(current.get_untracked());
+            return;
+        }
         journal.submit(request(name, graph, false), done);
     };
     let leave = move || {
@@ -272,6 +276,7 @@ pub(super) fn Editor(
     });
     let loop_nodes = Memo::new(move |_| graph.with(graph::cycles));
     let channels = ui::query::<Value>(|| "/api/channels".into());
+    let projects = ui::query::<Value>(|| "/api/projects".into());
     view! {
         <div class="k-page bs-root workflow-page">
             <ui::BackLink label="Workflows" click=Callback::new(move |()| leave()) />
@@ -302,8 +307,8 @@ pub(super) fn Editor(
                     <kit::Button label=kit::text("Load latest version") on_click=load />
                 })>"Draft is from an older revision. Load the latest version before saving."</kit::Alert>
             </Show>
-            <form id="workflow-editor" class="k-fieldset" on:submit=submit>
-                <fieldset class="k-fieldset" disabled=action_state>
+            <form id="workflow-editor" class="k-fieldset" style="min-width: 0;" on:submit=submit>
+                <fieldset class="k-fieldset" style="min-width: 0;" disabled=action_state>
                     <kit::Field id="workflow-name" label="Workflow name"><input id="workflow-name" class="k-input" maxlength="80" required
                         prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></kit::Field>
                     <Show when=move || graph.with(|graph| graph.get("trigger").is_some())>
@@ -317,13 +322,16 @@ pub(super) fn Editor(
                         <kit::Alert tone="warn">"Choose a new destination for each output that uses a removed chat app."</kit::Alert>
                     </Show>
                     <kit::Field id="workflow-entry" label="Starting step">
-                        <select id="workflow-entry" class="k-input" required
-                            on:change=move |event| edit_graph(history,|graph| graph["entry"]=json!(event_target_value(&event)))>
-                            {move || targets.get().into_iter().map(|(id, name)| {
-                                let entry = id.clone();
-                                view! { <option value=id prop:selected=move || graph.with(|graph| graph["entry"]==entry)>{name}</option> }
-                            }).collect_view()}
-                        </select>
+                        <span class="connection-select">
+                            <select id="workflow-entry" class="k-input k-select" required
+                                on:change=move |event| edit_graph(history,|graph| graph["entry"]=json!(event_target_value(&event)))>
+                                {move || targets.get().into_iter().map(|(id, name)| {
+                                    let entry = id.clone();
+                                    view! { <option value=id prop:selected=move || graph.with(|graph| graph["entry"]==entry)>{name}</option> }
+                                }).collect_view()}
+                            </select>
+                            <span class="k-select__chev" aria-hidden="true"><ui::Icon name="chevron-down" /></span>
+                        </span>
                     </kit::Field>
                     <kit::Field id="workflow-limit" label="Step limit"><input id="workflow-limit" class="k-input" type="number" min="1" max="1000" required
                         aria-describedby="workflow-limit-hint"
@@ -349,7 +357,7 @@ pub(super) fn Editor(
                             edit_graph(history,|graph| graph["positions"][node]=json!({"x":x,"y":y}));
                         }) />
                     <For each=move || nodes.get() key=String::clone children=move |node| {
-                        view! { <NodeSettings node history graph targets selected owner channels locked=action_state /> }
+                        view! { <NodeSettings node history graph targets selected owner channels projects locked=action_state /> }
                     } />
                     <div class="k-inline">
                         <kit::Button label=kit::text("Add step") disabled=Signal::derive(move || nodes.with(|nodes| nodes.len()>=64))

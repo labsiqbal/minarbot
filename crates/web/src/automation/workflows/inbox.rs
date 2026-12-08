@@ -177,8 +177,15 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
             {move || match result.get() {
                 Some((run,_,text))=>result_markdown(if text.is_empty() {"Workflow completed without result text.".into()} else {text},&run).into_any(),
                 None=>match query.data.get() {
-                    Some(page)=>view! {
-                        <section class="k-section"><h2 class="k-section__title">{format!("{} unread results",number(&page["unread"]))}</h2>
+                    Some(page)=>{
+                        let unread = number(&page["unread"]);
+                        let unread_title = if unread == 1 {
+                            "1 unread result".to_owned()
+                        } else {
+                            format!("{unread} unread results")
+                        };
+                        view! {
+                        <section class="k-section"><h2 class="k-section__title">{unread_title}</h2>
                             {if rows(&page["notifications"]).is_empty() {kit::empty("No results on this page yet",String::new()).into_any()} else {
                                 view! { <kit::Card>{rows(&page["notifications"]).iter().map(|item| {
                                     let run=text(&item["run"]).to_owned();
@@ -191,7 +198,8 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
                                 }).collect_view()}</kit::Card> }.into_any()
                             }}
                         </section>
-                    }.into_any(),
+                    }.into_any()
+                    },
                     None=>kit::skeleton(3,"Loading inbox...").into_any(),
                 }
             }}
