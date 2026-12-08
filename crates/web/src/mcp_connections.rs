@@ -407,7 +407,7 @@ pub(crate) fn scoped_panel(
                         }} }.into_any(),
                     }}
                 }.into_any()) />
-            <ErrorNotice error=error retry=reload />
+            <ErrorNotice error=Signal::derive(move || if state.open.get() { String::new() } else { error.get() }) retry=reload />
             <Recovery journal=state.journal retry=retry confirmation=state.confirmation refresh=reload />
             <Show when=move || selected.with(String::is_empty) fallback=move || permissions(state, connection)>
                 <div id="mcp-connections" class="k-stack">
@@ -583,11 +583,18 @@ fn editor(
     view! {
         <Modal title=title size="lg" close=close busy=move || state.testing.get() || state.journal.busy.get()
             footer=Box::new(move || view! {
-                {edit.then(|| view! {
-                    <Button label="Load current revision" variant="ghost" disabled=move || state.locked() click=UiAction::new(move |()| state.reload_revision()) />
-                    <span class="k-dialog__foot-start"><Button label="Cancel editing" disabled=move || state.locked()
-                        click=UiAction::new(move |()| { state.reset(None); close.run(()); }) /></span>
-                })}
+                {if edit {
+                    view! {
+                        <Button label="Load current revision" variant="ghost" disabled=move || state.locked() click=UiAction::new(move |()| state.reload_revision()) />
+                        <span class="k-dialog__foot-start"><Button label="Cancel editing" disabled=move || state.locked()
+                            click=UiAction::new(move |()| { state.reset(None); close.run(()); }) /></span>
+                    }.into_any()
+                } else {
+                    view! {
+                        <Button label="Cancel" disabled=move || state.locked()
+                            click=UiAction::new(move |()| { state.error.set(String::new()); close.run(()); }) />
+                    }.into_any()
+                }}
                 <Button label="Test connection" variant="primary" submit=true form="mcp-connection" busy=state.testing disabled=move || state.locked() />
                 <Show when=move || state.tested.with(Option::is_some)>
                     <Button label=if edit { "Save changes" } else { "Save connection" } variant="primary" click=save

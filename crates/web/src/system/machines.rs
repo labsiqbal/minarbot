@@ -821,7 +821,7 @@ fn HostMetrics() -> impl IntoView {
           <Show when=move || query.error.with(String::is_empty)><Card><Row title=text("System resources") trailing=content(|| view! { "Loading..." }) /></Card></Show>
         }>
           <span class="k-field__hint" title="Server host, separate from the browser. Refreshes every 10 seconds while visible.">
-            {move || format!("{} · {}", date_time(read("/sampledAt").as_f64().unwrap_or_default(), "en-US"), read("/platform").as_str().unwrap_or_default())}
+            {move || format!("{} · {}", super::date_time_value(&read("/sampledAt"), "en-US"), read("/platform").as_str().unwrap_or_default())}
           </span>
           <Show when=move || read("/filesystem/pressure").as_str().is_some_and(|pressure| pressure != "normal")>
             <Alert tone="error">{move || if read("/filesystem/pressure") == "critical" { "Storage space is critically low." } else { "Storage is almost full." }}" Check free space on the host before adding data."</Alert>

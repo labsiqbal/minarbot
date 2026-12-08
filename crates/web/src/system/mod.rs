@@ -215,6 +215,15 @@ fn date_time(value: impl Into<JsValue>, locale: &str) -> String {
         .into()
 }
 
+fn date_time_value(value: &Value, locale: &str) -> String {
+    let ms = value
+        .as_str()
+        .map(js_sys::Date::parse)
+        .filter(|ms| !ms.is_nan())
+        .or_else(|| value.as_f64());
+    ms.map_or_else(String::new, |ms| date_time(ms, locale))
+}
+
 fn number(value: Value) -> String {
     if value.is_null() {
         return "-".into();

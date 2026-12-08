@@ -1,4 +1,81 @@
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(super) enum Source {
+    #[serde(rename = "GitHub")]
+    Github,
+    #[serde(rename = "Local feed")]
+    Feed,
+}
+
+impl Source {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Feed => "Local feed",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub(super) struct Release {
+    pub(super) id: String,
+    pub(super) version: String,
+    pub(super) notes: String,
+    pub(super) created: String,
+    pub(super) commit: String,
+    pub(super) source: Option<Source>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub(super) struct Version {
+    pub(super) version: String,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Download {
+    pub(super) source: Option<Source>,
+    pub(super) bytes_transferred: Option<u64>,
+    pub(super) total_bytes: Option<u64>,
+}
+
+impl Download {
+    pub(super) fn label(&self) -> String {
+        let percent = self
+            .total_bytes
+            .filter(|total| *total > 0)
+            .map_or(0, |total| {
+                (u128::from(self.bytes_transferred.unwrap_or_default()) * 100 / u128::from(total))
+                    .min(100)
+            });
+        if percent == 0 {
+            "Downloading".into()
+        } else {
+            format!("Downloading {percent}%")
+        }
+    }
+}
+
+pub(super) fn label(status: &str) -> &str {
+    match status {
+        "waiting" => "Waiting",
+        "submitting" | "accepted" => "Preparing update",
+        "downloading" => "Downloading",
+        "uncertain" => "Checking status",
+        "reconnecting" => "Reconnecting",
+        "backing-up" => "Backing up workspace",
+        "starting" => "Restarting",
+        "verifying" => "Verifying server health",
+        "restoring" => "Restoring workspace snapshot",
+        "done" => "Updated",
+        "rolled-back" => "Rolled back",
+        "failed" => "Update failed",
+        "unconfirmed" => "Update unconfirmed",
+        _ => status,
+    }
+}
 
 pub(super) fn terminal(status: &str) -> bool {
     matches!(status, "done" | "rolled-back" | "failed")
@@ -18,7 +95,11 @@ pub(super) fn reconnecting(message: &str) -> bool {
 
 fn trim_num(part: &str) -> &str {
     let trimmed = part.trim_start_matches('0');
-    if trimmed.is_empty() { "0" } else { trimmed }
+    if trimmed.is_empty() {
+        "0"
+    } else {
+        trimmed
+    }
 }
 
 fn cmp_token(a: &str, b: &str) -> Ordering {
