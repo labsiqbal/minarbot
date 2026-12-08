@@ -8,7 +8,10 @@ use super::{
 use crate::{
     data::{
         error, one,
-        provider_instances::openai::{normalized_base, ENV_API_KEY, ENV_DEFAULT_MODEL, ENV_STREAM},
+        provider_instances::openai::{
+            detect_backend, normalized_base, OpenAiBackend, ENV_API_KEY, ENV_DEFAULT_MODEL,
+            ENV_STREAM,
+        },
         string,
     },
     harness::{config::TurnClock, snapshot::Snapshot, Result},
@@ -217,6 +220,53 @@ fn apply_sse_data(
     Ok(())
 }
 
+fn apply_reasoning_effort(body: &mut Value, backend: OpenAiBackend, effort: &str) {
+    let effort = effort.trim().to_ascii_lowercase();
+    if effort.is_empty() {
+        return;
+    }
+    match backend {
+        OpenAiBackend::Vllm => {
+            if effort == "none" {
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
+            } else {
+                let mapped = if effort == "minimal" {
+                    "low"
+                } else {
+                    effort.as_str()
+                };
+                body["reasoning_effort"] = json!(mapped);
+                body["chat_template_kwargs"] = json!({"enable_thinking": true});
+            }
+        }
+        OpenAiBackend::LlamaCpp => {
+            if effort == "none" {
+                body["reasoning_effort"] = json!("none");
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
+            } else {
+                let mapped = if effort == "minimal" {
+                    "low"
+                } else {
+                    effort.as_str()
+                };
+                body["reasoning_effort"] = json!(mapped);
+                body["chat_template_kwargs"] = json!({"enable_thinking": true});
+            }
+        }
+        OpenAiBackend::Ollama => {
+            let mapped = if effort == "minimal" {
+                "low"
+            } else {
+                effort.as_str()
+            };
+            body["reasoning_effort"] = json!(mapped);
+        }
+        OpenAiBackend::Generic => {
+            body["reasoning_effort"] = json!(effort);
+        }
+    }
+}
+
 async fn send_round(
     client: &reqwest::Client,
     url: &str,
@@ -226,16 +276,38 @@ async fn send_round(
     seg_id: &str,
     clock: Option<&TurnClock>,
 ) -> Result<CompletionRound> {
-    let mut req = client.post(url).json(body);
-    if let Some(key) = api_key {
-        req = req.bearer_auth(key);
-    }
-    let mut resp = req.send().await.map_err(|_| {
-        error(
-            502,
-            "Could not reach the OpenAI-compatible /chat/completions endpoint.",
-        )
-    })?;
+    let mut attempt_body = body.clone();
+    let mut resp = loop {
+        let mut req = client.post(url).json(&attempt_body);
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|_| {
+            error(
+                502,
+                "Could not reach the OpenAI-compatible /chat/completions endpoint.",
+            )
+        })?;
+        let status = resp.status();
+        if matches!(
+            status,
+            reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        ) {
+            if attempt_body
+                .as_object_mut()
+                .is_some_and(|m| m.remove("chat_template_kwargs").is_some())
+            {
+                continue;
+            }
+            if attempt_body
+                .as_object_mut()
+                .is_some_and(|m| m.remove("reasoning_effort").is_some())
+            {
+                continue;
+            }
+        }
+        break resp;
+    };
     if let Some(clock) = clock {
         clock.activity();
     }
@@ -412,6 +484,15 @@ pub(super) async fn execute(
         .filter(|n| (1..=200).contains(n))
         .unwrap_or(DEFAULT_TOOL_BUDGET);
 
+    let reasoning_effort = ctx.model_options["reasoningEffort"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let backend = if reasoning_effort.is_some() {
+        detect_backend(&base, api_key).await
+    } else {
+        OpenAiBackend::Generic
+    };
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -461,6 +542,9 @@ pub(super) async fn execute(
             }
             if !tools.is_empty() {
                 body["tools"] = Value::Array(tools.clone());
+            }
+            if let Some(effort) = reasoning_effort {
+                apply_reasoning_effort(&mut body, backend, effort);
             }
 
             let round = send_round(
@@ -591,4 +675,36 @@ pub(super) async fn execute(
     }
 
     finish(ctx, snapshot, total_usage, estimated_input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_reasoning_effort_per_backend() {
+        let mut vllm_off = json!({"model": "qwen4-35b"});
+        apply_reasoning_effort(&mut vllm_off, OpenAiBackend::Vllm, "none");
+        assert_eq!(vllm_off["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(vllm_off.get("reasoning_effort").is_none());
+
+        let mut vllm_high = json!({"model": "qwen4-35b"});
+        apply_reasoning_effort(&mut vllm_high, OpenAiBackend::Vllm, "high");
+        assert_eq!(vllm_high["reasoning_effort"], "high");
+        assert_eq!(vllm_high["chat_template_kwargs"]["enable_thinking"], true);
+
+        let mut llama_off = json!({"model": "qwen"});
+        apply_reasoning_effort(&mut llama_off, OpenAiBackend::LlamaCpp, "none");
+        assert_eq!(llama_off["reasoning_effort"], "none");
+        assert_eq!(llama_off["chat_template_kwargs"]["enable_thinking"], false);
+
+        let mut ollama_min = json!({"model": "qwen3"});
+        apply_reasoning_effort(&mut ollama_min, OpenAiBackend::Ollama, "minimal");
+        assert_eq!(ollama_min["reasoning_effort"], "low");
+        assert!(ollama_min.get("chat_template_kwargs").is_none());
+
+        let mut generic = json!({"model": "o3"});
+        apply_reasoning_effort(&mut generic, OpenAiBackend::Generic, "medium");
+        assert_eq!(generic["reasoning_effort"], "medium");
+    }
 }

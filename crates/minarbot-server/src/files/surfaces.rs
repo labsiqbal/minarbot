@@ -635,7 +635,17 @@ pub fn decide(
                 "UPDATE component_replies SET payload=json_set(payload,'$.surface.dataModel',json(?)) WHERE id=?",
                 [v["dataModel"].to_string().as_str(), id],
             )?;
-            if shown["sendDataModel"] == true {
+            let has_inputs = components.iter().any(|c| {
+                matches!(
+                    c["component"].as_str(),
+                    Some("TextField" | "CheckBox" | "ChoicePicker" | "Slider" | "DateTimeInput")
+                )
+            });
+            let empty_context = action["context"]
+                .as_object()
+                .is_none_or(serde_json::Map::is_empty);
+            let has_data = v["dataModel"].as_object().is_some_and(|m| !m.is_empty());
+            if shown["sendDataModel"] == true || (has_inputs && empty_context && has_data) {
                 result["dataModel"] = v["dataModel"].clone();
             }
         }

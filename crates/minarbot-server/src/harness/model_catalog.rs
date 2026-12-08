@@ -78,7 +78,9 @@ pub(crate) async fn models_for_instance(
         }
         if let Some(models) = result["catalog"].as_array_mut() {
             for model in models {
-                model["options"] = json!([]);
+                model["options"] = json!([
+                    {"id":"reasoningEffort","type":"string","values":["none","minimal","low","medium","high"]}
+                ]);
             }
         }
         return Ok(result);
@@ -151,6 +153,9 @@ pub(crate) async fn models_for_instance(
                 "claude" => json!([
                     {"id":"effort","type":"string","values":["low","medium","high"]},
                     {"id":"fastMode","type":"boolean"}
+                ]),
+                "openai-compatible" => json!([
+                    {"id":"reasoningEffort","type":"string","values":["none","minimal","low","medium","high"]}
                 ]),
                 _ => json!([]),
             };

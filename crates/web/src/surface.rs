@@ -149,6 +149,24 @@ fn bound(value: &Value, scope: &str) -> Option<String> {
         .map(|path| absolute(path, scope))
 }
 
+fn input_binding(ctx: Ctx, value: &Value, id: &str, scope: &str) -> (Value, Option<String>) {
+    if let Some(pointer) = bound(value, scope) {
+        return (value.clone(), Some(pointer));
+    }
+    if id.is_empty() {
+        return (value.clone(), None);
+    }
+    let pointer = absolute(id, scope);
+    if !value.is_null() {
+        ctx.data.update_untracked(|data| {
+            if get(data, &pointer).is_null() {
+                set(data, &pointer, value.clone());
+            }
+        });
+    }
+    (json!({"@path": pointer}), Some(pointer))
+}
+
 impl Ctx {
     fn read(
         self,
@@ -241,8 +259,8 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
         "Tabs" => tabs(ctx, &c, &scope, depth, &dom_id),
         "Button" => button(ctx, &c, id, scope.clone(), child(&c["child"])),
         "TextField" => {
-            let value = ctx.text(&c["value"], &scope);
-            let pointer = bound(&c["value"], &scope);
+            let (bound_val, pointer) = input_binding(ctx, &c["value"], &id, &scope);
+            let value = ctx.text(&bound_val, &scope);
             let variant = c["variant"].as_str().unwrap_or("shortText");
             let placeholder = c.get("placeholder").map(|p| ctx.text(p, &scope));
             let is_number = variant == "number";
@@ -278,8 +296,8 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
             .into_any()
         }
         "CheckBox" => {
-            let read = ctx.read(c["value"].clone(), scope.clone());
-            let pointer = bound(&c["value"], &scope);
+            let (bound_val, pointer) = input_binding(ctx, &c["value"], &id, &scope);
+            let read = ctx.read(bound_val, scope.clone());
             view! {
                 <label class="k-check a2ui-check">
                     <input type="checkbox" class="connection-checkbox k-check__box" prop:checked=move || read() == true
@@ -289,10 +307,10 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
             }
             .into_any()
         }
-        "ChoicePicker" => choices(ctx, &c, &scope, label, &dom_id),
+        "ChoicePicker" => choices(ctx, &c, &id, &scope, label, &dom_id),
         "Slider" => {
-            let read = ctx.read(c["value"].clone(), scope.clone());
-            let pointer = bound(&c["value"], &scope);
+            let (bound_val, pointer) = input_binding(ctx, &c["value"], &id, &scope);
+            let read = ctx.read(bound_val, scope.clone());
             let min = c["min"].as_f64().unwrap_or(0.0);
             let max = c["max"].as_f64().unwrap_or(100.0);
             let step = c["steps"]
@@ -315,8 +333,8 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
             .into_any()
         }
         "DateTimeInput" => {
-            let value = ctx.text(&c["value"], &scope);
-            let pointer = bound(&c["value"], &scope);
+            let (bound_val, pointer) = input_binding(ctx, &c["value"], &id, &scope);
+            let value = ctx.text(&bound_val, &scope);
             let kind = match (c["enableDate"] == true, c["enableTime"] == true) {
                 (true, false) => "date",
                 (false, true) => "time",
@@ -420,12 +438,13 @@ fn tabs(ctx: Ctx, c: &Value, scope: &str, depth: usize, dom_id: &str) -> AnyView
 fn choices(
     ctx: Ctx,
     c: &Value,
+    id: &str,
     scope: &str,
     label: Option<Signal<String>>,
     dom_id: &str,
 ) -> AnyView {
-    let read = ctx.read(c["value"].clone(), scope.to_owned());
-    let pointer = bound(&c["value"], scope);
+    let (bound_val, pointer) = input_binding(ctx, &c["value"], id, scope);
+    let read = ctx.read(bound_val, scope.to_owned());
     let multiple = c["variant"] == "multipleSelection";
     let chips = c["displayStyle"] == "chips";
     let chosen = move || -> Vec<String> {
