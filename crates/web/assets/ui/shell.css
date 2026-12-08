@@ -63,19 +63,30 @@
 .sidebar__footer { gap: 2px; }
 .sidebar__footer .provider-status { min-width: 24px; padding: 0 8px; }
 .sidebar__footer .k-icon-btn { flex-shrink: 0; width: 32px; height: 36px; }
-.sidebar__automation { display: flex; align-items: center; gap: 2px; margin-right: 2px; padding-right: 4px; border-right: 0.5px solid var(--color-border-secondary); }
-.sidebar__automation .k-icon-btn[aria-current="page"] { background: var(--color-bg-active); color: var(--color-ink); }
-.sidebar__automation-links { display: flex; align-items: center; gap: 2px; }
+.sidebar__automation { display: flex; flex-direction: column; gap: 2px; margin: 4px 10px 6px; padding-top: 8px; border-top: 0.5px solid var(--color-border-tertiary); flex-shrink: 0; }
+.sidebar__automation-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; cursor: pointer; }
+.sidebar__automation-head:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
+.sidebar__automation-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.sidebar__automation-head svg { width: 13px; height: 13px; color: var(--color-icon-secondary); transition: rotate 160ms var(--ease-out); }
+.sidebar__automation.is-folded .sidebar__automation-head svg { rotate: -90deg; }
+@media (prefers-reduced-motion: reduce) { .sidebar__automation-head svg { transition: none; } }
+.sidebar__automation-links { display: flex; flex-direction: column; gap: 2px; }
 .sidebar__automation-links[hidden] { display: none; }
-.sidebar__footer .sidebar__automation-toggle { width: 22px; color: var(--color-icon-secondary); }
-.sidebar__automation-toggle svg { width: 14px; height: 14px; transition: rotate 160ms var(--ease-out); }
-.sidebar__automation.is-folded .sidebar__automation-toggle svg { rotate: 180deg; }
-@media (prefers-reduced-motion: reduce) { .sidebar__automation-toggle svg { transition: none; } }
-/* Too narrow for the whole footer: the automation links float above it. */
-.sidebar__footer { container: sidebar-footer / inline-size; }
-@container sidebar-footer (max-width: 268px) {
-  .sidebar__automation-links:not([hidden]) {
-    position: absolute; bottom: calc(100% + 4px); left: 8px; z-index: 3; padding: 4px; border-radius: 12px;
-    background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary); box-shadow: var(--shadow-popover);
-  }
-}
+.sidebar__automation-item { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); font-size: 13px; font-weight: 450; text-align: left; cursor: pointer; transition: background 120ms var(--ease-out), color 120ms var(--ease-out); }
+.sidebar__automation-item:hover { background: var(--color-bg-hover); color: var(--color-ink); }
+.sidebar__automation-item:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.sidebar__automation-item[aria-current="page"] { background: var(--color-bg-active); color: var(--color-ink); font-weight: 500; }
+.sidebar__automation-item .appearance-icon { display: inline-flex; flex-shrink: 0; color: var(--color-icon-secondary); }
+.sidebar__automation-item[aria-current="page"] .appearance-icon { color: var(--color-ink); }
+.sidebar__automation-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sidebar__section { margin: 0 10px 8px; }
+.sidebar__section + .sidebar__section { padding-top: 8px; border-top: 0.5px solid var(--color-border-tertiary); }
+.sidebar__section-head { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 26px; padding: 0 8px; margin-bottom: 4px; border-radius: 7px; color: var(--color-text-tertiary); font-size: 12px; font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
+.sidebar__section-head::-webkit-details-marker { display: none; }
+.sidebar__section-head:hover { color: var(--color-text-secondary); background: var(--color-bg-hover); }
+.sidebar__section-head:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.sidebar__section-chev { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; color: var(--color-icon-secondary); }
+.sidebar__section-chev svg { width: 13px; height: 13px; transition: rotate 160ms var(--ease-out); }
+.sidebar__section:not([open]) .sidebar__section-chev svg { rotate: -90deg; }
+@media (prefers-reduced-motion: reduce) { .sidebar__section-chev svg { transition: none; } }
