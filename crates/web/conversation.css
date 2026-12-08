@@ -103,7 +103,7 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .chat-list-menu .k-menu__item:hover:not(:disabled), .chat-list-menu .k-menu__item:focus-visible { background: var(--color-bg-hover); }
 .chat-list-menu .k-menu__item:disabled { opacity: 0.45; cursor: default; }
 .chat-list-menu .k-menu__item input[type="checkbox"] { margin: 0; accent-color: var(--color-brand); }
-.leptos-workspace .turn-activity__details .k-collapsible__chev { display: inline-flex; }
+.leptos-workspace .turn-activity__details .k-collapsible__chev { display: inline-flex; transform: rotate(-90deg); transition: transform 160ms var(--ease-out); }
 .turn-activity__details[open] .k-collapsible__chev { transform: none; }
 .answer-actions:not([hidden]) { display: contents; }
 .message-error > .appearance-icon > svg { flex: none; align-self: flex-start; margin-top: 5px; }

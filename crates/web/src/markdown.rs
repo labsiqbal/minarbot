@@ -6,6 +6,7 @@
 mod autolink;
 mod blocks;
 mod entity;
+mod file_chips;
 mod files;
 mod html;
 mod items;
@@ -53,15 +54,7 @@ pub(crate) struct Page<'a> {
 /// attachments as JSON), links open in the result panel and attachment names
 /// link to their files.
 pub(crate) fn markdown(text: &str, scope: &str, files: Option<&str>) -> String {
-    let location = web_sys::window().map(|window| window.location());
-    let origin = location
-        .as_ref()
-        .and_then(|location| location.origin().ok())
-        .unwrap_or_default();
-    let href = location
-        .as_ref()
-        .and_then(|location| location.href().ok())
-        .unwrap_or_default();
+    let (origin, href) = page_location();
     html::render(
         text,
         scope,
@@ -72,6 +65,32 @@ pub(crate) fn markdown(text: &str, scope: &str, files: Option<&str>) -> String {
             urls: &Browser,
         },
     )
+}
+
+/// Renders a reply and decorates recognized file links and inline code file
+/// mentions with language icons and workspace preview links.
+pub(crate) fn markdown_reply(text: &str, scope: &str, files: Option<&str>) -> String {
+    let (origin, href) = page_location();
+    let page = Page {
+        origin: &origin,
+        href: &href,
+        urls: &Browser,
+    };
+    let rendered = html::render(text, scope, files, &page);
+    file_chips::decorate(&rendered, scope, &page)
+}
+
+fn page_location() -> (String, String) {
+    let location = web_sys::window().map(|window| window.location());
+    let origin = location
+        .as_ref()
+        .and_then(|location| location.origin().ok())
+        .unwrap_or_default();
+    let href = location
+        .as_ref()
+        .and_then(|location| location.href().ok())
+        .unwrap_or_default();
+    (origin, href)
 }
 
 /// The browser's own URL parser.

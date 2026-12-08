@@ -48,8 +48,8 @@ impl ResultTarget {
         }
         if self.view == Kind::File {
             let parts: Vec<_> = self.path.split('/').collect();
-            if !matches!(parts.as_slice(), ["", "api", "agents" | "channels" | "threads", scope, "panel", "files", file] if protocol::id(scope) && protocol::id(file))
-            {
+            let attachment = matches!(parts.as_slice(), ["", "api", "agents" | "channels" | "threads", scope, "panel", "files", file] if protocol::id(scope) && protocol::id(file));
+            if !attachment && !valid_workspace_file_path(&self.path) {
                 return None;
             }
         } else {
@@ -70,6 +70,34 @@ impl ResultTarget {
         }
         Some(self)
     }
+}
+
+fn valid_workspace_file_path(path: &str) -> bool {
+    let Ok(url) = web_sys::Url::new_with_base(path, "https://minarbot.local") else {
+        return false;
+    };
+    let pathname = url.pathname();
+    let parts: Vec<_> = pathname.split('/').collect();
+    if !matches!(
+        parts.as_slice(),
+        ["", "api", "agents" | "channels" | "threads", scope, "panel", "workspace", "file"]
+            if protocol::id(scope)
+    ) {
+        return false;
+    }
+    let params = url.search_params();
+    if params.get_all("path").length() != 1 {
+        return false;
+    }
+    let Some(rel) = params.get("path") else {
+        return false;
+    };
+    !rel.is_empty()
+        && rel.encode_utf16().count() <= 1024
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.bytes().any(|b| b < b' ' || b == 127)
+        && !rel.split('/').any(|seg| seg == "..")
 }
 
 fn parse(params: &web_sys::UrlSearchParams) -> Result<Option<ResultTarget>, ()> {

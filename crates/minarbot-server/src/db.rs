@@ -451,6 +451,17 @@ pub fn provider_tables(db: &Connection) -> Result<()> {
             ))?;
         }
     }
+    let segment_columns = db
+        .prepare("SELECT name FROM pragma_table_info('provider_stream_segments')")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for name in ["started", "finished"] {
+        if !segment_columns.iter().any(|column| column == name) {
+            db.execute_batch(&format!(
+                "ALTER TABLE provider_stream_segments ADD COLUMN {name} TEXT"
+            ))?;
+        }
+    }
     Ok(())
 }
 

@@ -28,6 +28,7 @@ mod queue;
 pub(crate) mod room;
 mod routing;
 mod shell;
+pub(crate) mod step_summary;
 #[cfg(test)]
 mod test_support;
 pub(crate) mod tools;

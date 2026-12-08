@@ -223,7 +223,8 @@ pub(super) fn result_target(value: &Value, urls: &dyn Urls) -> Option<ResultTarg
             let scopes = ["agents", "channels", "threads"]
                 .iter()
                 .any(|scope| segments(path, &["", "api", scope, "{id}", "panel", "files", "{id}"]));
-            scopes.then(|| target("file", path.to_owned(), None))
+            (scopes || valid_workspace_preview(path))
+                .then(|| target("file", path.to_owned(), None))
         }
         Some(view @ ("url" | "computer")) => {
             let url = urls.parse(path, None)?;
@@ -246,6 +247,32 @@ pub(super) fn result_target(value: &Value, urls: &dyn Urls) -> Option<ResultTarg
         }
         _ => None,
     }
+}
+
+fn valid_workspace_preview(path: &str) -> bool {
+    let Some((pathname, query)) = path.split_once('?') else {
+        return false;
+    };
+    let valid_route = ["agents", "channels", "threads"].iter().any(|scope| {
+        segments(
+            pathname,
+            &["", "api", scope, "{id}", "panel", "workspace", "file"],
+        )
+    });
+    if !valid_route {
+        return false;
+    }
+    let pairs = query_pairs(query);
+    if pairs.len() != 1 || pairs[0].0 != "path" {
+        return false;
+    }
+    let rel = &pairs[0].1;
+    !rel.is_empty()
+        && utf16_len(rel) <= 1024
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.bytes().any(|b| b < b' ' || b == 127)
+        && !rel.split('/').any(|seg| seg == "..")
 }
 
 /// Where a Markdown link may go, or `None` to render only its label. The

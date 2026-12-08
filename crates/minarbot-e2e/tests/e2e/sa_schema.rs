@@ -179,6 +179,11 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         "ALTER TABLE provider_calls ADD COLUMN cache_read_tokens INTEGER;
          ALTER TABLE provider_calls ADD COLUMN cache_write_tokens INTEGER;",
     )?;
+    // Segment start and finish timestamps (#121).
+    db.execute_batch(
+        "ALTER TABLE provider_stream_segments ADD COLUMN started TEXT;
+         ALTER TABLE provider_stream_segments ADD COLUMN finished TEXT;",
+    )?;
     // Agent access a paired machine offers, as its last roster said.
     db.execute_batch(
         "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",

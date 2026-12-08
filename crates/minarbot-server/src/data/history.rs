@@ -522,24 +522,34 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
         "SELECT added_tokens AS token_upper_bound,units FROM memory_recall_metrics WHERE turn=?",
         [id],
     )?;
-    let mut tools=rows(db,"flow_tool_calls","SELECT call_id AS id,json_extract(call,'$.function.name') AS name,coalesce(after_action,0) AS after_action,CASE WHEN json_valid(result) THEN (coalesce(json_type(result,'$.error'),'null') <> 'null' OR coalesce(json_extract(result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(result,'$.isError'),0)=1 OR coalesce(json_extract(result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed FROM flow_tool_calls WHERE turn=? ORDER BY after_action,after_output,seq",[id])?;
+    let has_diag = table(db, "turn_step_diagnostics")?;
+    let mut tools = if has_diag {
+        rows(db,"flow_tool_calls","SELECT f.call_id AS id,json_extract(f.call,'$.function.name') AS name,json_extract(f.call,'$.function.arguments') AS arguments,coalesce(f.after_action,0) AS after_action,CASE WHEN json_valid(f.result) THEN (coalesce(json_type(f.result,'$.error'),'null') <> 'null' OR coalesce(json_extract(f.result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(f.result,'$.isError'),0)=1 OR coalesce(json_extract(f.result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed,s.started,s.finished FROM flow_tool_calls f LEFT JOIN turn_step_diagnostics s ON s.turn=f.turn AND s.id=f.call_id WHERE f.turn=? ORDER BY f.after_action,f.after_output,f.seq",[id])?
+    } else {
+        rows(db,"flow_tool_calls","SELECT call_id AS id,json_extract(call,'$.function.name') AS name,json_extract(call,'$.function.arguments') AS arguments,coalesce(after_action,0) AS after_action,CASE WHEN json_valid(result) THEN (coalesce(json_type(result,'$.error'),'null') <> 'null' OR coalesce(json_extract(result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(result,'$.isError'),0)=1 OR coalesce(json_extract(result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed FROM flow_tool_calls WHERE turn=? ORDER BY after_action,after_output,seq",[id])?
+    };
     if table(db, "files")? {
         tools.extend(rows(db,"generated_files","SELECT g.call_id AS id,json_extract(g.call,'$.function.name') AS name,'Created '||f.name AS title,coalesce(g.after_action,0) AS after_action,0 AS failed FROM generated_files g JOIN files f ON f.id=g.file WHERE g.turn=? ORDER BY g.seq",[id])?);
     }
-    v["tools"] = json!(tools);
+    v["tools"] = json!(crate::turns::step_summary::attach_all(tools));
     v["artifacts"] = json!(rows(
         db,
         "verification_artifacts",
         "SELECT coalesce(f.id,v.source) AS id,coalesce(f.name,'Verification result') AS name,v.kind,CASE WHEN f.id IS NULL THEN NULL ELSE '/api/' || replace(f.scope,':','/') || '/files/' || f.id END AS url FROM verification_artifacts v LEFT JOIN files f ON f.id=v.file AND v.kind='screenshot' WHERE v.turn=? AND (f.id IS NULL OR f.deleted=0) ORDER BY v.rowid",
         [id]
     )?);
-    v["harness"] = json!(rows(
-        db,
-        "harness_steps",
-        "SELECT h.id,h.name,h.state,coalesce(s.failed,0) AS failed FROM harness_steps h LEFT JOIN turn_step_diagnostics s USING(turn,id) WHERE h.turn=? ORDER BY h.rowid",
-        [id]
-    )?);
-    let mut stream=all(db,"SELECT c.seq,s.ordinal,s.id,s.kind,s.text,s.state,s.final,s.revision FROM provider_stream_segments s JOIN provider_calls c ON c.seq=s.call WHERE c.turn=? AND c.purpose='completion' AND c.phase IN('answer','budget_summary') ORDER BY c.seq,s.ordinal",[id])?;
+    let harness = if has_diag {
+        rows(db,"harness_steps","SELECT h.id,h.name,h.state,coalesce(s.failed,0) AS failed,s.started,s.finished,s.arguments FROM harness_steps h LEFT JOIN turn_step_diagnostics s USING(turn,id) WHERE h.turn=? ORDER BY h.rowid",[id])?
+    } else {
+        rows(
+            db,
+            "harness_steps",
+            "SELECT id,name,state,0 AS failed FROM harness_steps WHERE turn=? ORDER BY rowid",
+            [id],
+        )?
+    };
+    v["harness"] = json!(crate::turns::step_summary::attach_all(harness));
+    let mut stream=all(db,"SELECT c.seq,s.ordinal,s.id,s.kind,s.text,s.state,s.final,s.revision,s.started,s.finished FROM provider_stream_segments s JOIN provider_calls c ON c.seq=s.call WHERE c.turn=? AND c.purpose='completion' AND c.phase IN('answer','budget_summary') ORDER BY c.seq,s.ordinal",[id])?;
     if exists(db, "SELECT 1 FROM room_turns WHERE turn=?", [id])? {
         let mut visible = Vec::new();
         for segment in stream {

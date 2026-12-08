@@ -222,3 +222,25 @@
 .activity-step-state { margin-inline-start: 8px; color: var(--color-text-secondary); font-size: 12px; }
 .activity-step-state[data-state='Failed'] { color: var(--color-danger-text); }
 .turn-activity__inspect { margin-inline: 8px; }
+:is(.markdown, .md) a.file-chip, .file-chip {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline;
+  padding: 0 2px; border-radius: 5px; text-decoration: none;
+  font-size: inherit; line-height: inherit;
+}
+:is(.markdown, .md) a.file-chip { color: var(--color-link); }
+:is(.markdown, .md) a.file-chip:hover { text-decoration: underline; text-underline-offset: 3px; background: var(--color-bg-hover); }
+.file-chip--inline { color: var(--color-text-primary); }
+.file-chip__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 14px; height: 14px; }
+.file-chip__icon > svg { width: 14px; height: 14px; display: block; }
+.file-chip__icon--rust { color: #e4572e; }
+.file-chip__icon--css { color: #38bdf8; }
+.file-chip__icon--ts { color: #3b82f6; }
+.file-chip__icon--js { color: #f59e0b; }
+.file-chip__icon--md { color: var(--color-text-secondary); }
+.file-chip__icon--config { color: #a78bfa; }
+.file-chip__icon--html { color: #fb7185; }
+.file-chip__icon--sql { color: #34d399; }
+.file-chip__icon--py { color: #60a5fa; }
+.file-chip__icon--go { color: #22d3ee; }
+.file-chip__icon--shell { color: #4ade80; }
+.file-chip__icon--file { color: var(--color-text-secondary); }

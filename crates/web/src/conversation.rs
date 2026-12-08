@@ -31,6 +31,7 @@ mod routines;
 mod screen;
 mod state;
 mod tab_stops;
+mod timeline;
 mod transfer;
 mod turn;
 mod vnc;
@@ -40,7 +41,7 @@ mod work_log;
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
-    markdown::{markdown, markdown_blocks},
+    markdown::{markdown, markdown_blocks, markdown_reply},
     memory,
 };
 
@@ -166,6 +167,10 @@ struct Segment {
     state: Option<String>,
     #[serde(rename = "final")]
     finished: u8,
+    #[serde(default)]
+    started: Option<String>,
+    #[serde(default, rename = "finished")]
+    finished_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
