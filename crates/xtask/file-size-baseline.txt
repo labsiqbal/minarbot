@@ -93,4 +93,3 @@
 890 crates/web/src/system/machines.rs
 1318 crates/web/src/system/updates.rs
 825 crates/xtask/src/github.rs
-812 desktop/tauri/src/main.rs

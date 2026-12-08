@@ -148,6 +148,43 @@ pub fn first_run_redirect(
     }
 }
 
+const NIGHTLY_FAVICON: &str = include_str!("../../web/assets/favicon-nightly.svg");
+
+/// Whether this server instance runs on the `nightly` channel.
+pub fn is_nightly_channel() -> bool {
+    std::env::var("MINARBOT_CHANNEL").as_deref() == Ok("nightly")
+}
+
+fn percent_encode(input: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(*byte as char);
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+fn apply_nightly_branding(mut html: String) -> String {
+    html = html
+        .replace(" · Minarbot</title>", " · Minarbot Nightly</title>")
+        .replace("Back to Minarbot", "Back to Minarbot Nightly");
+    if let Some(start) = html.find("<link rel=\"icon\"") {
+        if let Some(rel_end) = html[start..].find('>') {
+            let end = start + rel_end + 1;
+            let encoded = percent_encode(NIGHTLY_FAVICON);
+            let replacement = format!(
+                r#"<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{encoded}">"#
+            );
+            html.replace_range(start..end, &replacement);
+        }
+    }
+    html
+}
+
 /// Fills the app document for one route. `title` comes from [`route_title`];
 /// `Set up Minarbot` also tells the client that first run applies.
 pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
@@ -175,9 +212,15 @@ pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
-    html.replace("__SETTINGS_TITLE__", title)
+    let rendered = html
+        .replace("__SETTINGS_TITLE__", title)
         .replace("__RETURN_TO__", &escape(return_to))
-        .replace("__INITIAL__", initial)
+        .replace("__INITIAL__", initial);
+    if is_nightly_channel() {
+        apply_nightly_branding(rendered)
+    } else {
+        rendered
+    }
 }
 
 #[cfg(test)]
@@ -262,5 +305,18 @@ mod tests {
             html.contains("/agents/00000000-0000-4000-8000-000000000000?x=&quot;"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn nightly_branding_rewrites_title_and_favicon() {
+        let rendered = apply_nightly_branding(
+            format!(
+                r#"<link rel="icon" href="/_leptos/assets/minarbot.0123456789abcdef.svg">{HTML}"#
+            )
+            .replace("__SETTINGS_TITLE__", "Conversation"),
+        );
+        assert!(rendered.contains("Conversation · Minarbot Nightly</title>"));
+        assert!(rendered.contains("href=\"data:image/svg+xml,"));
+        assert!(!rendered.contains("minarbot.0123456789abcdef.svg"));
     }
 }

@@ -245,6 +245,11 @@ fn build_tauri(
     });
     if nightly_channel {
         overrides["identifier"] = json!("com.minarbot.desktop.nightly");
+        overrides["bundle"]["icon"] = json!([
+            "icons/nightly-icon.png",
+            "icons/nightly-icon.ico",
+            "icons/nightly-icon.icns"
+        ]);
     }
     let config = tempfile::Builder::new().suffix(".json").tempfile()?;
     serde_json::to_writer(config.as_file(), &overrides)?;
@@ -319,7 +324,13 @@ fn build_tauri(
     let signature = fs::read_to_string(signature_path)?;
     assert_signature(&public, &artifact, &signature, version)?;
     let url = match fixture {
-        None => format!("{GITHUB}/download/v{version}/{artifact_name}"),
+        None => {
+            if nightly_channel {
+                format!("{GITHUB}/download/nightly/{artifact_name}")
+            } else {
+                format!("{GITHUB}/download/v{version}/{artifact_name}")
+            }
+        }
         Some(fixture) => fixture.feed.join(&artifact_name)?.into(),
     };
     fs::write(
@@ -338,8 +349,13 @@ fn build_tauri(
 pub fn verify_feed(directory: &Path, version: &str, platform: &str) -> Result<()> {
     let [signature, artifact, feed] = tauri_names(version, platform);
     let value: Value = serde_json::from_slice(&fs::read(directory.join(feed))?)?;
+    let expected_url = if version.contains("-nightly.") {
+        format!("{GITHUB}/download/nightly/{artifact}")
+    } else {
+        format!("{GITHUB}/download/v{version}/{artifact}")
+    };
     if value["version"] != version
-        || value["url"] != format!("{GITHUB}/download/v{version}/{artifact}")
+        || value["url"] != expected_url
         || value["signature"]
             .as_str()
             .is_none_or(|signature| signature.is_empty())
@@ -470,5 +486,19 @@ fn mac_feed_matches_artifact_architecture() -> Result<()> {
     verify_feed(directory.path(), "2.0.0", "darwin-aarch64")?;
     fs::write(&path, metadata("x86_64").to_string())?;
     assert!(verify_feed(directory.path(), "2.0.0", "darwin-aarch64").is_err());
+
+    let nightly_ver = "2.0.0-nightly.20261209.1";
+    let [nsig, nart, nfeed] = tauri_names(nightly_ver, "linux-x86_64");
+    fs::write(directory.path().join(nsig), "fixture signature")?;
+    fs::write(
+        directory.path().join(nfeed),
+        json!({
+            "version": nightly_ver,
+            "url": format!("{GITHUB}/download/nightly/{nart}"),
+            "signature": "fixture signature",
+        })
+        .to_string(),
+    )?;
+    verify_feed(directory.path(), nightly_ver, "linux-x86_64")?;
     Ok(())
 }
