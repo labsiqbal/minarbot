@@ -17,24 +17,79 @@ pub fn settings(db: &Connection, v: &Value, get: bool) -> Result<Value> {
 pub fn unfinished(db: &Connection, id: &str) -> Result<bool> {
     exists(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE thread=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT 1 FROM turns t JOIN tree ON tree.id=t.id WHERE t.status IN('queued','running') OR t.paused=1 LIMIT 1",[id])
 }
+pub(super) fn thread_automation(db: &Connection, id: &str) -> Result<Option<&'static str>> {
+    if table(db, "workflow_steps")?
+        && exists(
+            db,
+            "SELECT 1 FROM workflow_steps ws JOIN turns t ON t.id=ws.turn WHERE t.thread=? LIMIT 1",
+            [id],
+        )?
+    {
+        return Ok(Some("workflow"));
+    }
+    if (table(db, "routine_runs")?
+        && exists(
+            db,
+            "SELECT 1 FROM routine_runs rr JOIN turns t ON t.id=rr.turn WHERE t.thread=? LIMIT 1",
+            [id],
+        )?)
+        || (table(db, "flow_steps")?
+            && exists(
+                db,
+                "SELECT 1 FROM flow_steps fs JOIN turns t ON t.id=fs.turn WHERE t.thread=? LIMIT 1",
+                [id],
+            )?)
+    {
+        return Ok(Some("routine"));
+    }
+    Ok(None)
+}
 pub fn threads(db: &Connection, agent: &str, v: &Value, get: bool) -> Result<Value> {
     agents::read(db, agent)?;
     if get {
-        let mut rows = all(
-            db,
-            r#"SELECT th.*,dc.sender AS delivery_sender,dc.machine AS delivery_machine,
-          coalesce(dc.activity,(SELECT max(seq) FROM turns WHERE thread=th.id),0) AS activity,
-          EXISTS(SELECT 1 FROM conversation_attention p WHERE p.thread=th.id) AS needs_you
-        FROM threads th LEFT JOIN delivery_conversations dc ON dc.thread=th.id
-        WHERE th.agent=? AND th.deleted=0 AND NOT EXISTS(SELECT 1 FROM local_project_threads WHERE thread=th.id)
-        ORDER BY activity DESC,th.rowid DESC"#,
-            [agent],
-        )?;
+        let has_projects = table(db, "local_projects")? && table(db, "local_project_threads")?;
+        let mut rows = if has_projects {
+            all(
+                db,
+                r#"SELECT th.*,dc.sender AS delivery_sender,dc.machine AS delivery_machine,
+                  coalesce(dc.activity,(SELECT max(seq) FROM turns WHERE thread=th.id),0) AS activity,
+                  EXISTS(SELECT 1 FROM conversation_attention p WHERE p.thread=th.id) AS needs_you,
+                  lpt.project AS project,
+                  lp.name AS projectName,
+                  lpt.folder AS folder
+                FROM threads th
+                LEFT JOIN delivery_conversations dc ON dc.thread=th.id
+                LEFT JOIN local_project_threads lpt ON lpt.thread=th.id
+                LEFT JOIN local_projects lp ON lp.id=lpt.project AND lp.deleted=0
+                WHERE th.agent=? AND th.deleted=0 AND (lpt.project IS NULL OR lp.id IS NOT NULL)
+                ORDER BY activity DESC,th.rowid DESC"#,
+                [agent],
+            )?
+        } else {
+            all(
+                db,
+                r#"SELECT th.*,dc.sender AS delivery_sender,dc.machine AS delivery_machine,
+                  coalesce(dc.activity,(SELECT max(seq) FROM turns WHERE thread=th.id),0) AS activity,
+                  EXISTS(SELECT 1 FROM conversation_attention p WHERE p.thread=th.id) AS needs_you,
+                  NULL AS project,
+                  NULL AS projectName,
+                  NULL AS folder
+                FROM threads th
+                LEFT JOIN delivery_conversations dc ON dc.thread=th.id
+                WHERE th.agent=? AND th.deleted=0
+                ORDER BY activity DESC,th.rowid DESC"#,
+                [agent],
+            )?
+        };
         for row in &mut rows {
             let id = string(row, "id").to_owned();
             row["delivery"] = json!(!row["delivery_sender"].is_null());
             row["active"] = json!(unfinished(db, &id)?);
             row["fork"] = fork_header(db, &id)?;
+            row["automation"] = match thread_automation(db, &id)? {
+                Some(kind) => json!(kind),
+                None => Value::Null,
+            };
         }
         return Ok(json!(rows));
     }
@@ -414,4 +469,67 @@ pub fn fork(
     result["fork"] = fork_header(db, &target)?;
     save_receipt(db, "fork_commands", string(v, "id"), &request, &result)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threads_include_active_projects_exclude_deleted_and_tag_automation() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT,provider_instance TEXT DEFAULT '',model_options TEXT DEFAULT '{}');
+             CREATE TABLE provider_instances(id TEXT PRIMARY KEY,kind TEXT);
+             CREATE TABLE agent_isolation(agent TEXT PRIMARY KEY,mode TEXT);
+             CREATE TABLE threads(id TEXT PRIMARY KEY,agent TEXT,name TEXT,archived INTEGER DEFAULT 0,deleted INTEGER DEFAULT 0,revision INTEGER DEFAULT 1);
+             CREATE TABLE turns(seq INTEGER PRIMARY KEY,id TEXT,thread TEXT,agent TEXT,parent TEXT,status TEXT DEFAULT 'done',paused INTEGER DEFAULT 0);
+             CREATE TABLE delivery_conversations(thread TEXT,sender TEXT,machine TEXT,activity INTEGER);
+             CREATE TABLE local_projects(id TEXT PRIMARY KEY,name TEXT,deleted INTEGER DEFAULT 0);
+             CREATE TABLE local_project_threads(thread TEXT PRIMARY KEY,project TEXT,folder TEXT);
+             CREATE TABLE channels(id TEXT,name TEXT);
+             CREATE TABLE context_transfers(target_thread TEXT,source_kind TEXT,source_id TEXT,cutoff_turn TEXT,created TEXT,agent TEXT);
+             CREATE TABLE workflow_steps(run TEXT,seq INTEGER,turn TEXT);
+             CREATE TABLE routine_runs(routine TEXT,turn TEXT);
+             CREATE TABLE flow_steps(root_turn TEXT,agent TEXT,turn TEXT);
+             CREATE VIEW conversation_attention AS SELECT id AS thread FROM threads WHERE 0;
+             INSERT INTO agents(id,name) VALUES('a','Nadia');
+             INSERT INTO local_projects VALUES('p-live','Vela Sound',0),('p-dead','Old',1);
+             INSERT INTO threads(id,agent,name) VALUES
+                 ('t-proj','a','Landing copy'),
+                 ('t-dead','a','Deleted proj chat'),
+                 ('t-wf','a','Workflow · Build (step1)'),
+                 ('t-rt','a','Daily · Nov 1'),
+                 ('t-plain','a','Direct side');
+             INSERT INTO local_project_threads VALUES('t-proj','p-live','/home/u/vela'),('t-dead','p-dead','/home/u/old');
+             INSERT INTO turns(seq,id,thread,agent) VALUES
+                 (1,'turn-plain','t-plain','a'),
+                 (2,'turn-rt','t-rt','a'),
+                 (3,'turn-wf','t-wf','a'),
+                 (4,'turn-proj','t-proj','a');
+             INSERT INTO workflow_steps VALUES('run-1',1,'turn-wf');
+             INSERT INTO routine_runs VALUES('rt-1','turn-rt');",
+        )?;
+        let rows = threads(&db, "a", &Value::Null, true)?;
+        let list = rows.as_array().ok_or_else(Failure::storage)?;
+        let ids: Vec<&str> = list.iter().map(|r| string(r, "id")).collect();
+        assert_eq!(ids, ["t-proj", "t-wf", "t-rt", "t-plain"]);
+        let by_id = |target: &str| list.iter().find(|r| r["id"] == target);
+        let proj = by_id("t-proj").ok_or_else(Failure::storage)?;
+        assert_eq!(proj["project"], "p-live");
+        assert_eq!(proj["projectName"], "Vela Sound");
+        assert_eq!(proj["folder"], "/home/u/vela");
+        assert!(proj["automation"].is_null());
+        assert_eq!(
+            by_id("t-wf").ok_or_else(Failure::storage)?["automation"],
+            "workflow"
+        );
+        assert_eq!(
+            by_id("t-rt").ok_or_else(Failure::storage)?["automation"],
+            "routine"
+        );
+        assert!(by_id("t-plain").ok_or_else(Failure::storage)?["project"].is_null());
+        assert!(by_id("t-plain").ok_or_else(Failure::storage)?["automation"].is_null());
+        Ok(())
+    }
 }

@@ -257,8 +257,39 @@ if let Some(h)=one(db,"SELECT route,revision FROM workflow_webhooks WHERE workfl
         }
         if let [_, "workflow-runs", id, ..] = p {let id=*id;let run=one(db,"SELECT * FROM workflow_runs WHERE id=?",[id])?.ok_or_else(||error(404,"Workflow run not found."))?;
             match p.get(3).copied(){
-                Some("approve")=>{if !integer(&v["revision"],0,9007199254740991)||!v["accepted"].is_boolean(){return Err(error(400,"Invalid workflow decision."));}
-if run["status"]!="approval"||run["revision"]!=v["revision"]{return Err(error(409,"Workflow run changed."));}let n=runtime::node(&run)?;let yes=v["accepted"]==true;db.execute("UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=?",params![if yes{"done"}else{"failed"},if yes{"approved"}else{"rejected"},id,run["steps"].as_i64()])?;db.execute("UPDATE workflow_runs SET status=?,cursor=?,error=?,revision=revision+1 WHERE id=?",params![if yes{"ready"}else{"failed"},if yes{string(&n,"yes")}else{string(&run,"cursor")},if yes{None}else{Some("Workflow approval denied.")},id])?;},
+                Some("approve") => {
+                    if !integer(&v["revision"], 0, 9007199254740991) || !v["accepted"].is_boolean() {
+                        return Err(error(400, "Invalid workflow decision."));
+                    }
+                    if run["status"] != "approval" || run["revision"] != v["revision"] {
+                        return Err(error(409, "Workflow run changed."));
+                    }
+                    let n = runtime::node(&run)?;
+                    let yes = v["accepted"] == true;
+                    let next = if yes {
+                        Some(string(&n, "yes"))
+                    } else {
+                        n.get("no").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    };
+                    db.execute(
+                        "UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=?",
+                        params![
+                            if next.is_some() { "done" } else { "failed" },
+                            if yes { "approved" } else { "rejected" },
+                            id,
+                            run["steps"].as_i64()
+                        ],
+                    )?;
+                    db.execute(
+                        "UPDATE workflow_runs SET status=?,cursor=?,error=?,revision=revision+1 WHERE id=?",
+                        params![
+                            if next.is_some() { "ready" } else { "failed" },
+                            next.unwrap_or_else(|| string(&run, "cursor")),
+                            next.is_none().then_some("Workflow approval denied."),
+                            id
+                        ],
+                    )?;
+                }
                 Some("cancel")=>{if run["revision"]!=v["revision"]||["done","failed","cancelled"].contains(&string(&run,"status")){return Err(error(409,"Workflow run changed."));}db.execute("WITH RECURSIVE tree(id) AS(SELECT turn FROM workflow_steps WHERE run=? AND turn IS NOT NULL UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) UPDATE turns SET status='cancelled',paused=0,revision=revision+1,error='Workflow cancelled.' WHERE id IN(SELECT id FROM tree) AND status NOT IN('done','failed','cancelled')",[id])?;db.execute("UPDATE workflow_runs SET status='cancelled',revision=revision+1 WHERE id=?",[id])?;db.execute("UPDATE workflow_steps SET status='cancelled',detail='Workflow cancelled.' WHERE run=? AND status IN('waiting','approval')",[id])?;},
                 Some("retry")=>runtime::retry(state,db,&run,v)?,
                 _=>return Err(error(404,"Route not found."))
@@ -347,4 +378,119 @@ fn save_schedule(db: &Connection, id: &str, v: &Value) -> Result<Value> {
         )?;
     }
     read_schedule(db, id)?.ok_or_else(Failure::storage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_rejection_branches_to_no_target_or_fails_without_one() -> crate::db::Result<()> {
+        let directory = std::env::temp_dir().join(format!(
+            "minarbot-workflow-approve-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&directory)?;
+        let config: crate::config::Config =
+            serde_json::from_value(json!({"database": directory.join("app.sqlite")}))?;
+        let database = crate::db::open(&config.database, false, 0)?;
+        let state = AppState {
+            computer: std::sync::Arc::new(crate::computer::Manager::new(&config)?),
+            config: std::sync::Arc::new(config),
+            database: std::sync::Arc::new(crate::db::Shared::new(database)),
+            origin: "http://127.0.0.1".to_owned(),
+            auth: None,
+            events: crate::events::Hub::new(),
+            turns: crate::turns::Runtime::default(),
+            trial_pending: std::sync::Arc::default(),
+        };
+        let guard = state.database.lock().map_err(|_| "lock")?;
+        crate::initialize_local(&guard)?;
+        let db = &guard.connection;
+        db.execute(
+            "INSERT INTO agents(id,name,model,instructions) VALUES('a','A','m','')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO workflows(id,agent,name,revision) VALUES('wf','a','Review',1)",
+            [],
+        )?;
+        let with_no = json!({"entry":"ask","maxSteps":4,"nodes":[
+            {"id":"ask","kind":"approval","prompt":"Ship?","yes":"out","no":"revise"},
+            {"id":"revise","kind":"output"},
+            {"id":"out","kind":"output"}
+        ]});
+        let without_no = json!({"entry":"ask","maxSteps":4,"nodes":[
+            {"id":"ask","kind":"approval","prompt":"Ship?","yes":"out"},
+            {"id":"out","kind":"output"}
+        ]});
+        for (run_id, g) in [("run-branch", &with_no), ("run-fail", &without_no)] {
+            db.execute(
+                "INSERT INTO workflow_runs(id,workflow,version,agent,graph,input,last,cursor,steps,status,revision,created) VALUES(?,'wf',1,'a',?,'in','last','ask',1,'approval',1,'2026-01-01')",
+                params![run_id, g.to_string()],
+            )?;
+            db.execute(
+                "INSERT INTO workflow_steps(run,seq,node,status,settings) VALUES(?,1,'ask','approval','{}')",
+                [run_id],
+            )?;
+        }
+        let reject_req =
+            json!({"id": uuid::Uuid::new_v4().to_string(), "revision": 1, "accepted": false});
+        route(
+            &state,
+            db,
+            "/api/workflow-runs/run-branch/approve",
+            &["api", "workflow-runs", "run-branch", "approve"],
+            &Method::POST,
+            &[],
+            &HeaderMap::new(),
+            &reject_req,
+        )
+        .map_err(|e| e.message)?;
+        let branched = one(
+            db,
+            "SELECT status,cursor,error FROM workflow_runs WHERE id='run-branch'",
+            [],
+        )
+        .map_err(|e| e.message)?
+        .ok_or("missing run")?;
+        assert_eq!(branched["status"], "ready");
+        assert_eq!(branched["cursor"], "revise");
+        assert!(branched["error"].is_null());
+        let step = one(
+            db,
+            "SELECT status,detail FROM workflow_steps WHERE run='run-branch' AND seq=1",
+            [],
+        )
+        .map_err(|e| e.message)?
+        .ok_or("missing step")?;
+        assert_eq!(step["status"], "done");
+        assert_eq!(step["detail"], "rejected");
+
+        let reject_req2 =
+            json!({"id": uuid::Uuid::new_v4().to_string(), "revision": 1, "accepted": false});
+        route(
+            &state,
+            db,
+            "/api/workflow-runs/run-fail/approve",
+            &["api", "workflow-runs", "run-fail", "approve"],
+            &Method::POST,
+            &[],
+            &HeaderMap::new(),
+            &reject_req2,
+        )
+        .map_err(|e| e.message)?;
+        let failed = one(
+            db,
+            "SELECT status,cursor,error FROM workflow_runs WHERE id='run-fail'",
+            [],
+        )
+        .map_err(|e| e.message)?
+        .ok_or("missing run")?;
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["error"], "Workflow approval denied.");
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&directory);
+        Ok(())
+    }
 }

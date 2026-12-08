@@ -426,7 +426,8 @@ fn message_rows(db: &Connection, id: &str) -> Result<Vec<Value>> {
     for row in rows {
         let turn = string(&row, "id");
         let remote = row["remote_machine"].is_string();
-        let mut result = json!({"request":row["request"],"expects_reply":row["expects_reply"],"settled":row["settled"],"id":row["id"],"agent":if remote{json!(format!("{}@{}",string(&row,"remote_agent"),string(&row,"remote_machine")))}else{row["agent"].clone()},"thread":row["thread"].as_str().unwrap_or(""),"role":row["role"],"task":row["task"],"name":row["name"],"status":row["status"],"paused":row["paused"],"error":row["error"],"reply":row["reply"],"truncated":row["reply_length"].as_i64().unwrap_or(0)>1000||string(&row,"reply").encode_utf16().count()>1000,"created":row["created"],"detailReply":row["detailReply"],"activity":activity(db,turn)?,"generatedFiles":if row["expects_reply"]==1 {links(db,turn)?}else{json!([])}});
+        let needs_you = delegation_needs_you(db, turn, row["thread"].as_str())?;
+        let mut result = json!({"request":row["request"],"expects_reply":row["expects_reply"],"settled":row["settled"],"id":row["id"],"agent":if remote{json!(format!("{}@{}",string(&row,"remote_agent"),string(&row,"remote_machine")))}else{row["agent"].clone()},"thread":row["thread"].as_str().unwrap_or(""),"deliveryThread":row["thread"],"deliveryAgent":row["agent"],"needsYou":needs_you,"role":row["role"],"task":row["task"],"name":row["name"],"status":row["status"],"paused":row["paused"],"error":row["error"],"reply":row["reply"],"truncated":row["reply_length"].as_i64().unwrap_or(0)>1000||string(&row,"reply").encode_utf16().count()>1000,"created":row["created"],"detailReply":row["detailReply"],"activity":activity(db,turn)?,"generatedFiles":if row["expects_reply"]==1 {links(db,turn)?}else{json!([])}});
         if remote {
             result["machine"] = row["remote_machine"].clone();
         }
@@ -451,6 +452,50 @@ fn message_rows(db: &Connection, id: &str) -> Result<Vec<Value>> {
         out.push(result);
     }
     Ok(out)
+}
+fn delegation_needs_you(db: &Connection, turn: &str, thread: Option<&str>) -> Result<bool> {
+    let thread = thread.filter(|s| !s.is_empty());
+    if exists(
+        db,
+        "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='conversation_attention'",
+        [],
+    )? {
+        let hit = if let Some(thread) = thread {
+            exists(
+                db,
+                "SELECT 1 FROM conversation_attention WHERE turn=?1 OR thread=?2 LIMIT 1",
+                rusqlite::params![turn, thread],
+            )?
+        } else {
+            exists(
+                db,
+                "SELECT 1 FROM conversation_attention WHERE turn=?1 LIMIT 1",
+                [turn],
+            )?
+        };
+        if hit {
+            return Ok(true);
+        }
+    }
+    if table(db, "harness_approvals")? {
+        let hit = if let Some(thread) = thread {
+            exists(
+                db,
+                "SELECT 1 FROM harness_approvals ha JOIN turns t ON t.id=ha.turn WHERE ha.state='approval' AND (ha.turn=?1 OR t.thread=?2) LIMIT 1",
+                rusqlite::params![turn, thread],
+            )?
+        } else {
+            exists(
+                db,
+                "SELECT 1 FROM harness_approvals WHERE state='approval' AND turn=?1 LIMIT 1",
+                [turn],
+            )?
+        };
+        if hit {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 fn row_waiting(db: &Connection, turn: &str) -> Result<Value> {
     if !row(
@@ -515,7 +560,7 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
     )?
     .ok_or_else(Failure::storage)?;
     v["dispatch"]=json!(all(db,"SELECT source_turn,target_turn,mode FROM dispatch_links WHERE source_turn=? OR target_turn=? ORDER BY created",[id,id])?);
-    v["calls"]=json!(all(db,"SELECT seq,model,purpose,phase,status,created,finished FROM provider_calls WHERE turn=? ORDER BY seq",[id])?);
+    v["calls"]=json!(all(db,"SELECT seq,model,purpose,phase,status,created,finished FROM provider_calls WHERE turn=? AND coalesce(phase,'') NOT GLOB 'memory_*' ORDER BY seq",[id])?);
     v["memory_recall"] = row(
         db,
         "memory_recall_metrics",
@@ -703,86 +748,4 @@ pub fn requested(db: &Connection, turn: &str) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn room_stream_hides_partial_silence_markers_only() -> Result<()> {
-        for text in ["NO", "[SIL", "*NO_REP*"] {
-            assert!(silence(text)?, "{text}");
-        }
-        assert!(!silence("No useful answer yet")?);
-        Ok(())
-    }
-
-    /// Leaves out the oldest turn one at a time, bounding every text again
-    /// each time, as `fit` did before it searched.
-    fn fit_one_at_a_time(turns: &[Value], summary: &Value, inherited: &Value) -> String {
-        let (mut turns, mut truncated) = (turns.to_vec(), false);
-        loop {
-            let mut snapshot = json!({"summary":summary,"inherited":inherited,"turns":turns,"truncated":truncated});
-            let mut ranges = Vec::new();
-            for turn in snapshot["turns"].as_array().into_iter().flatten() {
-                for (key, max) in [("text", 16000), ("reply", 24000), ("guidance", 16000)] {
-                    if let Some(text) = turn[key].as_str() {
-                        ranges.push(bounded(text, max, &mut truncated));
-                    }
-                }
-            }
-            if let Some(text) = snapshot["inherited"].as_str() {
-                ranges.push(bounded(text, 24000, &mut truncated));
-            }
-            snapshot["truncated"] = json!(truncated);
-            let mut ranges = ranges.into_iter();
-            let mut rules = Vec::new();
-            for turn in snapshot["turns"].as_array().into_iter().flatten() {
-                for key in ["text", "reply", "guidance"] {
-                    if turn[key].is_string() {
-                        rules.push((&turn[key], 0..ranges.next().unwrap_or_default()));
-                    }
-                }
-            }
-            if snapshot["inherited"].is_string() {
-                rules.push((&snapshot["inherited"], 0..ranges.next().unwrap_or_default()));
-            }
-            let encoded = super::super::wire::json(&snapshot, &rules);
-            if encoded.len() <= 128 * 1024 || turns.len() <= 1 {
-                return encoded;
-            }
-            turns.remove(0);
-            truncated = true;
-        }
-    }
-
-    #[test]
-    fn fit_keeps_the_most_recent_turns_that_fit() -> std::result::Result<(), serde_json::Error> {
-        let turn = |index: usize, text: usize, reply: usize| {
-            json!({"id": format!("turn-{index}"), "text": format!("Ask {index} {}", "漢".repeat(text)),
-                "reply": "r".repeat(reply), "guidance": "[]", "status": "done"})
-        };
-        let inherited = json!("i".repeat(30000));
-        let mut left_out = 0;
-        for turns in [
-            Vec::new(),
-            vec![turn(0, 20, 20)],
-            vec![turn(0, 60000, 90000)],
-            (0..40).map(|i| turn(i, 2000, 9000)).collect(),
-            (0..40)
-                .map(|i| turn(i, [10, 2000, 9000][i % 3], [50, 40000, 3000, 900][i % 4]))
-                .collect(),
-            (0..12).map(|i| turn(i, 100, 2000)).collect(),
-        ] {
-            for inherited in [&Value::Null, &inherited] {
-                let summary = json!("Earlier work.");
-                let fitted = fit(&turns, &summary, inherited, false);
-                assert_eq!(fitted, fit_one_at_a_time(&turns, &summary, inherited));
-                let kept = serde_json::from_str::<Value>(&fitted)?["turns"].clone();
-                let kept = kept.as_array().map_or(0, Vec::len);
-                assert!(kept <= 1 || fitted.len() <= 128 * 1024, "{kept} turns");
-                left_out += turns.len() - kept;
-            }
-        }
-        assert!(left_out > 0, "no case left out a turn");
-        Ok(())
-    }
-}
+mod tests;
