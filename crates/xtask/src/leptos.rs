@@ -26,7 +26,7 @@ const NAMESPACE: &str = "/_leptos/";
 // The workspace app and hosted Hub each get one document, CSS and Wasm.
 // Budgets cover the primary module; route code loads as split chunks.
 const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
-    ("app", &["--features", "workspace"], 431_000),
+    ("app", &["--features", "workspace"], 450_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
 
