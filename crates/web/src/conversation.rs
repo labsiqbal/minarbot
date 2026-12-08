@@ -41,7 +41,7 @@ mod work_log;
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
-    markdown::{markdown, markdown_blocks, markdown_reply},
+    markdown::{markdown, markdown_blocks, markdown_reply, markdown_reply_scoped},
     memory,
 };
 
@@ -195,6 +195,39 @@ struct Activity {
 struct ProviderCall {
     created: String,
     finished: Option<String>,
+    #[serde(default)]
+    purpose: Option<String>,
+    #[serde(default)]
+    phase: Option<String>,
+}
+
+impl ProviderCall {
+    fn is_background(&self) -> bool {
+        self.phase
+            .as_deref()
+            .is_some_and(|phase| phase.starts_with("memory_"))
+    }
+}
+
+impl Activity {
+    fn work_calls(&self) -> impl DoubleEndedIterator<Item = &ProviderCall> {
+        self.calls.iter().filter(|call| !call.is_background())
+    }
+
+    fn last_work_finished(&self) -> Option<&str> {
+        self.work_calls()
+            .rev()
+            .find_map(|call| call.finished.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| self.stopped_at.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                self.stream.iter().rev().find_map(|seg| {
+                    seg.finished_at
+                        .as_deref()
+                        .or(seg.started.as_deref())
+                        .filter(|s| !s.is_empty())
+                })
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -329,7 +362,11 @@ impl Turn {
     }
 
     fn live_activity(&self) -> bool {
-        self.active() && self.paused == 0 && !self.waiting_for_answer()
+        self.active()
+            && self.paused == 0
+            && !self.waiting_for_answer()
+            && self.approval_subject().is_none()
+            && self.waiting_for.is_none()
     }
 
     fn approval_subject(&self) -> Option<&'static str> {
@@ -349,6 +386,7 @@ impl Turn {
                 Some("network") => "network access request",
                 Some("email") => "email draft",
                 Some("form") => "form",
+                Some("surface") => "surface",
                 _ => "tool request",
             })
     }
@@ -491,6 +529,7 @@ struct Chat {
     url_open_seq: RwSignal<u64>,
     panel_upload: RwSignal<bool>,
     workspace: RwSignal<bool>,
+    workspace_connected: RwSignal<bool>,
     run: RwSignal<String>,
     new_thread: RwSignal<bool>,
     guide_connection: RwSignal<bool>,

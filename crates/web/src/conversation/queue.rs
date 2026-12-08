@@ -230,7 +230,9 @@ pub(super) fn editor(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
         );
     }
     view! {
-        <div class="queue-editor" hidden=move || archived || row.with(|turn| turn.status != "queued") && lease.with(Option::is_none) && pending.with(Option::is_none)>
+        <div class="queue-editor"
+            class:is-open=move || lease.with(Option::is_some)
+            hidden=move || archived || row.with(|turn| turn.status != "queued") && lease.with(Option::is_none) && pending.with(Option::is_none)>
             <button type="button" class="k-icon-btn" aria-label="Edit" title="Edit" disabled=busy
                 hidden=move || row.with(|turn| turn.needs_you() || turn.paused != 0 || turn.editing || turn.revision == 0) || lease.with(Option::is_some) || pending.with(Option::is_some)
                 on:click=move |_| act("hold")><span class="appearance-icon" inner_html=pencil></span></button>

@@ -27,7 +27,20 @@ fn icon_span(icon: &LangIcon) -> String {
 }
 
 /// Decorates file links and safe inline file mentions with compact language icons.
+#[cfg(test)]
 pub(super) fn decorate(html: &str, scope: &str, page: &Page) -> String {
+    decorate_with_workspace(html, scope, page, true)
+}
+
+/// Decorates file links and safe inline file mentions with compact language
+/// icons, emitting clickable workspace links only when `workspace_connected` is
+/// true.
+pub(super) fn decorate_with_workspace(
+    html: &str,
+    scope: &str,
+    page: &Page,
+    workspace_connected: bool,
+) -> String {
     let mut out = String::with_capacity(html.len() + 256);
     let mut rest = html;
     let mut pre_depth = 0usize;
@@ -79,7 +92,8 @@ pub(super) fn decorate(html: &str, scope: &str, page: &Page) -> String {
             if let Some(close) = rest[gt + 1..].find("</code>") {
                 let inner = &rest[gt + 1..gt + 1 + close];
                 if !inner.contains('<') {
-                    if let Some(chip) = try_chip_from_code(inner, scope, page) {
+                    if let Some(chip) = try_chip_from_code(inner, scope, page, workspace_connected)
+                    {
                         out.push_str(&chip);
                         rest = &rest[gt + 1 + close + "</code>".len()..];
                         continue;
@@ -130,12 +144,17 @@ fn try_decorate_anchor<'a>(open_tag: &str, after_open: &'a str) -> Option<Decora
     })
 }
 
-fn try_chip_from_code(inner_html: &str, scope: &str, page: &Page) -> Option<String> {
+fn try_chip_from_code(
+    inner_html: &str,
+    scope: &str,
+    page: &Page,
+    workspace_connected: bool,
+) -> Option<String> {
     let decoded = decode(inner_html);
     let (token, _line_suffix) = split_line_suffix(&decoded);
     let icon = classify_token(token)?;
 
-    if is_safe_workspace_relpath(token) && is_valid_scope(scope) {
+    if workspace_connected && is_safe_workspace_relpath(token) && is_valid_scope(scope) {
         let panel_path = format!(
             "{scope}/panel/workspace/file?path={}",
             encode_query_component(token)
@@ -451,5 +470,22 @@ mod tests {
         let out = decorate(&rendered, scope, &page);
         assert!(!out.contains("file-chip"));
         assert!(out.contains("target=\"_blank\""));
+    }
+
+    #[test]
+    fn renders_non_clickable_chip_when_workspace_is_disconnected() {
+        let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
+        let page = page();
+        let rendered = html::render(
+            "Check `crates/web/src/conversation/turn.rs:42`.",
+            scope,
+            None,
+            &page,
+        );
+        let out = decorate_with_workspace(&rendered, scope, &page, false);
+        assert!(!out.contains("<a class=\"file-chip\""));
+        assert!(!out.contains("data-minarbot-result"));
+        assert!(out.contains("file-chip file-chip--inline"));
+        assert!(out.contains("crates/web/src/conversation/turn.rs:42"));
     }
 }

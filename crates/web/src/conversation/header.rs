@@ -105,6 +105,7 @@ pub(super) fn header(
         });
     };
     let main_chat = config.thread.is_none();
+    let direct_main = !channel && !named && !embedded && config.agent.is_some();
     view! {
         <header class="chat__header">
             <details class="chat__pill-anchor chat-pilot-menu" node_ref=menu on:keydown=move |event| {
@@ -160,6 +161,17 @@ pub(super) fn header(
                             if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
                             memory_open.set(true);
                         }>{crate::system::kit::icon(icons.book.clone())}"Section memory"</button>
+                        <button type="button" class="k-menu__item" on:click=move |_| {
+                            if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
+                            if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
+                            summary_open.set(true);
+                        }>{crate::system::kit::icon(icons.summary.clone())}"History summary"</button>
+                    })}
+                    {direct_main.then(|| view! {
+                        <button type="button" class="k-menu__item" on:click=move |_| {
+                            if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
+                            memory_open.set(true);
+                        }>{crate::system::kit::icon(icons.book.clone())}"Agent memory"</button>
                         <button type="button" class="k-menu__item" on:click=move |_| {
                             if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
                             if let Some(menu) = menu.get_untracked() { menu.set_open(false); }

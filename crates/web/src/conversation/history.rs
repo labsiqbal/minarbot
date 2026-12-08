@@ -47,23 +47,28 @@ struct InheritedTurn {
     reply: Option<String>,
 }
 
-fn inherited(context: ForkContext, base: &str, depth: u8) -> AnyView {
+fn inherited(
+    context: ForkContext,
+    base: &str,
+    workspace_connected: Signal<bool>,
+    depth: u8,
+) -> AnyView {
     let earlier = context
         .inherited
         .filter(|_| depth < 8)
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .map(|value| inherited(value, base, depth + 1));
+        .map(|value| inherited(value, base, workspace_connected, depth + 1));
     view! {
         <section class="fork-history" aria-label="Inherited messages">
             {earlier}
-            {context.summary.map(|text| view! { <div class="message-body legacy">{body(text, base.into())}</div> })}
+            {context.summary.map(|text| view! { <div class="message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected)}</div> })}
             {context.turns.into_iter().map(|turn| view! {
                 <div class="turn-block">
                     <div class="human-message" tabindex="-1" aria-label="Your message">
                         {(!turn.text.trim().is_empty()).then(|| view! { <div class="human-bubble message-plain">{turn.text}</div> })}
                         <div class="turn-meta human-meta"></div>
                     </div>
-                    {turn.reply.filter(|text| !text.is_empty()).map(|text| view! { <div class="agent-message message-body legacy">{body(text, base.into())}</div> })}
+                    {turn.reply.filter(|text| !text.is_empty()).map(|text| view! { <div class="agent-message message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected)}</div> })}
                 </div>
             }).collect_view()}
         </section>
@@ -104,7 +109,7 @@ pub(super) fn fork(chat: Chat) -> impl IntoView {
     .filter(|_| protocol::id(&origin.cutoff_turn))
     .map(|path| format!("{path}?focus={}", origin.cutoff_turn));
     view! {
-        {move || context.get().map(|value| inherited(value, &chat.base(), 0))}
+        {move || context.get().map(|value| inherited(value, &chat.base(), Signal::from(chat.workspace_connected), 0))}
         <div class="fork-origin" aria-label="Fork origin" title=date(js_sys::Date::parse(&origin.created))>
             <span>"Forked from " {if let Some(href) = href {
                 view! { <a class="link-btn" href=href>{origin.source_name}</a> }.into_any()
@@ -132,6 +137,80 @@ struct SearchHit {
 struct SearchUnit {
     text: String,
     source: Value,
+}
+
+fn strip_markdown_snippet(text: &str) -> String {
+    let mut cleaned = Vec::new();
+    for raw_line in text.lines() {
+        let mut line = raw_line.trim();
+        if line.starts_with("```") {
+            continue;
+        }
+        while let Some(rest) = line.strip_prefix('>') {
+            line = rest.trim_start();
+        }
+        let hashes = line.bytes().take_while(|b| *b == b'#').count();
+        if hashes > 0 && line.as_bytes().get(hashes) == Some(&b' ') {
+            line = line[hashes..].trim_start();
+        }
+        for prefix in ["- [x] ", "- [X] ", "- [ ] ", "- ", "* ", "+ "] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                line = rest.trim_start();
+                break;
+            }
+        }
+        if !line.is_empty() {
+            cleaned.push(strip_inline_markdown(line));
+        }
+    }
+    let joined = cleaned
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if joined.is_empty() {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        joined
+    }
+}
+
+fn strip_inline_markdown(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '[' {
+            if let Some(close_bracket) = chars[i + 1..].iter().position(|&c| c == ']') {
+                let close_bracket = i + 1 + close_bracket;
+                if chars.get(close_bracket + 1) == Some(&'(') {
+                    if let Some(close_paren) =
+                        chars[close_bracket + 2..].iter().position(|&c| c == ')')
+                    {
+                        let label: String = chars[i + 1..close_bracket].iter().collect();
+                        out.push_str(&strip_inline_markdown(&label));
+                        i = close_bracket + 2 + close_paren + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        if matches!(chars[i], '`' | '*') {
+            i += 1;
+            continue;
+        }
+        if chars[i] == '~' && chars.get(i + 1) == Some(&'~') {
+            i += 2;
+            continue;
+        }
+        if chars[i] == '_' && chars.get(i + 1) == Some(&'_') {
+            i += 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> impl IntoView {
@@ -172,7 +251,7 @@ pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> i
                 }>
                     <input type="search" class="k-input" aria-label="Search chat history" maxlength="200" required autofocus
                         prop:value=query on:input=move |event| query.set(event_target_value(&event)) />
-                    <button type="submit" class="k-btn k-btn--primary" disabled=busy>"Search"</button>
+                    <button type="submit" class="k-btn k-btn--md k-btn--primary" disabled=busy>"Search"</button>
                 </form>
                 <p role="status" hidden=move || !busy.get()>"Searching…"</p>
                 <p role="alert" class="message-error" hidden=move || error.with(String::is_empty)>{error}</p>
@@ -181,6 +260,7 @@ pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> i
                 } else {
                     view! { <ul class="k-stack chat-search-results">{hits.into_iter().map(|hit| {
                         let source = hit.unit.source;
+                        let snippet = strip_markdown_snippet(&hit.unit.text);
                         let href = agent.with_value(|agent| {
                             let turn = source["id"].as_str().filter(|id| protocol::id(id))?;
                             let path = destination(
@@ -191,8 +271,8 @@ pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> i
                             Some(format!("{path}?focus={turn}"))
                         });
                         view! { <li>{if let Some(href) = href {
-                            view! { <a class="k-link" href=href>{hit.unit.text}</a> }.into_any()
-                        } else { hit.unit.text.into_any() }}</li> }
+                            view! { <a class="k-link" href=href>{snippet}</a> }.into_any()
+                        } else { snippet.into_any() }}</li> }
                     }).collect_view()}</ul> }.into_any()
                 })}
             </div>
@@ -380,5 +460,19 @@ pub(super) fn guidance(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
         let id = link["source_turn"].as_str().filter(|id| protocol::id(id))?.to_owned();
         Some(view! { <button type="button" class="link-btn link-btn--small" on:click=move |_| chat.focus_turn(&id)>"Guidance linked to running turn"</button> })
     }).collect_view()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_raw_markdown_markers_from_search_snippets() {
+        let raw = "## **Project name:** `Vela Sound`\n- [x] Ready with [brief](brief.md)";
+        assert_eq!(
+            strip_markdown_snippet(raw),
+            "Project name: Vela Sound Ready with brief"
+        );
     }
 }

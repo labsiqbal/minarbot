@@ -48,6 +48,13 @@ impl Chat {
             Some("computer") => "computer",
             _ => "chats",
         };
+        let workspace_connected = RwSignal::new(false);
+        let panel_url = format!("{}/panel", config.base);
+        leptos::task::spawn_local(async move {
+            if let Ok(value) = get::<Value>(&panel_url).await {
+                let _ = workspace_connected.try_set(!value["workspace"].is_null());
+            }
+        });
         Self {
             draft: RwSignal::new(saved(&key("draft")).unwrap_or_default()),
             files: RwSignal::new(files),
@@ -84,6 +91,7 @@ impl Chat {
             result: RwSignal::new(result),
             panel_upload: RwSignal::new(false),
             workspace: RwSignal::new(false),
+            workspace_connected,
             run: RwSignal::new(String::new()),
             new_thread: RwSignal::new(false),
             guide_connection: RwSignal::new(false),

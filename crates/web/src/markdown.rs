@@ -5,6 +5,7 @@
 
 mod autolink;
 mod blocks;
+mod enhance;
 mod entity;
 mod file_chips;
 mod files;
@@ -54,8 +55,9 @@ pub(crate) struct Page<'a> {
 /// attachments as JSON), links open in the result panel and attachment names
 /// link to their files.
 pub(crate) fn markdown(text: &str, scope: &str, files: Option<&str>) -> String {
+    ensure_code_copy_listener();
     let (origin, href) = page_location();
-    html::render(
+    let rendered = html::render(
         text,
         scope,
         files,
@@ -64,12 +66,26 @@ pub(crate) fn markdown(text: &str, scope: &str, files: Option<&str>) -> String {
             href: &href,
             urls: &Browser,
         },
-    )
+    );
+    enhance::enhance(&rendered)
 }
 
 /// Renders a reply and decorates recognized file links and inline code file
 /// mentions with language icons and workspace preview links.
 pub(crate) fn markdown_reply(text: &str, scope: &str, files: Option<&str>) -> String {
+    markdown_reply_scoped(text, scope, files, true)
+}
+
+/// Renders a reply and decorates recognized file links and inline code file
+/// mentions, emitting clickable workspace links only when `workspace_connected`
+/// is true.
+pub(crate) fn markdown_reply_scoped(
+    text: &str,
+    scope: &str,
+    files: Option<&str>,
+    workspace_connected: bool,
+) -> String {
+    ensure_code_copy_listener();
     let (origin, href) = page_location();
     let page = Page {
         origin: &origin,
@@ -77,8 +93,72 @@ pub(crate) fn markdown_reply(text: &str, scope: &str, files: Option<&str>) -> St
         urls: &Browser,
     };
     let rendered = html::render(text, scope, files, &page);
-    file_chips::decorate(&rendered, scope, &page)
+    let chipped = file_chips::decorate_with_workspace(&rendered, scope, &page, workspace_connected);
+    enhance::enhance(&chipped)
 }
+
+#[cfg(target_arch = "wasm32")]
+fn ensure_code_copy_listener() {
+    use wasm_bindgen::{closure::Closure, JsCast};
+    thread_local! {
+        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    INSTALLED.with(|installed| {
+        if installed.get() {
+            return;
+        }
+        let Some(doc) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        let closure = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(
+            move |event: web_sys::MouseEvent| {
+                let Some(target) = event
+                    .target()
+                    .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                else {
+                    return;
+                };
+                let Ok(Some(button)) = target.closest("[data-copy-code]") else {
+                    return;
+                };
+                let Ok(Some(container)) = button.closest(".markdown-code") else {
+                    return;
+                };
+                let Ok(Some(code_el)) = container.query_selector("pre > code") else {
+                    return;
+                };
+                let text = code_el.text_content().unwrap_or_default();
+                let btn = button.clone();
+                leptos::task::spawn_local(async move {
+                    if crate::clipboard::copy_text(&text).await.is_ok() {
+                        btn.set_text_content(Some("Copied"));
+                        let _ = btn.set_attribute("data-copied", "true");
+                        let _ = btn.set_attribute("aria-label", "Copied");
+                        let restore = btn.clone();
+                        leptos::leptos_dom::helpers::set_timeout(
+                            move || {
+                                restore.set_text_content(Some("Copy"));
+                                let _ = restore.remove_attribute("data-copied");
+                                let _ = restore.set_attribute("aria-label", "Copy code");
+                            },
+                            std::time::Duration::from_millis(1500),
+                        );
+                    }
+                });
+            },
+        );
+        if doc
+            .add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            closure.forget();
+            installed.set(true);
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_code_copy_listener() {}
 
 fn page_location() -> (String, String) {
     let location = web_sys::window().map(|window| window.location());
