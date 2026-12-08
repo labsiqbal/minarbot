@@ -1136,7 +1136,12 @@ async fn automation(state: &AppState, c: &Value, name: &str, a: &Value) -> Resul
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             let mut rows = Vec::new();
             for w in r["workflows"].as_array().into_iter().flatten() {
-                match workflow_tools::authorize_existing(&guard.connection, c, string(w, "id"), false) {
+                match workflow_tools::authorize_existing(
+                    &guard.connection,
+                    c,
+                    string(w, "id"),
+                    false,
+                ) {
                     Ok(_) => rows.push(pick(w, &["id", "agent", "name", "revision", "deleted"])),
                     Err(e) if e.status == 403 => (),
                     Err(e) => return Err(e),
