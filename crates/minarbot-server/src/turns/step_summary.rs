@@ -55,6 +55,8 @@ pub(crate) fn summarize(name: &str, arguments: Option<&str>) -> Option<String> {
         | "inspect_workspace_file"
         | "read_attachment" => summarize_read(&parsed),
         "webSearch" | "WebSearch" | "web_search" => summarize_search(&parsed),
+        "delegate_task" => summarize_delegate(&parsed),
+        "wait_task" => summarize_wait_task(&parsed),
         _ => None,
     }?;
     if summary.contains("[REDACTED]") {
@@ -163,6 +165,40 @@ fn summarize_search(args: &Value) -> Option<String> {
         .filter(|text| !text.is_empty())?;
     let bounded = truncate(&query, MAX_SUMMARY_CHARS.saturating_sub(9));
     Some(format!("Search \"{bounded}\""))
+}
+
+fn summarize_delegate(args: &Value) -> Option<String> {
+    let text = args
+        .get("task")
+        .or_else(|| args.get("text"))
+        .or_else(|| args.get("prompt"))
+        .or_else(|| args.get("message"))
+        .and_then(Value::as_str)
+        .map(collapse_whitespace)
+        .filter(|text| !text.is_empty())?;
+    let bounded = truncate(&text, MAX_SUMMARY_CHARS.saturating_sub(10));
+    Some(format!("Delegate: {bounded}"))
+}
+
+fn summarize_wait_task(args: &Value) -> Option<String> {
+    let task_id = args
+        .get("taskId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let timeout = args.get("timeoutSeconds").and_then(Value::as_u64);
+    match (task_id, timeout) {
+        (Some(id), Some(secs)) => {
+            let short: String = id.chars().take(8).collect();
+            Some(format!("Wait for task {short} ({secs}s)"))
+        }
+        (Some(id), None) => {
+            let short: String = id.chars().take(8).collect();
+            Some(format!("Wait for task {short}"))
+        }
+        (None, Some(secs)) => Some(format!("Wait for task ({secs}s)")),
+        (None, None) => None,
+    }
 }
 
 fn collect_paths(args: &Value) -> Vec<String> {
@@ -335,5 +371,33 @@ mod tests {
         assert_eq!(out.chars().count(), MAX_SUMMARY_CHARS);
         assert!(out.ends_with('…'));
         assert_eq!(summarize("mcp__minarbot__list_agents", Some("{}")), None);
+    }
+
+    #[test]
+    fn summarizes_delegate_and_wait_task() {
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__delegate_task",
+                Some(r#"{"agent":"agent-1","task":"Build the hero section and verify mobile layout"}"#)
+            )
+            .as_deref(),
+            Some("Delegate: Build the hero section and verify mobile layout")
+        );
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__wait_task",
+                Some(r#"{"taskId":"8f3a1b2c-1234-4567-89ab-0123456789ab","timeoutSeconds":60}"#)
+            )
+            .as_deref(),
+            Some("Wait for task 8f3a1b2c (60s)")
+        );
+        assert_eq!(
+            summarize(
+                "wait_task",
+                Some(r#"{"taskId":"8f3a1b2c-1234-4567-89ab-0123456789ab"}"#)
+            )
+            .as_deref(),
+            Some("Wait for task 8f3a1b2c")
+        );
     }
 }

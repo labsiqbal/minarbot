@@ -144,7 +144,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         | "copy_skill_file"
         | "delete_workspace_file"
         | "replace_workspace_file"
-        | "restore_workspace_file" => bound,
+        | "restore_workspace_file" => writable,
         "git_commit" | "git_create_branch" | "git_create_worktree" => writable,
         _ => false,
     });

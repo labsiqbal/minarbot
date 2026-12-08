@@ -292,7 +292,7 @@ async fn static_ui(
         let Some(html) = appearance::load_document(&state.config.dist, document).await else {
             return Ok(appearance::recovery_page());
         };
-        let html = appearance::document(&html, title, query);
+        let html = appearance::document(&html, title, query, state.config.channel);
         (
             state.config.dist.join(document),
             html.into_bytes(),

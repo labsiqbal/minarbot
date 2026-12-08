@@ -339,6 +339,19 @@ fn delivery(
         "INSERT INTO delivery_conversations(thread,sender,machine,activity) VALUES(?,?,NULL,?)",
         params![thread, string(&sender, "name"), state.config.now()],
     )?;
+    if remote.is_none() {
+        // Inherit parent project binding so Can edit keeps workspace/env/MCPs and Read only keeps write=false.
+        if let Some(ctx) = super::tools::project_context(db, turn)? {
+            let project = string(&ctx, "project");
+            let folder = ctx["folder"].as_str().unwrap_or("");
+            db.execute(
+                "INSERT INTO local_project_threads(thread,project,folder)
+                 SELECT ?,?,coalesce(nullif(?,''),(SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid LIMIT 1),'')
+                 WHERE EXISTS(SELECT 1 FROM local_project_members WHERE project=? AND agent=?)",
+                params![thread, project, folder, project, project, recipient],
+            )?;
+        }
+    }
     if let Some(mut remote) = remote {
         remote["name"] = one(db, "SELECT json_extract(a.value,'$.name') AS agent,m.name AS machine FROM paired_machines m,json_each(m.agents) a WHERE m.environment_id=? AND json_extract(a.value,'$.id')=?", [string(&remote, "machine"), string(&remote, "agent")])?
             .map(|row| json!(format!("{} on {}", string(&row, "agent"), string(&row, "machine"))))
@@ -726,20 +739,7 @@ pub fn run(
                 let status = status(db, turn, id)?;
                 return Ok(json!({"taskId":id,"status":status["status"],"cancelled":cancelled}));
             }
-            let result = status(db, turn, id)?;
-            if !waiting {
-                return Ok(result);
-            }
-            if !["queued", "running", "waiting"].contains(&string(&result, "status")) {
-                db.execute("UPDATE delegation_tasks SET wake_delivered=1 WHERE id=? AND creator_turn IN(SELECT id FROM turns WHERE agent=?)",[id,string(turn,"agent")])?;
-                return Ok(result);
-            }
-            db.execute("INSERT INTO delegation_waits(id,turn,call_id,call,task,deadline,status,after_output,after_action) VALUES(?,?,?,?,?,?,'waiting',(SELECT count(*) FROM generated_files WHERE turn=?),(SELECT count(*) FROM coordination WHERE turn=?))",params![uuid::Uuid::new_v4().to_string(),string(turn,"id"),string(call,"id"),call.to_string(),id,state.config.now()+args["timeoutSeconds"].as_i64().unwrap_or(600)*1000,string(turn,"id"),string(turn,"id")])?;
-            db.execute(
-                "UPDATE turns SET status='queued',waiting_for=?,revision=revision+1 WHERE id=?",
-                [string(&row, "delivery"), string(turn, "id")],
-            )?;
-            Ok(json!({"taskId":id,"status":"waiting"}))
+            status(db, turn, id)
         }
         _ => Err(error(502, "Invalid coordination request.")),
     }

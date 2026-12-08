@@ -20,7 +20,7 @@ mod usage;
 mod tests;
 
 pub(super) use acp::acp_args;
-pub use approval::{approve, inside};
+pub use approval::{approve, approve_sandbox_command, inside};
 pub use home::Home;
 pub(super) use rpc::{response as rpc_response, rpc};
 pub use run::run;

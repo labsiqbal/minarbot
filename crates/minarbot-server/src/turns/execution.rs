@@ -91,12 +91,16 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
-        let mut system = base_instructions(
-            &runtime,
-            string(&profile, "model"),
-            string(&turn, "agent"),
-            &tools,
-        )?;
+        let mut system = if turn["agent"] == crate::mcp::guide::ID {
+            crate::mcp::guide::instructions()
+        } else {
+            base_instructions(
+                &runtime,
+                string(&profile, "model"),
+                string(&turn, "agent"),
+                &tools,
+            )?
+        };
         let instructions_bytes = system.len();
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(
@@ -118,10 +122,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         }
         if let Some(workspace) = tools::workspace(state, db, &turn)? {
             system.push_str(&workspace_conventions(&workspace.directory)?);
-        }
-        if turn["agent"] == crate::mcp::guide::ID {
-            system.push_str("\n\n");
-            system.push_str(&crate::mcp::guide::instructions());
         }
         system.push_str(&format!(
             "\n\n{}\nCurrent avatar revision: 0. Current profile revision: {}.",

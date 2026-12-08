@@ -351,6 +351,15 @@ pub async fn approve(
 ) -> Result<bool> {
     store::approve(state, turn, kind, command, description, input, token).await
 }
+pub async fn approve_sandbox_command(
+    state: &AppState,
+    turn: &str,
+    command: &str,
+    description: &str,
+    input: &Value,
+) -> Result<bool> {
+    store::approve_sandbox_command(state, turn, command, description, input).await
+}
 
 #[cfg(test)]
 mod tests {
