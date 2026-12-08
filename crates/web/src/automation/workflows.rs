@@ -286,7 +286,7 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                         }) },
                 ];
                 view! { <div class="k-page bs-root workflow-index">
-                    <PageHead title="Workflows" actions=kit::content(move || view! {
+                    <PageHead title="Workflows" description="Multi-step pipelines with branching, approvals, and version history." actions=kit::content(move || view! {
                         <kit::Menu name="Workflow options".into() items=menu>{kit::icon(kit::icons().more)}</kit::Menu>
                         <Show when=move || !available.with(Vec::is_empty)>
                             <button type="button" class="k-btn k-btn--md k-btn--primary" on:click=move |_| screen.set(Screen::Owner)>
@@ -459,7 +459,7 @@ pub(crate) fn agent_library(
                 }));
                 view! { <div class="k-page bs-root workflow-page">
                     <ui::BackLink label=name to=chat />
-                    <PageHead title="Workflows" actions=kit::content(move || view! {
+                    <PageHead title="Workflows" description="Multi-step pipelines with branching, approvals, and version history." actions=kit::content(move || view! {
                         <button type="button" class="k-icon-btn" aria-label="Reload workflow" on:click=move |_| refresh.run(())>{kit::icon(kit::icons().refresh)}</button>
                         <kit::Button label=kit::text("New workflow") variant="primary" disabled=Signal::derive(move || recovery.locked())
                             on_click=move || edit.run(Value::Null) />

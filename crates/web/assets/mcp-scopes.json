@@ -15,6 +15,7 @@
   {"id":"conversations:write","group":"Write","label":"Manage conversations","hint":"Create, rename, archive, restore, and delete idle side conversations. Deletion requires confirmation."},
   {"id":"projects:write","group":"Write","label":"Manage projects","hint":"Create projects, edit sections and members, and send section messages. Folder write access requires confirmation."},
   {"id":"routines:write","group":"Write","label":"Manage routines","hint":"Create, edit, pause, resume, and run routines. Deletion requires confirmation."},
+  {"id":"workflows:write","group":"Write","label":"Manage workflows","hint":"Create and update workflow definitions."},
   {"id":"agents:message","group":"Run","label":"Send messages","hint":"Start local agent work and read replies to its own messages."},
   {"id":"workflows:run","group":"Run","label":"Run workflows","hint":"Start runs of existing workflows."},
   {"id":"computer:run","group":"Run","label":"Open agent computers","hint":"Start computers already enabled by the Owner. Viewer access stays in Minarbot."},

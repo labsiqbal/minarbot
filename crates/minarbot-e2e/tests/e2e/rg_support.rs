@@ -11,7 +11,7 @@ use minarbot_testkit::{
 };
 
 /// Every scope of a peer token (`mcpScopes`).
-pub const ALL_SCOPES: [&str; 21] = [
+pub const ALL_SCOPES: [&str; 22] = [
     "agents:read",
     "agents:profile",
     "history:read",
@@ -28,6 +28,7 @@ pub const ALL_SCOPES: [&str; 21] = [
     "conversations:write",
     "projects:write",
     "routines:write",
+    "workflows:write",
     "agents:message",
     "workflows:run",
     "computer:run",
@@ -36,7 +37,7 @@ pub const ALL_SCOPES: [&str; 21] = [
 ];
 
 /// The scopes a harness session gets (`defaultSessionScopes`).
-pub const SESSION_SCOPES: [&str; 19] = [
+pub const SESSION_SCOPES: [&str; 20] = [
     "agents:read",
     "agents:profile",
     "agents:message",
@@ -48,6 +49,7 @@ pub const SESSION_SCOPES: [&str; 19] = [
     "routines:read",
     "routines:write",
     "workflows:read",
+    "workflows:write",
     "workflows:run",
     "machines:read",
     "settings:read",

@@ -12,7 +12,7 @@ const AGENT: &[&str] = &[
     "status",
     "hidden",
 ];
-fn deny() -> Failure {
+pub(super) fn deny() -> Failure {
     error(403, "MCP authorization failed.")
 }
 fn pick(v: &Value, keys: &[&str]) -> Value {
@@ -22,7 +22,7 @@ fn pick(v: &Value, keys: &[&str]) -> Value {
             .collect(),
     )
 }
-fn own(db: &Connection, c: &Value, agent: &str) -> Result<()> {
+pub(super) fn own(db: &Connection, c: &Value, agent: &str) -> Result<()> {
     if c["kind"] == "session" && c["agent"] != agent {
         return Err(deny());
     }
@@ -44,7 +44,7 @@ fn current(db: &Connection, c: &Value) -> Result<Value> {
     )?
     .ok_or_else(deny)
 }
-fn member(db: &Connection, c: &Value, id: &str) -> Result<Value> {
+pub(super) fn member(db: &Connection, c: &Value, id: &str) -> Result<Value> {
     let p = data::projects::read(db, id)?;
     if c["kind"] == "session"
         && (p["archived"] == true
@@ -129,28 +129,6 @@ fn routine(db: &Connection, c: &Value, id: &str, write: bool) -> Result<Value> {
         }
     }
     Ok(r)
-}
-fn workflow(db: &Connection, c: &Value, id: &str, run: bool) -> Result<()> {
-    let row=one(db,if run{"SELECT agent,graph FROM workflow_runs WHERE id=?"}else{"SELECT w.agent,v.graph FROM workflows w JOIN workflow_versions v ON v.workflow=w.id WHERE w.id=? ORDER BY v.revision DESC LIMIT 1"},[id])?.ok_or_else(||error(404,"Workflow not found."))?;
-    own(db, c, string(&row, "agent"))?;
-    if c["kind"] == "session" {
-        let g = data::json(&row["graph"])?;
-        for n in g["nodes"].as_array().into_iter().flatten() {
-            if let Some(a) = n["agent"].as_str() {
-                own(db, c, a)?;
-            }
-            if let Some(ch) = n["channel"].as_str() {
-                let p = one(
-                    db,
-                    "SELECT project FROM local_project_sections WHERE channel=?",
-                    [ch],
-                )?
-                .ok_or_else(deny)?;
-                member(db, c, string(&p, "project"))?;
-            }
-        }
-    }
-    Ok(())
 }
 pub fn authorize(
     state: &AppState,
@@ -257,8 +235,15 @@ pub fn authorize(
                 member(db, c, p)?;
             }
         }
-        "read_workflow" | "start_workflow" => workflow(db, c, string(a, "workflow"), false)?,
-        "read_workflow_run" => workflow(db, c, string(a, "run"), true)?,
+        "create_workflow" | "update_workflow" => {
+            workflow_tools::authorize_write(db, c, name, a)?;
+        }
+        "read_workflow" | "start_workflow" => {
+            workflow_tools::authorize_existing(db, c, string(a, "workflow"), false)?;
+        }
+        "read_workflow_run" => {
+            workflow_tools::authorize_existing(db, c, string(a, "run"), true)?;
+        }
         "list_routines" | "list_workflows" | "list_connected_apps" | "list_mcp_connections" => {
             if let Some(p) = a["project"].as_str().filter(|p| *p != "none") {
                 member(db, c, p)?;
@@ -405,6 +390,7 @@ pub(crate) fn plan(db: &Connection, c: &Value, name: &str, a: &Value, id: &str) 
             "enabled",
             "trigger",
             "input",
+            "graph",
         ],
     );
     b["id"] = json!(id);
@@ -530,6 +516,9 @@ pub(crate) fn plan(db: &Connection, c: &Value, name: &str, a: &Value, id: &str) 
                 "delete"
             }
         ),
+        "create_workflow" | "update_workflow" => {
+            workflow_tools::plan_write(db, c, name, a, &mut b)?
+        }
         "start_workflow" => format!("/api/workflows/{}/run", string(a, "workflow")),
         "open_computer" => {
             b = json!({});
@@ -1147,8 +1136,8 @@ async fn automation(state: &AppState, c: &Value, name: &str, a: &Value) -> Resul
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             let mut rows = Vec::new();
             for w in r["workflows"].as_array().into_iter().flatten() {
-                match workflow(&guard.connection, c, string(w, "id"), false) {
-                    Ok(()) => rows.push(pick(w, &["id", "agent", "name", "revision", "deleted"])),
+                match workflow_tools::authorize_existing(&guard.connection, c, string(w, "id"), false) {
+                    Ok(_) => rows.push(pick(w, &["id", "agent", "name", "revision", "deleted"])),
                     Err(e) if e.status == 403 => (),
                     Err(e) => return Err(e),
                 }

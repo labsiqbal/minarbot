@@ -351,7 +351,7 @@ pub(crate) fn routines_page() -> impl IntoView {
     route_page(view! {
         <Show when=move || open.with(Option::is_none)>
             <div class="k-page bs-root routines-hub">
-                <PageHead title="Routines" actions=kit::content(move || view! {
+                <PageHead title="Routines" description="Single recurring or manual task for one agent." actions=kit::content(move || view! {
                     <Show when=move || !agents.with(Vec::is_empty)>
                         <kit::Button label=kit::text("New from template") disabled=locked on_click=move || template.set(true) />
                         <Show when=show_filters>
