@@ -105,7 +105,9 @@ fn wasm_opt(target: &Path) -> Result<PathBuf> {
     };
     let name = format!("binaryen-version_{BINARYEN_VERSION}-{host}");
     let bin = target.join(&name).join("bin/wasm-opt");
-    if !bin.is_file() {
+    let dylib_ok =
+        env::consts::OS != "macos" || target.join(&name).join("lib/libbinaryen.dylib").is_file();
+    if !bin.is_file() || !dylib_ok {
         let temp = private_stage("binaryen-cli-", target)?;
         let archive = temp.path().join(format!("{name}.tar.gz"));
         run(Command::new("curl")
@@ -116,12 +118,16 @@ fn wasm_opt(target: &Path) -> Result<PathBuf> {
             return Err("Binaryen download checksum mismatch.".into());
         }
         let unpacked = format!("binaryen-version_{BINARYEN_VERSION}");
-        run(Command::new("tar")
-            .arg("-xzf")
+        let mut tar = Command::new("tar");
+        tar.arg("-xzf")
             .arg(&archive)
             .arg("-C")
             .arg(temp.path())
-            .arg(format!("{unpacked}/bin/wasm-opt")))?;
+            .arg(format!("{unpacked}/bin/wasm-opt"));
+        if env::consts::OS == "macos" {
+            tar.arg(format!("{unpacked}/lib"));
+        }
+        run(&mut tar)?;
         // A cache can restore the tool directory without its binary.
         if target.join(&name).exists() {
             fs::remove_dir_all(target.join(&name))?;
