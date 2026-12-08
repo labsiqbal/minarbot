@@ -2,7 +2,13 @@
 //! desktop through the relay, and reconnects after the desktop drops it.
 
 use super::*;
-use minarbot_testkit::{desktop::DesktopFixture, image, vnc::VncServer};
+use minarbot_testkit::{
+    desktop::DesktopFixture,
+    image,
+    model::ScriptedModel,
+    stub::{Stub, StubReply},
+    vnc::VncServer,
+};
 use std::os::fd::AsRawFd;
 
 /// The screen shows the desktop: noVNC drew its canvas and the empty state
@@ -84,6 +90,166 @@ async fn computer_screen_goes_live_and_reconnects_after_the_desktop_hangs_up() -
         page.click("button", "Reconnect").await?;
         live(page).await?;
         ensure!(desktop.accepted() == 2, "connections: {}", desktop.accepted());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn computer_popup_opens_in_app_and_browser_panel_supports_multiple_tabs() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = ScriptedModel::start().await?;
+    let site = Stub::start(|_| {
+        StubReply::Raw(
+            200,
+            vec![("Content-Type".into(), "text/html".into())],
+            b"<!doctype html><title>Docs</title><p>Docs".to_vec(),
+        )
+    })
+    .await?;
+    let site_origin = site.origin();
+    let fixture = DesktopFixture::start(image::png(1280, 800, [255, 255, 255, 255])?).await?;
+    let dist = browser::client_dist()?.to_string_lossy().into_owned();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .option("dist", dist)
+                .model(&model)
+                .computer_bridge(fixture.bridge())
+                .option("desktop", fixture.options(json!({}))),
+        )
+        .await?;
+    let agent = new_id();
+    let path = format!("/api/agents/{agent}/computer");
+    app.post(
+        "/api/agents",
+        json!({"runtime": "api", "id": agent, "name": "Popup Agent", "model": "fixture",
+            "instructions": "Help."}),
+    )
+    .await?;
+    app.post(
+        &path,
+        json!({"id": new_id(), "revision": 0, "enabled": true}),
+    )
+    .await?;
+    app.post(&format!("{path}/start"), json!({})).await?;
+    let x11 = fixture
+        .directory()
+        .join("agent-desktops")
+        .join(&agent)
+        .join("x11");
+    let directory = std::fs::File::open(&x11)?;
+    let desktop = VncServer::bind(std::path::Path::new(&format!(
+        "/proc/self/fd/{}/vnc.sock",
+        directory.as_raw_fd()
+    )))
+    .await?;
+    browser::smoke("computer-popup-and-browser-tabs", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.find("textbox", "Message Popup Agent").await?;
+        if page
+            .evaluate("!!document.querySelector('.conversation-panel-shell[open]')")
+            .await?
+            != true
+        {
+            page.click("button", "Show details").await?;
+        }
+        page.click("tab", "Computer").await?;
+        live(page).await?;
+        ensure!(desktop.accepted() == 1, "connections: {}", desktop.accepted());
+
+        let targets_before = page
+            .call("Target.getTargets", json!({}))
+            .await?["targetInfos"]
+            .as_array()
+            .map_or(0, Vec::len);
+        page.click("button", "Pop out").await?;
+        until("in-app computer popup modal to go live", || async {
+            let ready = page
+                .evaluate(
+                    "(() => { const modal = document.querySelector('dialog.computer-popup-dialog'); \
+                     return !!modal && modal.matches(':modal') \
+                     && !!modal.querySelector('.computer-viewer__canvas canvas') \
+                     && !document.querySelector('.right-panel__computer .computer-viewer__canvas canvas'); })()",
+                )
+                .await?;
+            Ok((ready == true).then_some(()))
+        })
+        .await?;
+        let targets_after = page
+            .call("Target.getTargets", json!({}))
+            .await?["targetInfos"]
+            .as_array()
+            .map_or(0, Vec::len);
+        ensure!(
+            targets_after == targets_before,
+            "Pop out opened a browser tab: {targets_before} -> {targets_after}"
+        );
+
+        page.click("button", "Close popup").await?;
+        until("popup modal to close", || async {
+            let closed = page
+                .evaluate("!document.querySelector('dialog.computer-popup-dialog')?.open")
+                .await?;
+            Ok((closed == true).then_some(()))
+        })
+        .await?;
+        live(page).await?;
+
+        page.click("tab", "Browser").await?;
+        until("browser tab strip with 1 initial tab", || async {
+            let count = page
+                .evaluate("document.querySelectorAll('[aria-label=\"Browser tabs\"] [role=tab]').length")
+                .await?;
+            Ok((count == 1).then_some(()))
+        })
+        .await?;
+        page.fill("textbox", "Browser URL", site_origin).await?;
+        page.click("button", "Go").await?;
+        until("first tab loaded site URL", || async {
+            let label = page
+                .evaluate(
+                    "document.querySelector('[aria-label=\"Browser tabs\"] [role=tab]')?.textContent?.trim() ?? ''",
+                )
+                .await?;
+            Ok(label.as_str().is_some_and(|s| !s.is_empty() && s != "New Tab").then_some(()))
+        })
+        .await?;
+
+        page.click("button", "New tab").await?;
+        until("second browser tab", || async {
+            let count = page
+                .evaluate("document.querySelectorAll('[aria-label=\"Browser tabs\"] [role=tab]').length")
+                .await?;
+            Ok((count == 2).then_some(()))
+        })
+        .await?;
+        page.evaluate("document.querySelectorAll('[aria-label=\"Browser tabs\"] [role=tab]')[0]?.click()")
+            .await?;
+        until("first browser tab selected", || async {
+            let selected = page
+                .evaluate(
+                    "document.querySelectorAll('[aria-label=\"Browser tabs\"] [role=tab]')[0]?.getAttribute('aria-selected')",
+                )
+                .await?;
+            Ok((selected == "true").then_some(()))
+        })
+        .await?;
+        let addr_value = page
+            .evaluate("document.querySelector('input[aria-label=\"Browser URL\"]')?.value ?? ''")
+            .await?;
+        ensure!(
+            addr_value.as_str().is_some_and(|v| v.starts_with(site_origin)),
+            "address after switching back to tab 1: {addr_value}"
+        );
+        page.click("button", "Close New Tab").await?;
+        until("browser tab count back to 1", || async {
+            let count = page
+                .evaluate("document.querySelectorAll('[aria-label=\"Browser tabs\"] [role=tab]').length")
+                .await?;
+            Ok((count == 1).then_some(()))
+        })
+        .await?;
         Ok(())
     })
     .await
