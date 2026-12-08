@@ -293,6 +293,10 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
                         {
                             Ok(updated) => {
                                 position.try_set(updated.read_position);
+                                if let Ok(event) = web_sys::Event::new("minarbot:projects-changed")
+                                {
+                                    let _ = window().dispatch_event(&event);
+                                }
                             }
                             Err(reason) => {
                                 failed.try_set(true);

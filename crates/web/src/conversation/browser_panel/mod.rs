@@ -27,6 +27,21 @@ fn normalize_url(raw: &str) -> Option<String> {
     Some(url.href())
 }
 
+fn safe_external_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let url = web_sys::Url::new(trimmed).ok()?;
+    if !matches!(url.protocol().as_str(), "http:" | "https:")
+        || !url.username().is_empty()
+        || !url.password().is_empty()
+    {
+        return None;
+    }
+    Some(url.href())
+}
+
 fn is_external_origin(path: &str) -> bool {
     web_sys::Url::new(path)
         .ok()
@@ -72,6 +87,47 @@ pub(super) struct TabItem {
     pub cdp_id: Option<String>,
     pub url: String,
     pub title: String,
+    pub history: Vec<String>,
+    pub history_idx: usize,
+}
+
+impl TabItem {
+    pub(super) fn new(key: u64, url: String) -> Self {
+        let history = if url.is_empty() {
+            Vec::new()
+        } else {
+            vec![url.clone()]
+        };
+        Self {
+            key,
+            cdp_id: None,
+            url,
+            title: String::new(),
+            history,
+            history_idx: 0,
+        }
+    }
+
+    pub(super) fn record_url(&mut self, url: &str) {
+        if url.is_empty() {
+            return;
+        }
+        if self.history.is_empty() {
+            self.history.push(url.to_owned());
+            self.history_idx = 0;
+        } else if self.history.get(self.history_idx).map(String::as_str) == Some(url) {
+        } else if self.history_idx > 0
+            && self.history.get(self.history_idx - 1).map(String::as_str) == Some(url)
+        {
+            self.history_idx -= 1;
+        } else if self.history.get(self.history_idx + 1).map(String::as_str) == Some(url) {
+            self.history_idx += 1;
+        } else {
+            self.history.truncate(self.history_idx + 1);
+            self.history.push(url.to_owned());
+            self.history_idx = self.history.len() - 1;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -124,12 +180,7 @@ impl BrowserTabs {
 
         let state = Self {
             chat,
-            tabs: RwSignal::new(vec![TabItem {
-                key: 1,
-                cdp_id: None,
-                url: initial_url.clone(),
-                title: String::new(),
-            }]),
+            tabs: RwSignal::new(vec![TabItem::new(1, initial_url.clone())]),
             active_key: RwSignal::new(1),
             next_key: StoredValue::new(2),
             address: RwSignal::new(initial_url),
@@ -197,8 +248,45 @@ impl BrowserTabs {
         self.active_tab_with(|t| t.url.clone()).unwrap_or_default()
     }
 
-    pub(super) fn active_title(self) -> String {
-        self.active_tab_with(|t| t.title.clone()).unwrap_or_default()
+    pub(super) fn can_back(self) -> bool {
+        self.active_tab_with(|t| t.history_idx > 0).unwrap_or(false)
+    }
+
+    pub(super) fn can_forward(self) -> bool {
+        self.active_tab_with(|t| t.history_idx + 1 < t.history.len())
+            .unwrap_or(false)
+    }
+
+    fn go_back(self) {
+        let key = self.active_key.get_untracked();
+        let mut moved = false;
+        self.tabs.update(|tabs| {
+            if let Some(tab) = tabs.iter_mut().find(|t| t.key == key) {
+                if tab.history_idx > 0 {
+                    tab.history_idx -= 1;
+                    moved = true;
+                }
+            }
+        });
+        if moved {
+            self.push_cmd(BrowserCmd::Back);
+        }
+    }
+
+    fn go_forward(self) {
+        let key = self.active_key.get_untracked();
+        let mut moved = false;
+        self.tabs.update(|tabs| {
+            if let Some(tab) = tabs.iter_mut().find(|t| t.key == key) {
+                if tab.history_idx + 1 < tab.history.len() {
+                    tab.history_idx += 1;
+                    moved = true;
+                }
+            }
+        });
+        if moved {
+            self.push_cmd(BrowserCmd::Forward);
+        }
     }
 
     pub(super) fn active_cdp_id_untracked(self) -> Option<String> {
@@ -228,6 +316,7 @@ impl BrowserTabs {
             if let Some(tab) = tabs.iter_mut().find(|t| t.key == key) {
                 if let Some(u) = &url {
                     tab.url = u.clone();
+                    tab.record_url(u);
                 }
                 if let Some(t) = title {
                     tab.title = t;
@@ -246,7 +335,7 @@ impl BrowserTabs {
         if url.is_empty() {
             results::clear(self.chat);
         } else {
-            results::open(
+            let _ = results::open(
                 self.chat,
                 results::ResultTarget {
                     view: results::Kind::Url,
@@ -270,6 +359,7 @@ impl BrowserTabs {
                 if let Some(first) = tabs.first_mut() {
                     first.url = url.clone();
                     first.title.clear();
+                    first.record_url(&url);
                 }
             });
             self.active_key.set(key);
@@ -279,12 +369,7 @@ impl BrowserTabs {
         }
         let key = self.alloc_key();
         self.tabs.update(|tabs| {
-            tabs.push(TabItem {
-                key,
-                cdp_id: None,
-                url: url.clone(),
-                title: String::new(),
-            });
+            tabs.push(TabItem::new(key, url.clone()));
         });
         self.active_key.set(key);
         self.address.set(url.clone());
@@ -295,12 +380,7 @@ impl BrowserTabs {
         self.error.set(None);
         let key = self.alloc_key();
         self.tabs.update(|tabs| {
-            tabs.push(TabItem {
-                key,
-                cdp_id: None,
-                url: String::new(),
-                title: String::new(),
-            });
+            tabs.push(TabItem::new(key, String::new()));
         });
         self.active_key.set(key);
         self.address.set(String::new());
@@ -339,6 +419,8 @@ impl BrowserTabs {
                     first.key = new_key;
                     first.url.clear();
                     first.title.clear();
+                    first.history.clear();
+                    first.history_idx = 0;
                 }
             });
             self.active_key.set(new_key);
@@ -393,6 +475,7 @@ impl BrowserTabs {
             if let Some(tab) = tabs.iter_mut().find(|t| t.key == key) {
                 same = tab.url == url;
                 tab.url = url.clone();
+                tab.record_url(&url);
                 cdp_id = tab.cdp_id.clone();
             }
         });
@@ -490,10 +573,12 @@ pub(super) fn panel(
                 tabs.navigate_active(tabs.address.get_untracked());
             }>
                 {move || (!tabs.active_url().is_empty()).then(|| view! {
-                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" aria-label="Back" title="Back"
-                        on:click=move |_| tabs.push_cmd(BrowserCmd::Back)>"←"</button>
-                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" aria-label="Forward" title="Forward"
-                        on:click=move |_| tabs.push_cmd(BrowserCmd::Forward)>"→"</button>
+                    <button type="button" class="k-icon-btn" aria-label="Back" title="Back"
+                        disabled=move || !tabs.can_back()
+                        on:click=move |_| tabs.go_back()>"←"</button>
+                    <button type="button" class="k-icon-btn" aria-label="Forward" title="Forward"
+                        disabled=move || !tabs.can_forward()
+                        on:click=move |_| tabs.go_forward()>"→"</button>
                 })}
                 <input
                     type="text"
@@ -510,14 +595,23 @@ pub(super) fn panel(
                         tabs.address.set(event_target_value(&event));
                     }
                 />
-                <button type="submit" class="k-btn k-btn--sm k-btn--primary">"Go"</button>
+                <button type="submit" class="k-btn k-btn--sm k-btn--primary right-panel__browser-go">"Go"</button>
                 {move || (!tabs.active_url().is_empty()).then(|| {
                     let external_icon = icons.external.clone();
+                    let valid_href = move || safe_external_url(&tabs.active_url());
                     view! {
-                        <button type="button" class="k-btn k-btn--sm k-btn--secondary"
-                            on:click=move |_| tabs.push_cmd(BrowserCmd::Reload)>"Reload"</button>
+                        <button type="button" class="k-icon-btn" aria-label="Reload" title="Reload"
+                            on:click=move |_| tabs.push_cmd(BrowserCmd::Reload)>"↻"</button>
                         <a class="k-icon-btn" aria-label="Open in external browser" title="Open in external browser"
-                            href=move || tabs.address.get() target="_blank" rel="noopener noreferrer">
+                            href=move || valid_href().unwrap_or_else(|| "#".to_owned())
+                            aria-disabled=move || valid_href().is_none().then_some("true")
+                            tabindex=move || valid_href().is_none().then_some("-1")
+                            target="_blank" rel="noopener noreferrer"
+                            on:click=move |ev: web_sys::MouseEvent| {
+                                if valid_href().is_none() {
+                                    ev.prevent_default();
+                                }
+                            }>
                             <span class="appearance-icon" inner_html=external_icon></span>
                         </a>
                     }
@@ -565,7 +659,16 @@ pub(super) fn result_preview(
             <div class="k-stack">
                 {move || match (agent.get(), opened.get()) {
                     (None, _) if computer.get().is_some() && status.with(Option::is_none) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
-                    (None, _) => files::empty("Computer unavailable").into_any(),
+                    (None, _) => {
+                        let settings_href = crate::settings::section_url("/settings/computer", &crate::router::current());
+                        view! {
+                            <div class="k-empty">
+                                <div class="k-empty__title">"Computer unavailable"</div>
+                                <p class="k-empty__text">"Agent computer isn't set up on this host yet."</p>
+                                <a class="k-btn k-btn--sm k-btn--secondary" href=settings_href>"Open Computer settings"</a>
+                            </div>
+                        }.into_any()
+                    }
                     (Some(_), None) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
                     (Some(_), Some(Err(message))) => view! { <p role="status">{message}</p> }.into_any(),
                     (Some(agent), Some(Ok(()))) => computer_panel(agent, chat.config.with_value(|config| config.agent.as_ref().map_or_else(|| config.name.clone(), |agent| agent.name.clone())), false, Some(comp_url.get_value())).into_any(),

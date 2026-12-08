@@ -197,7 +197,7 @@ fn name_dialog(commands: Commands, dialog: NameDialog) -> impl IntoView {
                 commands.execute(Command::new(dialog.path.clone(), json!({"revision":dialog.revision, "name":value.get_untracked()})), None);
             }>
                 <Field label=if title == "Rename project" { "Project name" } else { "Section name" } name="project-name">
-                    <input class="k-input" id="project-name" required maxlength="80" prop:value=value disabled=locked
+                    <input class="k-input" id="project-name" name="name" required maxlength="80" prop:value=value disabled=locked
                         on:focus=move |event| {
                             if first_focus.get_untracked() {
                                 first_focus.set(false);
@@ -448,11 +448,11 @@ fn create_project(
                 } else { commands.execute(command, None); }
             }>
                 <Field label="Project name" name="new-project-name">
-                    <input class="k-input" id="new-project-name" required maxlength="80" disabled=locked prop:value=name
+                    <input class="k-input" id="new-project-name" name="name" required maxlength="80" disabled=locked prop:value=name
                         on:input=move |event| name.set(event_target_value(&event)) />
                 </Field>
                 <Field label="Description" name="new-project-description" optional=true>
-                    <textarea class="k-input k-textarea" id="new-project-description" maxlength="2000" disabled=locked prop:value=description
+                    <textarea class="k-input k-textarea" id="new-project-description" name="description" maxlength="2000" disabled=locked prop:value=description
                         on:input=move |event| description.set(event_target_value(&event))></textarea>
                 </Field>
                 <Section title="Folders">
@@ -462,11 +462,13 @@ fn create_project(
                         let label = format!("Folder {number}");
                         let input = format!("project-folder-{id}");
                         let mode_label = format!("{input}-mode");
+                        let mode_for = mode_label.clone();
+                        let mode_name = mode_label.clone();
                         view! { <div class="k-stack project-folder">
                             <div class="project-folder__row">
-                                <label class="k-field"><span class="k-field__label">{label.clone()}</span>
+                                <label class="k-field" for=mode_for><span class="k-field__label">{label.clone()}</span>
                                     <span class="connection-select">
-                                        <select class="k-input k-select" id=mode_label disabled=locked prop:value=mode on:change=move |event| {
+                                        <select class="k-input k-select" id=mode_label name=mode_name disabled=locked prop:value=mode on:change=move |event| {
                                             mode.set(event_target_value(&event)); existing.set(String::new()); browse.set(false);
                                         }><option value="new">"Create a new folder"</option><option value="existing">"Use an existing folder"</option></select>
                                         <span class="k-select__chev"><Icon name="chevron-down" /></span>
@@ -478,12 +480,12 @@ fn create_project(
                             <Show when=move || mode.with(|mode| mode == "existing") fallback=move || view! {
                                 <p class="k-field__hint">"Creates a private folder under "<span class="project-path">{root}</span>"."</p>
                             }>
-                                <label class="k-field"><span class="k-field__label">{format!("Existing folder path {number}")}</span>
-                                    <input id=input.clone() class="k-input" required placeholder="/home/you/work/project" disabled=locked
+                                <label class="k-field" for=input.clone()><span class="k-field__label">{format!("Existing folder path {number}")}</span>
+                                    <input id=input.clone() name=input.clone() class="k-input" required placeholder="/home/you/work/project" disabled=locked
                                         prop:value=existing on:input=move |event| existing.set(event_target_value(&event)) />
                                 </label>
                                 <div><Button label="Browse folders" size="sm" disabled=locked click=UiAction::new(move |()| browse.set(true)) /></div>
-                                <Show when=move || browse.get()>{move || folder_browser(existing, browse)}</Show>
+                                <Show when=move || browse.get()>{move || folder_browser(Callback::new(move |picked| existing.set(picked)), browse)}</Show>
                             </Show>
                         </div> }
                     }).collect_view()}
@@ -502,6 +504,7 @@ fn create_project(
                         {move || {
                             let rows = members.get();
                             (!rows.is_empty()).then(|| view! { <div class="k-card">{rows.into_iter().map(|member| {
+                                let select_id = format!("new-project-access-{}", member.agent);
                                 let id = StoredValue::new(member.agent);
                                 let agent = super::directory()().into_iter().find(|agent| id.with_value(|id| id == &agent.id));
                                 let name = agent.as_ref().map_or_else(|| "Agent".into(), |agent| agent.name.clone());
@@ -512,12 +515,12 @@ fn create_project(
                                         <span class="k-row__text"><span class="k-row__title">{name.clone()}</span></span></div>
                                     <div class="k-row__trailing">
                                         <span class="connection-select">
-                                            <select class="k-input k-select" aria-label=format!("Access for {name}") prop:value=initial disabled=locked
+                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}") prop:value=initial disabled=locked
                                                 on:change=move |event| members.update(|members| {
                                                     if let Some(row) = members.iter_mut().find(|row| id.with_value(|id| id == &row.agent)) {
                                                         row.write = event_target_value(&event) == "write";
                                                     }
-                                                })><option value="read">"Read only"</option><option value="write">"Read and write"</option></select>
+                                                })><option value="read">"Read only"</option><option value="write">"Can edit"</option></select>
                                             <span class="k-select__chev"><Icon name="chevron-down" /></span>
                                         </span>
                                         <button class="k-icon-btn" type="button" aria-label=format!("Remove {name} from project")
@@ -532,7 +535,7 @@ fn create_project(
                                     if !agent.is_empty() { members.update(|rows| rows.push(super::Member {agent, write:true})); }
                                 }) />
                         </Show>
-                        <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Read and write: can modify files."</p>
+                        <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."</p>
                     </div>
                 </Section>
                 {commands.recovery()}
