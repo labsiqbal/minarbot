@@ -1,8 +1,12 @@
 //! Builds an interleaved turn timeline: collapsible work groups alternating
 //! with inline commentary blocks and the final reply.
 
+mod time;
+
 use super::{Activity, Turn};
 use serde_json::Value;
+pub(super) use time::format_duration_ms;
+use time::{earlier_ts, later_ts, parse_ms};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct TimelineStep {
@@ -211,90 +215,49 @@ fn take_meta<'a>(
     (h, t)
 }
 
-fn parse_ms(ts: Option<&str>) -> Option<f64> {
-    let ts = ts.filter(|s| !s.is_empty())?;
-    #[cfg(target_arch = "wasm32")]
-    {
-        let ms = js_sys::Date::parse(ts);
-        return ms.is_finite().then_some(ms);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    parse_iso_utc_ms(ts)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_iso_utc_ms(ts: &str) -> Option<f64> {
-    let ts = ts.trim();
-    let (date, rest) = ts.split_once('T')?;
-    let mut dp = date.split('-');
-    let year: i64 = dp.next()?.parse().ok()?;
-    let month: i64 = dp.next()?.parse().ok()?;
-    let day: i64 = dp.next()?.parse().ok()?;
-    if dp.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let time_part = rest.strip_suffix('Z').or_else(|| rest.strip_suffix("+00:00"))?;
-    let (hms, frac) = match time_part.split_once('.') {
-        Some((h, f)) => (h, f),
-        None => (time_part, ""),
-    };
-    let mut tp = hms.split(':');
-    let hour: i64 = tp.next()?.parse().ok()?;
-    let min: i64 = tp.next()?.parse().ok()?;
-    let sec: i64 = tp.next()?.parse().ok()?;
-    if tp.next().is_some() || !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
-        return None;
-    }
-    let ms: i64 = if frac.is_empty() {
-        0
-    } else {
-        let mut padded = frac.chars().take(3).collect::<String>();
-        while padded.len() < 3 {
-            padded.push('0');
-        }
-        padded.parse().ok()?
-    };
-    // Howard Hinnant's civil-from-days inverse for UTC epoch seconds.
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    let total_ms = ((days * 86_400 + hour * 3_600 + min * 60 + sec) * 1000) + ms;
-    Some(total_ms as f64)
-}
-
-fn earlier_ts(a: Option<String>, b: Option<String>) -> Option<String> {
-    match (a, b) {
-        (Some(a), Some(b)) => match (parse_ms(Some(&a)), parse_ms(Some(&b))) {
-            (Some(am), Some(bm)) if bm < am => Some(b),
-            _ => Some(a),
-        },
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
-}
-
-fn later_ts(a: Option<String>, b: Option<String>) -> Option<String> {
-    match (a, b) {
-        (Some(a), Some(b)) => match (parse_ms(Some(&a)), parse_ms(Some(&b))) {
-            (Some(am), Some(bm)) if bm > am => Some(b),
-            _ => Some(a),
-        },
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
-}
-
 fn first_turn_start(activity: &Activity) -> Option<String> {
     activity
         .started_at
         .clone()
         .filter(|s| !s.is_empty())
-        .or_else(|| activity.calls.first().map(|call| call.created.clone()))
+        .or_else(|| activity.work_calls().next().map(|call| call.created.clone()))
+}
+
+fn push_commentary(
+    blocks: &mut Vec<TimelineBlock>,
+    block_id: String,
+    text: String,
+    streaming: bool,
+) {
+    let next_trimmed = text.trim();
+    if next_trimmed.is_empty() {
+        return;
+    }
+    if let Some(TimelineBlock::Commentary(last)) = blocks.last_mut() {
+        let last_trimmed = last.text.trim();
+        if last.id == block_id || last_trimmed == next_trimmed {
+            last.text = text;
+            last.streaming = streaming;
+            return;
+        }
+        // Collapse historical duplicated/re-emitted stream segments where one
+        // adjacent commentary block is a strict prefix or suffix of the other.
+        if last_trimmed.len() >= 16 && next_trimmed.starts_with(last_trimmed) {
+            last.text = text;
+            last.streaming = streaming;
+            return;
+        }
+        if next_trimmed.len() >= 16 && last_trimmed.ends_with(next_trimmed) {
+            last.streaming = streaming;
+            return;
+        }
+    }
+    blocks.push(TimelineBlock::Commentary(CommentaryBlock {
+        id: block_id,
+        text,
+        streaming,
+        is_final: false,
+    }));
 }
 
 fn push_step(group: &mut WorkGroup, step: TimelineStep) {
@@ -481,20 +444,7 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
             }
             let block_id = format!("seg-{}-{}", segment.seq, segment.id);
             let streaming = is_live_partial && turn.streaming() && turn.reply.is_none();
-            if let Some(TimelineBlock::Commentary(last)) = blocks
-                .last_mut()
-                .filter(|b| matches!(b, TimelineBlock::Commentary(c) if c.id == block_id))
-            {
-                last.text = text;
-                last.streaming = streaming;
-            } else {
-                blocks.push(TimelineBlock::Commentary(CommentaryBlock {
-                    id: block_id,
-                    text,
-                    streaming,
-                    is_final: false,
-                }));
-            }
+            push_commentary(&mut blocks, block_id, text, streaming);
             prev_text_finished = segment
                 .finished_at
                 .clone()
@@ -608,20 +558,19 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
         );
     }
 
+    let fallback_work_end = || {
+        if turn.status == "cancelled" {
+            turn.activity.stopped_at.clone()
+        } else {
+            turn.activity.last_work_finished().map(str::to_owned)
+        }
+    };
     if let Some(mut group) = current_work.take() {
         let has_partial = partial.is_some() && !partial_consumed;
         let has_reply = turn.reply.is_some();
-        let fallback_end = if turn.status == "cancelled" {
-            turn.activity.stopped_at.clone()
-        } else {
-            turn.activity
-                .calls
-                .last()
-                .and_then(|call| call.finished.clone())
-        };
         finish_group(
             &mut group,
-            fallback_end,
+            fallback_work_end(),
             turn.live_activity(),
             has_partial || has_reply,
         );
@@ -629,17 +578,9 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
     } else if let Some(TimelineBlock::Work(group)) = blocks.last_mut() {
         let has_partial = partial.is_some() && !partial_consumed;
         let has_reply = turn.reply.is_some();
-        let fallback_end = if turn.status == "cancelled" {
-            turn.activity.stopped_at.clone()
-        } else {
-            turn.activity
-                .calls
-                .last()
-                .and_then(|call| call.finished.clone())
-        };
         finish_group(
             group,
-            fallback_end,
+            fallback_work_end(),
             turn.live_activity(),
             has_partial || has_reply,
         );
@@ -647,24 +588,36 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
 
     if let Some(partial) = partial.filter(|_| !partial_consumed) {
         let seg_id = partial.segment.as_deref().unwrap_or("partial");
-        blocks.push(TimelineBlock::Commentary(CommentaryBlock {
-            id: format!("seg-{}-{seg_id}", partial.seq),
-            text: partial.text.clone(),
-            streaming: turn.streaming() && turn.reply.is_none(),
-            is_final: false,
-        }));
+        push_commentary(
+            &mut blocks,
+            format!("seg-{}-{seg_id}", partial.seq),
+            partial.text.clone(),
+            turn.streaming() && turn.reply.is_none(),
+        );
     }
 
     if let Some(reply) = turn.reply.as_ref() {
-        let matched = matches!(
-            blocks.last(),
-            Some(TimelineBlock::Commentary(last)) if last.text.trim() == reply.trim()
-        );
-        if matched {
-            if let Some(TimelineBlock::Commentary(last)) = blocks.last_mut() {
+        let reply_trimmed = reply.trim();
+        let last_commentary = match blocks.last_mut() {
+            Some(TimelineBlock::Commentary(last)) => Some(last),
+            _ => None,
+        };
+        if let Some(last) = last_commentary {
+            let last_trimmed = last.text.trim();
+            if last_trimmed == reply_trimmed {
                 last.text = reply.clone();
                 last.streaming = false;
                 last.is_final = true;
+            } else if reply_trimmed.len() >= 16 && last_trimmed.ends_with(reply_trimmed) {
+                last.streaming = false;
+                last.is_final = true;
+            } else if !reply.is_empty() {
+                blocks.push(TimelineBlock::Commentary(CommentaryBlock {
+                    id: "reply-final".into(),
+                    text: reply.clone(),
+                    streaming: false,
+                    is_final: true,
+                }));
             }
         } else if !reply.is_empty() {
             blocks.push(TimelineBlock::Commentary(CommentaryBlock {
@@ -681,34 +634,24 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
     blocks
 }
 
-pub(super) fn format_duration_ms(elapsed_ms: f64) -> Option<String> {
-    if !elapsed_ms.is_finite() {
-        return None;
-    }
-    let seconds = (elapsed_ms / 1000.0).max(0.0).floor() as u64;
-    Some(match seconds {
-        0 => "<1s".to_owned(),
-        1..=59 => format!("{seconds}s"),
-        60..=3599 => {
-            let mins = seconds / 60;
-            let rem = seconds % 60;
-            if rem == 0 {
-                format!("{mins}m")
-            } else {
-                format!("{mins}m {rem}s")
-            }
-        }
-        _ => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
-    })
-}
-
 /// Human-readable summary label for a collapsible work group.
 pub(super) fn group_label(turn: &Turn, group: &WorkGroup, is_last: bool, now: f64) -> String {
-    if is_last && turn.active() && turn.waiting_for_answer() {
-        return "Waiting for your answer".into();
-    }
-    if is_last && turn.active() && turn.paused != 0 {
-        return "Paused".into();
+    if is_last && turn.active() {
+        match turn.approval_subject() {
+            Some("surface") => return "Waiting for your response".into(),
+            Some("form") => return "Waiting for your input".into(),
+            Some(_) => return "Waiting for approval".into(),
+            None => {}
+        }
+        if turn.waiting_for_answer() {
+            return "Waiting for your answer".into();
+        }
+        if turn.waiting_for.is_some() {
+            return "Waiting for delegation".into();
+        }
+        if turn.paused != 0 {
+            return "Paused".into();
+        }
     }
     if group.live && turn.live_activity() {
         if let Some(summary) = group
@@ -744,18 +687,18 @@ pub(super) fn group_label(turn: &Turn, group: &WorkGroup, is_last: bool, now: f6
         .zip(parse_ms(group.finished.as_deref()))
         .and_then(|(start, end)| format_duration_ms(end - start));
 
-    let (short, long) = if failed_or_stopped {
-        match turn.status.as_str() {
+    if failed_or_stopped {
+        let (short, long) = match turn.status.as_str() {
             "cancelled" => ("Stopped", "Stopped after"),
             "failed" => ("Failed", "Failed after"),
             "interrupted" => ("Interrupted", "Interrupted after"),
-            _ => ("Worked", "Worked for"),
-        }
-    } else {
-        ("Worked", "Worked for")
-    };
+            _ => ("Worked for <1s", "Worked for"),
+        };
+        return duration.map_or_else(|| short.into(), |time| format!("{long} {time}"));
+    }
 
-    duration.map_or_else(|| short.into(), |time| format!("{long} {time}"))
+    let time = duration.unwrap_or_else(|| "<1s".to_owned());
+    format!("Worked for {time}")
 }
 
 #[cfg(test)]
