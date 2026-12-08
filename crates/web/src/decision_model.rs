@@ -45,6 +45,7 @@ pub fn panel() -> impl IntoView {
     let model = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
+    let model_error = RwSignal::new(String::new());
     let notice = RwSignal::new(String::new());
     let editing = RwSignal::new(None::<&'static str>);
     let key = RwSignal::new(String::new());
@@ -55,7 +56,9 @@ pub fn panel() -> impl IntoView {
         }
     });
     // Every save sends the whole form, so a switch keeps the saved model.
-    let save = move |change: &dyn Fn(&mut Value), done: &'static str| {
+    let save = move |change: &dyn Fn(&mut Value),
+                     done: &'static str,
+                     target_error: RwSignal<String>| {
         let Some(data) = settings.data.get_untracked() else {
             return;
         };
@@ -69,6 +72,7 @@ pub fn panel() -> impl IntoView {
         change(&mut body);
         busy.set(true);
         error.set(String::new());
+        model_error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
             match api::command::<Settings>(PATH, body).await {
@@ -79,14 +83,14 @@ pub fn panel() -> impl IntoView {
                     notice.try_set(done.into());
                 }
                 Err(message) => {
-                    error.try_set(message);
+                    target_error.try_set(message);
                 }
             }
             busy.try_set(false);
         });
     };
     let switch = move |name: &'static str| {
-        Callback::new(move |on: bool| save(&|body| body[name] = json!(on), "Saved."))
+        Callback::new(move |on: bool| save(&|body| body[name] = json!(on), "Saved.", error))
     };
     let check = UiAction::new(move |()| {
         if busy.get_untracked() {
@@ -94,6 +98,7 @@ pub fn panel() -> impl IntoView {
         }
         busy.set(true);
         error.set(String::new());
+        model_error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
             match api::command::<Checked>(&format!("{PATH}/check"), json!({})).await {
@@ -110,7 +115,7 @@ pub fn panel() -> impl IntoView {
                     ));
                 }
                 Err(message) => {
-                    error.try_set(message);
+                    model_error.try_set(message);
                 }
             }
             busy.try_set(false);
@@ -118,6 +123,7 @@ pub fn panel() -> impl IntoView {
     });
     let reload = UiAction::new(move |()| {
         error.set(String::new());
+        model_error.set(String::new());
         settings.reload.run(());
     });
     let close = UiAction::new(move |()| {
@@ -138,7 +144,11 @@ pub fn panel() -> impl IntoView {
             })
         })
     };
-    let off = move || settings.data.with(|data| data.as_ref().is_none_or(|data| !data.enabled));
+    let off = move || {
+        settings
+            .data
+            .with(|data| data.as_ref().is_none_or(|data| !data.enabled))
+    };
     let placeholder = move || {
         settings.data.with(|data| {
             let data = data.as_ref()?;
@@ -230,18 +240,19 @@ pub fn panel() -> impl IntoView {
                     <form class="k-stack" on:submit=move |event| {
                         event.prevent_default();
                         let (chosen, name) = (provider.get_untracked(), model.get_untracked().trim().to_owned());
-                        save(&move |body| { body["provider"] = json!(chosen); body["model"] = json!(name); }, "Model saved.");
+                        save(&move |body| { body["provider"] = json!(chosen); body["model"] = json!(name); }, "Model saved.", model_error);
                     }>
+                        <ErrorNotice error=model_error.into() />
                         <Field label="Provider" name="decision-provider" hint="Auto uses TypeSafe when both keys are saved.">
                             <Select name="decision-provider" value=provider.into() disabled=Signal::derive(unavailable)
                                 options=Signal::stored(vec![("auto".into(), "Auto".into()), ("typesafe".into(), "TypeSafe".into()), ("openrouter".into(), "OpenRouter".into())])
-                                change=Callback::new(move |value| provider.set(value)) />
+                                change=Callback::new(move |value| { model_error.set(String::new()); provider.set(value); }) />
                         </Field>
                         <Field label="Model" name="decision-model" optional=true>
                             <input class="k-input" id="decision-model" name="model" maxlength="100" autocomplete="off"
                                 autocapitalize="none" spellcheck="false" disabled=unavailable
                                 placeholder=move || placeholder().unwrap_or_default()
-                                prop:value=model on:input=move |event| model.set(event_target_value(&event)) />
+                                prop:value=model on:input=move |event| { model_error.set(String::new()); model.set(event_target_value(&event)); } />
                         </Field>
                         <div class="k-inline">
                             <Button label="Save model" variant="primary" submit=true disabled=Signal::derive(move || unavailable() || !changed()) />
@@ -256,7 +267,7 @@ pub fn panel() -> impl IntoView {
                 let submit = move |event: leptos::ev::SubmitEvent| {
                     event.prevent_default();
                     let value = key.get_untracked().trim().to_owned();
-                    save(&move |body| body["key"] = json!({"provider": id, "value": value}), "API key saved in Vault.");
+                    save(&move |body| body["key"] = json!({"provider": id, "value": value}), "API key saved in Vault.", error);
                 };
                 view! {
                     <Modal title=format!("{} API key", label(id)) busy=busy close=close
@@ -268,7 +279,7 @@ pub fn panel() -> impl IntoView {
                         }.into_any())>
                         <form id="decision-key-form" class="k-stack" autocomplete="off" on:submit=submit>
                             <ErrorNotice error=error.into() />
-                            <Field label="API key" name="decision-key">
+                            <Field label="API key" name="decision-key" hint="At least 8 characters">
                                 <input class="k-input" id="decision-key" name="key" type="password" required minlength="8" maxlength="512"
                                     autocomplete="new-password" spellcheck="false" readonly=busy
                                     prop:value=key on:input=move |event| key.set(event_target_value(&event)) />

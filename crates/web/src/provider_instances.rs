@@ -33,6 +33,8 @@ struct Model {
 struct Environment {
     #[serde(skip)]
     row_id: u64,
+    #[serde(skip)]
+    is_redacted_on_server: bool,
     name: String,
     #[serde(default)]
     value: String,
@@ -389,6 +391,7 @@ fn detail(
         .enumerate()
         .map(|(i, row)| Environment {
             row_id: i as u64 + 1,
+            is_redacted_on_server: row.value_redacted,
             ..row.clone()
         })
         .collect::<Vec<_>>();
@@ -410,6 +413,19 @@ fn detail(
         if busy.get_untracked() {
             return;
         }
+        if provider_kind == openai_ui::KIND {
+            let base = environment.with_untracked(|rows| {
+                rows.iter()
+                    .find(|row| row.name == openai_ui::ENV_BASE_URL)
+                    .map(|row| row.value.clone())
+                    .unwrap_or_default()
+            });
+            if let Err(message) = openai_ui::validate_base_url(&base) {
+                error.set(message.into());
+                return;
+            }
+        }
+        error.set(String::new());
         busy.set(true);
         let body = json!({
             "instanceId": save_id.clone(),
@@ -482,8 +498,18 @@ fn detail(
         });
     });
     let delete = UiAction::new(move |()| confirm_open.set(true));
-    let status = status_line(&provider);
     let auth_reason = provider.auth.reason.clone().unwrap_or_default();
+    let status = if !auth_reason.is_empty()
+        && provider.enabled
+        && provider.installed
+        && provider.auth.status != "authenticated"
+        && provider.kind != "antigravity"
+    {
+        "Not authenticated".into()
+    } else {
+        status_line(&provider)
+    };
+    let show_reason = !auth_reason.is_empty() && !status.contains(&auth_reason);
     let is_openai = provider.kind == openai_ui::KIND;
     let test_conn = openai_ui::test_action(provider_id.clone(), busy, error, saved);
     let can_sign_in = !is_openai
@@ -498,13 +524,13 @@ fn detail(
         "Sign in"
     };
     view! {
-        <main class="k-card provider-instance-detail">
+        <section class="k-card provider-instance-detail" aria-label="Provider details">
             <div class="provider-instance-detail__head">
                 <div class="provider-instance-title"><span class="provider-instance-detail__icon"><ProviderMark kind=provider_kind_view.clone() /></span><div><h2>{display_name.clone()}</h2><p>{kind_label(&provider_kind_view)}{version.clone().map(|version| format!(" · v{version}"))}</p></div></div>
                 <Badge success=provider_enabled>{if provider_enabled { "Enabled" } else { "Disabled" }}</Badge>
             </div>
             <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=test_conn /> })}{can_sign_in.then(|| view! { <Button label=sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
-                <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready></span><div><strong>{status}</strong>{(!auth_reason.is_empty()).then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
+                <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
                 <Section title="Configuration">
@@ -527,12 +553,13 @@ fn detail(
                         <For each=move || environment.get() key=|row| row.row_id children=move |initial| {
                             let id = initial.row_id;
                             let is_secret = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).is_some_and(|r| r.secret || r.value_redacted));
+                            let is_redacted = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).is_some_and(|r| r.value.is_empty() && r.value_redacted));
                             let name_val = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).map(|r| r.name.clone()).unwrap_or_default());
-                            let value_val = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).map(|r| if r.secret || r.value_redacted { String::new() } else { r.value.clone() }).unwrap_or_default());
+                            let value_val = move || environment.with(|rows| rows.iter().find(|r| r.row_id == id).map(|r| if r.value_redacted { String::new() } else { r.value.clone() }).unwrap_or_default());
                             view! { <div class="provider-env-row">
                                 <input class="k-input provider-env-name" aria-label="Variable name" prop:value=name_val on:input=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.name = event_target_value(&event); }) />
-                                <input class="k-input provider-env-value" aria-label=move || format!("Value for {}", name_val()) type=move || if is_secret() { "password" } else { "text" } prop:value=value_val placeholder=move || is_secret().then_some("Secret value saved") on:input=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.value = event_target_value(&event); item.value_redacted = false; }) />
-                                <label class="provider-env-secret"><input type="checkbox" prop:checked=is_secret on:change=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.secret = event_target_checked(&event); item.value_redacted = item.secret; }) />"Secret"</label>
+                                <input class="k-input provider-env-value" aria-label=move || format!("Value for {}", name_val()) type=move || if is_secret() { "password" } else { "text" } prop:value=value_val placeholder=move || is_redacted().then_some("Secret value saved") on:input=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.value = event_target_value(&event); item.value_redacted = item.secret && item.is_redacted_on_server && item.value.is_empty(); }) />
+                                <label class="provider-env-secret"><input type="checkbox" prop:checked=is_secret on:change=move |event| environment.update(|rows| if let Some(item) = rows.iter_mut().find(|r| r.row_id == id) { item.secret = event_target_checked(&event); item.value_redacted = item.secret && item.is_redacted_on_server && item.value.is_empty(); }) />"Secret"</label>
                                 <Button label="Remove" aria="Remove variable" icon="trash" click=UiAction::new(move |()| environment.update(|rows| rows.retain(|r| r.row_id != id))) />
                             </div> }
                         } />
@@ -545,7 +572,7 @@ fn detail(
                 <Modal title="Delete provider instance?".to_owned() description="Agents using this instance will need another provider before they can run.".to_owned() confirm=true close=UiAction::new(move |()| confirm_open.set(false))
                     footer=Box::new(move || view! { <Button label="Cancel" click=UiAction::new(move |()| confirm_open.set(false)) /><Button label="Delete instance" variant="danger" click=delete_request /> }.into_any()) />
             </Show>
-        </main>
+        </section>
     }.into_any()
 }
 
@@ -613,25 +640,44 @@ pub(crate) fn AddProvider(
             return;
         }
         let kind_value = kind.get_untracked();
-        if kind_value == openai_ui::KIND && base_url.get_untracked().trim().is_empty() {
-            error.set("Base URL is required.".into());
-            return;
+        if kind_value == openai_ui::KIND {
+            if let Err(message) = openai_ui::validate_base_url(&base_url.get_untracked()) {
+                error.set(message.into());
+                return;
+            }
         }
         let signing_in = kind_value != openai_ui::KIND
             && event
                 .submitter()
                 .and_then(|button| button.get_attribute("value"))
                 == Some("signin".into());
-        let init_env = if kind_value == openai_ui::KIND {
-            openai_ui::build_initial_environment(
-                &base_url.get_untracked(),
-                &api_key.get_untracked(),
-                &default_model.get_untracked(),
+        let (init_env, bin, home_val, shadow_val, launch_args) = if kind_value == openai_ui::KIND {
+            (
+                openai_ui::build_initial_environment(
+                    &base_url.get_untracked(),
+                    &api_key.get_untracked(),
+                    &default_model.get_untracked(),
+                ),
+                String::new(),
+                String::new(),
+                String::new(),
+                Vec::new(),
             )
         } else {
-            Vec::new()
+            (
+                Vec::new(),
+                binary.get_untracked().trim().to_owned(),
+                home.get_untracked().trim().to_owned(),
+                shadow.get_untracked().trim().to_owned(),
+                args.get_untracked()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            )
         };
-        let body = json!({"instanceId":id,"kind":kind_value,"displayName":display,"binaryPath":binary.get_untracked().trim(),"homePath":home.get_untracked().trim(),"shadowHomePath":shadow.get_untracked().trim(),"launchArgs":args.get_untracked().lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>(),"environment":init_env});
+        let body = json!({"instanceId":id,"kind":kind_value,"displayName":display,"binaryPath":bin,"homePath":home_val,"shadowHomePath":shadow_val,"launchArgs":launch_args,"environment":init_env});
         busy.set(true);
         error.set(String::new());
         spawn_local(async move {
@@ -657,6 +703,20 @@ pub(crate) fn AddProvider(
         ("antigravity", "Antigravity"),
         ("openai-compatible", "OpenAI-Compatible"),
     ];
+    let advance_to_config = UiAction::new(move |()| {
+        if name.with(|name| name.trim().is_empty()) {
+            error.set("Display name is required.".into());
+            return;
+        }
+        if kind.get_untracked() == openai_ui::KIND {
+            if let Err(message) = openai_ui::validate_base_url(&base_url.get_untracked()) {
+                error.set(message.into());
+                return;
+            }
+        }
+        error.set(String::new());
+        step.set(2);
+    });
     view! {
         <Modal title="Add provider".to_owned() size="lg" busy=busy close=close
             footer=Box::new(move || view! {
@@ -664,26 +724,14 @@ pub(crate) fn AddProvider(
                 <Show when=move || { step.get() > 0 }><Button label="Back" disabled=busy click=UiAction::new(move |()| { error.set(String::new()); step.update(|value| *value = value.saturating_sub(1)); }) /></Show>
                 <Show when=move || step.get() == 0><Button label="Continue" variant="primary" click=UiAction::new(move |()| step.update(|value| *value = (*value + 1).min(2))) /></Show>
                 <Show when=move || step.get() == 1 || step.get() == 2>
-                    <Show when=move || step.get() == 1 && !matches!(kind.get().as_str(), "antigravity" | "openai-compatible")>
-                        <Button label="Paths & args" click=UiAction::new(move |()| {
-                            if name.with(|name| name.trim().is_empty()) {
-                                error.set("Display name is required.".into());
-                            } else {
-                                error.set(String::new());
-                                step.set(2);
-                            }
-                        }) />
-                    </Show>
-                    <Show when=move || matches!(kind.get().as_str(), "antigravity" | "openai-compatible") && step.get() == 1
-                        fallback=move || view! { <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
-                        <Button label="Configure manually" click=UiAction::new(move |()| {
-                            if name.with(|name| name.trim().is_empty()) {
-                                error.set("Display name is required.".into());
-                            } else {
-                                error.set(String::new());
-                                step.set(2);
-                            }
-                        }) />
+                    <Show when=move || kind.get() != openai_ui::KIND>
+                        <Show when=move || step.get() == 1 && kind.get() != "antigravity">
+                            <Button label="Paths & args" click=advance_to_config />
+                        </Show>
+                        <Show when=move || kind.get() == "antigravity" && step.get() == 1
+                            fallback=move || view! { <Button label="Configure manually" submit=true form="provider-wizard-form" value="manual" busy=busy /> }>
+                            <Button label="Configure manually" click=advance_to_config />
+                        </Show>
                     </Show>
                     <button type="submit" class="k-btn k-btn--md k-btn--primary" form="provider-wizard-form" value="signin" disabled=move || busy.get()>{move || sign_in_label(&kind.get())}</button>
                 </Show>
@@ -691,23 +739,23 @@ pub(crate) fn AddProvider(
             <form id="provider-wizard-form" class="k-stack provider-wizard" on:submit=submit>
                 <p class="provider-wizard-subtitle">{move || format!("Add an account or configure a provider on {}", machine.data.with(|data| data.as_ref().map(|data| data.name.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| "this machine".into())))}</p>
                 <ol class="provider-wizard-stepper" aria-label="Provider setup steps">
-                    <li class:active=move || step.get() == 0><span>1</span>Provider</li><li class:active=move || step.get() == 1><span>2</span>Identity</li><li class:active=move || step.get() == 2><span>3</span>Config</li>
+                    <li class:active=move || step.get() == 0><span>1</span>Provider</li><li class:active=move || step.get() == 1><span>2</span>{move || if kind.get() == openai_ui::KIND { "Endpoint" } else { "Identity" }}</li><Show when=move || kind.get() != openai_ui::KIND><li class:active=move || step.get() == 2><span>3</span>Config</li></Show>
                 </ol>
                 <Show when=move || step.get() == 0>
                     <fieldset class="provider-kind-grid"><legend>Provider</legend>{kinds.into_iter().map(|(id, label)| view! {
-                        <button type="button" class="provider-kind-tile" class:is-active=move || kind.get() == id on:click=move |_| kind.set(id.into())><ProviderMark kind=id.to_owned() /><span>{label}</span><Show when=move || kind.get() == id><Icon name="check" /></Show></button>
+                        <button type="button" class="provider-kind-tile" class:is-active=move || kind.get() == id on:click=move |_| { error.set(String::new()); kind.set(id.into()); }><ProviderMark kind=id.to_owned() /><span>{label}</span><Show when=move || kind.get() == id><Icon name="check" /></Show></button>
                     }).collect_view()}</fieldset>
                 </Show>
                 <Show when=move || step.get() == 1>
-                    <label class="k-field"><span class="k-field__label">Display name</span><input class="k-input" name="displayName" required placeholder=move || format!("My {}", kind_label(&kind.get())) prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
+                    <label class="k-field"><span class="k-field__label">Display name</span><input class="k-input" name="displayName" required placeholder=move || format!("My {}", kind_label(&kind.get())) prop:value=name on:input=move |event| { error.set(String::new()); name.set(event_target_value(&event)); } /></label>
                     <label class="k-field"><span class="k-field__label">Instance ID <span class="k-field__optional">Optional</span></span><input class="k-input" name="instanceId" placeholder="Generated from display name" prop:value=instance_id on:input=move |event| instance_id.set(event_target_value(&event)) /></label>
                     <Show when=move || kind.get() == openai_ui::KIND>
-                        <label class="k-field"><span class="k-field__label">Base URL</span><input class="k-input" name="baseUrl" required placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1" prop:value=base_url on:input=move |event| base_url.set(event_target_value(&event)) /></label>
+                        <label class="k-field"><span class="k-field__label">Base URL</span><input class="k-input" type="url" name="baseUrl" required placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1" prop:value=base_url on:input=move |event| { error.set(String::new()); base_url.set(event_target_value(&event)); } /></label>
                         <label class="k-field"><span class="k-field__label">API key <span class="k-field__optional">Optional</span></span><input class="k-input" type="password" name="apiKey" autocomplete="off" placeholder="Encrypted in Vault / provider key store" prop:value=api_key on:input=move |event| api_key.set(event_target_value(&event)) /></label>
                         <label class="k-field"><span class="k-field__label">Default model ID <span class="k-field__optional">Optional</span></span><input class="k-input" name="defaultModel" placeholder="e.g. Qwen/Qwen3-32B" prop:value=default_model on:input=move |event| default_model.set(event_target_value(&event)) /></label>
                     </Show>
                 </Show>
-                <Show when=move || step.get() == 2>
+                <Show when=move || step.get() == 2 && kind.get() != openai_ui::KIND>
                     <div class="k-grid-2"><label class="k-field"><span class="k-field__label">Binary path</span><input class="k-input" name="binaryPath" prop:value=binary on:input=move |event| binary.set(event_target_value(&event)) /></label><label class="k-field"><span class="k-field__label">{if kind.get() == "codex" { "CODEX_HOME path" } else { "Config directory" }}</span><input class="k-input" name="homePath" prop:value=home on:input=move |event| home.set(event_target_value(&event)) /></label></div>
                     <label class="k-field"><span class="k-field__label">Shadow home path <span class="k-field__optional">Optional</span></span><input class="k-input" name="shadowHomePath" prop:value=shadow on:input=move |event| shadow.set(event_target_value(&event)) /></label>
                     <label class="k-field"><span class="k-field__label">Launch arguments <span class="k-field__optional">Optional</span></span><textarea class="k-input k-textarea provider-args" name="launchArgs" prop:value=args on:input=move |event| args.set(event_target_value(&event)) placeholder="One argument per line"></textarea></label>

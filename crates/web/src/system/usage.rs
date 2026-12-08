@@ -45,26 +45,30 @@ fn call_row(call: Call) -> impl IntoView {
         "interrupted" => "Disconnected, result unknown",
         _ => "",
     };
-    let provider = if call.origin == "local-harness" {
-        call.model.clone()
-    } else {
-        match call.family.as_str() {
-            "codex" => "Codex app-server",
-            "claude" => "Claude Code",
-            "openai-images" => "OpenAI Images-compatible",
-            "gemini" => "Gemini GenerateContent",
-            "anthropic" => "Anthropic Messages",
-            "typesafe" => "TypeSafe decision model",
-            "openrouter" => "OpenRouter decision model",
-            _ => "OpenAI-compatible",
-        }
-        .into()
-    };
+    let provider = match call.family.as_str() {
+        "codex" if call.origin == "local-harness" => "Codex",
+        "codex" => "Codex app-server",
+        "claude" => "Claude Code",
+        "antigravity" => "Antigravity",
+        "openai-compatible" => "OpenAI-compatible",
+        "openai-images" => "OpenAI Images-compatible",
+        "gemini" => "Gemini GenerateContent",
+        "anthropic" => "Anthropic Messages",
+        "typesafe" => "TypeSafe decision model",
+        "openrouter" => "OpenRouter decision model",
+        other if !other.is_empty() && call.origin == "local-harness" => other,
+        _ => "OpenAI-compatible",
+    }
+    .to_owned();
     let provider = move || view! { {provider.clone()}<br /><span class="k-field__hint usage-origin" title=call.origin.clone()>{call.origin.clone()}</span> };
     let account = if call.phase == "image" {
-        "Separate image provider".into()
+        Some("Separate image provider".into())
     } else {
-        call.account.unwrap_or_else(|| "Server default".into())
+        match call.account.as_deref() {
+            Some(value) if value.trim().is_empty() => None,
+            Some(value) => Some(value.to_owned()),
+            None => Some("Server default".into()),
+        }
     };
     let [input, cached, output, total] = [
         call.input_tokens,
@@ -76,7 +80,7 @@ fn call_row(call: Call) -> impl IntoView {
     view! {
         <tr>
           <td><strong>{call.agent_name}</strong><br /><span class="k-field__hint">
-            {call.model}<br />{account}<br />{date_time(call.created, "en-US")}</span>
+            {call.model}{account.map(|account| view! { <br />{account} })}<br />{date_time(call.created, "en-US")}</span>
             <div class="usage-call__compact k-field__hint">{provider()}<details><summary>"Details"</summary>
               <div>{purpose}</div><div>{format!("Input {input} · Cached {cached} · Output {output} · Total {total}")}</div>
             </details></div>

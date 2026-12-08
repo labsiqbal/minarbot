@@ -39,6 +39,22 @@ struct ModelList {
     models: Vec<String>,
 }
 
+pub(super) fn validate_base_url(value: &str) -> Result<(), &'static str> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Base URL is required.");
+    }
+    let valid = (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        && web_sys::Url::new(trimmed).ok().is_some_and(|url| {
+            matches!(url.protocol().as_str(), "http:" | "https:") && !url.host().is_empty()
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err("Base URL must start with http:// or https://.")
+    }
+}
+
 pub(super) fn build_initial_environment(
     base_url: &str,
     api_key: &str,
@@ -82,6 +98,7 @@ fn upsert_env(
         next_id.set(id + 1);
         rows.push(Environment {
             row_id: id,
+            is_redacted_on_server: false,
             name: name.to_owned(),
             value,
             secret,
@@ -168,7 +185,7 @@ pub(super) fn EndpointSection(
         <Section title="Endpoint">
             <label class="provider-field">
                 <span>"Base URL"</span>
-                <input class="k-input" name="openaiBaseUrl" placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1"
+                <input class="k-input" type="url" name="openaiBaseUrl" placeholder="http://127.0.0.1:8000/v1 or https://openrouter.ai/api/v1"
                     prop:value=base_val
                     on:input=move |ev| {
                         let v = event_target_value(&ev);
@@ -221,7 +238,7 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         if id.is_empty() {
             String::new()
         } else {
-            format!("{PATH}/{id}/models")
+            format!("{PATH}/{}/models", encode(&id))
         }
     });
 
@@ -281,7 +298,13 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
                                 <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
                                     let pid = p.id.clone();
                                     let selected = move || instance_id.with(|cur| cur == &pid);
-                                    view! { <option value=p.id.clone() selected=selected>{format!("{} ({})", p.display_name, super::kind_label(&p.kind))}</option> }
+                                    let kind_name = super::kind_label(&p.kind);
+                                    let label = if p.display_name.eq_ignore_ascii_case(kind_name) {
+                                        p.display_name.clone()
+                                    } else {
+                                        format!("{} ({kind_name})", p.display_name)
+                                    };
+                                    view! { <option value=p.id.clone() selected=selected>{label}</option> }
                                 } />
                             </select>
                             <span class="k-select__chev" aria-hidden="true"><Icon name="chevron-down" /></span>

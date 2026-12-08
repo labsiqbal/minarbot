@@ -225,17 +225,33 @@ pub fn panel() -> impl IntoView {
         </Show>
         {move || result.get().map(|value| {
           let raw = serde_json::to_string_pretty(&value).unwrap_or_default();
+          let numeric_cols: Vec<bool> = (0..value.columns.len())
+              .map(|col| {
+                  let mut has_non_null = false;
+                  value.rows.iter().all(|row| match row.get(col) {
+                      None | Some(Value::Null) => true,
+                      Some(cell) if cell.is_number() => {
+                          has_non_null = true;
+                          true
+                      }
+                      Some(_) => false,
+                  }) && has_non_null
+              })
+              .collect();
+          let row_count = value.rows.len();
+          let row_word = if row_count == 1 { "row" } else { "rows" };
+          let change_word = if value.changes == 1 { "change" } else { "changes" };
           view! {
             <Disclosure title="Last query results" open=true>
               {if value.columns.is_empty() { empty("No result columns", String::new()).into_any() } else { view! {
                 <div class="k-table-wrap"><table class="k-table"><caption class="sr-only">"Last query results"</caption>
-                  <thead><tr>{value.columns.iter().map(|column| view! { <th scope="col">{column.clone()}</th> }).collect_view()}</tr></thead>
-                  <tbody>{value.rows.iter().map(|row| view! { <tr>{row.iter().map(|cell| view! {
-                    <td class="system-query-cell" class:is-num=cell.is_number()>{cell.as_str().map_or_else(|| cell.to_string(), str::to_owned)}</td>
+                  <thead><tr>{value.columns.iter().enumerate().map(|(col, column)| view! { <th scope="col" class:is-num=numeric_cols.get(col).copied().unwrap_or(false)>{column.clone()}</th> }).collect_view()}</tr></thead>
+                  <tbody>{value.rows.iter().map(|row| view! { <tr>{row.iter().enumerate().map(|(col, cell)| view! {
+                    <td class="system-query-cell" class:is-num=numeric_cols.get(col).copied().unwrap_or(false) || cell.is_number()>{cell.as_str().map_or_else(|| cell.to_string(), str::to_owned)}</td>
                   }).collect_view()}</tr> }).collect_view()}</tbody>
                 </table></div>
               }.into_any()}}
-              <p class="k-field__hint" role="status">{format!("{} rows returned. {} changes. Revision {}.{}", value.rows.len(), value.changes, value.revision, if value.truncated { " Results truncated at 200 rows." } else { "" })}</p>
+              <p class="k-field__hint" role="status">{format!("{row_count} {row_word} returned. {} {change_word}. Revision {}.{}", value.changes, value.revision, if value.truncated { " Results truncated at 200 rows." } else { "" })}</p>
               <Disclosure title="Response details">{code("Query response".into(), raw)}</Disclosure>
             </Disclosure>
           }

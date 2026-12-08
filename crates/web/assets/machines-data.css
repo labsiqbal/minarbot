@@ -6,7 +6,8 @@
 .bs-root.machines-page .k-row__trailing { width: auto; padding: 0 8px 0 0; }
 .bs-root .set4-detail .k-row__trailing { max-width: 65%; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .bs-root.set4-page .k-row__title, .bs-root .set4-detail .k-row__title { white-space: normal; overflow-wrap: anywhere; }
-.bs-root.set4-page .k-table-wrap { min-width: 0; max-width: 100%; }
+.bs-root.set4-page .k-section { min-width: 0; max-width: 100%; }
+.bs-root.set4-page .k-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .bs-root.set4-page .k-tabs, .bs-root.set4-page .k-tabs__panel { min-width: 0; }
 .bs-root.set4-page .k-tabs__panel { display: flex; flex-direction: column; gap: 24px; }
 .bs-root.set4-page .k-tabs__panel[data-state='inactive'] { display: none; }
@@ -30,7 +31,13 @@
 .bs-root.set4-page :is(.k-btn, .k-icon-btn), .bs-root.set4-transcription :is(.k-btn, .k-icon-btn), .bs-root.k-dialog:has(.set4-detail, .updates-table) :is(.k-btn, .k-icon-btn) { min-height: 40px; min-width: 40px; }
 .bs-root .set4-detail .k-switch::after { content: ''; position: absolute; inset: -10px -3px; }
 
-.bs-root.set4-page .usage-calls { min-width: 1208px; table-layout: fixed; }
+.bs-root.set4-page .usage-calls { min-width: 720px; width: 100%; table-layout: fixed; }
+.bs-root.set4-page .usage-calls :is(th, td) { padding: 9px 8px; }
+.bs-root.set4-page .usage-calls .usage-agent-col { width: var(--usage-agent-width, 22%); }
+.bs-root.set4-page .usage-calls .usage-provider-col { width: 15%; }
+.bs-root.set4-page .usage-calls .usage-purpose-col { width: 14%; }
+.bs-root.set4-page .usage-calls .usage-status-col { width: var(--usage-status-width, 15%); }
+.bs-root.set4-page .usage-calls .usage-number-col { width: 8.5%; }
 .usage-call__compact { display: none; }
 @media (max-width: 767px) {
   .bs-root.set4-page .usage-calls { min-width: 0; }

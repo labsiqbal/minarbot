@@ -27,24 +27,38 @@ pub fn query<T: DeserializeOwned + PartialEq + Send + Sync + 'static>(
     query_with_prefetch(path, None)
 }
 
+/// Queries `path` on mount (using an optional prefetched response) and reloads
+/// automatically whenever any reactive signal read inside `path` changes the URL.
 pub(crate) fn query_with_prefetch<T: DeserializeOwned + PartialEq + Send + Sync + 'static>(
     path: impl Fn() -> String + Send + Sync + 'static,
     initial: Option<js_sys::Promise>,
 ) -> Query<T> {
-    let initial = StoredValue::new_local(initial);
-    query_request(move || {
-        let path = path();
-        if path.is_empty() {
-            return None;
-        }
-        let prefetched = initial.try_update_value(Option::take).flatten();
-        Some(async move {
-            match prefetched {
-                Some(response) => api::read_prefetched(response).await,
-                None => api::read(&path).await,
+    let (initial, path, last) = (
+        StoredValue::new_local(initial),
+        StoredValue::new(path),
+        StoredValue::new(None::<String>),
+    );
+    let state = query_request(move || {
+        let url = path.with_value(|path| path());
+        last.set_value(Some(url.clone()));
+        (!url.is_empty()).then(|| {
+            let prefetched = initial.try_update_value(Option::take).flatten();
+            async move {
+                match prefetched {
+                    Some(response) => api::read_prefetched(response).await,
+                    None => api::read(&url).await,
+                }
             }
         })
-    })
+    });
+    Effect::new(move |_| {
+        let current = path.with_value(|path| path());
+        if last.with_value(|prev| prev.as_deref() != Some(current.as_str())) {
+            state.data.set(None);
+            state.reload.run(());
+        }
+    });
+    state
 }
 
 pub(crate) fn query_request<T: PartialEq + Send + Sync + 'static, F>(
@@ -73,13 +87,10 @@ where
                 return;
             }
             match result {
-                Ok(result) => data.maybe_update(|current| {
-                    if current.as_ref() == Some(&result) {
-                        false
-                    } else {
-                        *current = Some(result);
-                        true
-                    }
+                Ok(result) => data.maybe_update(|cur| {
+                    (cur.as_ref() != Some(&result))
+                        .then(|| *cur = Some(result))
+                        .is_some()
                 }),
                 Err(message) => error.set(message),
             }
@@ -858,24 +869,11 @@ pub fn scoped_agents(
     hide_hidden: bool,
     members: Option<StoredValue<Vec<String>>>,
 ) -> Signal<Vec<(String, String)>> {
-    let directory = use_context::<ReadSignal<Option<Result<crate::shell::Directory, String>>>>();
     Signal::derive(move || {
-        directory
-            .and_then(|directory| directory.get())
-            .and_then(Result::ok)
-            .map_or_else(Vec::new, |directory| {
-                directory
-                    .agents
-                    .into_iter()
-                    .filter(|agent| {
-                        (!hide_hidden || !agent.hidden)
-                            && members.is_none_or(|members| {
-                                members.with_value(|ids| ids.contains(&agent.id))
-                            })
-                    })
-                    .map(|agent| (agent.id, agent.name))
-                    .collect()
-            })
+        agent_options(hide_hidden)
+            .into_iter()
+            .filter(|(id, _)| members.is_none_or(|m| m.with_value(|ids| ids.contains(id))))
+            .collect()
     })
 }
 
@@ -883,7 +881,7 @@ pub fn selected_agent(options: Signal<Vec<(String, String)>>) -> RwSignal<String
     let agent = RwSignal::new(String::new());
     Effect::new(move |_| {
         let rows = options.get();
-        if agent.with_untracked(|id| !rows.iter().any(|(candidate, _)| candidate == id)) {
+        if agent.with_untracked(|id| !rows.iter().any(|(c, _)| c == id)) {
             agent.set(
                 rows.into_iter()
                     .next()
@@ -898,19 +896,21 @@ pub fn agent_selection(hide_hidden: bool) -> RwSignal<String> {
     let agent = RwSignal::new(String::new());
     let directory = use_context::<ReadSignal<Option<Result<crate::shell::Directory, String>>>>();
     Effect::new(move |_| {
-        let Some(Ok(rows)) = directory.and_then(|directory| directory.get()) else {
+        let Some(Ok(rows)) = directory.and_then(|d| d.get()) else {
             return;
         };
         let mut agents = rows
             .agents
             .into_iter()
-            .filter(|row| !hide_hidden || !row.hidden);
-        if let Some(first) = agents.next() {
-            if agent.with_untracked(|id| id != &first.id && !agents.any(|row| &row.id == id)) {
-                agent.set(first.id);
+            .filter(|r| !hide_hidden || !r.hidden);
+        match agents.next() {
+            Some(first)
+                if agent.with_untracked(|id| id != &first.id && !agents.any(|r| &r.id == id)) =>
+            {
+                agent.set(first.id)
             }
-        } else {
-            agent.set(String::new());
+            None => agent.set(String::new()),
+            _ => {}
         }
     });
     agent
