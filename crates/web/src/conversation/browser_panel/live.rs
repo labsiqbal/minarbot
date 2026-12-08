@@ -43,14 +43,16 @@ fn virtual_key_code(key: &str) -> i64 {
     }
 }
 
+type JsHandler<T> = RefCell<Option<Closure<dyn FnMut(T)>>>;
+
 pub(super) struct LiveBrowser {
     socket: RefCell<Option<WebSocket>>,
     ready: Cell<bool>,
     last_move_ms: Cell<f64>,
     last_server_active: RefCell<Option<String>>,
-    _on_msg: RefCell<Option<Closure<dyn FnMut(MessageEvent)>>>,
-    _on_err: RefCell<Option<Closure<dyn FnMut(web_sys::Event)>>>,
-    _on_close: RefCell<Option<Closure<dyn FnMut(web_sys::Event)>>>,
+    _on_msg: JsHandler<MessageEvent>,
+    _on_err: JsHandler<web_sys::Event>,
+    _on_close: JsHandler<web_sys::Event>,
 }
 
 impl LiveBrowser {
@@ -184,11 +186,11 @@ impl LiveBrowser {
                 .find(|t| t.cdp_id.as_deref() == Some(cdp_id))
                 .or_else(|| client_key.and_then(|k| existing.iter().find(|t| t.key == k)));
 
-            let key = if let Some(prev) = matched {
+            let (key, history, history_idx) = if let Some(prev) = matched {
                 matched_keys.push(prev.key);
-                prev.key
+                (prev.key, prev.history.clone(), prev.history_idx)
             } else {
-                tabs.alloc_key()
+                (tabs.alloc_key(), Vec::new(), 0)
             };
 
             let url = if server_url.is_empty() {
@@ -199,12 +201,16 @@ impl LiveBrowser {
             if active_cdp.as_deref() == Some(cdp_id) {
                 resolved_active_key = Some(key);
             }
-            next_tabs.push(TabItem {
+            let mut item = TabItem {
                 key,
                 cdp_id: Some(cdp_id.to_owned()),
-                url,
+                url: url.clone(),
                 title: server_title,
-            });
+                history,
+                history_idx,
+            };
+            item.record_url(&url);
+            next_tabs.push(item);
         }
 
         // Keep any newly created local tab whose CDP target hasn't attached yet.
@@ -215,12 +221,7 @@ impl LiveBrowser {
         }
         if next_tabs.is_empty() {
             let key = tabs.alloc_key();
-            next_tabs.push(TabItem {
-                key,
-                cdp_id: None,
-                url: String::new(),
-                title: String::new(),
-            });
+            next_tabs.push(TabItem::new(key, String::new()));
         }
 
         let current_active_is_pending = existing
@@ -345,15 +346,21 @@ pub(super) fn viewport(
     });
 
     let active_url = move || tabs.active_url();
-    let active_title = move || tabs.active_title();
+    let capturing = RwSignal::new(false);
+    let focused = RwSignal::new(false);
 
     let map_coords = move |cx: i32, cy: i32| -> Option<(f64, f64)> {
         let el = stage_ref.get_untracked()?;
         let rect = el.get_bounding_client_rect();
         let w = rect.width().max(1.0);
         let h = rect.height().max(1.0);
-        let x = ((f64::from(cx) - rect.left()) * LIVE_W / w).clamp(0.0, LIVE_W);
-        let y = ((f64::from(cy) - rect.top()) * LIVE_H / h).clamp(0.0, LIVE_H);
+        let scale = (w / LIVE_W).min(h / LIVE_H);
+        let rw = (LIVE_W * scale).max(1.0);
+        let rh = (LIVE_H * scale).max(1.0);
+        let ox = (w - rw) / 2.0;
+        let oy = (h - rh) / 2.0;
+        let x = ((f64::from(cx) - rect.left() - ox) * LIVE_W / rw).clamp(0.0, LIVE_W);
+        let y = ((f64::from(cy) - rect.top() - oy) * LIVE_H / rh).clamp(0.0, LIVE_H);
         Some((x, y))
     };
 
@@ -383,6 +390,7 @@ pub(super) fn viewport(
     };
 
     let on_mouse_down = move |ev: MouseEvent| {
+        capturing.set(true);
         if let Some(el) = stage_ref.get_untracked() {
             let _ = el.focus();
         }
@@ -428,6 +436,28 @@ pub(super) fn viewport(
 
     let send_key = move |kind: &'static str, ev: &KeyboardEvent| {
         let key = ev.key();
+        if ev.shift_key() && key == "Escape" {
+            ev.prevent_default();
+            ev.stop_propagation();
+            capturing.set(false);
+            if let Some(el) = stage_ref.get_untracked() {
+                let _ = el.blur();
+            }
+            if let Ok(Some(input)) = document().query_selector(".right-panel__browser-bar .k-input")
+            {
+                if let Ok(input) = input.dyn_into::<web_sys::HtmlElement>() {
+                    let _ = input.focus();
+                }
+            }
+            return;
+        }
+        if !capturing.get_untracked() && key == "Tab" {
+            return;
+        }
+        if kind == "keyDown" && !capturing.get_untracked() && matches!(key.as_str(), "Enter" | " ")
+        {
+            capturing.set(true);
+        }
         ev.prevent_default();
         let mods = key_modifiers(ev.alt_key(), ev.ctrl_key(), ev.meta_key(), ev.shift_key());
         let text = if kind == "keyDown" && !ev.ctrl_key() && !ev.meta_key() && !ev.alt_key() {
@@ -455,17 +485,10 @@ pub(super) fn viewport(
     };
 
     view! {
-        <div class="k-stack">
+        <div class="k-stack right-panel__browser-stage">
             <div class="right-panel__browser-empty" hidden=move || !active_url().is_empty()>
                 <p>"Enter a URL above or click any link in the chat to browse it live here."</p>
             </div>
-            <span class="right-panel__path" title=active_url hidden=move || active_url().is_empty()>
-                {move || {
-                    let t = active_title();
-                    let u = active_url();
-                    if t.is_empty() { u } else { format!("{t} — {u}") }
-                }}
-            </span>
             {move || (unavailable.get() && !active_url().is_empty()).then(|| {
                 let fallback_url = active_url();
                 let ext = is_external_origin(&fallback_url);
@@ -485,8 +508,13 @@ pub(super) fn viewport(
                 node_ref=stage_ref
                 tabindex="0"
                 role="application"
-                aria-label="Interactive live browser preview"
+                aria-label="Interactive live browser preview. Press Shift+Escape to leave keyboard focus."
                 hidden=move || active_url().is_empty() || unavailable.get()
+                on:focus=move |_| focused.set(true)
+                on:blur=move |_| {
+                    focused.set(false);
+                    capturing.set(false);
+                }
                 on:mousedown=on_mouse_down
                 on:mouseup=on_mouse_up
                 on:mousemove=on_mouse_move
@@ -505,10 +533,13 @@ pub(super) fn viewport(
                         </div>
                     }.into_any(),
                 }}
+                <span class="right-panel__live-hint" hidden=move || !focused.get()>
+                    "Shift+Esc to exit keyboard focus"
+                </span>
             </div>
             {move || (agent.get().is_some() && !active_url().is_empty()).then(|| view! {
                 <button type="button" class="k-btn k-btn--md k-btn--secondary" on:click=move |_| {
-                    results::open(chat, results::ResultTarget {
+                    let _ = results::open(chat, results::ResultTarget {
                         view: results::Kind::Computer,
                         path: active_url(),
                         name: String::new(),

@@ -158,9 +158,12 @@ fn sync(chat: Chat, target: Option<ResultTarget>) {
     }
 }
 
-pub(super) fn open(chat: Chat, target: ResultTarget) {
+pub(super) fn open(chat: Chat, target: ResultTarget) -> bool {
     if let Some(target) = target.validate() {
         navigate(chat, Some(target));
+        true
+    } else {
+        false
     }
 }
 

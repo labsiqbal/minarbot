@@ -61,14 +61,14 @@ pub(crate) struct Agent {
     pub profile: agent_profile::Profile,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 struct Projects {
     projects: Vec<Project>,
     #[serde(default)]
     root: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 struct Summary {
     agent: String,
     #[serde(default)]
@@ -79,6 +79,8 @@ struct Summary {
     time: Option<String>,
     #[serde(default)]
     status: String,
+    #[serde(default, rename = "latestThread")]
+    latest_thread: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -164,7 +166,6 @@ pub(crate) struct Icons {
 pub(crate) struct DirectoryRefresh(pub Callback<()>);
 
 const COLLAPSED: &str = "minarbot:sidebar-collapsed";
-const TAB: &str = "minarbot:sidebar-tab";
 const AUTOMATION: &str = "minarbot:sidebar-automation";
 
 fn preference(key: &str) -> Option<String> {
@@ -182,9 +183,52 @@ fn save_preference(key: &str, value: &str) {
     }
 }
 
+fn strip_block_prefix(line: &str) -> &str {
+    let mut s = line.trim_start();
+    loop {
+        if let Some(rest) = s.strip_prefix('>') {
+            s = rest.trim_start();
+            continue;
+        }
+        let hashes = s.bytes().take_while(|&b| b == b'#').count();
+        if (1..=6).contains(&hashes) {
+            let after = &s[hashes..];
+            if after.is_empty() || after.starts_with(char::is_whitespace) {
+                s = after.trim_start();
+                continue;
+            }
+        }
+        let mut stripped_list = false;
+        for marker in ["- ", "* ", "+ "] {
+            if let Some(rest) = s.strip_prefix(marker) {
+                s = rest.trim_start();
+                for check in ["[ ]", "[x]", "[X]"] {
+                    if let Some(after) = s.strip_prefix(check) {
+                        if after.is_empty() || after.starts_with(char::is_whitespace) {
+                            s = after.trim_start();
+                        }
+                    }
+                }
+                stripped_list = true;
+                break;
+            }
+        }
+        if !stripped_list {
+            break;
+        }
+    }
+    s
+}
+
 fn plain_preview(text: &str) -> String {
-    // ponytail: strip inline markers; render the full Markdown only in the transcript.
-    without_link_targets(text)
+    // ponytail: strip block and inline markers; render the full Markdown only in the transcript.
+    let stripped = text
+        .lines()
+        .map(strip_block_prefix)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    without_link_targets(&stripped)
         .replace(['*', '_', '~', '`'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -266,6 +310,18 @@ mod tests {
                 "[hello.py](/api/agents/a/files/b) sudah **dibuat**: ![chart](x.png) [x]"
             ),
             "hello.py sudah dibuat: chart [x]"
+        );
+    }
+
+    #[test]
+    fn preview_strips_markdown_block_prefixes() {
+        assert_eq!(
+            plain_preview("## Selesai: landing page Vela One dibuat"),
+            "Selesai: landing page Vela One dibuat"
+        );
+        assert_eq!(
+            plain_preview("# Heading\n> Quoted line\n- [x] Done task\n- [ ] Open task"),
+            "Heading Quoted line Done task Open task"
         );
     }
 }

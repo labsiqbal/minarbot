@@ -8,8 +8,8 @@ use crate::workspace_route::valid_id;
 #[derive(Clone, PartialEq, Deserialize)]
 pub(super) struct Notice {
     pub agent: String,
-    thread: Option<String>,
-    channel: Option<String>,
+    pub(super) thread: Option<String>,
+    pub(super) channel: Option<String>,
     turn: String,
     focus: String,
     kind: Option<String>,

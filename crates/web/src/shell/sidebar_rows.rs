@@ -81,10 +81,12 @@ pub(super) fn remote_rows(
     }
 }
 
-/// Projects with their sections, filtered by the project search.
+/// Projects with their sections, filtered by the project search and Needs you filter.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn project_rows(
     project_search: RwSignal<String>,
+    attention: RwSignal<bool>,
+    pending: ReadSignal<Option<Vec<attention::Notice>>>,
     projects: RwSignal<Option<Result<Projects, String>>>,
     retry: impl Fn() + Copy + Send + 'static,
     route_path: impl Fn() -> String + Copy + Send + 'static,
@@ -96,14 +98,37 @@ pub(super) fn project_rows(
 ) -> impl Fn() -> AnyView + Send + 'static {
     move || {
         let query = project_search.get().trim().to_lowercase();
+        let needs_you_only = attention.get();
+        let notices = pending.get();
+        let channel_needs_you = |section: &crate::projects::Section| {
+            section.needs_you
+                || notices.iter().flatten().any(|notice| {
+                    notice.channel.as_deref() == Some(section.id.as_str())
+                })
+        };
+        let thread_needs_you = |thread: &crate::projects::Thread| {
+            !thread.archived
+                && (thread.needs_you
+                    || notices.iter().flatten().any(|notice| {
+                        notice.thread.as_deref() == Some(thread.id.as_str())
+                    }))
+        };
         projects.with(|projects| match projects {
             None => view! { <p class="machine-group__note" role="status">"Loading projects…"</p> }.into_any(),
             Some(Err(_)) => view! { <p class="machine-group__note" role="alert">"Projects could not be loaded."</p><button class="k-btn k-btn--sm" on:click=move |_| retry()>"Retry"</button> }.into_any(),
             Some(Ok(projects)) => {
                 let rows = projects.projects.iter().filter(|project| !project.archived).filter_map(|project| {
                     let name_matches = format!("{} {}", project.name, project.description).to_lowercase().contains(&query);
-                    let matching = |section: &&crate::projects::Section| !section.archived && (name_matches || section.name.to_lowercase().contains(&query));
+                    let matching = |section: &&crate::projects::Section| {
+                        !section.archived
+                            && (name_matches || section.name.to_lowercase().contains(&query))
+                            && (!needs_you_only || channel_needs_you(section))
+                    };
                     let has_sections = project.sections.iter().any(|section| matching(&section));
+                    let has_thread_attention = project.threads.iter().any(&thread_needs_you);
+                    if needs_you_only && !has_sections && !has_thread_attention {
+                        return None;
+                    }
                     let sections = project.sections.iter().filter(matching).map(|section| {
                         let path = format!("/rooms/{}", section.id);
                         let current = route_path() == path;
@@ -155,7 +180,7 @@ pub(super) fn project_rows(
                     })
                 }).collect_view();
                 if rows.is_empty() {
-                    view! { <p class="machine-group__note" role="status">{if query.is_empty() { "No projects yet" } else { "No matching projects or sections." }}</p> }.into_any()
+                    view! { <p class="machine-group__note" role="status">{if needs_you_only && query.is_empty() { "No projects need you." } else if query.is_empty() { "No projects yet" } else { "No matching projects or sections." }}</p> }.into_any()
                 } else {
                     rows.into_any()
                 }

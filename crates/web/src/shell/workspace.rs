@@ -122,14 +122,52 @@ pub(crate) fn WorkspaceShell(
     provide_context(DirectoryRefresh(Callback::new(move |()| {
         refresh_directory()
     })));
+    let projects_reading = RwSignal::new(false);
+    let projects_failed = RwSignal::new(false);
     let refresh_projects = crate::connection_ui::UiAction::new(move |()| {
+        if projects_reading.get_untracked() {
+            return;
+        }
+        projects_reading.set(true);
         leptos::task::spawn_local(async move {
-            projects.try_set(Some(api::read("/api/projects").await));
+            let next = api::read::<Projects>("/api/projects").await;
+            projects_reading.try_set(false);
+            projects_failed.try_set(next.is_err());
+            projects.try_maybe_update(|current| {
+                let next = Some(next);
+                if *current == next {
+                    return (false, ());
+                }
+                *current = next;
+                (true, ())
+            });
         });
     });
     let project_commands = Commands::new(refresh_projects);
     provide_context(project_commands);
     let new_project = move || project_commands.create.set(true);
+    let summaries_reading = RwSignal::new(false);
+    let summaries_failed = RwSignal::new(false);
+    let refresh_summaries = move || {
+        if summaries_reading.get_untracked() {
+            return;
+        }
+        summaries_reading.set(true);
+        leptos::task::spawn_local(async move {
+            let result = api::read::<Summaries>("/api/sidebar/summary").await;
+            summaries_reading.try_set(false);
+            summaries_failed.try_set(result.is_err());
+            if let Ok(data) = result {
+                summaries.try_maybe_update(|current| {
+                    if *current == data.summaries {
+                        return (false, ());
+                    }
+                    *current = data.summaries;
+                    (true, ())
+                });
+            }
+        });
+    };
     let machines_reading = RwSignal::new(false);
     let machines_generation = RwSignal::new(0u32);
     let read_machines = move |force: bool| {
@@ -163,14 +201,25 @@ pub(crate) fn WorkspaceShell(
         projects.set(None);
         refresh_directory();
         refresh_projects.run(());
-        leptos::task::spawn_local(async move {
-            if let Ok(data) = api::read::<Summaries>("/api/sidebar/summary").await {
-                summaries.try_set(data.summaries);
-            }
-        });
+        refresh_summaries();
         refresh_machines();
     };
     retry();
+    crate::connection_ui::poll_with_backoff(
+        5000,
+        move || (!summaries_reading.get_untracked()).then(|| summaries_failed.get_untracked()),
+        refresh_summaries,
+    );
+    crate::connection_ui::poll_with_backoff(
+        10_000,
+        move || (!projects_reading.get_untracked()).then(|| projects_failed.get_untracked()),
+        move || refresh_projects.run(()),
+    );
+    let projects_changed = window_event_listener(
+        leptos::ev::Custom::<web_sys::Event>::new("minarbot:projects-changed"),
+        move |_| refresh_projects.run(()),
+    );
+    on_cleanup(move || projects_changed.remove());
     crate::connection_ui::poll_with_backoff(
         5000,
         move || {
@@ -198,6 +247,14 @@ pub(crate) fn WorkspaceShell(
     };
     let help = NodeRef::<leptos::html::Dialog>::new();
     let pending = attention::subscribe();
+    Effect::new(move |seen: Option<bool>| {
+        let has_data = pending.with(Option::is_some);
+        if seen.is_some() && has_data {
+            refresh_summaries();
+            refresh_projects.run(());
+        }
+        has_data
+    });
     let keys = window_event_listener(leptos::ev::keydown, move |event| {
         let key = event.key();
         if key == "Escape"
@@ -236,8 +293,6 @@ pub(crate) fn WorkspaceShell(
         event.prevent_default();
     });
     on_cleanup(move || keys.remove());
-    #[cfg(feature = "workspace")]
-    let project_conversation = use_context::<crate::conversation::ProjectConversation>();
     Effect::new(move |previous: Option<String>| {
         let path = route_path.get();
         if previous.as_ref().is_some_and(|previous| previous != &path) {
@@ -314,14 +369,11 @@ pub(crate) fn WorkspaceShell(
             let path = format!("/agents/{}", agent.id);
             let current = {
                 let base = route_path();
-                let local = base == path || base.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/'));
-                #[cfg(feature = "workspace")]
-                let local = local && !project_conversation.is_some_and(|active| active.0.get());
-                local
+                base == path || base.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/'))
             };
             let summary = summaries.iter().find(|row| row.agent == agent.id);
             let mut detail = summary.filter(|row| !row.preview.is_empty()).map(|row| plain_preview(&row.preview)).unwrap_or_else(|| agent.role.clone());
-            if agent.hidden && !current || !format!("{} {}", agent.name, detail).to_lowercase().contains(&query) {
+            if agent.hidden && !current || !format!("{} {} {}", agent.name, agent.role, detail).to_lowercase().contains(&query) {
                 return None;
             }
             let mut destinations = std::collections::HashSet::new();
@@ -339,7 +391,11 @@ pub(crate) fn WorkspaceShell(
             let avatar = (agent.avatar_revision > 0).then(|| format!("/api/agents/{}/avatar/image?v={}", agent.id, agent.avatar_revision));
             let face = crate::mascot::face(&agent.name);
             let actions = agent_profile::row_actions(lifecycle, agent.id.clone(), agent.name.clone(), agent.hidden, agent.visibility_revision, agent.builtin);
-            let href = first.as_ref().map_or_else(|| path, attention::Notice::href);
+            let default_href = summary
+                .and_then(|row| row.latest_thread.as_deref())
+                .filter(|tid| crate::workspace_route::valid_id(tid))
+                .map_or(path, |tid| format!("/agents/{}/conversations/{tid}", agent.id));
+            let href = first.as_ref().map_or(default_href, attention::Notice::href);
             let badge = if active == 1 { "Needs you".into() } else { format!("Needs you in {active} conversations") };
             Some(view! {
                 <div class="sidebar-agent" on:contextmenu=agent_context_menu on:keydown=agent_menu_key>
@@ -385,6 +441,8 @@ pub(crate) fn WorkspaceShell(
     let section_icon = StoredValue::new(icons.hash.clone());
     let project_rows = project_rows(
         project_search,
+        attention,
+        pending,
         projects,
         retry,
         route_path,
@@ -430,6 +488,8 @@ pub(crate) fn WorkspaceShell(
             .is_some_and(|id| directory.with(|result| matches!(result, Some(Ok(data)) if data.agents.iter().any(|agent| agent.id == id && !agent.hidden))))
     });
     let plus = icons.plus.clone();
+    let message_icon = icons.message.clone();
+    let phone_search_icon = icons.quick_search.clone();
     let switcher_icons = icons.clone();
     let switcher_data = switcher::Data {
         directory,
@@ -463,13 +523,17 @@ pub(crate) fn WorkspaceShell(
                     <span class="sidebar__bots-label">"Minarbot"</span>
                     <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
                     <div class="sidebar__controls">
+                        <button type="button" class="k-icon-btn phone-quick-switcher" aria-label="Quick switcher" title="Quick switcher"
+                            on:click=move |_| open_switcher()>
+                            <span class="appearance-icon" inner_html=phone_search_icon></span>
+                        </button>
                         <details class="sidebar-create" node_ref=create_menu>
                             <summary class="k-icon-btn" node_ref=create_trigger aria-label="Create new" title="Create new"><span class="appearance-icon" inner_html=plus></span></summary>
                             <div class="k-pop k-menu">
                                 <button type="button" class="k-menu__item" hidden=move || !conversation_creation.get() on:click=move |_| {
                                     if let Some(menu) = create_menu.get_untracked() { menu.set_open(false); }
                                     start_conversation();
-                                }>"New conversation"</button>
+                                }><span class="appearance-icon" aria-hidden="true" inner_html=message_icon></span>"New conversation"</button>
                                 <button type="button" class="k-menu__item" disabled=move || !directory_ready()
                                     on:click=move |_| open_lifecycle(DialogTarget::Create(None))><crate::connection_ui::Icon name="plus" />"New agent"</button>
                                 <button type="button" class="k-menu__item" disabled=move || !directory_ready()
@@ -479,7 +543,7 @@ pub(crate) fn WorkspaceShell(
                                     if let Some(trigger) = create_trigger.get_untracked() { let _ = trigger.focus(); }
                                     new_project();
                                 }><crate::connection_ui::Icon name="folder" />"New project"</button>
-                                <a class="k-menu__item" href=move || settings_link("/settings/machines")>"Add a machine"</a>
+                                <a class="k-menu__item" href=move || settings_link("/settings/machines")><crate::connection_ui::Icon name="server" />"Add a machine"</a>
                             </div>
                         </details>
                         <button type="button" class="k-icon-btn" aria-label="Collapse sidebar" on:click=move |_| toggle_sidebar()><span class="appearance-icon" inner_html=icons.panel></span></button>
@@ -589,7 +653,7 @@ pub(crate) fn WorkspaceShell(
                     {[("Ctrl/Cmd + Shift + O", "New conversation"), ("Ctrl/Cmd + K", "Quick switcher"),
                         ("Ctrl/Cmd + F", "Find in conversation"), ("Ctrl/Cmd + ,", "Settings"),
                         ("Ctrl/Cmd + B", "Toggle sidebar"), ("Ctrl/Cmd + Shift + B", "Toggle conversation panel"),
-                        ("Ctrl/Cmd + 1", "Agents"), ("Ctrl/Cmd + 2", "Projects"), ("F6", "Focus message composer"),
+                        ("F6", "Focus message composer"),
                         ("Enter", "Send or queue message"), ("Shift + Enter", "New line"), ("Esc", "Close search or dialog")]
                         .into_iter().map(|(key, action)| view! {
                             <div class="k-row"><div class="k-row__main"><span class="k-row__text"><span class="k-row__title">{action}</span></span></div>
