@@ -54,10 +54,35 @@ pub(crate) fn private_secret(
     Ok((origin(&payload.url).ok().as_deref() == Some(site)).then_some(payload.value))
 }
 
-/// Saves a private secret for `site`, replacing an earlier private value.
-pub(crate) fn store_private_secret(
-    state: &AppState,
+/// Reads a private secret using a pre-loaded Vault key without touching the
+/// system keyring while holding `state.database.lock()`.
+pub(crate) fn private_secret_with_key(
     db: &Connection,
+    vault_key: Option<&LessSafeKey>,
+    name: &str,
+    site: &str,
+) -> Result<Option<String>> {
+    let bytes: Option<Vec<u8>> = db
+        .query_row(
+            "SELECT e.payload FROM vault_entries e WHERE e.name=? AND e.kind='secret'
+         AND NOT EXISTS(SELECT 1 FROM vault_grants g WHERE g.entry=e.name)",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(bytes) = bytes else { return Ok(None) };
+    let Some(vault_key) = vault_key else {
+        return Err(unavailable());
+    };
+    let payload = open(vault_key, name, bytes)?;
+    Ok((origin(&payload.url).ok().as_deref() == Some(site)).then_some(payload.value))
+}
+
+/// Saves a private secret for `site` using a pre-loaded Vault key, replacing an
+/// earlier private value without touching the system keyring under the DB lock.
+pub(crate) fn store_private_secret_with_key(
+    db: &Connection,
+    vault_key: &LessSafeKey,
     name: &str,
     site: &str,
     value: &str,
@@ -77,9 +102,22 @@ pub(crate) fn store_private_secret(
     .unwrap_or(0);
     save(
         db,
-        &key(state, db, true)?,
+        vault_key,
         &json!({"name":name,"kind":"secret","revision":revision,"agents":[],"url":site,"value":value}),
     )
+}
+
+/// Saves a private secret for `site`, replacing an earlier private value.
+#[allow(dead_code)]
+pub(crate) fn store_private_secret(
+    state: &AppState,
+    db: &Connection,
+    name: &str,
+    site: &str,
+    value: &str,
+) -> Result<()> {
+    let vault_key = key(state, db, true)?;
+    store_private_secret_with_key(db, &vault_key, name, site, value)
 }
 
 pub(super) fn recover_requests(db: &Connection) -> crate::db::Result<()> {
@@ -108,6 +146,72 @@ fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::getrandom(&mut bytes).map_err(|_| Failure::storage())?;
     Ok(bytes)
+}
+
+/// Loads or creates the Vault AEAD key without holding `state.database.lock()`
+/// across system keyring D-Bus calls.
+pub(crate) fn load_key(state: &AppState, create: bool) -> Result<LessSafeKey> {
+    let (existing, has_entries) = {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        let db = &guard.connection;
+        let name: Option<String> = db
+            .query_row("SELECT name FROM vault_key WHERE id=1", [], |r| r.get(0))
+            .optional()?;
+        let has_entries = name.is_none() && exists(db, "SELECT 1 FROM vault_entries", [])?;
+        (name, has_entries)
+    };
+    let store = &state.config.remaining_data;
+    let name = match existing {
+        Some(name) => name,
+        None if create && !has_entries => {
+            let candidate = format!("vault-aead/{}", uuid::Uuid::new_v4());
+            let raw_bytes = random::<32>()?;
+            let encoded = URL_SAFE_NO_PAD.encode(raw_bytes);
+            store
+                .write(&candidate, &encoded, false)
+                .map_err(|_| unavailable())?;
+            if store
+                .read(&candidate, false)
+                .map_err(|_| unavailable())?
+                .as_deref()
+                != Some(&encoded)
+            {
+                return Err(unavailable());
+            }
+            let winner: String = {
+                let guard = state.database.lock().map_err(|_| Failure::storage())?;
+                let db = &guard.connection;
+                db.execute("INSERT OR IGNORE INTO vault_key VALUES(1,?)", [&candidate])?;
+                db.query_row("SELECT name FROM vault_key WHERE id=1", [], |r| r.get(0))?
+            };
+            if winner == candidate {
+                return Ok(LessSafeKey::new(
+                    UnboundKey::new(&AES_256_GCM, &raw_bytes).map_err(|_| unavailable())?,
+                ));
+            }
+            winner
+        }
+        None => return Err(unavailable()),
+    };
+    if name
+        .strip_prefix("vault-aead/")
+        .is_none_or(|id| crate::web::id(id).is_none())
+    {
+        return Err(Failure::storage());
+    }
+    let bytes = store.key(&name, false).map_err(|_| unavailable())?;
+    Ok(LessSafeKey::new(
+        UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| unavailable())?,
+    ))
+}
+
+/// Runs [`load_key`] on a blocking worker thread so keyring D-Bus I/O never
+/// blocks the async runtime or holds `state.database.lock()`.
+pub(crate) async fn load_key_async(state: &AppState, create: bool) -> Result<LessSafeKey> {
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || load_key(&state, create))
+        .await
+        .map_err(|_| unavailable())?
 }
 
 pub(super) fn key(state: &AppState, db: &Connection, create: bool) -> Result<LessSafeKey> {
@@ -334,7 +438,7 @@ pub(crate) fn redactions(state: &AppState, db: &Connection) -> Result<Vec<String
     Ok(values)
 }
 
-fn list(state: &AppState, db: &Connection) -> Result<Value> {
+fn list_with_key(db: &Connection, key: Option<&LessSafeKey>) -> Result<Value> {
     let mut items = crate::data::all(
         db,
         "SELECT name,kind,revision FROM vault_entries ORDER BY name",
@@ -343,8 +447,6 @@ fn list(state: &AppState, db: &Connection) -> Result<Value> {
     if items.is_empty() {
         return Ok(json!(items));
     }
-    // Metadata and grants remain manageable if the operator's keyring is locked.
-    let key = key(state, db, false).ok();
     for item in &mut items {
         let name = string(item, "name");
         let mut grants =
@@ -352,7 +454,7 @@ fn list(state: &AppState, db: &Connection) -> Result<Value> {
         let agents = grants
             .query_map([name], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(key) = &key {
+        if let Some(key) = key {
             let bytes = db.query_row(
                 "SELECT payload FROM vault_entries WHERE name=?",
                 [name],
@@ -366,6 +468,24 @@ fn list(state: &AppState, db: &Connection) -> Result<Value> {
         item["agents"] = json!(agents);
     }
     Ok(json!(items))
+}
+
+async fn list_async(state: &AppState, key: Option<&LessSafeKey>) -> Result<Value> {
+    let has_entries = {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        exists(&db.connection, "SELECT 1 FROM vault_entries", [])?
+    };
+    if !has_entries {
+        return Ok(json!([]));
+    }
+    let loaded = if key.is_some() {
+        None
+    } else {
+        // Metadata and grants remain manageable if the operator's keyring is locked.
+        load_key_async(state, false).await.ok()
+    };
+    let db = state.database.lock().map_err(|_| Failure::storage())?;
+    list_with_key(&db.connection, key.or(loaded.as_ref()))
 }
 
 pub(super) fn store_requested(
@@ -496,8 +616,7 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
         return Err(error(400, "Vault does not accept query parameters."));
     }
     if request.method() == Method::GET && path == "/api/vault" {
-        let db = state.database.lock().map_err(|_| Failure::storage())?;
-        return Ok(crate::json_response(200, list(state, &db.connection)?));
+        return Ok(crate::json_response(200, list_async(state, None).await?));
     }
     if request.method() != Method::POST {
         return Err(error(405, "Method not allowed."));
@@ -512,28 +631,34 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
         super::control::respond_secret(state, &body).await?;
         return Ok(crate::json_response(200, json!({"ok":true})));
     }
-    let db = state.database.lock().map_err(|_| Failure::storage())?;
-    let db = &db.connection;
     match path.as_str() {
         "/api/vault" => {
-            let key = key(state, db, body["revision"] == 0)?;
-            super::transaction(db, |db| save(db, &key, &body))?;
+            let key = load_key_async(state, body["revision"] == 0).await?;
+            let items = {
+                let db = state.database.lock().map_err(|_| Failure::storage())?;
+                super::transaction(&db.connection, |db| save(db, &key, &body))?;
+                list_with_key(&db.connection, Some(&key))?
+            };
+            Ok(crate::json_response(200, items))
         }
         "/api/vault/delete" => {
             if !closed(&body, &["name", "revision"]) || !valid_name(string(&body, "name")) {
                 return Err(error(400, "Invalid Vault entry."));
             }
-            if db.execute(
-                "DELETE FROM vault_entries WHERE name=? AND revision=?",
-                params![string(&body, "name"), body["revision"].as_i64()],
-            )? != 1
             {
-                return Err(error(409, "Vault entry changed. Reload Vault."));
+                let db = state.database.lock().map_err(|_| Failure::storage())?;
+                if db.connection.execute(
+                    "DELETE FROM vault_entries WHERE name=? AND revision=?",
+                    params![string(&body, "name"), body["revision"].as_i64()],
+                )? != 1
+                {
+                    return Err(error(409, "Vault entry changed. Reload Vault."));
+                }
             }
+            Ok(crate::json_response(200, list_async(state, None).await?))
         }
-        _ => return Err(error(404, "Route not found.")),
+        _ => Err(error(404, "Route not found.")),
     }
-    Ok(crate::json_response(200, list(state, db)?))
 }
 
 #[cfg(test)]
@@ -565,6 +690,43 @@ mod tests {
         assert!(open(&key, "fixture", ciphertext.clone())?.value == value.value);
         ciphertext[15] ^= 1;
         assert!(open(&key, "fixture", ciphertext).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn load_key_creates_and_reloads_via_keyring_without_deadlock() -> crate::db::Result<()> {
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let scratch = crate::harness::process::ProbeHome::new()?;
+        let mut config: crate::config::Config =
+            serde_json::from_value(json!({"database":scratch.0.join("state.sqlite")}))?;
+        config.remaining_data.test_keyring = Some(HashMap::new());
+        let database = crate::db::open(&config.database, false, 0)?;
+        initialize(&database.connection)?;
+        let state = AppState {
+            computer: Arc::new(crate::computer::Manager::new(&config)?),
+            config: Arc::new(config),
+            database: Arc::new(crate::db::Shared::new(database)),
+            origin: "http://127.0.0.1".into(),
+            auth: None,
+            events: crate::events::Hub::new(),
+            turns: crate::turns::Runtime::default(),
+            trial_pending: Arc::default(),
+        };
+        let created = load_key(&state, true).map_err(|e| e.message)?;
+        let reloaded = load_key(&state, false).map_err(|e| e.message)?;
+        let sample = Payload {
+            value: "secret-value".into(),
+            ..Default::default()
+        };
+        let sealed = seal(&created, "item", &sample).map_err(|e| e.message)?;
+        assert_eq!(
+            open(&reloaded, "item", sealed)
+                .map_err(|e| e.message)?
+                .value,
+            "secret-value"
+        );
         Ok(())
     }
 }

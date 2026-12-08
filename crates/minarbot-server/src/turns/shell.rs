@@ -88,16 +88,14 @@ async fn approval(
     if binding.write && !COMMAND_REQUIRING_APPROVAL.is_match(command) {
         return Ok(true);
     }
-    return crate::harness::approve(
+    crate::harness::approve_sandbox_command(
         state,
         string(turn, "id"),
-        "command",
-        Some(command),
+        command,
         "Run workspace shell command?",
         args,
-        "",
     )
-    .await;
+    .await
 }
 
 pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> Result<Value> {

@@ -14,7 +14,7 @@ The profile has three tabs:
 
 ## Templates
 
-**Export template** in the conversation or profile menu saves the profile and avatar, without history, files or provider credentials. Preview it, then **Download reviewed template**. **Import template** takes a file up to 750 KB, with **Omit avatar** and a fallback model. Model IDs from another computer may be unavailable there. A fallback model replaces a failing model, and the reply shows "Fallback model used".
+**Export template** in the conversation or profile menu saves the profile and avatar, without history, files or provider credentials. Preview it, then **Download reviewed template**. **Import template** takes a file up to 750 KB, with **Omit avatar** and options to choose a provider and model. Model IDs from another computer may be unavailable there, so pick an available provider and model during import.
 
 Starter templates for onboarding:
 

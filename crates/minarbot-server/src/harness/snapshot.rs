@@ -15,6 +15,7 @@ pub struct Snapshot {
     secrets: Vec<String>,
     closed: bool,
     private: bool,
+    pruned: bool,
 }
 impl Snapshot {
     pub fn new(state: &AppState, call: i64, turn: &str, secrets: Vec<String>) -> Self {
@@ -29,6 +30,7 @@ impl Snapshot {
             secrets,
             closed: false,
             private: false,
+            pruned: false,
         }
     }
     pub fn private(mut self, private: bool) -> Self {
@@ -50,10 +52,11 @@ impl Snapshot {
                 return Err(error(502, "Invalid harness text identity."));
             }
             index
-        } else if self
-            .segments
-            .last()
-            .is_some_and(|s| s["kind"] == "text" && id.is_none_or(|id| s["id"] == id))
+        } else if id.is_none()
+            && self.segments.last().is_some_and(|s| {
+                s["kind"] == "text"
+                    && string(s, "id") == format!("text-{}", self.segments.len() - 1)
+            })
         {
             self.segments.len() - 1
         } else {
@@ -187,7 +190,7 @@ impl Snapshot {
         self.flush()
     }
     pub fn flush(&mut self) -> Result<()> {
-        if self.private || self.dirty.is_empty() {
+        if self.private || (self.dirty.is_empty() && !self.pruned) {
             return Ok(());
         }
         self.revision += 1;
@@ -202,20 +205,52 @@ impl Snapshot {
                 let streaming = s["kind"] == "text" && s["final"] != 1;
                 db.execute("INSERT INTO provider_stream_segments(call,ordinal,id,kind,text,state,final,revision,started,finished) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call,ordinal) DO UPDATE SET text=excluded.text,state=excluded.state,final=excluded.final,revision=excluded.revision,started=coalesce(provider_stream_segments.started,excluded.started),finished=excluded.finished",rusqlite::params![self.call,*index as i64,string(s,"id"),string(s,"kind"),redact(string(s,"text"),&self.secrets,streaming),string(s,"state"),s["final"].as_i64(),self.revision,&now,&now])?;
             }
+            if self.pruned {
+                db.execute(
+                    "DELETE FROM provider_stream_segments WHERE call=? AND ordinal>=?",
+                    rusqlite::params![self.call, self.segments.len() as i64],
+                )?;
+            }
             db.execute("INSERT INTO provider_streams VALUES(?,?) ON CONFLICT(call) DO UPDATE SET text=excluded.text",rusqlite::params![self.call,redact(self.current(),&self.secrets,self.segments.last().is_none_or(|s|s["final"]!=1))])?;
             Ok(())
         })?;
         self.dirty.clear();
+        self.pruned = false;
         self.last = Instant::now();
         self.state.events.turn(db, &self.turn)?;
         Ok(())
     }
     pub fn finish(mut self) -> Result<String> {
-        let text = self.current().to_owned();
-        if text.trim().is_empty() {
+        let first_tail = self
+            .segments
+            .iter()
+            .rposition(|s| s["kind"] != "text")
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let tail: Vec<&str> = self.segments[first_tail..]
+            .iter()
+            .map(|s| string(s, "text"))
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        if tail.is_empty() {
             return Err(error(502,"Coding harness returned no complete text answer. Check workspace changes before retrying."));
         }
-        if let Some(last) = self.segments.last_mut() {
+        let text = if tail.len() == 1 {
+            tail[0].to_owned()
+        } else {
+            tail.iter()
+                .map(|part| part.trim())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        if self.segments.len() > first_tail + 1 {
+            self.segments[first_tail]["text"] = json!(text);
+            self.segments[first_tail]["final"] = json!(1);
+            self.segments.truncate(first_tail + 1);
+            self.dirty.retain(|&idx| idx < self.segments.len());
+            self.dirty.insert(first_tail);
+            self.pruned = true;
+        } else if let Some(last) = self.segments.last_mut() {
             last["final"] = json!(1);
             self.dirty.insert(self.segments.len() - 1);
         }
@@ -392,5 +427,80 @@ mod tests {
             ),
             r#"{"value":"[REDACTED]"}"#
         );
+    }
+
+    #[test]
+    fn snapshot_keeps_distinct_named_segments_and_joins_trailing_messages_on_finish(
+    ) -> crate::db::Result<()> {
+        let (_scratch, state) = fixture()?;
+        let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
+        writer
+            .text("Checking files.", Some("msg_1:text-0"), false)
+            .map_err(|e| e.message)?;
+        writer
+            .text("Checking files.", Some("msg_1:text-0"), true)
+            .map_err(|e| e.message)?;
+        writer
+            .tool("toolu_1", "Read", "completed", &Value::Null, &Value::Null)
+            .map_err(|e| e.message)?;
+        // Main answer streams in msg_2, then a Stop-hook verification addendum streams in msg_3.
+        writer
+            .text("TCP vs UDP main answer.", Some("msg_2:text-0"), false)
+            .map_err(|e| e.message)?;
+        writer
+            .text("TCP vs UDP main answer.", Some("msg_2:text-0"), true)
+            .map_err(|e| e.message)?;
+        writer
+            .text("The explanation is verified.", Some("msg_3:text-0"), false)
+            .map_err(|e| e.message)?;
+        // Anonymous follow-up must never concatenate onto a named segment without separator.
+        writer
+            .text("Extra note.", None, false)
+            .map_err(|e| e.message)?;
+        writer.flush().map_err(|e| e.message)?;
+
+        // Before finish, trailing messages stay distinct segments (no silent concatenation).
+        let live_segments = {
+            let db = state
+                .database
+                .lock()
+                .map_err(|_| "database lock poisoned")?;
+            all(
+                &db.connection,
+                "SELECT ordinal,id,kind,text FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
+                [],
+            )
+            .map_err(|e| e.message)?
+        };
+        assert_eq!(live_segments.len(), 5);
+        assert_eq!(live_segments[2]["text"], "TCP vs UDP main answer.");
+        assert_eq!(live_segments[3]["text"], "The explanation is verified.");
+        assert_eq!(live_segments[4]["text"], "Extra note.");
+
+        let reply = writer.finish().map_err(|e| e.message)?;
+        assert_eq!(
+            reply,
+            "TCP vs UDP main answer.\n\nThe explanation is verified.\n\nExtra note."
+        );
+
+        let db = state
+            .database
+            .lock()
+            .map_err(|_| "database lock poisoned")?;
+        let final_segments = all(
+            &db.connection,
+            "SELECT ordinal,kind,text,final FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
+            [],
+        )
+        .map_err(|e| e.message)?;
+        assert_eq!(
+            json!(final_segments),
+            json!([
+                {"ordinal":0,"kind":"text","text":"Checking files.","final":0},
+                {"ordinal":1,"kind":"tool","text":"Read","final":0},
+                {"ordinal":2,"kind":"text","text":"TCP vs UDP main answer.\n\nThe explanation is verified.\n\nExtra note.","final":1}
+            ])
+        );
+        Ok(())
     }
 }

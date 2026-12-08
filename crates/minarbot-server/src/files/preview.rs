@@ -87,7 +87,7 @@ pub fn html(name: &str, bytes: &[u8]) -> Result<String> {
         .clean_content_tags(
             [
                 "script", "style", "textarea", "option", "iframe", "object", "embed", "svg",
-                "math", "template",
+                "math", "template", "title", "head",
             ]
             .into_iter()
             .collect(),
@@ -428,6 +428,13 @@ mod tests {
             let safe = html("x.htm", malformed.as_bytes())?;
             assert!(!active.is_match(&safe), "{safe}");
         }
+
+        let titled = html(
+            "index.html",
+            b"<!doctype html><html><head><title>Hidden Head Title</title></head><body><h1>Visible</h1></body></html>",
+        )?;
+        assert!(titled.contains("<h1>Visible</h1>"));
+        assert!(!titled.contains("Hidden Head Title"));
 
         assert!(html("x.txt", b"text").is_err());
         assert!(html("x.html", &[0xff]).is_err());
