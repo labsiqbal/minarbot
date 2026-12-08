@@ -29,11 +29,15 @@ fn read_bounds<'de, D: Deserializer<'de>>(
         .filter(|bounds| bounds.width >= 640 && bounds.height >= 480))
 }
 impl Settings {
+    #[cfg(test)]
     pub fn load(path: &Path, legacy: &Path) -> Result<Self> {
+        Self::load_for_channel(path, Some(legacy))
+    }
+    pub fn load_for_channel(path: &Path, legacy: Option<&Path>) -> Result<Self> {
         if let Some(settings) = read(path)? {
             return Ok(settings);
         }
-        let settings = read(legacy)?.unwrap_or_default();
+        let settings = legacy.map(read).transpose()?.flatten().unwrap_or_default();
         settings.save(path)?;
         Ok(settings)
     }

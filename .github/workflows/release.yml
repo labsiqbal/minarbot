@@ -201,8 +201,8 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [prepare, runtime]
-    if: needs.prepare.outputs.should_build == 'true'
+    needs: [prepare, runtime, windows]
+    if: always() && needs.prepare.outputs.should_build == 'true' && needs.runtime.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -253,6 +253,11 @@ jobs:
           assert primary is not None, "Missing linux-x86_64 archive"
 
           upload_files = [str(p) for p in archives]
+          upload_files.extend(
+              str(p)
+              for pattern in ("Minarbot-Tauri-*", "tauri-latest-*.json")
+              for p in sorted(artifacts.glob(pattern))
+          )
           if signing_pem:
               manifest_name = "nightly.json" if channel == "nightly" else "latest.json"
               manifest = {

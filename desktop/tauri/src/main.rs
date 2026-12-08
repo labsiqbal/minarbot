@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod channel;
 #[cfg(target_os = "linux")]
 mod clipboard;
 mod connection;
@@ -53,7 +54,7 @@ fn focus(window: &WebviewWindow) -> Result<()> {
 }
 
 fn report(app: &AppHandle, message: impl Into<String>) {
-    let dialog = app.dialog().message(message).title("Minarbot");
+    let dialog = app.dialog().message(message).title(channel::app_name(app));
     let dialog = if let Some(window) = current(app) {
         dialog.parent(&window)
     } else {
@@ -111,7 +112,7 @@ fn window<'a>(
     bounds: Option<Bounds>,
 ) -> Result<WebviewWindowBuilder<'a, Wry, AppHandle>> {
     let mut builder = WebviewWindowBuilder::new(app, label, url)
-        .title("Minarbot")
+        .title(channel::app_name(app))
         .visible(false)
         .min_inner_size(640.0, 480.0)
         .inner_size(1200.0, 800.0)
@@ -220,7 +221,7 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     #[cfg(target_os = "linux")]
     {
         clipboard::install(&next, &notification_origin)?;
-        linux_notifications(&next, notification_origin)?;
+        channel::linux_notifications(&next, notification_origin)?;
     }
     if let Err(error) = settings.save(&state.path) {
         let _ = next.destroy();
@@ -229,66 +230,6 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     *lock(&state.settings)? = settings;
     refresh_menu(app)?;
     switch_window(app, next)
-}
-
-#[cfg(target_os = "linux")]
-fn notification_allowed(current: Option<&Url>, configured: &Url, focused: bool) -> bool {
-    focused && current.is_some_and(|url| same_origin(url, configured))
-}
-
-#[cfg(target_os = "linux")]
-fn linux_notifications(window: &WebviewWindow, configured: Url) -> Result<()> {
-    use webkit2gtk::{
-        glib::object::Cast, NotificationPermissionRequest, PermissionRequestExt, WebViewExt,
-    };
-    let view = window.clone();
-    window.with_webview(move |native| {
-        native
-            .inner()
-            .connect_permission_request(move |webview, request| {
-                if request
-                    .downcast_ref::<NotificationPermissionRequest>()
-                    .is_none()
-                {
-                    request.deny();
-                    return true;
-                }
-                let current = webview.uri().and_then(|uri| Url::parse(&uri).ok());
-                if !notification_allowed(
-                    current.as_ref(),
-                    &configured,
-                    view.is_focused().unwrap_or(false),
-                ) {
-                    request.deny();
-                    return true;
-                }
-                // The browser owns secure-context checks. Grant permission only with native consent.
-                let request = request.clone();
-                let (send, receive) = tokio::sync::oneshot::channel();
-                view.app_handle()
-                    .dialog()
-                    .message("Allow this server to send notifications?")
-                    .title("Minarbot notifications")
-                    .parent(&view)
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        "Allow".into(),
-                        "Deny".into(),
-                    ))
-                    .show(move |allow| {
-                        let _ = send.send(allow);
-                    });
-                let view = view.clone();
-                webkit2gtk::glib::MainContext::default().spawn_local(async move {
-                    if receive.await.unwrap_or(false) && view.is_visible().unwrap_or(false) {
-                        request.allow();
-                    } else {
-                        request.deny();
-                    }
-                });
-                true
-            });
-    })?;
-    Ok(())
 }
 
 async fn on_main<T: Send + 'static>(
@@ -343,7 +284,7 @@ fn start_connection(app: &AppHandle, address: Option<String>) {
         let result = async {
             let address = address.as_deref().map(origin).transpose()?;
             let (url, managed) = match address {
-                Some(url) if !local::Local::is_managed(&url) => (url, false),
+                Some(url) if !local::Local::is_managed(&app, &url) => (url, false),
                 _ => (app.state::<Desktop>().local.start(&app).await?, true),
             };
             select(&app, url, generation, managed).await
@@ -365,7 +306,8 @@ fn start_connection(app: &AppHandle, address: Option<String>) {
 
 fn refresh_menu(app: &AppHandle) -> Result<()> {
     let settings = lock(&app.state::<Desktop>().settings)?.clone();
-    let about = MenuItem::with_id(app, "about", "About Minarbot", true, None::<&str>)?;
+    let brand = channel::app_name(app);
+    let about = MenuItem::with_id(app, "about", format!("About {brand}"), true, None::<&str>)?;
     let updates = MenuItem::with_id(
         app,
         "updates",
@@ -373,8 +315,8 @@ fn refresh_menu(app: &AppHandle) -> Result<()> {
         true,
         Some("CmdOrCtrl+Shift+F5"),
     )?;
-    let quit = PredefinedMenuItem::quit(app, Some("Quit Minarbot"))?;
-    let application = Submenu::with_items(app, "Minarbot", true, &[&about, &updates, &quit])?;
+    let quit = PredefinedMenuItem::quit(app, Some(&format!("Quit {brand}")))?;
+    let application = Submenu::with_items(app, brand, true, &[&about, &updates, &quit])?;
     let servers = Submenu::new(app, "Servers", true)?;
     servers.append(&MenuItem::with_id(
         app,
@@ -485,7 +427,7 @@ fn remove_server(app: &AppHandle, address: String) {
     let handle = app.clone();
     app.dialog()
         .message(format!("Remove {address} from saved servers?"))
-        .title("Minarbot")
+        .title(channel::app_name(app))
         .buttons(MessageDialogButtons::OkCancelCustom(
             "Remove".into(),
             "Cancel".into(),
@@ -526,7 +468,11 @@ fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) -> Result<()> {
     match id {
         "about" => report(
             app,
-            format!("Minarbot Desktop {}", app.package_info().version),
+            format!(
+                "{} Desktop {}",
+                channel::app_name(app),
+                app.package_info().version
+            ),
         ),
         "updates" => updates::check(app, true),
         #[cfg(windows)]
@@ -538,7 +484,7 @@ fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) -> Result<()> {
             show_connect(app, "")?;
         }
         "local" => {
-            show_connect(app, "Starting Minarbot…")?;
+            show_connect(app, &format!("Starting {}…", channel::app_name(app)))?;
             start_connection(app, None);
         }
         _ if id.starts_with("select:") => start_connection(app, Some(id[7..].to_owned())),
@@ -588,6 +534,9 @@ fn legacy_settings(app: &tauri::App) -> Result<PathBuf> {
 }
 
 fn setup(app: &mut tauri::App) -> Result<()> {
+    let nightly = channel::is_nightly(app.handle());
+    #[cfg(target_os = "linux")]
+    channel::init_linux_wm_class(nightly);
     if option_env!("MINARBOT_DESKTOP_FIXTURE_PORT").is_some()
         && std::env::var_os("HOME")
             .is_none_or(|home| Some(home) != std::env::var_os("MINARBOT_DESKTOP_FIXTURE_HOME"))
@@ -595,7 +544,8 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         return Err("Fixture builds require a disposable HOME.".into());
     }
     let path = app.path().app_config_dir()?.join("settings.json");
-    let settings = Settings::load(&path, &legacy_settings(app)?)?;
+    let legacy = legacy_settings(app)?;
+    let settings = Settings::load_for_channel(&path, (!nightly).then_some(legacy.as_path()))?;
     let managed = settings.managed_local;
     let address = if managed {
         None
@@ -612,13 +562,15 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         updates: updates::Updates::default(),
     });
     refresh_menu(app.handle())?;
+    let brand = channel::app_name(app.handle());
     show_connect(
         app.handle(),
         if address.is_none() {
-            "Starting Minarbot…"
+            format!("Starting {brand}…")
         } else {
-            "Connecting…"
-        },
+            "Connecting…".to_owned()
+        }
+        .as_str(),
     )?;
     start_connection(app.handle(), address);
     let app = app.handle().clone();
@@ -653,11 +605,12 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![connect_server])
         .setup(|app| {
+            let brand = channel::app_name(app.handle());
             if let Err(error) = setup(app) {
                 let handle = app.handle().clone();
                 app.dialog()
                     .message(error.to_string())
-                    .title("Minarbot")
+                    .title(brand)
                     .show(move |_| handle.exit(1));
             }
             Ok(())
@@ -748,13 +701,17 @@ mod tests {
     fn notifications_require_the_focused_configured_origin() -> Result<()> {
         let configured = origin("https://server.example:4317")?;
         let conversation = configured.join("conversation?id=1")?;
-        assert!(notification_allowed(Some(&conversation), &configured, true));
-        assert!(!notification_allowed(
+        assert!(channel::notification_allowed(
+            Some(&conversation),
+            &configured,
+            true
+        ));
+        assert!(!channel::notification_allowed(
             Some(&conversation),
             &configured,
             false
         ));
-        assert!(!notification_allowed(None, &configured, true));
+        assert!(!channel::notification_allowed(None, &configured, true));
         for address in [
             "https://server.example:4318/",
             "http://server.example:4317/",
@@ -762,7 +719,7 @@ mod tests {
             "about:blank",
         ] {
             assert!(
-                !notification_allowed(Some(&Url::parse(address)?), &configured, true),
+                !channel::notification_allowed(Some(&Url::parse(address)?), &configured, true),
                 "{address}"
             );
         }

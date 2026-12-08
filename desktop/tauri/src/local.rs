@@ -5,7 +5,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use url::Url;
 
-pub const DEFAULT_PORT: u16 = 4317;
 const RUNTIME_SHA256: Option<&str> = option_env!("MINARBOT_DESKTOP_RUNTIME_SHA256");
 
 #[derive(Default)]
@@ -19,24 +18,27 @@ impl Local {
     pub async fn start(&self, app: &AppHandle) -> Result<Url> {
         let _startup = self.startup.lock().await;
         let resource = app.path().resource_dir()?;
+        let nightly = crate::channel::is_nightly(app);
         #[cfg(unix)]
         {
-            native::start(self, resource).await
+            native::start(self, resource, nightly).await
         }
         #[cfg(windows)]
         {
+            let _ = nightly;
             start_wsl(&resource, &app.package_info().version.to_string()).await
         }
     }
 
-    pub fn is_managed(url: &Url) -> bool {
+    pub fn is_managed(app: &AppHandle, url: &Url) -> bool {
         if url.scheme() != "http" || !crate::connection::loopback(url) {
             return false;
         }
+        let nightly = crate::channel::is_nightly(app);
         #[cfg(unix)]
-        let port = native::installed_port();
+        let port = native::installed_port(nightly);
         #[cfg(windows)]
-        let port = Some(DEFAULT_PORT);
+        let port = Some(crate::channel::default_port(nightly));
         port.is_some_and(|port| url.port_or_known_default() == Some(port))
     }
 
@@ -102,7 +104,7 @@ async fn start_wsl(resources: &Path, version: &str) -> Result<Url> {
             "Could not start Minarbot in WSL. Check Ubuntu network access and port 4317.".into(),
         );
     }
-    local(DEFAULT_PORT)
+    local(crate::channel::STABLE_PORT)
 }
 
 #[cfg(unix)]
@@ -155,10 +157,29 @@ mod native {
             .ok_or_else(|| "Invalid launcher port.".into())
     }
 
-    pub fn installed_port() -> Option<u16> {
-        let path = home().ok()?.join(".config/minarbot/launcher.json");
+    fn channel_paths(home: &Path, nightly: bool) -> (PathBuf, PathBuf) {
+        if nightly {
+            (
+                home.join(".local/share/minarbot-nightly"),
+                home.join(".config/minarbot-nightly/launcher.json"),
+            )
+        } else {
+            (
+                home.join(".local/share/minarbot"),
+                home.join(".config/minarbot/launcher.json"),
+            )
+        }
+    }
+
+    pub fn installed_port(nightly: bool) -> Option<u16> {
+        let home = home().ok()?;
+        let (_, path) = channel_paths(&home, nightly);
         files::private_file(&path).ok()?;
-        config_port(&files::json(&path).ok()?, DEFAULT_PORT).ok()
+        config_port(
+            &files::json(&path).ok()?,
+            crate::channel::default_port(nightly),
+        )
+        .ok()
     }
 
     fn file_error(error: Box<dyn std::error::Error>) -> io::Error {
@@ -170,9 +191,9 @@ mod native {
         archive: &Path,
         digest: Option<&str>,
         default_port: u16,
+        nightly: bool,
     ) -> Result<Install> {
-        let root = home.join(".local/share/minarbot");
-        let config = home.join(".config/minarbot/launcher.json");
+        let (root, config) = channel_paths(home, nightly);
         let env = config.with_file_name("launcher.env");
         let parent = config
             .parent()
@@ -186,7 +207,7 @@ mod native {
             if !settings.is_object() {
                 return Err("Invalid launcher.json.".into());
             }
-            port = config_port(&settings, DEFAULT_PORT)?;
+            port = config_port(&settings, default_port)?;
             if !settings["releasesDir"].is_null() {
                 releases = PathBuf::from(
                     settings["releasesDir"]
@@ -317,18 +338,19 @@ mod native {
             })
     }
 
-    pub async fn start(owner: &Local, resource: PathBuf) -> Result<Url> {
+    pub async fn start(owner: &Local, resource: PathBuf, nightly: bool) -> Result<Url> {
         let home = home()?;
         let port = option_env!("MINARBOT_DESKTOP_FIXTURE_PORT")
             .map(str::parse)
             .transpose()?
-            .unwrap_or(DEFAULT_PORT);
+            .unwrap_or_else(|| crate::channel::default_port(nightly));
         let install = tokio::task::spawn_blocking(move || {
             install(
                 &home,
                 &resource.join("runtime.tar.gz"),
                 RUNTIME_SHA256,
                 port,
+                nightly,
             )
         })
         .await??;
@@ -361,6 +383,10 @@ mod native {
             command
                 .arg("--config")
                 .arg(install.config)
+                .env(
+                    "MINARBOT_CHANNEL",
+                    if nightly { "nightly" } else { "stable" },
+                )
                 .stdin(Stdio::null())
                 .stdout(output.try_clone()?)
                 .stderr(output);
@@ -407,6 +433,27 @@ mod native {
         }
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn separates_stable_and_nightly_channel_paths() {
+        let home = Path::new("/tmp/home");
+        let (stable_root, stable_cfg) = channel_paths(home, false);
+        let (nightly_root, nightly_cfg) = channel_paths(home, true);
+        assert_eq!(stable_root, Path::new("/tmp/home/.local/share/minarbot"));
+        assert_eq!(
+            stable_cfg,
+            Path::new("/tmp/home/.config/minarbot/launcher.json")
+        );
+        assert_eq!(
+            nightly_root,
+            Path::new("/tmp/home/.local/share/minarbot-nightly")
+        );
+        assert_eq!(
+            nightly_cfg,
+            Path::new("/tmp/home/.config/minarbot-nightly/launcher.json")
+        );
     }
 
     #[cfg(test)]
