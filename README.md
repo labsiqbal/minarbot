@@ -6,10 +6,10 @@
 
 **A self-hosted workspace where a team of AI agents finishes real work across your machines.**
 
-Organize specialized agents into multi-agent projects, render interactive [A2UI v1.0](https://a2ui.org) cards in chat, author visual DAG workflows, give any agent its own sandboxed Linux desktop, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models.
+Organize agents with scoped permissions into multi-agent projects, follow live interleaved streaming timelines with step summaries, browse and control multi-tab Chromium sessions beside a Computer popup, render interactive [A2UI v1.0](https://a2ui.org) cards, author visual DAG workflows, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models. Every agent gets a deterministic 64-bit `FNV-1a` animal crest & mineral pigment derived from its name (visual identity only—no hidden prompt templates).
 
 <p>
-  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.27.1" height="22" /></a>
+  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.28.0" height="22" /></a>
   <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="Apache 2.0 License" height="22" /></a>
   <img src="docs/assets/badge-backend.svg" alt="Rust Axum SQLite" height="22" />
   <img src="docs/assets/badge-client.svg" alt="Leptos WASM and Tauri v2" height="22" />
@@ -28,7 +28,7 @@ Organize specialized agents into multi-agent projects, render interactive [A2UI 
 
 <br />
 
-<img src="docs/assets/minarbot-promo.gif" alt="Minarbot 0.27 Product Demo" width="100%" />
+<img src="docs/assets/minarbot-promo.gif" alt="Minarbot 0.28 Product Demo" width="100%" />
 
 </div>
 
@@ -118,12 +118,12 @@ irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps
 
 | Capability | What It Gives You |
 | --- | --- |
-| **Multi-Agent Projects & A2UI v1.0** | Group specialized agents (`Can edit` builders vs `Read only` reviewers/auditors) into **Projects** and topic **Sections**, steer live turns, and answer structured [A2UI v1.0](https://a2ui.org) cards, forms, and tables directly in chat. |
-| **Pluggable Brains & Thinking Effort** | Mix **Codex**, **Claude Code**, **Antigravity (`agy`)**, and **OpenAI-Compatible** endpoints (`vLLM`, `llama.cpp`, `Ollama`, `SGLang`, `OpenRouter`) with auto-detected thinking/reasoning effort—and route background memory/compaction to local models so primary quotas stay untouched. |
+| **Multi-Agent Projects & Streaming Timeline** | Group agents (`Can edit` builders vs `Read only` reviewers/auditors) into **Projects** and topic **Sections**, follow live interleaved timelines with step summaries & file chips, steer live turns, and answer structured [A2UI v1.0](https://a2ui.org) cards directly in chat. |
+| **Pluggable Brains & Thinking Effort** | Mix **Codex**, **Claude Code**, **Antigravity (`agy`)**, and **OpenAI-Compatible** endpoints (`vLLM`, `llama.cpp`, `Ollama`, `SGLang`, `OpenRouter`) with auto-detected thinking/reasoning effort—and route background memory/compaction & sub-second classification to local models so primary quotas stay untouched. |
 | **Personal or `bwrap` Sandboxed** | **Personal** mode reuses your signed-in CLI and `git`/`gh`/`cargo`/`mise` setup immediately. Flip any agent to **Sandboxed** mode for an isolated home and Linux `bubblewrap` boundary hiding `$HOME`, SSH keys, and personal configs. |
-| **Per-Agent Linux Computer & Vault** | Give any agent an isolated Xfce + Chromium desktop (`TigerVNC`) with live viewing, one-click takeover, and domain-scoped CDP Vault autofill where agents never see raw passwords (and screenshots lock automatically after secret injection). |
+| **Multi-Tab Browser, Computer Popup & Vault** | Stream multi-tab headless Chromium CDP sessions right beside chat, open any isolated Xfce + Chromium VNC **Computer** in a resizable popup with live takeover, and protect logins via domain-scoped Vault autofill. |
 | **Routines & DAG Workflows** | Run single-agent cron **Routines** or multi-agent **Workflows** (`agent`, `model`, `parallel`, `condition`, `approval`, `wait`, `output`)—authored visually or created directly by agents in chat (`create_workflow` / `update_workflow`). |
-| **Signed Channels & Atomic Rollback** | Run **Stable** (`:4317`) alongside **Nightly** (`:4318`) with Ed25519-verified updates, pre-migration SQLite snapshots, and automatic health-checked rollback via `minarbot-launcher`. |
+| **Side-by-Side Channels & Desktop Apps** | Run **Stable (`Minarbot`, `:4317`, Warm Ember icon)** alongside **Nightly (`Minarbot Nightly`, `:4318`, Midnight Moonlight icon)** with Ed25519-verified updates, pre-migration SQLite snapshots, and automatic health-checked rollback via `minarbot-launcher`. |
 
 ---
 
@@ -136,7 +136,7 @@ irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps
 | **Linux `aarch64`** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Full server & launcher support |
 | **macOS (`arm64` / `x86_64`)** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 
-> **Linux Desktop AppImage tip:** Download `Minarbot-Tauri-*-linux-x86_64.AppImage` from [Releases](https://github.com/labsiqbal/minarbot/releases/latest), run `chmod +x`, and launch it (or prefix with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE).
+> **Linux Desktop AppImage tip:** Download the **Stable** (`Minarbot-Tauri-*-linux-x86_64.AppImage`, Warm Ember icon) or **Nightly** (`Minarbot-Tauri-*-nightly-*-linux-x86_64.AppImage`, Midnight Moonlight icon) `.AppImage` from [Releases](https://github.com/labsiqbal/minarbot/releases), run `chmod +x`, and launch them side-by-side (`StartupWMClass=minarbot-nightly` separates the Nightly window from Stable; prefix with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE).
 
 ---
 

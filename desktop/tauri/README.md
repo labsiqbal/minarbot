@@ -1,10 +1,10 @@
 # Minarbot Desktop
 
-Minarbot Desktop keeps its saved servers, active server and window bounds in `settings.json` under `com.minarbot.desktop.tauri`. When that file does not exist yet, it copies them once from an earlier Minarbot Desktop profile, `minarbot-desktop/settings.json` in the config directory on Linux and the data directory elsewhere, and never writes to that profile. Bounds under 640 x 480 are dropped.
+Minarbot Desktop keeps its saved servers, active server and window bounds in `settings.json` under `com.minarbot.desktop.tauri` on **Stable** (and isolated under `com.minarbot.desktop.nightly` with Midnight Moonlight icon, `Minarbot Nightly` window title, and Linux `StartupWMClass=minarbot-nightly` when built with `MINARBOT_CHANNEL=nightly`). When the Stable settings file does not exist yet, it copies them once from an earlier Minarbot Desktop profile, `minarbot-desktop/settings.json` in the config directory on Linux and the data directory elsewhere, and never writes to that profile. Bounds under 640 x 480 are dropped.
 
 Tauri keeps the connect form and server content in distinct webviews. The bundled form can submit a server address. The server webview uses browser permissions and native menu actions, and has zero Tauri capabilities. There is no registered OS handler for `minarbot-connect:`.
 
-On Linux and macOS, the desktop verifies the embedded runtime and starts the normal Minarbot launcher on loopback. It uses `~/.local/share/minarbot` and `~/.config/minarbot/launcher.json` like `install.sh`. An existing healthy install remains owned by its original launcher. A launcher the desktop starts stops when the desktop quits. Windows uses `install.ps1 -NoOpen` with the bundled Linux archive. Each Tauri executable pins the SHA-256 of its bundled runtime.
+On Linux and macOS, the desktop verifies the embedded runtime and starts the normal Minarbot launcher on loopback. **Stable** uses port `4317`, `~/.local/share/minarbot`, and `~/.config/minarbot/launcher.json` like `install.sh`; **Nightly** (`MINARBOT_CHANNEL=nightly`) uses port `4318`, `~/.local/share/minarbot-nightly`, and `~/.config/minarbot-nightly/launcher.json` alongside `MINARBOT_CHANNEL=nightly` server branding. An existing healthy install remains owned by its original launcher. A launcher the desktop starts stops when the desktop quits. Windows uses `install.ps1 -NoOpen` with the bundled Linux archive. Each Tauri executable pins the SHA-256 of its bundled runtime.
 
 ## Build and release
 
