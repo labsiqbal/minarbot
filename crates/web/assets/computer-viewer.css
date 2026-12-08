@@ -35,6 +35,8 @@
 .computer-viewer__canvas canvas { display: block; max-width: 100%; max-height: 100%; }
 
 .computer-viewer__toolbar { flex-wrap: wrap; gap: 10px; }
+.computer-viewer__popup-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
+.computer-viewer__popup-bar[hidden] { display: none; }
 .computer-viewer__actions { flex-wrap: wrap; }
 .computer-viewer__idle-control { margin: 0; font-size: 12px; line-height: 18px; color: var(--color-text-tertiary); }
 .right-panel__computer .computer-viewer__actions { gap: 4px; }

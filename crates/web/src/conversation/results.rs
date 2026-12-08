@@ -214,7 +214,14 @@ pub(super) fn follow(chat: Chat, event: web_sys::MouseEvent) {
     {
         if let Ok(Some(target)) = parse(&url.search_params()) {
             event.prevent_default();
+            let is_url = target.view == Kind::Url;
+            if is_url {
+                chat.tab.set("browser");
+            }
             open(chat, target);
+            if is_url {
+                chat.url_open_seq.update(|n| *n = n.wrapping_add(1));
+            }
         }
     }
 }

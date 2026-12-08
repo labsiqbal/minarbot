@@ -76,6 +76,11 @@ impl Chat {
             move_focus: RwSignal::new(!focus.is_empty()),
             tab: RwSignal::new(tab),
             details: RwSignal::new(result.is_some() || restore_details()),
+            url_open_seq: RwSignal::new(u64::from(
+                result
+                    .as_ref()
+                    .is_some_and(|target| target.view == results::Kind::Url),
+            )),
             result: RwSignal::new(result),
             panel_upload: RwSignal::new(false),
             workspace: RwSignal::new(false),

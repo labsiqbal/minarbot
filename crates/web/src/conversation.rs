@@ -2,6 +2,7 @@ mod browser_panel;
 mod cards;
 mod changes;
 mod composer_files;
+mod computer_popup;
 mod controls;
 mod details_panel;
 mod files;
@@ -23,6 +24,7 @@ mod read_aloud;
 mod recording;
 mod remote;
 mod results;
+mod rich_blocks;
 mod rooms;
 mod routes;
 mod routines;
@@ -62,7 +64,7 @@ pub(crate) fn computer_window() -> impl IntoView {
 
 #[leptos::wasm_split::wasm_split(computer, wasm_split_path = leptos::wasm_split, fallible)]
 fn computer_screen() -> crate::lazy_view::ChunkView {
-    Ok(panels::computer_window().into_any())
+    Ok(computer_popup::computer_window().into_any())
 }
 pub(crate) use routes::ProjectConversation;
 pub use routes::{standalone, Agent, Thread};
@@ -481,6 +483,7 @@ struct Chat {
     tab: RwSignal<&'static str>,
     details: RwSignal<bool>,
     result: RwSignal<Option<results::ResultTarget>>,
+    url_open_seq: RwSignal<u64>,
     panel_upload: RwSignal<bool>,
     workspace: RwSignal<bool>,
     run: RwSignal<String>,
