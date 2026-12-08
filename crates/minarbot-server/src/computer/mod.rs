@@ -1,6 +1,7 @@
 pub mod actions;
 mod browser_actions;
 mod browser_pipe;
+mod browser_preview;
 pub mod control;
 pub(crate) mod craft;
 mod desktop;
@@ -85,6 +86,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(devices::routes())
         .merge(hub::routes())
+        .route("/api/browser-preview/ws", any(entry))
         .route("/api/settings/computer", any(entry))
         .route("/api/settings/craft-anything", any(entry))
         .route("/api/settings/craft-anything/{action}", any(entry))
@@ -171,6 +173,9 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
         }
         if path == "/api/host-metrics" {
             return host_metrics::handle(&state, request).await;
+        }
+        if path == "/api/browser-preview/ws" {
+            return browser_preview::upgrade(state.clone(), request).await;
         }
         if path == "/api/settings/computer" {
             return device_setup(&state, request).await;

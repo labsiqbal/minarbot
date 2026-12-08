@@ -9,14 +9,15 @@
 Organize specialized agents into multi-agent projects, render interactive [A2UI v1.0](https://a2ui.org) cards in chat, author visual DAG workflows, give any agent its own sandboxed Linux desktop, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models.
 
 <p>
-  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="https://img.shields.io/badge/release-v0.27.0-b0b9ed?style=flat-square&labelColor=181c24" alt="Release v0.27.0" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-34d399?style=flat-square&labelColor=181c24" alt="Apache 2.0 License" /></a>
-  <img src="https://img.shields.io/badge/backend-Rust_·_Axum_·_SQLite-f59e0b?style=flat-square&labelColor=181c24" alt="Rust Axum SQLite" />
-  <img src="https://img.shields.io/badge/client-Leptos_WASM_·_Tauri_v2-60a5fa?style=flat-square&labelColor=181c24" alt="Leptos WASM & Tauri v2" />
-  <img src="https://img.shields.io/badge/privacy-100%25_Self--Hosted-a78bfa?style=flat-square&labelColor=181c24" alt="100% Self-Hosted" />
+  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.27.1" height="22" /></a>
+  <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="Apache 2.0 License" height="22" /></a>
+  <img src="docs/assets/badge-backend.svg" alt="Rust Axum SQLite" height="22" />
+  <img src="docs/assets/badge-client.svg" alt="Leptos WASM and Tauri v2" height="22" />
+  <img src="docs/assets/badge-privacy.svg" alt="100% Self-Hosted" height="22" />
 </p>
 
 <p>
+  <a href="https://minarbot.pages.dev"><strong>Website</strong></a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#product-tour"><strong>Product Tour</strong></a> ·
   <a href="#why-minarbot"><strong>Why Minarbot</strong></a> ·

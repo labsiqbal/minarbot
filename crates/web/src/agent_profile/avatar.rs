@@ -1,7 +1,7 @@
 use super::*;
 use crate::connection_ui::{self as ui, query, ErrorNotice};
 pub(super) use crate::mascot::Look;
-use crate::mascot::{looks, EYES};
+use crate::mascot::looks;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use js_sys::Uint8Array;
 use wasm_bindgen::JsCast;
@@ -52,11 +52,7 @@ pub(super) fn preview(live: Option<Agent>, look: Option<Look>, name: RwSignal<St
 
 pub(super) async fn png(look: Look) -> Result<String, String> {
     async fn render(look: Look) -> Option<String> {
-        let shape = &looks().shapes.get(look.shape)?.path;
-        let color = &looks().colors.get(look.color)?.fill;
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="256" height="256"><path d="{shape}" fill="{color}"/><path d="{EYES}" fill="#1C1C1C"/></svg>"##
-        );
+        let svg = crate::mascot::markup(look, 256)?;
         let image = HtmlImageElement::new().ok()?;
         image.set_src(&format!(
             "data:image/svg+xml;base64,{}",
@@ -165,7 +161,7 @@ fn picker(
                 {looks().shapes.iter().enumerate().map(|(index, shape)| {
                     let selected = move || look.with(|look| look.is_some_and(|look| look.shape == index));
                     view! {
-                        <button type="button" class="k-avatar-picker__shape" role="radio" aria-label=shape.name.clone() title=shape.name.clone()
+                        <button type="button" class="k-avatar-picker__shape" role="radio" aria-label=shape.name title=shape.name
                           disabled=locked aria-checked=move || selected().to_string() data-state=move || if selected() {"checked"} else {"unchecked"}
                           tabindex=move || if selected() || index == 0 && look.with(Option::is_none) { 0 } else { -1 }
                           on:click=move |_| choose(Some(Look { shape:index, color:color() }))>
@@ -178,11 +174,11 @@ fn picker(
             <div class="k-avatar-picker__colors" role="radiogroup" aria-label="Avatar color" on:keydown=move |event| crate::settings::move_focus(&event, "[role=radiogroup]", true)>
                 {looks().colors.iter().enumerate().map(|(index, swatch)| {
                     let selected = move || color() == index;
-                    view! { <button type="button" class="k-avatar-picker__swatch" role="radio" aria-label=swatch.name.clone() title=swatch.name.clone()
+                    view! { <button type="button" class="k-avatar-picker__swatch" role="radio" aria-label=swatch.name title=swatch.name
                       disabled=locked aria-checked=move || selected().to_string() data-state=move || if selected() {"checked"} else {"unchecked"}
                       tabindex=move || if selected() { 0 } else { -1 }
                       on:click=move |_| choose(Some(Look { shape:look.with_untracked(|look| look.map_or(0, |look| look.shape)), color:index }))>
-                        <span style:background=swatch.fill.clone()><Show when=selected><span>{check_icon(14, "#1C1C1C")}</span></Show></span>
+                        <span style:background=swatch.fill><Show when=selected><span>{check_icon(14, "#1C1C1C")}</span></Show></span>
                     </button> }
                 }).collect_view()}
             </div>
