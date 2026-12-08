@@ -153,3 +153,33 @@ fn startup_error_keeps_only_the_servers_error_line() -> Result<()> {
     assert_eq!(long, "x".repeat(300));
     Ok(())
 }
+
+#[test]
+fn selection_and_path_for_handle_symlinked_parent_directory() -> Result<()> {
+    temporary(|dir| {
+        let id = "0.27.0-12345678";
+        let real_parent = dir.join("private/releases");
+        mkdir(&real_parent.join(id))?;
+        std::os::unix::fs::symlink(dir.join("private"), dir.join("var"))?;
+        let symlinked_releases = dir.join("var/releases");
+
+        select(&symlinked_releases, "current", id)?;
+        assert_eq!(
+            selection(&symlinked_releases, "current")?.as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            path_for(&symlinked_releases, id)?,
+            fs::canonicalize(real_parent.join(id))?
+        );
+
+        let broken_id = "0.27.0-abcdef01";
+        std::os::unix::fs::symlink(dir.join("missing"), real_parent.join(broken_id))?;
+        let err = match path_for(&symlinked_releases, broken_id) {
+            Ok(_) => return Err("Expected symlinked release entry to be rejected".into()),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("Release escapes local directory."));
+        Ok(())
+    })
+}

@@ -140,12 +140,14 @@ pub fn path_for(releases: &Path, id: &str) -> Result<PathBuf> {
         return Err("Invalid release ID.".into());
     }
     let path = releases.join(id);
-    if fs::symlink_metadata(&path)?.file_type().is_symlink()
-        || fs::canonicalize(&path)? != fs::canonicalize(releases)?.join(id)
-    {
+    if fs::symlink_metadata(&path)?.file_type().is_symlink() {
         return Err("Release escapes local directory.".into());
     }
-    Ok(path)
+    let canonical = fs::canonicalize(&path)?;
+    if canonical != fs::canonicalize(releases)?.join(id) {
+        return Err("Release escapes local directory.".into());
+    }
+    Ok(canonical)
 }
 pub fn manifest(path: &Path) -> Result<BTreeMap<String, String>> {
     fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
