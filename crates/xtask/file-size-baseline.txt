@@ -48,7 +48,7 @@
 915 crates/minarbot-e2e/tests/e2e/rg_mcp_feature_tools.rs
 1124 crates/minarbot-e2e/tests/e2e/sa_restore_fence.rs
 1096 crates/minarbot-e2e/tests/e2e/sa_routines.rs
-2101 crates/minarbot-e2e/tests/e2e/sa_workflows.rs
+2099 crates/minarbot-e2e/tests/e2e/sa_workflows.rs
 1160 crates/minarbot-e2e/tests/e2e/sb_http.rs
 971 crates/minarbot-e2e/tests/e2e/sb_project_integrations.rs
 845 crates/minarbot-launcher/tests/launcher.rs

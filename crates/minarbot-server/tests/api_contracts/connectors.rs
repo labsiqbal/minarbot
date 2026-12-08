@@ -66,7 +66,15 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
         Some(json!({"kind":"cron","expression":"0 0 * * *"}).to_string()),
         None,
     )?;
-    add("Long interval", 6, Some(2147483647001), 4, None, None)?;
+    add(
+        "Complex cron",
+        6,
+        None,
+        3,
+        Some(json!({"kind":"cron","expression":"*/15 9-17 1,15 * *"}).to_string()),
+        None,
+    )?;
+    add("Long interval", 7, Some(2147483647001), 4, None, None)?;
     let path = format!("/api/agents/{agent}/routines/calendar.ics");
     let calendar = app.get(&path).send().await?;
     assert_eq!(calendar.status(), 200);
@@ -79,16 +87,15 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
     assert!(raw.split("\r\n").all(|line| line.len() <= 75));
     let expected_header = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Minarbot//Routines//EN\r\nCALSCALE:GREGORIAN\r\n";
     let mut expected = expected_header.to_owned();
-    for (index, ((routine, revision, name), start)) in entries
-        .iter()
-        .zip([
-            "20260101T000000Z",
-            "20260308T070000Z",
-            "20261101T053000Z",
-            "20111230T100000Z",
-        ])
-        .enumerate()
-    {
+    let exported = [
+        (0, "20260101T000000Z", Some("FREQ=SECONDLY;INTERVAL=3600")),
+        (1, "20260308T070000Z", None),
+        (2, "20261101T053000Z", None),
+        (3, "20111230T100000Z", None),
+        (5, "20260101T000000Z", Some("FREQ=DAILY")),
+    ];
+    for (index, start, rrule) in exported {
+        let (routine, revision, name) = &entries[index];
         let summary = if index == 0 {
             format!(
                 "Calendar\\; comma\\, \\\\ line\\nBEGIN:VEVENT {}",
@@ -98,14 +105,14 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
             name.clone()
         };
         expected.push_str(&format!("BEGIN:VEVENT\r\nUID:{routine}@minarbot.local\r\nDTSTAMP:20260101T000000Z\r\nSEQUENCE:{revision}\r\nDTSTART:{start}\r\nSUMMARY:{summary}\r\n"));
-        if index == 0 {
-            expected.push_str("RRULE:FREQ=SECONDLY;INTERVAL=3600\r\n");
+        if let Some(rule) = rrule {
+            expected.push_str(&format!("RRULE:{rule}\r\n"));
         }
         expected.push_str("END:VEVENT\r\n");
     }
     expected.push_str(concat!(
         "X-WR-CALDESC:Omitted routine \"Invalid/Zone\": home device time zone cannot resolve its schedule. ",
-        "Omitted cron routine \"Cron\": cron recurrence cannot be represented safely. ",
+        "Omitted cron routine \"Complex cron\": cron recurrence cannot be represented safely. ",
         "Omitted routine \"Long interval\": interval exceeds the calendar limit.\r\nEND:VCALENDAR\r\n"
     ));
     assert_eq!(raw.replace("\r\n ", ""), expected);

@@ -595,18 +595,19 @@ async fn workflow_http_versions_model_steps_approval_receipts_and_cancellation_s
     let before_reject = model.calls();
     app.post_expect(&format!("{rejected_path}/approve"), reject.clone(), 200)
         .await?;
-    let rejected = app.get(&rejected_path).await?;
-    ensure!(rejected["status"] == "failed", "rejected: {rejected}");
+    let rejected = app
+        .wait_get(&rejected_path, |r| {
+            r["status"] == "approval" && len(&r["steps"]) == 4
+        })
+        .await?;
     ensure!(
-        rejected["error"] == "Workflow approval denied.",
-        "reject error: {rejected}"
+        rejected["steps"][1]["status"] == "done"
+            && rejected["steps"][1]["detail"] == "rejected"
+            && rejected["cursor"] == "approve"
+            && rejected["last"] == "RESULT",
+        "reject routed: {rejected}"
     );
-    ensure!(len(&rejected["steps"]) == 2, "reject steps: {rejected}");
-    ensure!(
-        rejected["steps"][1]["detail"] == "rejected",
-        "reject detail: {rejected}"
-    );
-    ensure!(rejected["last"] == "RESULT", "reject last: {rejected}");
+    ensure!(model.calls() == before_reject + 1, "reject no-branch model");
     app.restart().await?;
     app.post_expect(&format!("{rejected_path}/approve"), reject.clone(), 200)
         .await?;
@@ -619,13 +620,10 @@ async fn workflow_http_versions_model_steps_approval_receipts_and_cancellation_s
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let rejected = app.get(&rejected_path).await?;
     ensure!(
-        rejected["status"] == "failed",
-        "rejected resumed: {rejected}"
-    );
-    ensure!(len(&rejected["steps"]) == 2, "rejected grew: {rejected}");
-    ensure!(
-        model.calls() == before_reject,
-        "rejected run called the model"
+        rejected["status"] == "approval"
+            && len(&rejected["steps"]) == 4
+            && model.calls() == before_reject + 1,
+        "rejected replay: {rejected}"
     );
     ensure!(
         app.get(&format!("/api/agents/{agent}/turns")).await? == json!([]),
