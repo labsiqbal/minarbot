@@ -152,6 +152,9 @@ pub(crate) async fn models_for_instance(
                     {"id":"effort","type":"string","values":["low","medium","high"]},
                     {"id":"fastMode","type":"boolean"}
                 ]),
+                "openai-compatible" => json!([
+                    {"id":"reasoningEffort","type":"string","values":["none","minimal","low","medium","high"]}
+                ]),
                 _ => json!([]),
             };
         }

@@ -10,6 +10,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -20,6 +21,198 @@ pub(crate) const ENV_DEFAULT_MODEL: &str = "OPENAI_DEFAULT_MODEL";
 pub(crate) const ENV_STREAM: &str = "OPENAI_STREAM";
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenAiBackend {
+    Vllm,
+    LlamaCpp,
+    Ollama,
+    Generic,
+}
+
+impl OpenAiBackend {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Vllm => "vllm",
+            Self::LlamaCpp => "llamacpp",
+            Self::Ollama => "ollama",
+            Self::Generic => "openai-compatible",
+        }
+    }
+}
+
+static BACKEND_CACHE: OnceLock<Mutex<HashMap<String, OpenAiBackend>>> = OnceLock::new();
+
+fn cached_backend(base: &str) -> Option<OpenAiBackend> {
+    BACKEND_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|map| map.get(base).copied())
+}
+
+fn remember_backend(base: &str, backend: OpenAiBackend) {
+    if let Ok(mut map) = BACKEND_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+    {
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(base.to_owned(), backend);
+    }
+}
+
+pub(crate) fn detect_from_models(server_header: Option<&str>, payload: &Value) -> OpenAiBackend {
+    if let Some(server) = server_header.map(str::to_ascii_lowercase) {
+        if server.contains("llama.cpp") || server.contains("llama-server") {
+            return OpenAiBackend::LlamaCpp;
+        }
+        if server.contains("vllm") {
+            return OpenAiBackend::Vllm;
+        }
+        if server.contains("ollama") {
+            return OpenAiBackend::Ollama;
+        }
+    }
+    let items = payload["data"]
+        .as_array()
+        .or_else(|| payload["models"].as_array())
+        .or_else(|| payload.as_array());
+    if let Some(items) = items {
+        for item in items.iter().take(64) {
+            let owner = item["owned_by"]
+                .as_str()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if owner == "vllm" || item["max_model_len"].is_number() || item["root"].is_string() {
+                return OpenAiBackend::Vllm;
+            }
+            if owner == "llamacpp"
+                || item["meta"]
+                    .as_object()
+                    .is_some_and(|m| m.contains_key("n_ctx_train") || m.contains_key("vocab_type"))
+            {
+                return OpenAiBackend::LlamaCpp;
+            }
+            if owner == "library"
+                || (payload["models"].is_array()
+                    && (item["digest"].is_string() || item["details"].is_object()))
+            {
+                return OpenAiBackend::Ollama;
+            }
+        }
+    }
+    OpenAiBackend::Generic
+}
+
+fn origin_of(base: &str) -> Option<String> {
+    let url = reqwest::Url::parse(base).ok()?;
+    let host = url.host_str()?;
+    let host_fmt = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    match url.port() {
+        Some(port) => Some(format!("{}://{host_fmt}:{port}", url.scheme())),
+        None => Some(format!("{}://{host_fmt}", url.scheme())),
+    }
+}
+
+async fn probe_origin_backend(base: &str, api_key: Option<&str>) -> OpenAiBackend {
+    let Some(origin) = origin_of(base) else {
+        return OpenAiBackend::Generic;
+    };
+    let Ok(client) = http_client(PROBE_TIMEOUT) else {
+        return OpenAiBackend::Generic;
+    };
+    let with_auth = |mut req: reqwest::RequestBuilder| {
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
+        }
+        req
+    };
+    // Ollama exposes GET /api/version returning {"version": "..."}
+    if let Ok(resp) = with_auth(client.get(format!("{origin}/api/version")))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<Value>().await {
+                if v["version"].is_string() {
+                    return OpenAiBackend::Ollama;
+                }
+            }
+        }
+    }
+    // vLLM exposes GET /version returning {"version": "..."}
+    if let Ok(resp) = with_auth(client.get(format!("{origin}/version")))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<Value>().await {
+                if v["version"].is_string() {
+                    return OpenAiBackend::Vllm;
+                }
+            }
+        }
+    }
+    // llama-server returns Server: llama.cpp on /health
+    if let Ok(resp) = with_auth(client.get(format!("{origin}/health")))
+        .send()
+        .await
+    {
+        let srv = resp
+            .headers()
+            .get("server")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if srv.contains("llama.cpp") || srv.contains("llama-server") {
+            return OpenAiBackend::LlamaCpp;
+        }
+    }
+    OpenAiBackend::Generic
+}
+
+pub(crate) async fn detect_backend(base: &str, api_key: Option<&str>) -> OpenAiBackend {
+    if let Some(hit) = cached_backend(base) {
+        return hit;
+    }
+    let mut detected = OpenAiBackend::Generic;
+    if let Ok(client) = http_client(PROBE_TIMEOUT) {
+        let mut req = client.get(format!("{base}/models"));
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
+        }
+        if let Ok(resp) = req.send().await {
+            let server_hdr = resp
+                .headers()
+                .get("server")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if bytes.len() <= 4 * 1024 * 1024 {
+                        if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+                            detected = detect_from_models(server_hdr.as_deref(), &val);
+                        }
+                    }
+                }
+            } else if server_hdr.is_some() {
+                detected = detect_from_models(server_hdr.as_deref(), &Value::Null);
+            }
+        }
+    }
+    if detected == OpenAiBackend::Generic {
+        detected = probe_origin_backend(base, api_key).await;
+    }
+    remember_backend(base, detected);
+    detected
+}
 
 fn raw_entries(row: &Value) -> Vec<Value> {
     serde_json::from_str::<Vec<Value>>(string(row, "environment")).unwrap_or_default()
@@ -174,6 +367,11 @@ pub(crate) async fn discover_models(env: &HashMap<String, String>) -> Result<Vec
             ),
         ));
     }
+    let server_hdr = resp
+        .headers()
+        .get("server")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let bytes = resp
         .bytes()
         .await
@@ -186,6 +384,10 @@ pub(crate) async fn discover_models(env: &HashMap<String, String>) -> Result<Vec
     }
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| error(502, "OpenAI-compatible /models did not return valid JSON."))?;
+    let detected = detect_from_models(server_hdr.as_deref(), &value);
+    if detected != OpenAiBackend::Generic {
+        remember_backend(&base, detected);
+    }
     Ok(parse_models_payload(&value, default_model))
 }
 
@@ -252,11 +454,43 @@ pub(crate) async fn test_connection(state: &AppState, id: &str, body: &Value) ->
             }));
         }
     }
+    let base = normalized_base(&env)?;
+    let key = env
+        .get(ENV_API_KEY)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let backend = detect_backend(&base, key).await;
     let sample = models.first().map(|m| m.id_str().to_owned());
     Ok(json!({
         "ok": true,
+        "backend": backend.as_str(),
         "modelsCount": models.len(),
         "sampleModel": sample,
         "milliseconds": started.elapsed().as_millis() as u64,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_vllm_llamacpp_ollama_and_generic_backends() {
+        let vllm = json!({"object": "list", "data": [{"id": "qwen4-35b", "owned_by": "vllm", "max_model_len": 131072}]});
+        assert_eq!(detect_from_models(None, &vllm), OpenAiBackend::Vllm);
+
+        let llama = json!({"object": "list", "data": [{"id": "qwen.gguf", "owned_by": "llamacpp", "meta": {"n_ctx_train": 32768}}]});
+        assert_eq!(detect_from_models(None, &llama), OpenAiBackend::LlamaCpp);
+        assert_eq!(
+            detect_from_models(Some("llama.cpp"), &json!({"data": []})),
+            OpenAiBackend::LlamaCpp
+        );
+
+        let ollama =
+            json!({"object": "list", "data": [{"id": "qwen3:32b", "owned_by": "library"}]});
+        assert_eq!(detect_from_models(None, &ollama), OpenAiBackend::Ollama);
+
+        let generic = json!({"object": "list", "data": [{"id": "gpt-4o", "owned_by": "openai"}]});
+        assert_eq!(detect_from_models(None, &generic), OpenAiBackend::Generic);
+    }
 }
