@@ -106,6 +106,7 @@ pub(super) fn ScheduleFields(
     active: Signal<bool>,
     locked: Signal<bool>,
     output: RwSignal<Option<Value>>,
+    #[prop(optional)] invalid: Option<RwSignal<bool>>,
 ) -> impl IntoView {
     let now = js_sys::Date::now() as i64;
     let existing_zone = zone
@@ -202,6 +203,9 @@ pub(super) fn ScheduleFields(
             if !zone.is_empty() {
                 timing["zone"] = json!(zone);
             }
+            if let Some(invalid) = invalid {
+                invalid.set(false);
+            }
             output.set(Some(timing));
             return None;
         }
@@ -249,6 +253,9 @@ pub(super) fn ScheduleFields(
         };
         output.set(None);
         preview.set(None);
+        if let Some(invalid) = invalid {
+            invalid.set(false);
+        }
         let spec_text = spec.to_string();
         let mut query = vec![("schedule", spec_text.as_str())];
         if !zone.is_empty() {
@@ -258,6 +265,9 @@ pub(super) fn ScheduleFields(
         set_timeout_with_handle(move || spawn_local(async move {
             let result = api::read::<Value>(&path).await;
             if version.try_get_untracked() != Some(current) { return; }
+            if let Some(invalid) = invalid {
+                invalid.set(result.is_err());
+            }
             if let Ok(value) = &result {
                 output.set(Some(if mode == "legacy" {
                     json!({"nextAt":next_at,"intervalSeconds":legacy_ms / 1000,"zone":value["zone"]})

@@ -204,7 +204,7 @@ pub(super) fn WorkflowWebhook(
                         <form class="k-fieldset" on:submit=save>
                             {saved.then(|| field("Workflow webhook URL",view! { <input class="k-input" readonly value=url /> }))}
                             <Show when=move || !secret.with(String::is_empty)>
-                                {field("Workflow webhook secret",view! { <input class="k-input" readonly type="password" autocomplete="off" prop:value=secret /> })}
+                                <SecretField id="workflow-webhook-secret" label="Workflow webhook secret" value=secret />
                                 <p class="k-field__hint">"Save this secret before leaving."</p>
                             </Show>
                             <label class="k-check" class:is-disabled=locked>

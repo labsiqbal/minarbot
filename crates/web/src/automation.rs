@@ -1,5 +1,7 @@
 mod calendar;
+mod calendar_inspect;
 mod graph;
+mod routine_flow;
 mod routines;
 mod schedule;
 mod workflows;
@@ -127,6 +129,72 @@ fn ReadError(
                 <kit::Button label=kit::text(label) size="sm" on_click=move || query.reload.run(()) />
             })>{query.error}</kit::Alert>
         </Show>
+    }
+}
+
+#[component]
+fn SecretField(
+    id: &'static str,
+    label: &'static str,
+    #[prop(into)] value: Signal<String>,
+) -> impl IntoView {
+    let revealed = RwSignal::new(false);
+    let copied = RwSignal::new(false);
+    let copy_error = RwSignal::new(String::new());
+    let copy = move |_| {
+        let text = value.get_untracked();
+        copy_error.set(String::new());
+        spawn_local(async move {
+            match crate::clipboard::copy_text(&text).await {
+                Ok(()) => {
+                    copied.try_set(true);
+                    set_timeout(
+                        move || {
+                            copied.try_set(false);
+                        },
+                        Duration::from_secs(2),
+                    );
+                }
+                Err(err) => {
+                    copy_error.try_set(err.message().into());
+                }
+            }
+        });
+    };
+    view! {
+        <kit::Field id=id label=label>
+            <div class="k-inline">
+                <input
+                    id=id
+                    class="k-input"
+                    style="flex: 1; min-width: 0;"
+                    readonly
+                    type=move || if revealed.get() { "text" } else { "password" }
+                    autocomplete="off"
+                    spellcheck="false"
+                    prop:value=value
+                />
+                <button
+                    type="button"
+                    class="k-btn k-btn--sm k-btn--secondary"
+                    aria-pressed=move || revealed.get().to_string()
+                    on:click=move |_| revealed.update(|shown| *shown = !*shown)
+                >
+                    {move || if revealed.get() { "Hide" } else { "Reveal" }}
+                </button>
+                <button
+                    type="button"
+                    class="k-btn k-btn--sm k-btn--secondary"
+                    on:click=copy
+                >
+                    {move || if copied.get() { "Copied" } else { "Copy" }}
+                </button>
+            </div>
+            <Show when=move || copied.get()><span class="sr-only" role="status">"Copied"</span></Show>
+            <Show when=move || !copy_error.with(String::is_empty)>
+                <span class="k-field__hint" role="alert">{copy_error}</span>
+            </Show>
+        </kit::Field>
     }
 }
 

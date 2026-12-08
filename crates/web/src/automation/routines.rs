@@ -221,7 +221,12 @@ pub(crate) fn routines_page() -> impl IntoView {
         let Some(router) = crate::router::get() else {
             return;
         };
-        let (path, wanted) = router.with_url(|url| (url.split('?').next() == Some("/routines"), routine_param(url)));
+        let (path, wanted) = router.with_url(|url| {
+            (
+                url.split('?').next() == Some("/routines"),
+                routine_param(url),
+            )
+        });
         if !path {
             return;
         }
@@ -234,10 +239,19 @@ pub(crate) fn routines_page() -> impl IntoView {
                 }
             }
             Some(id) => {
-                if open.with_untracked(|open| open.as_ref().is_some_and(|row| row["id"] == id.as_str())) {
+                if open.with_untracked(|open| {
+                    open.as_ref().is_some_and(|row| row["id"] == id.as_str())
+                }) {
                     return;
                 }
-                if let Some(row) = query.data.with(|data| data.as_ref().and_then(|data| rows(&data["routines"]).iter().find(|row| row["id"] == id.as_str()).cloned())) {
+                if let Some(row) = query.data.with(|data| {
+                    data.as_ref().and_then(|data| {
+                        rows(&data["routines"])
+                            .iter()
+                            .find(|row| row["id"] == id.as_str())
+                            .cloned()
+                    })
+                }) {
                     notice.set(String::new());
                     webhook.set(false);
                     open.set(Some(row));
@@ -651,6 +665,7 @@ fn RoutineEditor(
             .unwrap_or_else(|| row.is_null() || super::enabled(&row["enabled"])),
     );
     let timing = RwSignal::new(None::<Value>);
+    let schedule_invalid = RwSignal::new(false);
     let locked = Signal::derive(move || {
         journal.locked() || journal.error.with(|error| error.contains("changed"))
     });
@@ -658,11 +673,13 @@ fn RoutineEditor(
     let source = StoredValue::new(source);
     // The schedule preview restarts on every edit, including the change a
     // time field commits when Save takes focus. A Save pressed meanwhile
-    // waits for it instead of being lost.
+    // waits for it instead of being lost, unless the preview is invalid.
     let form_ref = NodeRef::<leptos::html::Form>::new();
     let queued = RwSignal::new(false);
     Effect::new(move |_| {
-        if queued.get() && timing.with(Option::is_some) {
+        if queued.get() && schedule_invalid.get() {
+            queued.set(false);
+        } else if queued.get() && timing.with(Option::is_some) {
             queued.set(false);
             if let Some(form) = form_ref.get_untracked() {
                 let _ = form.request_submit();
@@ -673,7 +690,8 @@ fn RoutineEditor(
         let Some(form) = ui::form(&event) else {
             return;
         };
-        if locked.get_untracked() {
+        if locked.get_untracked() || schedule_invalid.get_untracked() {
+            queued.set(false);
             return;
         }
         let Some(timing) = timing.get_untracked() else {
@@ -781,7 +799,7 @@ fn RoutineEditor(
                     <kit::Alert>"After saving, open Webhook settings to create a URL and secret."</kit::Alert>
                 </Show>
                 <Show when=move || trigger.get()=="script"><kit::Alert>"After saving, allow Local script access in the routine overview."</kit::Alert></Show>
-                <ScheduleFields initial=spec next_at=next interval_ms=interval zone={zone.unwrap_or_default()} active locked output=timing />
+                <ScheduleFields initial=spec next_at=next interval_ms=interval zone={zone.unwrap_or_default()} active locked output=timing invalid=schedule_invalid />
                 <div class="k-grid-2">
                     <kit::Field id="routine-editor-project" label="Project"><Select name="routine-editor-project" value=project.into() described_by=Some("routine-project-hint")
                         options=available_projects disabled=locked change=Callback::new(move |value: String| {
@@ -814,6 +832,9 @@ fn RoutineDetail(
     let runs = ui::query::<Value>(move || id.with_value(|id| format!("/api/routines/{id}/runs")));
     runs.poll(1200, || true);
     let tab = RwSignal::new(false);
+    let active_run = RwSignal::new(None::<(String, String, String)>);
+    let open_run =
+        Callback::new(move |entry: (String, String, String)| active_run.set(Some(entry)));
     let locked = Signal::derive(move || hub.locked());
     let loop_done = move || routine.with(|routine| routine["loop"]["reason"].is_string());
     let toggle = move || {
@@ -895,7 +916,7 @@ fn RoutineDetail(
         routine.with(|routine| routine[key].as_str().unwrap_or(fallback).to_owned())
     };
     view! {
-        <div class="k-page bs-root routine-detail">
+        <div class="k-page bs-root routine-detail" hidden=move || active_run.with(Option::is_some)>
             <ui::BackLink label="Routines" click=back />
             <header class="k-page-head"><div class="k-page-head__text">
                 <h1 tabindex="-1" node_ref=heading>{move || meta("name","")}</h1><p>{move || format!("Owned by {}",meta("owner_name","local agent"))}</p>
@@ -942,7 +963,11 @@ fn RoutineDetail(
                                 })
                             })) trailing=kit::content(move || move || routine.with(|row| {
                                 row["last_thread"].as_str().filter(|thread| valid_id(thread)).map(|thread| {
-                                    view! { <a class="k-btn k-btn--sm k-btn--secondary" href=conversation(text(&row["agent"]),thread)>"Open last run"</a> }
+                                    let run_agent = text(&row["agent"]).to_owned();
+                                    let run_thread = thread.to_owned();
+                                    let desc = format!("Last run · {}", text(&row["name"]));
+                                    view! { <button type="button" class="k-btn k-btn--sm k-btn--secondary"
+                                        on:click=move |_| open_run.run((run_agent.clone(), run_thread.clone(), desc.clone()))>"Open last run"</button> }
                                 })
                             })) />
                             <kit::Row title=kit::text("Flow") meta=kit::content(move || move || routine.with(|row| {
@@ -972,7 +997,7 @@ fn RoutineDetail(
                             <ReadError query=runs label="Reload runs" />
                             {move || match runs.data.get() {
                                 Some(data) if rows(&data).is_empty()=>kit::empty("No runs yet",String::new()).into_any(),
-                                Some(data)=>view! { <kit::Card>{rows(&data).iter().map(|row| run_row(row,agent.get_value())).collect_view()}</kit::Card> }.into_any(),
+                                Some(data)=>view! { <kit::Card>{rows(&data).iter().map(|row| run_row(row,agent.get_value(),open_run)).collect_view()}</kit::Card> }.into_any(),
                                 None if !runs.error.with(String::is_empty)=>().into_any(),
                                 None=>kit::skeleton(3,"Loading run history...").into_any(),
                             }}
@@ -982,15 +1007,33 @@ fn RoutineDetail(
                 </div>
                 <Show when=move || tab.get()>
                     <div id="routine-flow" class="k-tabs__panel" role="tabpanel" aria-labelledby="routine-flow-tab">
-                        <FlowEditor id agent confirm />
+                        <routine_flow::FlowEditor id agent confirm open_run />
                     </div>
                 </Show>
             </div>
         </div>
+        {move || active_run.get().map(|(run_agent, run_thread, run_desc)| {
+            let routine_title = routine.with_untracked(|row| text(&row["name"]).to_owned());
+            view! {
+                <div class="workflow-step-conversation">
+                    <div class="k-page bs-root workflow-page">
+                        <ui::BackLink label="Back to Routines" click=Callback::new(move |()| active_run.set(None)) />
+                        <PageHead title=routine_title description=run_desc />
+                    </div>
+                    <div class="workflow-step-chat">
+                        {crate::app::workflow_step(run_agent, run_thread)}
+                    </div>
+                </div>
+            }
+        })}
     }
 }
 
-fn run_row(row: &Value, agent: String) -> impl IntoView {
+fn run_row(
+    row: &Value,
+    agent: String,
+    open_run: Callback<(String, String, String)>,
+) -> impl IntoView {
     let run_state = routine_status(row, false).to_owned();
     let source = match text(&row["source"]) {
         "webhook" => "Webhook",
@@ -1003,16 +1046,16 @@ fn run_row(row: &Value, agent: String) -> impl IntoView {
         .unwrap_or_else(|| js_sys::Date::parse(text(&row["created"])) as i64);
     let when = date_text(at);
     let relative = relative(js_sys::Date::parse(text(&row["created"])) as i64);
-    let thread = row["thread"]
+    let target = row["thread"]
         .as_str()
         .filter(|id| valid_id(id))
-        .map(|id| conversation(&agent, id));
+        .map(|thread| (agent, thread.to_owned(), format!("{source} · {when}")));
     let missed = number(&row["missed"]);
     let error = row["error"].as_str().map(str::to_owned);
     view! {
         <ui::Row title=when meta=kit::content(move || view! { {kit::badge("neutral",run_state)}<span>{format!("{source} · {relative}")}</span> })
-            trailing=kit::content(move || thread.map(|href| view! {
-                <a class="k-btn k-btn--sm k-btn--secondary" href=href>"Open run"</a>
+            trailing=kit::content(move || target.map(|entry| view! {
+                <button type="button" class="k-btn k-btn--sm k-btn--secondary" on:click=move |_| open_run.run(entry.clone())>"Open run"</button>
             }))>
             {(missed>0).then(|| view! { <p class="k-field__hint">{format!("{missed} missed schedules were combined into this run.")}</p> })}
             {error.map(|error| view! { <kit::Alert tone="error">{error}</kit::Alert> })}
@@ -1070,230 +1113,6 @@ fn ScriptAccess(agent: StoredValue<String>, confirm: kit::Confirm) -> impl IntoV
                 <button type="button" class="k-icon-btn" aria-label="Reload permission" on:click=move |_| query.reload.run(())>{kit::icon(kit::icons().refresh)}</button>
             </div>
         </kit::Section>
-    }
-}
-
-fn flow_request(key: &str, body: Value) -> Result<Request, String> {
-    let id = key
-        .strip_prefix("minarbot:flow:")
-        .filter(|id| valid_id(id))
-        .ok_or("Saved flow request is invalid.")?;
-    if body["revision"].as_i64().is_none() || !body["links"].is_array() {
-        return Err("Saved flow request is invalid.".into());
-    }
-    Request::restore(format!("/api/routines/{id}/flow"), body.clone(), body)
-}
-
-fn reachable(root: &str, links: &[Value]) -> std::collections::BTreeSet<String> {
-    let mut reached = std::collections::BTreeSet::from([root.to_owned()]);
-    loop {
-        let before = reached.len();
-        for edge in links {
-            if reached.contains(text(&edge["from"])) {
-                reached.insert(text(&edge["to"]).to_owned());
-            }
-        }
-        if before == reached.len() {
-            return reached;
-        }
-    }
-}
-
-#[component]
-fn FlowDiagram(root: StoredValue<String>, links: RwSignal<Vec<Value>>) -> impl IntoView {
-    use std::collections::BTreeMap;
-
-    let marker = format!("flow-arrow-{}", ui::uuid());
-    view! {
-        <div class="flow-canvas" role="region" aria-label="Flow diagram, scroll to view the full graph" tabindex="0">
-            {move || {
-                let links = links.get();
-                let mut depth = BTreeMap::from([(root.get_value(), 0)]);
-                for _ in 0..links.len() {
-                    let mut changed = false;
-                    for link in &links {
-                        if let Some(level) = depth.get(text(&link["from"])).copied() {
-                            let target = depth.entry(text(&link["to"]).to_owned()).or_insert(0);
-                            if *target <= level && level < links.len() {
-                                *target = level + 1;
-                                changed = true;
-                            }
-                        }
-                    }
-                    if !changed { break; }
-                }
-                let mut counts = BTreeMap::<usize,usize>::new();
-                let positions = depth.iter().map(|(id, level)| {
-                    let row = counts.entry(*level).or_default();
-                    let point = (12 + level * 200, 12 + *row * 84);
-                    *row += 1;
-                    (id.as_str(), point)
-                }).collect::<BTreeMap<_,_>>();
-                let names = directory().into_iter().collect::<BTreeMap<_,_>>();
-                let width = ((counts.keys().last().copied().unwrap_or(0) + 1) * 200).max(360);
-                let height = counts.values().max().copied().unwrap_or(1) * 84;
-                view! { <svg width=width height=height role="img" aria-label="Agent relationships in flow">
-                    <defs><marker id=marker.clone() viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-                        <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--color-brand)" />
-                    </marker></defs>
-                    {links.iter().filter_map(|link| {
-                        let (from_x, from_y) = positions.get(text(&link["from"]))?;
-                        let (to_x, to_y) = positions.get(text(&link["to"]))?;
-                        Some(view! { <line x1=from_x+160 y1=from_y+26 x2=to_x-4 y2=to_y+26 stroke="var(--color-brand)" stroke-width="2" marker-end=format!("url(#{marker})") /> })
-                    }).collect_view()}
-                    {positions.iter().map(|(id, (x,y))| {
-                        let name = names.get(*id).cloned().unwrap_or_else(|| id.to_string());
-                        let label = if name.chars().count()>20 { format!("{}…",name.chars().take(18).collect::<String>()) } else {name.clone()};
-                        view! { <g transform=format!("translate({x},{y})")><title>{name}</title><rect width="160" height="52" rx="7" fill="var(--color-bg-pane)" stroke="var(--color-border-primary)" /><text x="12" y="31" fill="var(--color-text-primary)">{label}</text></g> }
-                    }).collect_view()}
-                </svg> }
-            }}
-        </div>
-    }
-}
-
-#[component]
-fn FlowEditor(
-    id: StoredValue<String>,
-    agent: StoredValue<String>,
-    confirm: kit::Confirm,
-) -> impl IntoView {
-    let path = StoredValue::new(id.with_value(|id| format!("/api/routines/{id}/flow")));
-    let query = ui::query::<Value>(move || path.get_value());
-    let runs =
-        ui::query::<Value>(move || id.with_value(|id| format!("/api/routines/{id}/flow-runs")));
-    runs.poll(1200, || true);
-    let journal = Journal::new(
-        id.with_value(|id| format!("minarbot:flow:{id}")),
-        flow_request,
-    );
-    let links = RwSignal::new(Vec::<Value>::new());
-    let from = RwSignal::new(agent.get_value());
-    let to = RwSignal::new(String::new());
-    let loaded = Signal::derive(move || query.data.with(Option::is_some));
-    let error = RwSignal::new(String::new());
-    let locked = Signal::derive(move || {
-        !loaded.get() || journal.locked() || journal.error.with(|error| error.contains("changed"))
-    });
-    Effect::new(move |_| {
-        if let Some(value) = query.data.get() {
-            let pending = journal.pending.with_untracked(|value| {
-                value
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .map(|request| rows(&request.body["links"]).to_vec())
-            });
-            links.set(pending.unwrap_or_else(|| rows(&value["graph"]["links"]).to_vec()));
-        }
-    });
-    let done = Callback::new(move |_| {
-        query.reload.run(());
-        runs.reload.run(());
-    });
-    let from_options = Signal::derive(move || {
-        let graph = links.with(|links| agent.with_value(|agent| reachable(agent, links)));
-        directory()
-            .into_iter()
-            .filter(|(id, _)| graph.contains(id))
-            .collect()
-    });
-    let to_options = Signal::derive(move || {
-        let mut options = options(&[("", "Select agent")]);
-        let from = from.get();
-        options.extend(
-            directory()
-                .into_iter()
-                .filter(|(id, _)| *id != from && *id != agent.get_value()),
-        );
-        options
-    });
-    let connect = move || {
-        let source = from.get_untracked();
-        let target = to.get_untracked();
-        let edge = json!({"from":source,"to":target});
-        if links.with_untracked(|links| {
-            links.contains(&edge)
-                || links.len() >= 64
-                || reachable(&target, links).contains(&source)
-        }) {
-            error.set("Flow links must be unique and cannot form a cycle.".into());
-            return;
-        }
-        error.set(String::new());
-        links.update(|links| links.push(edge));
-    };
-    let name = move |id: &str| {
-        directory()
-            .into_iter()
-            .find(|(agent, _)| agent == id)
-            .map_or_else(|| id.to_owned(), |(_, name)| name)
-    };
-    view! {
-        <div class="k-stack bs-root routine-flow">
-            <kit::Section title="Agent flow" actions=kit::content(move || view! {
-                <button type="button" class="k-icon-btn" aria-label="Reload flow" disabled=journal.busy on:click=move |_| {
-                    journal.error.set(String::new());error.set(String::new());query.data.set(None);query.reload.run(());
-                }>{kit::icon(kit::icons().refresh)}</button>
-                <kit::Button label=kit::text("Save flow") variant="primary" disabled=locked on_click=move || {
-                    let revision=query.data.with_untracked(|value|value.as_ref().map_or(0,|value|number(&value["revision"])));
-                    journal.submit(Request::new(path.get_value(),json!({"revision":revision,"links":links.get_untracked()}),Value::clone),done);
-                } />
-            })><p class="k-field__hint">"Connect routine results to the next agent. Multiple inputs wait for all results; branches without a successful result are skipped. Changes apply only to new runs."</p></kit::Section>
-            <Recovery journal done confirm />
-            <ReadError query label="Reload flow" />
-            {kit::error(error)}
-            <Show when=move || !loaded.get() && query.error.with(String::is_empty)><p role="status">"Loading flow..."</p></Show>
-            <Show when=move || loaded.get()>
-                <FlowDiagram root=agent links=links />
-                <div class="k-grid-2">
-                    <kit::Field id="flow-from" label="From agent"><Select name="flow-from" value=from.into() options=from_options described_by=Some("flow-from-hint")
-                        disabled=locked change=Callback::new(move |next: String| {if to.get_untracked()==next{to.set(String::new());}from.set(next);}) />
-                        <span id="flow-from-hint" class="k-field__hint">{move || from.with(|id| name(id))}</span></kit::Field>
-                    <kit::Field id="flow-to" label="To agent"><Select name="flow-to" value=to.into() options=to_options described_by=Some("flow-to-hint")
-                        disabled=locked change=Callback::new(move |next|to.set(next)) />
-                        <span id="flow-to-hint" class="k-field__hint">{move || to.with(|id| if id.is_empty() { "Not selected".into() } else { name(id) })}</span></kit::Field>
-                </div>
-                <div><kit::Button label=kit::text("Connect") disabled=Signal::derive(move || locked.get() || to.with(String::is_empty)) on_click=connect /></div>
-                <kit::Card>{move || links.get().into_iter().map(|link| {
-                    let label=format!("{} to {}",name(text(&link["from"])),name(text(&link["to"])));
-                    let remove_name=format!("Remove relationship {label}");
-                    view! { <ui::Row title=label trailing=kit::content(move || view! {
-                        <button type="button" class="k-icon-btn" aria-label=remove_name disabled=locked on:click=move |_| {
-                            links.update(|links| {
-                                links.retain(|item| item!=&link);
-                                let graph=agent.with_value(|id|reachable(id,links));
-                                links.retain(|edge|graph.contains(text(&edge["from"])));
-                            });
-                            from.set(agent.get_value());
-                        }>{kit::icon(kit::icons().close)}</button>
-                    }) /> }
-                }).collect_view()}</kit::Card>
-                <p class="k-field__hint">"Removing a relationship also removes branches no longer connected to the origin."</p>
-            </Show>
-            <kit::Section title="Execution steps">
-                <ReadError query=runs />
-                {move || runs.data.get().map(|data| {
-                    if rows(&data).is_empty(){return kit::empty("No runs with saved flows",String::new()).into_any();}
-                    view! { <div class="k-stack">{rows(&data).to_vec().into_iter().map(|run| {
-                        let created=date_text(js_sys::Date::parse(text(&run["created"])) as i64);
-                        view! { <section class="k-section"><h3 class="k-section__title">{created}</h3>
-                            <kit::Card>{rows(&run["steps"]).iter().map(|step| {
-                                let name=text(&step["name"]).to_owned();
-                                let link=step["thread"].as_str().filter(|id|valid_id(id)).map(|id|conversation(text(&step["agent"]),id));
-                                let button=format!("Open step {name}");
-                                let state=if enabled(&step["paused"]) {"Paused"}else{step["task_status"].as_str().or(step["status"].as_str()).map(status).unwrap_or("Waiting")}.to_owned();
-                                let result=text(&step["result"]).to_owned();
-                                view! { <ui::Row title=name meta=kit::content(move || kit::badge("neutral",state))
-                                    trailing=kit::content(move || link.map(|href| view! { <a class="k-btn k-btn--sm k-btn--secondary" href=href>{button}</a> }))>
-                                    <span class="automation-result k-field__hint">{result}</span>
-                                </ui::Row> }
-                            }).collect_view()}</kit::Card>
-                        </section> }
-                    }).collect_view()}</div> }.into_any()
-                })}
-            </kit::Section>
-        </div>
     }
 }
 
@@ -1427,8 +1246,7 @@ fn Webhook(row: Value, back: Callback<()>, confirm: kit::Confirm) -> impl IntoVi
                             <input id="routine-hook-url" class="k-input" readonly value=hook_url />
                         </kit::Field> })}
                         <Show when=move || !secret.with(String::is_empty)>
-                            <kit::Field id="routine-hook-secret" label="New secret"><input id="routine-hook-secret" class="k-input" type="password"
-                                readonly autocomplete="off" prop:value=secret /></kit::Field>
+                            <SecretField id="routine-hook-secret" label="New secret" value=secret />
                         </Show>
                         <form class="k-fieldset" on:submit=save>
                             {if native {

@@ -74,16 +74,44 @@ pub(in crate::automation) fn run_details(
                 </section>
                 {actions.map(|(workflow,journal,confirm)| run_actions(snapshot,workflow,journal,confirm,query.reload))}
                 {move || id.with_value(|id| result_markdown(result.get(), id))}
-                <kit::Card>{move || steps.with(|steps| rows(steps).iter().map(|step| {
-                    let node=text(&step["node"]).to_owned();
-                    let label=step_label(step);
-                    let target=step["thread"].as_str().zip(step["agent"].as_str()).filter(|(thread,agent)| valid_id(thread)&&valid_id(agent))
-                        .map(|(thread,agent)| (thread.to_owned(), agent.to_owned()));
-                    let detail=text(&step["detail"]).to_owned();
-                    let name=format!("Open step {node}");
-                    let step_node=node.clone();
-                    let sequence=number(&step["seq"]);
-                    view! { <ui::Row title=node meta=kit::content(move || kit::badge("neutral",label))
+                <kit::Card>{move || {
+                    let agents = directory();
+                    let parallel_nodes: Vec<String> = graph.with(|graph| {
+                        rows(&graph["nodes"])
+                            .iter()
+                            .filter(|n| n["kind"] == "parallel")
+                            .map(|n| graph::id(n).to_owned())
+                            .collect()
+                    });
+                    steps.with(|steps| rows(steps).iter().map(|step| {
+                        let node=text(&step["node"]).to_owned();
+                        let row_title = if let Some(branch) = step["parallel_branch"].as_i64() {
+                            let executor = step["agent"]
+                                .as_str()
+                                .and_then(|agent_id| {
+                                    agents
+                                        .iter()
+                                        .find(|(id, _)| id == agent_id)
+                                        .map(|(_, name)| name.as_str())
+                                })
+                                .or_else(|| step["model"].as_str().filter(|m| !m.is_empty()));
+                            match executor {
+                                Some(executor) => format!("{node} · Branch {branch} ({executor})"),
+                                None => format!("{node} · Branch {branch}"),
+                            }
+                        } else if parallel_nodes.iter().any(|n| n == &node) {
+                            format!("{node} · Merge")
+                        } else {
+                            node.clone()
+                        };
+                        let label=step_label(step);
+                        let target=step["thread"].as_str().zip(step["agent"].as_str()).filter(|(thread,agent)| valid_id(thread)&&valid_id(agent))
+                            .map(|(thread,agent)| (thread.to_owned(), agent.to_owned()));
+                        let detail=text(&step["detail"]).to_owned();
+                        let name=format!("Open step {node}");
+                        let step_node=node.clone();
+                        let sequence=number(&step["seq"]);
+                        view! { <ui::Row title=row_title meta=kit::content(move || kit::badge("neutral",label))
                         trailing=kit::content(move || target.map(|(thread, agent)| {
                             if let (Some(InlineStep(active)), Some((workflow, _, _))) = (inline, actions) {
                                 return view! { <button type="button" class="k-btn k-btn--sm k-btn--secondary" data-workflow-step=sequence.to_string()
@@ -110,7 +138,8 @@ pub(in crate::automation) fn run_details(
                         }))>
                         {id.with_value(|id| result_markdown(detail,id))}
                     </ui::Row> }
-                }).collect_view())}</kit::Card>
+                    }).collect_view())
+                }}</kit::Card>
             </Show>
         </div>
     }
@@ -161,7 +190,7 @@ fn run_actions(
     });
     view! {
         <Show when=move || run.with(|run| run["status"]=="failed" && rows(&run["steps"]).len() < number(&run["graph"]["maxSteps"]) as usize)
-            && matches!(text(&current_node()["kind"]),"agent"|"model"|"condition")>
+            && matches!(text(&current_node()["kind"]),"agent"|"model"|"condition"|"parallel")>
             <kit::Button label=kit::text("Retry failed step") disabled=locked on_click=move || {
                 let request=execute("retry",json!({}));
                 kit::ask(Some(confirm),"Retry the failed step?","Previous effects may already have occurred.","Retry step",false,
@@ -202,10 +231,12 @@ fn WaitConnection(path: String) -> impl IntoView {
     view! {
         <section class="k-stack bs-root">
             <h3 class="k-section__title">"Waiting for event"</h3>
-            <button type="button" class="k-btn k-btn--sm k-btn--secondary" aria-expanded=move || shown.get().to_string()
-                disabled=query.busy on:click=move |_| {shown.update(|shown| *shown = !*shown); query.reload.run(());}>
-                {move || if shown.get() {"Hide connection"} else {"Show event connection"}}
-            </button>
+            <div class="k-inline">
+                <button type="button" class="k-btn k-btn--sm k-btn--secondary" aria-expanded=move || shown.get().to_string()
+                    disabled=query.busy on:click=move |_| {shown.update(|shown| *shown = !*shown); query.reload.run(());}>
+                    {move || if shown.get() {"Hide connection"} else {"Show event connection"}}
+                </button>
+            </div>
             <ReadError query />
             {move || query.data.get().map(|data| {
                 let url=text(&data["url"]).to_owned();
@@ -213,7 +244,7 @@ fn WaitConnection(path: String) -> impl IntoView {
                 view! {
                     <p class="k-field__hint">{format!("Event name: {}. Deadline: {}.",text(&data["event"]),date_text(&data["deadline"]))}</p>
                     {field("Event URL",view! { <input class="k-input" readonly value=url /> })}
-                    {field("Signing secret",view! { <input class="k-input" readonly type="password" autocomplete="off" value=secret /> })}
+                    <SecretField id="workflow-wait-secret" label="Signing secret" value=Signal::stored(secret) />
                     <kit::Alert tone="warn">"The secret grants permission to resume this step. Store it only in trusted integrations."</kit::Alert>
                     <p class="k-field__hint">"Send JSON with event, optional eventTime, and payload. X-Minarbot-Time is Unix time in seconds. X-Minarbot-Id is a unique delivery ID. X-Minarbot-Signature is the hexadecimal HMAC-SHA256 of time, newline, ID, newline, then the exact JSON bytes, keyed with the UTF-8 secret."</p>
                 }
