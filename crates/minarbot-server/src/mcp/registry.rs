@@ -9,7 +9,7 @@ fn secret() -> Result<String> {
     getrandom::getrandom(&mut bytes).map_err(|_| Failure::storage())?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
-const SCOPES: [&str; 21] = [
+const SCOPES: [&str; 22] = [
     "agents:read",
     "agents:profile",
     "history:read",
@@ -26,6 +26,7 @@ const SCOPES: [&str; 21] = [
     "conversations:write",
     "projects:write",
     "routines:write",
+    "workflows:write",
     "agents:message",
     "workflows:run",
     "computer:run",
@@ -136,7 +137,7 @@ pub fn mint(state: &AppState, agent: &str, turn: &str) -> Result<(String, String
     let token = secret()?;
     let db = state.database.lock().map_err(|_| Failure::storage())?;
     // The live turn owns this lease and revokes it on exit. Startup revokes orphaned sessions.
-    db.connection.execute("INSERT INTO mcp_server_tokens(id,token_hash,kind,name,agent,turn,scopes,created,request_digest) VALUES(?,?,'session','',?,?,?,?,'')",params![id,hash(&token),agent,turn,json!(["agents:read","agents:profile","agents:message","history:read","conversations:read","conversations:write","projects:read","projects:write","routines:read","routines:write","workflows:read","workflows:run","machines:read","settings:read","usage:read","skills:read","computer:read","computer:run","orchestration"]).to_string(),state.config.now()])?;
+    db.connection.execute("INSERT INTO mcp_server_tokens(id,token_hash,kind,name,agent,turn,scopes,created,request_digest) VALUES(?,?,'session','',?,?,?,?,'')",params![id,hash(&token),agent,turn,json!(["agents:read","agents:profile","agents:message","history:read","conversations:read","conversations:write","projects:read","projects:write","routines:read","routines:write","workflows:read","workflows:write","workflows:run","machines:read","settings:read","usage:read","skills:read","computer:read","computer:run","orchestration"]).to_string(),state.config.now()])?;
     Ok((id, token))
 }
 fn register_external_db(
@@ -149,7 +150,7 @@ fn register_external_db(
 ) -> Result<()> {
     db.execute(
         "INSERT INTO mcp_server_tokens(id,token_hash,kind,name,agent,turn,scopes,created,request_digest) VALUES(?,?,'session','',?,?,?,?,'') ON CONFLICT(token_hash) DO UPDATE SET id=excluded.id,agent=excluded.agent,turn=excluded.turn,revoked=NULL,created=excluded.created",
-        params![id, hash(token), agent, turn, json!(["agents:read","agents:profile","agents:message","history:read","conversations:read","conversations:write","projects:read","projects:write","routines:read","routines:write","workflows:read","workflows:run","machines:read","settings:read","usage:read","skills:read","computer:read","computer:run","orchestration"]).to_string(), created],
+        params![id, hash(token), agent, turn, json!(["agents:read","agents:profile","agents:message","history:read","conversations:read","conversations:write","projects:read","projects:write","routines:read","routines:write","workflows:read","workflows:write","workflows:run","machines:read","settings:read","usage:read","skills:read","computer:read","computer:run","orchestration"]).to_string(), created],
     )?;
     Ok(())
 }

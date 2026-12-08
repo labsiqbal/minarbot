@@ -70,7 +70,7 @@
 907 crates/minarbot-server/src/hub/node.rs
 1491 crates/minarbot-server/src/hub/tests.rs
 874 crates/minarbot-server/src/main.rs
-1311 crates/minarbot-server/src/mcp/features.rs
+1305 crates/minarbot-server/src/mcp/features.rs
 1025 crates/minarbot-server/src/tasks/execution.rs
 1053 crates/minarbot-server/src/tasks/recovery.rs
 960 crates/minarbot-server/src/turns/messaging.rs

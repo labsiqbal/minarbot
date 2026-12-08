@@ -183,7 +183,7 @@ exit 1
     Ok(())
 }
 
-const SCOPES: [&str; 21] = [
+const SCOPES: [&str; 22] = [
     "agents:read",
     "agents:profile",
     "history:read",
@@ -200,6 +200,7 @@ const SCOPES: [&str; 21] = [
     "conversations:write",
     "projects:write",
     "routines:write",
+    "workflows:write",
     "agents:message",
     "workflows:run",
     "computer:run",

@@ -1426,6 +1426,141 @@
     }
   },
   {
+    "name": "create_workflow",
+    "description": "Create a workflow definition owned by an agent. Workflows stay manual (unscheduled) until scheduled in Minarbot and can be edited in the visual Workflow Editor. Session callers default agent to themselves.",
+    "scope": "workflows:write",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
+          "maxLength": 36
+        },
+        "agent": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
+          "maxLength": 36
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "graph": {
+          "type": "object",
+          "description": "Workflow graph with entry step ID, maxSteps (1-1000), and nodes (1-64). Every node needs id ([A-Za-z0-9_-]+) and kind: agent {agent, prompt, next}, model {model, prompt, next}, parallel {branches: [{kind:agent,agent,prompt}|{kind:model,model,prompt}], next}, condition {operator:equals|contains|model, model?, value, yes, no}, approval {prompt, yes, no?}, wait {event, timeoutSeconds, next}, or output {channel?}. Every node must be reachable from entry and reach an output.",
+          "properties": {
+            "entry": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxSteps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "object"
+              }
+            },
+            "positions": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "entry",
+            "maxSteps",
+            "nodes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "requestId",
+        "name",
+        "graph"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_workflow",
+    "description": "Update an existing workflow definition, creating a new revision in version history. Read the workflow first to reuse its exact revision.",
+    "scope": "workflows:write",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
+          "maxLength": 36
+        },
+        "workflow": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
+          "maxLength": 36
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "graph": {
+          "type": "object",
+          "description": "Workflow graph with entry step ID, maxSteps (1-1000), and nodes (1-64). Every node needs id ([A-Za-z0-9_-]+) and kind: agent {agent, prompt, next}, model {model, prompt, next}, parallel {branches: [{kind:agent,agent,prompt}|{kind:model,model,prompt}], next}, condition {operator:equals|contains|model, model?, value, yes, no}, approval {prompt, yes, no?}, wait {event, timeoutSeconds, next}, or output {channel?}. Every node must be reachable from entry and reach an output.",
+          "properties": {
+            "entry": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxSteps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "nodes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {
+                "type": "object"
+              }
+            },
+            "positions": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "entry",
+            "maxSteps",
+            "nodes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "requestId",
+        "workflow",
+        "revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "start_workflow",
     "description": "Start a workflow run.",
     "scope": "workflows:run",
@@ -1685,7 +1820,7 @@
   },
   {
     "name": "list_skills",
-    "description": "List library skills or this agent’s installed skills.",
+    "description": "List library skills or this agent\u2019s installed skills.",
     "scope": "skills:read",
     "inputSchema": {
       "type": "object",
