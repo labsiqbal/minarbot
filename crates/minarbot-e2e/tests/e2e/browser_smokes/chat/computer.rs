@@ -185,6 +185,65 @@ async fn computer_popup_opens_in_app_and_browser_panel_supports_multiple_tabs() 
             targets_after == targets_before,
             "Pop out opened a browser tab: {targets_before} -> {targets_after}"
         );
+        let watch_cursor = page
+            .evaluate(
+                "getComputedStyle(document.querySelector('dialog.computer-popup-dialog .computer-viewer__canvas canvas')).cursor",
+            )
+            .await?;
+        ensure!(
+            watch_cursor == "default",
+            "watch mode cursor in popup: {watch_cursor}"
+        );
+
+        page.evaluate(
+            "Array.from(document.querySelectorAll('dialog.computer-popup-dialog .computer-viewer__actions button')).find(b => b.textContent.trim() === 'Take control')?.click()",
+        )
+        .await?;
+        until("take-control confirmation dialog", || async {
+            let ready = page
+                .evaluate(
+                    "!!document.querySelector('dialog.computer-popup-dialog dialog[aria-label=\"Take control?\"][open]')",
+                )
+                .await?;
+            Ok((ready == true).then_some(()))
+        })
+        .await?;
+        page.evaluate(
+            "document.querySelector('dialog.computer-popup-dialog dialog[aria-label=\"Take control?\"][open] button.k-btn--primary')?.click()",
+        )
+        .await?;
+        until("controlled popup viewer renders a visible cursor", || async {
+            let visible = page
+                .evaluate(
+                    "(() => { const modal = document.querySelector('dialog.computer-popup-dialog'); \
+                     const screen = modal?.querySelector('.computer-viewer__screen.is-controlled'); \
+                     const empty = modal?.querySelector('.computer-viewer__empty'); \
+                     const status = modal?.querySelector('.computer-viewer > p.sr-only[role=status]'); \
+                     const canvas = screen?.querySelector('.computer-viewer__canvas canvas'); \
+                     if (!modal || !screen || !empty?.hidden || status?.textContent !== 'Live' || !canvas) return false; \
+                     const cursor = getComputedStyle(canvas).cursor || ''; \
+                     const fallback = Array.from(modal.children).find(el => el.tagName === 'CANVAS' && el.width >= 12 && el.height >= 16); \
+                     return cursor.includes('url(') || !!fallback; })()",
+                )
+                .await?;
+            Ok((visible == true).then_some(()))
+        })
+        .await?;
+        page.click("button", "Hand back to agent").await?;
+        until("popup viewer returns to watch mode", || async {
+            let watched = page
+                .evaluate(
+                    "(() => { const modal = document.querySelector('dialog.computer-popup-dialog'); \
+                     const screen = modal?.querySelector('.computer-viewer__screen:not(.is-controlled)'); \
+                     const empty = modal?.querySelector('.computer-viewer__empty'); \
+                     const status = modal?.querySelector('.computer-viewer > p.sr-only[role=status]'); \
+                     const canvas = screen?.querySelector('.computer-viewer__canvas canvas'); \
+                     return !!empty?.hidden && status?.textContent === 'Live' && !!canvas && getComputedStyle(canvas).cursor === 'default'; })()",
+                )
+                .await?;
+            Ok((watched == true).then_some(()))
+        })
+        .await?;
 
         page.click("button", "Close popup").await?;
         until("popup modal to close", || async {

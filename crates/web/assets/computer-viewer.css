@@ -1,5 +1,6 @@
-/* noVNC measures transformed bounds once; keep the live viewer at its final size. */
-.k-dialog:has(.computer-viewer) { animation: none; }
+/* noVNC measures transformed bounds once; keep the live viewer at its final size, and avoid transforms so fixed fallback cursors stay viewport-aligned. */
+.k-dialog:has(.computer-viewer) { inset: 0; margin: auto; transform: none; translate: none; animation: none; }
+@media (max-width: 767px) { .leptos-workspace dialog.k-dialog.computer-popup-dialog:modal { animation: none; } }
 /* Desktop viewer uses one bounded shell. */
 .k-dialog:has(.computer-viewer), .computer-window { width: min(calc(100vw - 32px), 1440px); max-width: 1440px; height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); }
 .k-dialog:has(.computer-viewer) > .k-dialog__body { display: flex; flex: 1; min-height: 0; padding: 14px 16px 16px; }
@@ -33,6 +34,7 @@
 @media (prefers-reduced-motion: reduce) { .computer-viewer__status-dot.is-starting { animation: none; } }
 .computer-viewer__canvas { display: grid; place-items: center; }
 .computer-viewer__canvas canvas { display: block; max-width: 100%; max-height: 100%; }
+.computer-viewer__screen:not(.is-controlled) .computer-viewer__canvas canvas { cursor: default !important; }
 
 .computer-viewer__toolbar { flex-wrap: wrap; gap: 10px; }
 .computer-viewer__popup-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
