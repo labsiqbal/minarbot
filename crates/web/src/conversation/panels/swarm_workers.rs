@@ -135,15 +135,23 @@ pub(super) fn view(
                     {if data.workers.is_empty() {
                         view! { <div class="swarm-sub-empty">"Waiting for coordinator to spawn subagents…"</div> }.into_any()
                     } else {
+                        let inferred_parents = data.inferred_parent_map();
+                        let cards: Vec<(SwarmWorker, Option<String>)> = data
+                            .workers
+                            .iter()
+                            .take(20)
+                            .map(|w| (w.clone(), data.peer_parent_for(w, &inferred_parents)))
+                            .collect();
                         view! {
                             <div class="swarm-workers__grid">
-                                {data.workers.into_iter().take(20).map(move |worker| {
+                                {cards.into_iter().map(move |(worker, peer_parent)| {
                                     worker_card(
                                         chat,
                                         swarm_id.clone(),
                                         workspace_root.clone(),
                                         can_stop,
                                         worker,
+                                        peer_parent,
                                         stopping,
                                         trigger_stop,
                                         f_icon.clone(),
@@ -165,6 +173,7 @@ fn worker_card(
     workspace_root: String,
     can_stop: bool,
     worker: SwarmWorker,
+    peer_parent: Option<String>,
     stopping: RwSignal<HashSet<String>>,
     trigger_stop: impl Fn(String, String) + Copy + 'static,
     file_icon: String,
@@ -181,6 +190,7 @@ fn worker_card(
         .map(|b| format!("Isolation: {isolation} ({b})"))
         .unwrap_or_else(|| format!("Isolation: {isolation}"));
     let read_only = worker.read_only;
+    let wake_count = worker.wake_count;
     let stop_key = format!("{swarm_id}:{}", worker.name);
     let stop_key_label = stop_key.clone();
     let worker_name_for_stop = worker.name.clone();
@@ -203,6 +213,21 @@ fn worker_card(
                         </span>
                     </div>
                     <div class="swarm-agent__sub">
+                        {peer_parent.map(|parent| {
+                            let title = format!("Delegated by @{parent}");
+                            view! {
+                                <span class="swarm-lineage-pill" title=title>{format!("via @{parent}")}</span>
+                            }
+                        })}
+                        {(wake_count > 0).then(|| {
+                            let title = format!(
+                                "Woken {wake_count} {} by peer mentions",
+                                if wake_count == 1 { "time" } else { "times" }
+                            );
+                            view! {
+                                <span class="swarm-wake-pill" title=title>{format!("↻ {wake_count}")}</span>
+                            }
+                        })}
                         {worker.role.filter(|r| !r.trim().is_empty()).map(|role| view! {
                             <span class="swarm-agent__role">{role}</span>
                         })}

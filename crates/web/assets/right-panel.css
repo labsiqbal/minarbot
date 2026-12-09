@@ -656,6 +656,24 @@
   border: .5px solid var(--color-border-tertiary); background: var(--color-bg-subtle);
 }
 .swarm-meta-pill.is-readonly { background: var(--color-warn-bg); color: var(--color-warn-text); border-color: transparent; }
+.swarm-lineage-pill {
+  display: inline-flex; align-items: center;
+  padding: 1px 6px; border-radius: 5px;
+  border: .5px solid color-mix(in srgb, var(--color-brand) 28%, transparent);
+  background: var(--color-brand-soft);
+  color: var(--color-brand-text);
+  font: 600 10.5px/1.35 var(--font-mono-stack);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.swarm-wake-pill {
+  display: inline-flex; align-items: center;
+  padding: 1px 5px; border-radius: 5px;
+  border: .5px solid var(--color-border-tertiary);
+  background: var(--color-bg-tertiary);
+  color: var(--color-text-secondary);
+  font: 600 10.5px/1.35 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+}
 .swarm-worker-card__seq { font: 11px var(--font-mono-stack); color: var(--color-text-tertiary); font-variant-numeric: tabular-nums; }
 .swarm-stop-btn { color: var(--color-danger-text); font-size: 11.5px; height: 24px; padding-inline: 8px; }
 .swarm-stop-btn:hover { background: var(--color-danger-bg); }
@@ -890,6 +908,7 @@
 .swarm-svg-arrow.is-default { fill: color-mix(in srgb, var(--color-text-secondary) 54%, transparent); }
 .swarm-svg-arrow.is-active { fill: var(--color-brand); }
 .swarm-svg-arrow.is-broadcast { fill: color-mix(in srgb, var(--color-text-secondary) 58%, transparent); }
+.swarm-svg-arrow.is-hierarchy { fill: color-mix(in srgb, var(--color-text-secondary) 44%, transparent); }
 
 .swarm-svg-edge path {
   stroke: color-mix(in srgb, var(--color-text-secondary) 42%, transparent);

@@ -123,9 +123,19 @@ pub(super) fn view_backend_swarm(
                         </div>
                     }.into_any()
                 } else {
+                    let inferred_parents = detail.inferred_parent_map();
+                    let worker_cards: Vec<(SwarmWorker, Option<String>)> = detail
+                        .workers
+                        .iter()
+                        .take(20)
+                        .map(|w| (w.clone(), detail.peer_parent_for(w, &inferred_parents)))
+                        .collect();
                     view! {
                         <div class="swarm-roster__list">
-                            {detail.workers.into_iter().take(20).map(compact_worker_card).collect_view()}
+                            {worker_cards
+                                .into_iter()
+                                .map(|(worker, peer_parent)| compact_worker_card(worker, peer_parent))
+                                .collect_view()}
                         </div>
                     }.into_any()
                 }}
@@ -201,11 +211,12 @@ pub(super) fn view_backend_swarm(
     }
 }
 
-fn compact_worker_card(worker: SwarmWorker) -> impl IntoView {
+fn compact_worker_card(worker: SwarmWorker, peer_parent: Option<String>) -> impl IntoView {
     let status = worker.status_kind();
     let initial = avatar_initial(&worker.name);
     let hue = avatar_hue_class(&worker.name);
     let harness = worker.harness_summary();
+    let wake_count = worker.wake_count;
     view! {
         <article class="swarm-agent">
             <div class="swarm-agent__head">
@@ -222,6 +233,21 @@ fn compact_worker_card(worker: SwarmWorker) -> impl IntoView {
                         </span>
                     </div>
                     <div class="swarm-agent__sub">
+                        {peer_parent.map(|parent| {
+                            let title = format!("Delegated by @{parent}");
+                            view! {
+                                <span class="swarm-lineage-pill" title=title>{format!("via @{parent}")}</span>
+                            }
+                        })}
+                        {(wake_count > 0).then(|| {
+                            let title = format!(
+                                "Woken {wake_count} {} by peer mentions",
+                                if wake_count == 1 { "time" } else { "times" }
+                            );
+                            view! {
+                                <span class="swarm-wake-pill" title=title>{format!("↻ {wake_count}")}</span>
+                            }
+                        })}
                         {worker.role.filter(|r| !r.trim().is_empty()).map(|role| view! {
                             <span class="swarm-agent__role">{role}</span>
                         })}

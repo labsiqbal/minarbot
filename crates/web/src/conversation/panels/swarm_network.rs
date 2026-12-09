@@ -398,6 +398,9 @@ pub(super) fn view(
                                 <marker id="swarm-arrow-broadcast" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                                     <path d="M 1 1.5 L 9 5 L 1 8.5 L 2.8 5 z" class="swarm-svg-arrow is-broadcast" />
                                 </marker>
+                                <marker id="swarm-arrow-hierarchy" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="4.8" markerHeight="4.8" orient="auto-start-reverse">
+                                    <path d="M 1.2 1.8 L 8.8 5 L 1.2 8.2 L 2.8 5 z" class="swarm-svg-arrow is-hierarchy" />
+                                </marker>
                             </defs>
 
                             <g class="swarm-svg-edges">
@@ -413,7 +416,8 @@ pub(super) fn view(
                                     let active_cls = if edge.is_active { "is-active" } else { "" };
                                     let dim_cls = if dimmed { "is-dimmed" } else { "" };
                                     let marker = match edge.kind {
-                                        EdgeKind::Hierarchy => "",
+                                        EdgeKind::Hierarchy if edge.is_active => "url(#swarm-arrow-active)",
+                                        EdgeKind::Hierarchy => "url(#swarm-arrow-hierarchy)",
                                         EdgeKind::Broadcast if edge.is_active => "url(#swarm-arrow-active)",
                                         EdgeKind::Broadcast => "url(#swarm-arrow-broadcast)",
                                         EdgeKind::Direct if edge.is_active => "url(#swarm-arrow-active)",
