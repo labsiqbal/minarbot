@@ -26,13 +26,6 @@ impl Notice {
             && self.channel.as_deref().is_none_or(valid_id)
     }
 
-    pub fn conversation(&self) -> &str {
-        self.channel
-            .as_deref()
-            .or(self.thread.as_deref())
-            .unwrap_or("")
-    }
-
     fn card(&self) -> Option<String> {
         let kind = self.kind.as_deref()?;
         let request = self.request.as_deref()?;

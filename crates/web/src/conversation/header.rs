@@ -85,6 +85,24 @@ pub(super) fn header(
     });
     on_cleanup(move || keys.remove());
     let lifecycle = use_context::<crate::agent_profile::Lifecycle>();
+    let header_actions = (!channel && !embedded)
+        .then(|| {
+            let lifecycle = lifecycle?;
+            let agent = config.agent.as_ref().filter(|agent| !agent.builtin)?;
+            let scoped = match &config.machine {
+                Some(machine) => lifecycle.on_machine(machine.clone()),
+                None => lifecycle,
+            };
+            Some(crate::agent_profile::row_actions(
+                scoped,
+                agent.id.clone(),
+                agent.name.clone(),
+                agent.hidden,
+                agent.visibility_revision,
+                agent.builtin,
+            ))
+        })
+        .flatten();
     let profile_agent = config
         .agent
         .as_ref()
@@ -131,7 +149,7 @@ pub(super) fn header(
                     <span class="appearance-icon chat__pill-chev" inner_html=icons.chevron></span>
                 </summary>
                 <nav class="k-pop chat-pilot-menu__items" aria-label=format!("Menu {title}")>
-                    {project.map(|id| view! { <a class="k-menu__item" href=format!("/projects/{id}")><crate::connection_ui::Icon name="arrow-left" />"Back to project"</a> })}
+                    {project.map(|id| view! { <a class="k-menu__item" href=chat.page(&format!("/projects/{id}"))><crate::connection_ui::Icon name="arrow-left" />"Back to project"</a> })}
                     {section_settings.then(|| view! {
                         <button type="button" class="k-menu__item" on:click=move |_| {
                             if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
@@ -218,6 +236,7 @@ pub(super) fn header(
                 </nav>
             </details>
             <div class="chat__header-right">
+                {header_actions}
                 <button type="button" class="icon-btn icon-btn--bordered" aria-label="Show details"
                     title="Show details (Ctrl/Cmd+Shift+B)" aria-keyshortcuts="Control+Shift+B Meta+Shift+B"
                     hidden=move || chat.details.get() on:click=move |_| chat.set_details(true)>

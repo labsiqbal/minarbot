@@ -189,7 +189,7 @@ pub(crate) fn panel(
     archived: bool,
     cache: StoredValue<Option<Environment>>,
 ) -> impl IntoView {
-    let base = format!("/api/projects/{project}/environment");
+    let base = crate::machine_scope::api(&format!("/api/projects/{project}/environment"));
     let path = base.clone();
     let journal = Journal::new(
         format!("minarbot:project-environment:{project}"),

@@ -48,7 +48,15 @@ impl ResultTarget {
         }
         if self.view == Kind::File {
             let parts: Vec<_> = self.path.split('/').collect();
-            let attachment = matches!(parts.as_slice(), ["", "api", "agents" | "channels" | "threads", scope, "panel", "files", file] if protocol::id(scope) && protocol::id(file));
+            let attachment = matches!(
+                parts.as_slice(),
+                ["", "api", "agents" | "channels" | "threads", scope, "panel", "files", file]
+                    if protocol::id(scope) && protocol::id(file)
+            ) || matches!(
+                parts.as_slice(),
+                ["", "api", "machines", machine, "forward", "agents" | "channels" | "threads", scope, "panel", "files", file]
+                    if protocol::id(machine) && protocol::id(scope) && protocol::id(file)
+            );
             if !attachment && !valid_workspace_file_path(&self.path) {
                 return None;
             }

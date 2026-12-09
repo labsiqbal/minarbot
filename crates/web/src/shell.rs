@@ -6,8 +6,11 @@ use crate::{
 };
 use leptos::prelude::*;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use wasm_bindgen::JsCast;
 
+#[cfg(feature = "workspace")]
+pub(crate) mod agents_board;
 mod attention;
 mod phone;
 mod sidebar_rows;
@@ -18,6 +21,27 @@ pub(crate) use phone::phone_tabs;
 // Hosted Hub links the shell module without the workspace app.
 #[cfg_attr(feature = "hub", allow(unused_imports))]
 pub(crate) use workspace::WorkspaceShell;
+
+pub(crate) type RemoteProjectsMap = BTreeMap<String, Result<Projects, String>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DeviceFilter {
+    All,
+    ThisDevice,
+    Remote(String),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SelectedDevice(pub RwSignal<DeviceFilter>);
+
+#[derive(Clone, Copy)]
+pub(crate) struct PhoneProjects(pub RwSignal<bool>);
+
+pub(crate) fn machine_from_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix("/machines/")?;
+    let machine = rest.split('/').next()?;
+    crate::workspace_route::valid_id(machine).then(|| machine.to_ascii_lowercase())
+}
 
 fn start_conversation() {
     if let Ok(event) = web_sys::Event::new("minarbot:new-conversation") {
@@ -48,8 +72,6 @@ pub(crate) struct Agent {
     #[serde(default)]
     pub runnable: bool,
     #[serde(default)]
-    pub provider_available: Option<bool>,
-    #[serde(default)]
     pub revision: u64,
     #[serde(default)]
     pub avatar_revision: u64,
@@ -62,25 +84,19 @@ pub(crate) struct Agent {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct Projects {
-    projects: Vec<Project>,
+pub(crate) struct Projects {
+    pub projects: Vec<Project>,
     #[serde(default)]
-    root: String,
+    pub root: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-struct Summary {
-    agent: String,
+pub(crate) struct Summary {
+    pub agent: String,
     #[serde(default)]
-    needs_you: u32,
+    pub needs_you: u32,
     #[serde(default)]
-    preview: String,
-    #[serde(default)]
-    time: Option<String>,
-    #[serde(default)]
-    status: String,
-    #[serde(default, rename = "latestThread")]
-    latest_thread: Option<String>,
+    pub status: String,
 }
 
 #[derive(Deserialize)]
@@ -99,8 +115,8 @@ pub(crate) struct Machine {
     pub name: String,
     pub status: String,
     #[serde(default, rename = "agentCount")]
-    agent_count: Option<usize>,
-    agents: Vec<MachineAgent>,
+    pub agent_count: Option<usize>,
+    pub agents: Vec<MachineAgent>,
     #[serde(flatten)]
     pub agent_setup: agent_profile::AgentSetup,
     /// Whether that machine lets this one use its agents fully.
@@ -112,15 +128,15 @@ pub(crate) struct Machine {
 pub(crate) struct RefreshMachines(pub crate::connection_ui::UiAction);
 
 #[derive(Clone, Deserialize, PartialEq)]
-struct MachineAgent {
-    id: String,
-    name: String,
+pub(crate) struct MachineAgent {
+    pub id: String,
+    pub name: String,
     #[serde(default)]
-    role: String,
+    pub role: String,
     #[serde(default)]
-    hidden: bool,
+    pub hidden: bool,
     #[serde(default, rename = "visibilityRevision")]
-    visibility_revision: u64,
+    pub visibility_revision: u64,
 }
 
 pub(crate) fn machine_status(status: &str) -> &'static str {
@@ -183,6 +199,7 @@ fn save_preference(key: &str, value: &str) {
     }
 }
 
+#[cfg(test)]
 fn strip_block_prefix(line: &str) -> &str {
     let mut s = line.trim_start();
     loop {
@@ -220,8 +237,8 @@ fn strip_block_prefix(line: &str) -> &str {
     s
 }
 
+#[cfg(test)]
 fn plain_preview(text: &str) -> String {
-    // ponytail: strip block and inline markers; render the full Markdown only in the transcript.
     let stripped = text
         .lines()
         .map(strip_block_prefix)
@@ -235,7 +252,7 @@ fn plain_preview(text: &str) -> String {
         .join(" ")
 }
 
-/// `[label](target)` and `![alt](target)` become their label.
+#[cfg(test)]
 fn without_link_targets(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -259,49 +276,9 @@ fn without_link_targets(text: &str) -> String {
     out
 }
 
-fn relative_time(value: &str) -> String {
-    let age = js_sys::Date::now() - js_sys::Date::parse(value);
-    if !age.is_finite() {
-        return String::new();
-    }
-    let minutes = (age.max(0.0) / 60_000.0).floor() as u64;
-    if minutes < 60 {
-        format!("{}m", minutes.max(1))
-    } else if minutes < 1_440 {
-        format!("{}h", minutes / 60)
-    } else {
-        format!("{}d", minutes / 1_440)
-    }
-}
-
-/// A sidebar agent row's context menu and its keyboard shortcuts open the
-/// row's actions.
-fn agent_context_menu(event: web_sys::MouseEvent) {
-    event.prevent_default();
-    open_agent_actions(event.current_target());
-}
-
-fn agent_menu_key(event: web_sys::KeyboardEvent) {
-    if event.key() == "ContextMenu" || event.shift_key() && event.key() == "F10" {
-        event.prevent_default();
-        open_agent_actions(event.current_target());
-    }
-}
-
-fn open_agent_actions(target: Option<web_sys::EventTarget>) {
-    if let Some(button) = target
-        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-        .and_then(|row| row.query_selector(".agent-actions").ok().flatten())
-        .and_then(|button| button.dyn_into::<web_sys::HtmlElement>().ok())
-    {
-        let _ = button.focus();
-        button.click();
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::plain_preview;
+    use super::{machine_from_path, plain_preview};
 
     #[test]
     fn preview_shows_link_labels_without_targets() {
@@ -323,5 +300,19 @@ mod tests {
             plain_preview("# Heading\n> Quoted line\n- [x] Done task\n- [ ] Open task"),
             "Heading Quoted line Done task Open task"
         );
+    }
+
+    #[test]
+    fn machine_from_path_extracts_valid_machine_uuid() {
+        let id = "00000000-0000-4000-8000-000000000011";
+        assert_eq!(
+            machine_from_path(&format!("/machines/{id}/projects/p1")),
+            Some(id.to_owned())
+        );
+        assert_eq!(
+            machine_from_path(&format!("/machines/{id}/agents")),
+            Some(id.to_owned())
+        );
+        assert_eq!(machine_from_path("/agents"), None);
     }
 }

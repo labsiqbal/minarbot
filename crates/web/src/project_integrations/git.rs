@@ -32,7 +32,10 @@ struct Diff {
 }
 
 pub fn panel(project: StoredValue<String>, folder: String) -> impl IntoView {
-    let base = StoredValue::new(format!("/api/projects/{}/git", project.get_value()));
+    let base = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/projects/{}/git",
+        project.get_value()
+    )));
     let folder = StoredValue::new(encode(&folder));
     let status =
         query::<Status>(move || format!("{}?folder={}", base.get_value(), folder.get_value()));

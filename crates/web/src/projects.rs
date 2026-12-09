@@ -100,79 +100,27 @@ fn directory() -> impl Fn() -> Vec<shell::Agent> + Copy {
     }
 }
 
-#[derive(Deserialize)]
-struct FolderListing {
-    path: String,
-    parent: Option<String>,
-    folders: Vec<FolderEntry>,
-}
-
-#[derive(Deserialize)]
-struct FolderEntry {
-    name: String,
-    path: String,
-}
-
-fn folder_browser(on_select: Callback<String>, open: RwSignal<bool>) -> impl IntoView {
-    let listing = RwSignal::new(None::<Result<FolderListing, String>>);
-    let container = NodeRef::<leptos::html::Section>::new();
-    request_animation_frame(move || {
-        if let Some(el) = container.get_untracked() {
-            let options = web_sys::ScrollIntoViewOptions::new();
-            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
-            el.scroll_into_view_with_scroll_into_view_options(&options);
-        }
-    });
-    let read = move |folder: Option<String>| {
-        listing.set(None);
-        leptos::task::spawn_local(async move {
-            let mut url = "/api/project-folders".to_owned();
-            if let Some(folder) = folder {
-                if let Ok(query) = web_sys::UrlSearchParams::new() {
-                    query.set("path", &folder);
-                    url.push('?');
-                    url.push_str(&query.to_string().as_string().unwrap_or_default());
-                }
-            }
-            listing.try_set(Some(api::read(&url).await));
-        });
-    };
-    read(None);
-    view! {
-        <section class="project-browser" node_ref=container aria-label="Choose existing folder">
-            <div class="k-row-actions">
-                <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
-                    on:click=move |_| read(listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).and_then(|data| data.parent.clone())))>"Parent folder"</button>
-                <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
-                    on:click=move |_| {
-                        if let Some(folder) = listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).map(|data| data.path.clone())) {
-                            on_select.run(folder);
-                            open.set(false);
-                        }
-                    }>"Use this folder"</button>
-                <button type="button" class="k-btn k-btn--sm k-btn--secondary" on:click=move |_| open.set(false)>"Close browser"</button>
-            </div>
-            {move || listing.with(|listing| match listing {
-                None => view! { <p role="status">"Loading folders..."</p> }.into_any(),
-                Some(Err(error)) => view! { <p role="alert">{error.clone()}</p> }.into_any(),
-                Some(Ok(data)) => view! {
-                    <p class="project-path">{data.path.clone()}</p>
-                    <div class="k-card">{data.folders.iter().map(|entry| {
-                        let folder = entry.path.clone();
-                        view! { <button type="button" class="k-row k-row--button" on:click=move |_| read(Some(folder.clone()))>{entry.name.clone()}</button> }
-                    }).collect_view()}</div>
-                    {data.folders.is_empty().then(|| view! { <p class="k-field__hint">"No available subfolders."</p> })}
-                }.into_any(),
-            })}
-        </section>
-    }
-}
+pub(crate) use conversations::folder_browser_on;
+use conversations::folder_browser;
 
 fn avatar(agent: shell::Agent) -> impl IntoView {
+    avatar_on(crate::machine_scope::current().as_deref(), agent)
+}
+
+pub(crate) fn avatar_on(machine: Option<&str>, agent: shell::Agent) -> impl IntoView {
+    let src = (agent.avatar_revision > 0).then(|| {
+        crate::machine_scope::api_on(
+            machine,
+            &format!(
+                "/api/agents/{}/avatar/image?v={}",
+                agent.id, agent.avatar_revision
+            ),
+        )
+    });
     view! {
         <span class="avatar bs-avatar project-member-avatar" aria-hidden="true">
-            {if agent.avatar_revision > 0 {
-                view! { <img src=format!("/api/agents/{}/avatar/image?v={}", agent.id, agent.avatar_revision) alt="" /> }.into_any()
+            {if let Some(src) = src {
+                view! { <img src=src alt="" /> }.into_any()
             } else {
                 crate::mascot::face(&agent.name)
             }}
@@ -180,11 +128,30 @@ fn avatar(agent: shell::Agent) -> impl IntoView {
     }
 }
 
-pub fn page(id: String, error_icon: String) -> impl IntoView {
+pub fn page(machine: Option<String>, id: String, error_icon: String) -> impl IntoView {
+    provide_context(crate::machine_scope::MachineScope(machine.clone()));
+    let remote_dir = machine.as_ref().map(|_| {
+        let dir = RwSignal::new(None::<Result<shell::Directory, String>>);
+        provide_context(dir.read_only());
+        dir
+    });
+    let agents_url = StoredValue::new(
+        machine
+            .as_deref()
+            .map(|m| crate::machine_scope::api_on(Some(m), "/api/agents")),
+    );
     let project = RwSignal::new(None::<Result<Project, String>>);
-    let path = StoredValue::new(format!("/api/projects/{id}"));
+    let path = StoredValue::new(crate::machine_scope::api_on(
+        machine.as_deref(),
+        &format!("/api/projects/{id}"),
+    ));
     let error_icon = StoredValue::new(error_icon);
     let reload = move || {
+        if let (Some(dir), Some(url)) = (remote_dir, agents_url.get_value()) {
+            leptos::task::spawn_local(async move {
+                dir.try_set(Some(api::read(&url).await));
+            });
+        }
         leptos::task::spawn_local(async move {
             let result = api::read(&path.get_value()).await;
             project.try_set(Some(result));
@@ -235,8 +202,14 @@ fn overview(project: Project) -> impl IntoView {
     let editing = RwSignal::new(false);
     let browsing = RwSignal::new(false);
     let archived = project.archived;
+    let machine = StoredValue::new(crate::machine_scope::current());
     let project = StoredValue::new(project);
-    let project_url = project.with_value(|project| format!("/projects/{}", project.id));
+    let project_url = project.with_value(|project| {
+        crate::machine_scope::page_on(
+            machine.get_value().as_deref(),
+            &format!("/projects/{}", project.id),
+        )
+    });
     let current_tab = move || {
         if archived {
             return "overview";
@@ -308,7 +281,10 @@ fn overview(project: Project) -> impl IntoView {
                     if let (Some(agent), Some(id)) =
                         (thread["agent"].as_str(), thread["id"].as_str())
                     {
-                        crate::router::open(&format!("/agents/{agent}/conversations/{id}"));
+                        crate::router::open(&crate::machine_scope::page_on(
+                            machine.get_value().as_deref(),
+                            &format!("/agents/{agent}/conversations/{id}"),
+                        ));
                     }
                 }
             }))
@@ -317,7 +293,13 @@ fn overview(project: Project) -> impl IntoView {
         };
         project.with_value(|project| {
             commands.execute(
-                management::change(&project_id, project.revision, operation, body),
+                management::change_on(
+                    machine.get_value().as_deref(),
+                    &project_id,
+                    project.revision,
+                    operation,
+                    body,
+                ),
                 done,
             )
         });
@@ -445,7 +427,11 @@ fn overview(project: Project) -> impl IntoView {
     let apps_catalog = StoredValue::new(None);
     let environment_data = StoredValue::new(None);
     let items = if archived {
-        vec![management::restore_item(commands, project.get_value())]
+        vec![management::restore_item_on(
+            commands,
+            machine.get_value().as_deref(),
+            project.get_value(),
+        )]
     } else {
         vec![
             MenuItem::new(
@@ -455,7 +441,12 @@ fn overview(project: Project) -> impl IntoView {
                     edit(false);
                 }),
             ),
-            management::archive_item(commands, project.get_value(), "Archive project"),
+            management::archive_item_on(
+                commands,
+                machine.get_value().as_deref(),
+                project.get_value(),
+                "Archive project",
+            ),
         ]
     };
     view! {
@@ -654,15 +645,20 @@ fn overview(project: Project) -> impl IntoView {
                 <div class="k-section__head"><h2 class="k-section__title">"Sections"</h2>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| show("sections")>
                         <crate::connection_ui::Icon name="plus" />"New section"</button></div>
-                <div class="k-card">{project.with_value(|project| project.sections.iter().map(|section| view! {
-                    <div class="k-row is-clickable" class:project-section--archived=section.archived><a class="k-row__main" href=format!("/rooms/{}", section.id)>
+                <div class="k-card">{project.with_value(|project| project.sections.iter().map(|section| {
+                    let room_href = crate::machine_scope::page_on(
+                        machine.get_value().as_deref(),
+                        &format!("/rooms/{}", section.id),
+                    );
+                    view! {
+                    <div class="k-row is-clickable" class:project-section--archived=section.archived><a class="k-row__main" href=room_href>
                         <span class="k-row__leading" inner_html=hash.get_value()></span><span class="k-row__text">
                         <span class="k-row__title">{section.name.clone()}</span>
                         {section.archived.then(|| view! { <span class="k-row__meta">"Archived"</span> })}
                     </span><span class="k-row__chev" inner_html=chevron.get_value()></span></a>
-                    <div class="project-section__actions">{management::section_menu(commands, project.clone(), section.clone())}</div>
+                    <div class="project-section__actions">{management::section_menu_on(commands, machine.get_value(), project.clone(), section.clone())}</div>
                     </div>
-                }).collect_view())}</div>
+                }}).collect_view())}</div>
             </section>
             {conversations::section(
                 project,

@@ -1,7 +1,10 @@
-use super::{folder_browser, Project, Section as ProjectSection};
+use super::{folder_browser_on, Project, Section as ProjectSection};
 use crate::{
+    api,
     connection_ui::*,
+    machine_scope::{api_on, page_on},
     settings_recovery::{Command, Journal, UUID},
+    shell,
 };
 use leptos::prelude::*;
 use serde::Deserialize;
@@ -13,6 +16,7 @@ pub struct Commands {
     pub confirmation: Confirm,
     pub version: RwSignal<u64>,
     pub create: RwSignal<bool>,
+    pub create_machine: RwSignal<Option<String>>,
     name: RwSignal<Option<NameDialog>>,
     refresh: UiAction,
 }
@@ -25,28 +29,58 @@ struct NameDialog {
     name: String,
 }
 
+fn split_machine_api(path: &str) -> (Option<String>, String) {
+    if let Some(rest) = path.strip_prefix("/api/machines/") {
+        if let Some((machine, tail)) = rest.split_once("/forward/") {
+            return (Some(machine.to_owned()), format!("/api/{tail}"));
+        }
+    }
+    (None, path.to_owned())
+}
+
 impl Commands {
     pub fn new(refresh: UiAction) -> Self {
         Self {
             journal: Journal::new("minarbot:project-command", 160_000, |command| {
                 command.valid(
-                    &format!("^/api/projects(/{UUID}/(edit|archive|restore|delete|thread|sections(/{UUID}/edit)?))?$"),
-                    &["revision", "name", "description", "folders", "members", "confirmWrite",
-                      "agent", "folder", "codegraphEnabled", "allowInstallationApps", "confirmed", "archived", "position"],
+                    &format!(
+                        "^/api/(machines/{UUID}/forward/)?projects(/{UUID}/(edit|archive|restore|delete|thread|sections(/{UUID}/edit)?))?$"
+                    ),
+                    &[
+                        "revision",
+                        "name",
+                        "description",
+                        "folders",
+                        "members",
+                        "confirmWrite",
+                        "agent",
+                        "folder",
+                        "codegraphEnabled",
+                        "allowInstallationApps",
+                        "confirmed",
+                        "archived",
+                        "position",
+                    ],
                 )
             }),
             confirmation: Confirm::new(None),
             version: RwSignal::new(0),
             create: RwSignal::new(false),
+            create_machine: RwSignal::new(None),
             name: RwSignal::new(None),
             refresh,
         }
     }
 
+    pub fn open_create(self, machine: Option<String>) {
+        self.create_machine.set(machine);
+        self.create.set(true);
+    }
+
     pub fn execute(self, command: Command, done: Option<Callback<Value>>) {
-        let create = command.path == "/api/projects";
-        let archived = command
-            .path
+        let (target_machine, local_path) = split_machine_api(&command.path);
+        let create = local_path == "/api/projects";
+        let archived = local_path
             .strip_suffix("/archive")
             .and_then(|path| path.strip_prefix("/api/projects/"))
             .map(str::to_owned);
@@ -57,26 +91,28 @@ impl Commands {
             self.name.set(None);
             self.version.update(|version| *version += 1);
             self.refresh.run(());
+            let scope = target_machine.as_deref();
             if create {
                 self.create.set(false);
+                self.create_machine.set(None);
                 if let Some(channel) = result["channel"]
                     .as_str()
                     .filter(|id| crate::workspace_route::valid_id(id))
                 {
-                    crate::router::open(&format!("/rooms/{channel}"));
+                    crate::router::open(&page_on(scope, &format!("/rooms/{channel}")));
                 }
             }
             if archived.is_some_and(|id| {
                 let path = window().location().pathname().unwrap_or_default();
-                path == format!("/projects/{id}")
+                path == page_on(scope, &format!("/projects/{id}"))
                     || result["sections"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .any(|row| {
-                            row["id"]
-                                .as_str()
-                                .is_some_and(|section| path == format!("/rooms/{section}"))
+                            row["id"].as_str().is_some_and(|section| {
+                                path == page_on(scope, &format!("/rooms/{section}"))
+                            })
                         })
                     || result["threads"]
                         .as_array()
@@ -88,10 +124,13 @@ impl Commands {
                             else {
                                 return false;
                             };
-                            path == format!("/agents/{agent}/conversations/{thread}")
+                            path == page_on(
+                                scope,
+                                &format!("/agents/{agent}/conversations/{thread}"),
+                            )
                         })
             }) {
-                crate::router::open("/");
+                crate::router::open(&page_on(scope, "/agents"));
             }
             if let Some(done) = done {
                 done.run(result);
@@ -173,9 +212,18 @@ pub(crate) fn setup_form(agent: String, back: UiAction, skip: UiAction) -> impl 
     })
 }
 
-pub fn change(project: &str, revision: u64, operation: &str, mut body: Value) -> Command {
+pub fn change_on(
+    machine: Option<&str>,
+    project: &str,
+    revision: u64,
+    operation: &str,
+    mut body: Value,
+) -> Command {
     body["revision"] = json!(revision);
-    Command::new(format!("/api/projects/{project}/{operation}"), body)
+    Command::new(
+        api_on(machine, &format!("/api/projects/{project}/{operation}")),
+        body,
+    )
 }
 
 fn name_dialog(commands: Commands, dialog: NameDialog) -> impl IntoView {
@@ -217,25 +265,39 @@ fn name_dialog(commands: Commands, dialog: NameDialog) -> impl IntoView {
     }
 }
 
-pub fn archive_item(commands: Commands, project: Project, label: &'static str) -> MenuItem {
+pub fn archive_item_on(
+    commands: Commands,
+    machine: Option<&str>,
+    project: Project,
+    label: &'static str,
+) -> MenuItem {
+    let command = change_on(
+        machine,
+        &project.id,
+        project.revision,
+        "archive",
+        json!({"confirmed":true}),
+    );
     MenuItem::new(label, UiAction::new(move |()| {
-        let command = change(&project.id, project.revision, "archive", json!({"confirmed":true}));
+        let command = command.clone();
         confirm(commands.confirmation, format!("Archive project {}?", project.name),
             "Sections and conversations become read-only. History, members, folder settings, and files stay saved.",
             "Archive project", true, UiAction::new(move |()| commands.execute(command.clone(), None)));
     })).danger()
 }
 
-pub fn restore_item(commands: Commands, project: Project) -> MenuItem {
+pub fn restore_item_on(commands: Commands, machine: Option<&str>, project: Project) -> MenuItem {
+    let command = change_on(
+        machine,
+        &project.id,
+        project.revision,
+        "restore",
+        json!({"confirmed":true}),
+    );
     MenuItem::new(
         "Restore project",
         UiAction::new(move |()| {
-            let command = change(
-                &project.id,
-                project.revision,
-                "restore",
-                json!({"confirmed":true}),
-            );
+            let command = command.clone();
             confirm(
                 commands.confirmation,
                 format!("Restore project {}?", project.name),
@@ -248,24 +310,30 @@ pub fn restore_item(commands: Commands, project: Project) -> MenuItem {
     )
 }
 
-pub fn project_menu(commands: Commands, project: Project) -> impl IntoView {
+pub fn project_menu_on(
+    commands: Commands,
+    machine: Option<String>,
+    project: Project,
+) -> impl IntoView {
     let id = project.id.clone();
     let revision = project.revision;
+    let scope = machine.as_deref();
     let new_section = NameDialog {
-        path: format!("/api/projects/{id}/sections"),
+        path: api_on(scope, &format!("/api/projects/{id}/sections")),
         revision,
         title: "New section",
         name: String::new(),
     };
     let rename = NameDialog {
-        path: format!("/api/projects/{id}/edit"),
+        path: api_on(scope, &format!("/api/projects/{id}/edit")),
         revision,
         title: "Rename project",
         name: project.name.clone(),
     };
+    let settings_href = page_on(scope, &format!("/projects/{id}"));
     let label = format!("Menu project {}", project.name);
     let items = if project.archived {
-        vec![restore_item(commands, project)]
+        vec![restore_item_on(commands, scope, project)]
     } else {
         vec![
             MenuItem::new(
@@ -279,20 +347,22 @@ pub fn project_menu(commands: Commands, project: Project) -> impl IntoView {
             MenuItem::new(
                 "Project settings",
                 UiAction::new(move |()| {
-                    crate::router::open(&format!("/projects/{id}"));
+                    crate::router::open(&settings_href);
                 }),
             ),
-            archive_item(commands, project, "Archive"),
+            archive_item_on(commands, scope, project, "Archive"),
         ]
     };
     view! { <Menu label=label items=items disabled=move || commands.journal.locked() /> }
 }
 
-pub fn section_menu(
+pub fn section_menu_on(
     commands: Commands,
+    machine: Option<String>,
     project: Project,
     section: ProjectSection,
 ) -> impl IntoView {
+    let scope = machine.as_deref();
     let op = format!("sections/{}/edit", section.id);
     let label = format!("Menu section {} in {}", section.name, project.name);
     let active: Vec<_> = project
@@ -307,7 +377,8 @@ pub fn section_menu(
     } else {
         "Archive section"
     };
-    let command = change(
+    let command = change_on(
+        scope,
         &project.id,
         project.revision,
         &op,
@@ -336,7 +407,7 @@ pub fn section_menu(
     let mut items = Vec::new();
     if let Some(index) = index {
         let rename = NameDialog {
-            path: format!("/api/projects/{}/{op}", project.id),
+            path: api_on(scope, &format!("/api/projects/{}/{op}", project.id)),
             revision: project.revision,
             title: "Rename section",
             name: active[index].name.clone(),
@@ -353,7 +424,8 @@ pub fn section_menu(
             ("Move section down", active.get(index + 1)),
         ] {
             let cmd = neighbor.map(|row| {
-                change(
+                change_on(
+                    scope,
                     &project.id,
                     project.revision,
                     &op,
@@ -391,6 +463,53 @@ fn create_project(
     root: Signal<String>,
     setup: Option<(String, UiAction, UiAction)>,
 ) -> impl IntoView {
+    let target_machine = if setup.is_some() {
+        None
+    } else {
+        commands.create_machine.get_untracked()
+    };
+    let remote_root = RwSignal::new(String::new());
+    let remote_agents = RwSignal::new(Vec::<shell::Agent>::new());
+    if let Some(ref m) = target_machine {
+        let projects_url = api_on(Some(m), "/api/projects");
+        let agents_url = api_on(Some(m), "/api/agents");
+        leptos::task::spawn_local(async move {
+            if let Ok(value) = api::read::<Value>(&projects_url).await {
+                if let Some(path) = value["root"].as_str() {
+                    remote_root.try_set(path.to_owned());
+                }
+            }
+            if let Ok(dir) = api::read::<shell::Directory>(&agents_url).await {
+                remote_agents.try_set(dir.agents);
+            }
+        });
+    }
+    let machine = StoredValue::new(target_machine);
+    let effective_root = Signal::derive(move || {
+        if machine.with_value(Option::is_some) {
+            remote_root.get()
+        } else {
+            root.get()
+        }
+    });
+    let available_agents = Signal::derive(move || {
+        if machine.with_value(Option::is_some) {
+            remote_agents.get()
+        } else {
+            local_agents()
+        }
+    });
+    let modal_title = machine.with_value(|m| match m {
+        Some(id) => use_context::<ReadSignal<Option<Result<shell::Machines, String>>>>()
+            .and_then(|sig| sig.get_untracked())
+            .and_then(Result::ok)
+            .and_then(|list| list.machines.into_iter().find(|row| &row.id == id))
+            .map_or_else(
+                || "New project".to_owned(),
+                |row| format!("New project on {}", row.name),
+            ),
+        None => "New project".to_owned(),
+    });
     let name = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
     let folders = RwSignal::new(Vec::<Folder>::new());
@@ -405,14 +524,20 @@ fn create_project(
             .into_iter()
             .collect::<Vec<_>>(),
     );
-    let agents = scoped_agents(false, None);
     let locked = move || commands.journal.locked();
-    let close = UiAction::new(move |()| commands.create.set(false));
+    let close = UiAction::new(move |()| {
+        commands.create.set(false);
+        commands.create_machine.set(None);
+    });
     let needed = Signal::derive(move || {
-        let mut rows = agents.get();
-        rows.retain(|(id, _)| {
-            !members.with(|members| members.iter().any(|member| &member.agent == id))
-        });
+        let mut rows: Vec<(String, String)> = available_agents
+            .get()
+            .into_iter()
+            .filter(|agent| {
+                !members.with(|members| members.iter().any(|member| member.agent == agent.id))
+            })
+            .map(|agent| (agent.id, agent.name))
+            .collect();
         rows.insert(0, (String::new(), "Add member...".into()));
         rows
     });
@@ -439,7 +564,8 @@ fn create_project(
                     if folder.mode.with_untracked(|mode| mode == "new") { json!({"mode":"new"}) }
                     else { json!({"mode":"existing", "path":folder.existing.get_untracked()}) }
                 }).collect::<Vec<_>>());
-                let command = Command::new("/api/projects", json!({"name":name.get_untracked(), "description":description.get_untracked(),
+                let endpoint = api_on(machine.get_value().as_deref(), "/api/projects");
+                let command = Command::new(endpoint, json!({"name":name.get_untracked(), "description":description.get_untracked(),
                     "folders":folders, "members":members, "confirmWrite":write}));
                 if write {
                     confirm(commands.confirmation, "Grant project write access?",
@@ -478,14 +604,14 @@ fn create_project(
                                     on:click=move |_| folders.update(|rows| rows.retain(|row| row.id != id))><Icon name="close" /></button>
                             </div>
                             <Show when=move || mode.with(|mode| mode == "existing") fallback=move || view! {
-                                <p class="k-field__hint">"Creates a private folder under "<span class="project-path">{root}</span>"."</p>
+                                <p class="k-field__hint">"Creates a private folder under "<span class="project-path">{effective_root}</span>"."</p>
                             }>
                                 <label class="k-field" for=input.clone()><span class="k-field__label">{format!("Existing folder path {number}")}</span>
                                     <input id=input.clone() name=input.clone() class="k-input" required placeholder="/home/you/work/project" disabled=locked
                                         prop:value=existing on:input=move |event| existing.set(event_target_value(&event)) />
                                 </label>
                                 <div><Button label="Browse folders" size="sm" disabled=locked click=UiAction::new(move |()| browse.set(true)) /></div>
-                                <Show when=move || browse.get()>{move || folder_browser(Callback::new(move |picked| existing.set(picked)), browse)}</Show>
+                                <Show when=move || browse.get()>{move || folder_browser_on(machine.get_value(), Callback::new(move |picked| existing.set(picked)), browse)}</Show>
                             </Show>
                         </div> }
                     }).collect_view()}
@@ -506,12 +632,13 @@ fn create_project(
                             (!rows.is_empty()).then(|| view! { <div class="k-card">{rows.into_iter().map(|member| {
                                 let select_id = format!("new-project-access-{}", member.agent);
                                 let id = StoredValue::new(member.agent);
-                                let agent = super::directory()().into_iter().find(|agent| id.with_value(|id| id == &agent.id));
+                                let agent = available_agents.get().into_iter().find(|agent| id.with_value(|id| id == &agent.id));
                                 let name = agent.as_ref().map_or_else(|| "Agent".into(), |agent| agent.name.clone());
                                 let initial = Signal::stored(if member.write { "write".to_owned() } else { "read".to_owned() });
+                                let scope = machine.get_value();
                                 view! { <div class="k-row">
                                     <div class="k-row__main">
-                                        {agent.map(|agent| view! { <span class="k-row__leading">{super::avatar(agent)}</span> })}
+                                        {agent.map(|agent| view! { <span class="k-row__leading">{super::avatar_on(scope.as_deref(), agent)}</span> })}
                                         <span class="k-row__text"><span class="k-row__title">{name.clone()}</span></span></div>
                                     <div class="k-row__trailing">
                                         <span class="connection-select">
@@ -544,7 +671,7 @@ fn create_project(
     if inline {
         view! { {body}<footer class="first-run__actions">{actions()}</footer> }.into_any()
     } else {
-        view! { <Modal title="New project".into() size="lg" busy=commands.journal.busy close=close
+        view! { <Modal title=modal_title size="lg" busy=commands.journal.busy close=close
         footer=Box::new(move || actions().into_any())>{body}</Modal> }
         .into_any()
     }
@@ -562,23 +689,35 @@ struct ArchivedProject {
     revision: u64,
 }
 
-pub fn archived_projects(commands: Commands) -> impl IntoView {
-    let archive = query::<Archive>(|| "/api/projects?archived=1".into());
+pub fn archived_projects_on(
+    commands: Commands,
+    machine: Signal<Option<String>>,
+    enabled: Signal<bool>,
+) -> impl IntoView {
+    let archive = query::<Archive>(move || {
+        if !enabled.get() {
+            return String::new();
+        }
+        api_on(machine.get().as_deref(), "/api/projects?archived=1")
+    });
     Effect::new(move |previous: Option<u64>| {
         let version = commands.version.get();
-        if previous.is_some_and(|previous| previous != version) {
+        if previous.is_some_and(|previous| previous != version) && enabled.get_untracked() {
             archive.reload.run(());
         }
         version
     });
     view! {
-        <ErrorNotice error=archive.error.into() retry=archive.reload />
-        <details class="project-navigation__archive" hidden=move || archive.data.with(|data| data.as_ref().is_none_or(|data| data.projects.is_empty()))>
+        <Show when=move || enabled.get()>
+            <ErrorNotice error=archive.error.into() retry=archive.reload />
+        </Show>
+        <details class="project-navigation__archive" hidden=move || !enabled.get() || archive.data.with(|data| data.as_ref().is_none_or(|data| data.projects.is_empty()))>
             <summary class="project-navigation__new">"Archived projects"</summary>
             {move || archive.data.get().map(|data| {
+                let target = machine.get();
                 data.projects.into_iter().map(|row| {
-                    let href = format!("/projects/{}", row.id);
-                    let command = change(&row.id, row.revision, "restore", json!({"confirmed":true}));
+                    let href = page_on(target.as_deref(), &format!("/projects/{}", row.id));
+                    let command = change_on(target.as_deref(), &row.id, row.revision, "restore", json!({"confirmed":true}));
                     let label = format!("Menu project {}", row.name);
                     view! { <div class="project-navigation__header">
                         <a href=href class="project-navigation__name">{row.name.clone()}</a>

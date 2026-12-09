@@ -442,13 +442,21 @@ pub(crate) fn row_actions(
     let visibility_icon = if hidden { "eye" } else { "eye-off" };
     // A paired machine's agent has no inbox here.
     let inbox = !builtin && lifecycle.machine.with_value(Option::is_none);
-    let item_icons = if builtin {
-        vec!["edit", visibility_icon]
-    } else if inbox {
-        vec!["edit", "inbox", visibility_icon, "trash"]
-    } else {
-        vec!["edit", visibility_icon, "trash"]
-    };
+    #[cfg(feature = "workspace")]
+    let can_export = inbox;
+    #[cfg(not(feature = "workspace"))]
+    let can_export = false;
+    let mut item_icons = vec!["edit"];
+    if inbox {
+        item_icons.push("inbox");
+    }
+    item_icons.push(visibility_icon);
+    if can_export {
+        item_icons.push("download");
+    }
+    if !builtin {
+        item_icons.push("trash");
+    }
     let busy = RwSignal::new(String::new());
     let mut items = vec![MenuItem {
         label: if builtin { "AI connection" } else { "Edit" }.into(),
@@ -491,6 +499,16 @@ pub(crate) fn row_actions(
             }
         }),
     });
+    #[cfg(feature = "workspace")]
+    if inbox {
+        items.push(MenuItem {
+            label: "Export".into(),
+            danger: false,
+            action: Callback::new(move |()| {
+                lifecycle.open(DialogTarget::Export(id.get_value()));
+            }),
+        });
+    }
     if !builtin {
         items.push(MenuItem {
             label: "Delete".into(),
@@ -648,76 +666,6 @@ fn availability(
                 <Recovery journal confirm title="Not confirmed" retry=Callback::new(move |()| save()) refresh=reload />
             </div>
         </Dialog>
-    }
-}
-
-pub(crate) fn hidden_agents(
-    lifecycle: Lifecycle,
-    directory: ReadSignal<Option<Result<Directory, String>>>,
-    search: RwSignal<String>,
-) -> impl IntoView {
-    let open = RwSignal::new(false);
-    let busy = RwSignal::new(String::new());
-    let rows = Memo::new(move |_| {
-        let search = search.get().trim().to_lowercase();
-        directory.with(|data| {
-            data.as_ref()
-                .and_then(|data| data.as_ref().ok())
-                .map_or_else(Vec::new, |data| {
-                    data.agents
-                        .iter()
-                        .chain(&data.guide)
-                        .filter(|agent| {
-                            agent.hidden
-                                && format!("{} {}", agent.name, agent.role)
-                                    .to_lowercase()
-                                    .contains(&search)
-                        })
-                        .map(|agent| {
-                            (
-                                agent.id.clone(),
-                                agent.name.clone(),
-                                agent.avatar_revision,
-                                agent.visibility_revision,
-                            )
-                        })
-                        .collect()
-                })
-        })
-    });
-    view! {
-        <details class="machine-group hidden-agents" hidden=move || rows.with(Vec::is_empty)
-          open=move || open.get() || !search.with(String::is_empty)
-          on:toggle=move |event| {
-            if search.with_untracked(String::is_empty) {
-                use wasm_bindgen::JsCast;
-                if let Some(node) = event.target().and_then(|node| node.dyn_into::<web_sys::HtmlDetailsElement>().ok()) { open.set(node.open()); }
-            }
-          }>
-            <summary class="machine-group__header">
-                <span class="machine-group__chevron"><crate::connection_ui::Icon name="chevron-right" /></span>
-                <span class="machine-group__name">"Hidden"</span>
-                <span class="machine-group__count">{move || rows.with(Vec::len)}</span>
-            </summary>
-            <div class="machine-group__content"><nav aria-label="Hidden agents">
-                {move || rows.get().into_iter().map(|(id, name, avatar_revision, version)| {
-                    let src = (avatar_revision != 0).then(|| format!("/api/agents/{id}/avatar/image?v={avatar_revision}"));
-                    let face = crate::mascot::face(&name);
-                    let agent = StoredValue::new(id.clone());
-                    view! {
-                        <div class="hidden-agent-row">
-                            <a class="bot-row" aria-label=format!("Open hidden agent {name}") href=lifecycle.link(&id)>
-                                <span class="avatar bs-avatar agent-hidden-avatar" aria-hidden="true">{src.map_or_else(|| face, |src| view! { <img src=src alt="" /> }.into_any())}</span>
-                                <span class="bot-row__text"><span class="bot-row__name">{name.clone()}</span></span>
-                            </a>
-                            <Button label="Restore" aria=format!("Restore {name}") variant="ghost" size="sm"
-                              busy=move || busy.with(|value| value == &id) disabled=move || !busy.with(String::is_empty)
-                              click=Callback::new(move |()| restore(lifecycle, agent, version, busy)) />
-                        </div>
-                    }
-                }).collect_view()}</nav>
-            </div>
-        </details>
     }
 }
 
