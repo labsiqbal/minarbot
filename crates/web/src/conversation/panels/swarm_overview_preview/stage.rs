@@ -138,7 +138,9 @@ pub(in super::super) fn view_progress_card(
                             let html_for_expand = html_file.clone();
                             view! {
                                 <div class="swarm-ov-stage__pane">
-                                    <span class="swarm-ov-stage__badge">{stage_badge}</span>
+                                    <div class="swarm-ov-stage__bar">
+                                        <span class="swarm-ov-stage__badge">{stage_badge}</span>
+                                    </div>
                                     {render_milestone_snapshot(
                                         chat,
                                         &active,
@@ -149,16 +151,18 @@ pub(in super::super) fn view_progress_card(
                                     )}
                                 </div>
                                 <div class="swarm-ov-stage__pane">
-                                    <span class="swarm-ov-stage__badge is-now">
-                                        {swarm_running.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                                        {now_badge}
-                                    </span>
-                                    <button type="button" class="swarm-ov-stage__expand"
-                                        aria-label="Open deliverable in Files"
-                                        title="Open deliverable in Files"
-                                        on:click=move |_| open_workspace_file(chat, &html_for_expand)>
-                                        <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
-                                    </button>
+                                    <div class="swarm-ov-stage__bar">
+                                        <span class="swarm-ov-stage__badge is-now">
+                                            {swarm_running.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
+                                            {now_badge}
+                                        </span>
+                                        <button type="button" class="swarm-ov-stage__expand"
+                                            aria-label="Open deliverable in Files"
+                                            title="Open deliverable in Files"
+                                            on:click=move |_| open_workspace_file(chat, &html_for_expand)>
+                                            <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
+                                        </button>
+                                    </div>
                                     <iframe
                                         title="Swarm deliverable preview"
                                         sandbox="allow-scripts"
@@ -176,18 +180,20 @@ pub(in super::super) fn view_progress_card(
                                 &[("path", &html_file), ("preview", "render")],
                             );
                             view! {
-                                <span class="swarm-ov-stage__badge" class:is-now=is_latest>
-                                    {(is_latest && swarm_running).then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                                    {stage_badge}
-                                </span>
-                                {expand_btn_file.map(|rel| view! {
-                                    <button type="button" class="swarm-ov-stage__expand"
-                                        aria-label="Open deliverable in Files"
-                                        title="Open deliverable in Files"
-                                        on:click=move |_| open_workspace_file(chat, &rel)>
-                                        <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
-                                    </button>
-                                })}
+                                <div class="swarm-ov-stage__bar">
+                                    <span class="swarm-ov-stage__badge" class:is-now=is_latest>
+                                        {(is_latest && swarm_running).then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
+                                        {stage_badge}
+                                    </span>
+                                    {expand_btn_file.map(|rel| view! {
+                                        <button type="button" class="swarm-ov-stage__expand"
+                                            aria-label="Open deliverable in Files"
+                                            title="Open deliverable in Files"
+                                            on:click=move |_| open_workspace_file(chat, &rel)>
+                                            <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
+                                        </button>
+                                    })}
+                                </div>
                                 <iframe
                                     title="Swarm deliverable preview"
                                     sandbox="allow-scripts"
@@ -199,18 +205,20 @@ pub(in super::super) fn view_progress_card(
                             .into_any()
                         } else {
                             view! {
-                                <span class="swarm-ov-stage__badge" class:is-now=is_latest>
-                                    {(is_latest && swarm_running).then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                                    {stage_badge}
-                                </span>
-                                {expand_btn_file.map(|rel| view! {
-                                    <button type="button" class="swarm-ov-stage__expand"
-                                        aria-label="Open deliverable in Files"
-                                        title="Open deliverable in Files"
-                                        on:click=move |_| open_workspace_file(chat, &rel)>
-                                        <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
-                                    </button>
-                                })}
+                                <div class="swarm-ov-stage__bar">
+                                    <span class="swarm-ov-stage__badge" class:is-now=is_latest>
+                                        {(is_latest && swarm_running).then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
+                                        {stage_badge}
+                                    </span>
+                                    {expand_btn_file.map(|rel| view! {
+                                        <button type="button" class="swarm-ov-stage__expand"
+                                            aria-label="Open deliverable in Files"
+                                            title="Open deliverable in Files"
+                                            on:click=move |_| open_workspace_file(chat, &rel)>
+                                            <span class="swarm-icon" inner_html=EXPAND_STAGE_ICON></span>
+                                        </button>
+                                    })}
+                                </div>
                                 {render_milestone_snapshot(
                                     chat,
                                     &active,

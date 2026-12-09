@@ -13,18 +13,17 @@ use super::swarm_files::compact_line;
 use super::swarm_graph;
 use super::swarm_graph::{canonical_member_key, resolve_key};
 use swarm_hive_geom::{
-    apply_handoff_shift, balanced_honeycomb_angles, build_work_groups, cell_orb_offsets,
-    format_orb_tooltip, hive_event_tag, is_child_of, make_hex_cell, make_hive_flow_edge,
-    status_to_hive, worker_monogram,
+    apply_handoff_shift, balanced_honeycomb_angles, build_work_groups, cell_monograms,
+    cell_orb_offsets, format_orb_tooltip, hive_event_tag, hive_stage_metrics, is_child_of,
+    make_hex_cell, make_hive_flow_edge, status_to_hive,
 };
 
 pub(super) use swarm_hive_svg::render_hive_svg;
 
 pub(super) const HIVE_WIDTH: f64 = 760.0;
-pub(super) const HIVE_HEIGHT: f64 = 450.0;
+pub(super) const HIVE_HEIGHT: f64 = 500.0;
 pub(super) const HIVE_CENTER_X: f64 = 380.0;
-pub(super) const HIVE_CENTER_Y: f64 = 225.0;
-pub(super) const HIVE_COORD_RADIUS: f64 = 84.0;
+pub(super) const HIVE_COORD_RADIUS: f64 = 98.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HiveOrbState {
@@ -331,21 +330,17 @@ pub(super) fn build_hive_scene(
         .count();
 
     let angles = balanced_honeycomb_angles(groups.len());
-    let uses_polar_vertical = angles.iter().any(|a| (a.abs() - 90.0).abs() < 1.0);
-    let (cell_radius, cell_dist) = if uses_polar_vertical {
-        (80.0, 150.0)
-    } else {
-        (84.0, 158.0)
-    };
+    let (center_y, cell_radius, cell_dist) = hive_stage_metrics(angles);
+    let stage_center = (HIVE_CENTER_X, center_y);
 
     let mut member_cell_center: HashMap<String, (f64, f64)> = HashMap::new();
-    member_cell_center.insert(coord_key.clone(), (HIVE_CENTER_X, HIVE_CENTER_Y));
+    member_cell_center.insert(coord_key.clone(), stage_center);
     let mut cell_centers: Vec<(f64, f64)> = Vec::with_capacity(groups.len());
     for (idx, group) in groups.iter().enumerate() {
         let deg = angles.get(idx).copied().unwrap_or(-30.0);
         let rad = deg.to_radians();
         let cx = HIVE_CENTER_X + cell_dist * rad.cos();
-        let cy = HIVE_CENTER_Y + cell_dist * rad.sin();
+        let cy = center_y + cell_dist * rad.sin();
         cell_centers.push((cx, cy));
         for m in &group.members {
             member_cell_center.insert(m.clone(), (cx, cy));
@@ -353,7 +348,7 @@ pub(super) fn build_hive_scene(
     }
 
     let mut base_positions: HashMap<String, (f64, f64)> = HashMap::new();
-    base_positions.insert(coord_key.clone(), (HIVE_CENTER_X, HIVE_CENTER_Y - 19.0));
+    base_positions.insert(coord_key.clone(), (HIVE_CENTER_X, center_y - 19.0));
 
     let mut group_visible_members: Vec<(Vec<String>, usize)> = Vec::with_capacity(groups.len());
     for (idx, group) in groups.iter().enumerate() {
@@ -397,19 +392,35 @@ pub(super) fn build_hive_scene(
             .count();
         let cell_total = group.members.len();
         let (ref shown, overflow_count) = group_visible_members[idx];
-        let dense_row = shown.len() >= 5;
+        let shown_labels: Vec<String> = shown
+            .iter()
+            .map(|k| worker_map.get(k).map_or_else(|| k.clone(), |w| w.name.clone()))
+            .collect();
+        let monograms = cell_monograms(&shown_labels);
+        let mut cell_pts: Vec<(f64, f64)> = shown
+            .iter()
+            .map(|k| base_positions.get(k).copied().unwrap_or((cx, cy + 8.0)))
+            .collect();
 
         let mut orbs = Vec::with_capacity(shown.len());
-        for key in shown {
-            let (bx, by) = base_positions.get(key).copied().unwrap_or((cx, cy + 8.0));
+        for (slot_idx, key) in shown.iter().enumerate() {
+            let (bx, by) = cell_pts[slot_idx];
+            let siblings: Vec<(f64, f64)> = cell_pts
+                .iter()
+                .enumerate()
+                .filter_map(|(j, &pt)| (j != slot_idx).then_some(pt))
+                .collect();
             let is_sender = cur_sender.as_deref() == Some(key.as_str());
             let is_mentioned = cur_mentions.contains(key);
             let (x, y) = apply_handoff_shift(
                 key,
                 (bx, by),
                 (cx, cy),
-                cell_radius - 19.0,
-                14.0,
+                stage_center,
+                cell_radius - 22.0,
+                6.0,
+                Some(cy - 20.0),
+                &siblings,
                 is_sender,
                 is_mentioned,
                 cur_sender.as_deref(),
@@ -417,10 +428,11 @@ pub(super) fn build_hive_scene(
                 &base_positions,
                 &member_cell_center,
             );
+            cell_pts[slot_idx] = (x, y);
             let worker = worker_map.get(key).copied();
-            let label = worker.map_or_else(|| key.clone(), |w| w.name.clone());
-            let short_label = compact_line(&label, if dense_row { 8 } else { 10 });
-            let monogram = worker_monogram(&label);
+            let label = shown_labels[slot_idx].clone();
+            let short_label = compact_line(&label, 9);
+            let monogram = monograms[slot_idx].clone();
             let state = orb_states
                 .get(key)
                 .copied()
@@ -462,10 +474,13 @@ pub(super) fn build_hive_scene(
     let coord_is_mentioned = cur_mentions.contains(&coord_key);
     let (coord_x, coord_y) = apply_handoff_shift(
         &coord_key,
-        (HIVE_CENTER_X, 206.0),
-        (HIVE_CENTER_X, HIVE_CENTER_Y),
-        42.0,
-        10.0,
+        (HIVE_CENTER_X, center_y - 19.0),
+        stage_center,
+        stage_center,
+        46.0,
+        5.0,
+        None,
+        &[],
         coord_is_sender,
         coord_is_mentioned,
         cur_sender.as_deref(),
@@ -502,8 +517,8 @@ pub(super) fn build_hive_scene(
         "coordinator".into(),
         coord_name.clone(),
         HIVE_CENTER_X,
-        HIVE_CENTER_Y,
-        HIVE_COORD_RADIUS,
+        center_y,
+        cell_radius,
         total_done,
         total_workers,
         Vec::new(),
@@ -526,7 +541,7 @@ pub(super) fn build_hive_scene(
                     .get(target)
                     .copied()
                     .or_else(|| member_cell_center.get(target).map(|&(cx, cy)| (cx, cy, 12.0)))
-                    .unwrap_or((HIVE_CENTER_X, HIVE_CENTER_Y, 14.0));
+                    .unwrap_or((HIVE_CENTER_X, center_y, 14.0));
                 flows.push(make_hive_flow_edge(
                     sender,
                     target,

@@ -48,7 +48,7 @@ pub(super) fn draw_hive_to_canvas(
     let _ = ctx.fill_text(
         "COORDINATOR",
         hive.center_cell.cx,
-        hive.center_cell.cy - 51.0,
+        hive.center_cell.cy - 58.0,
     );
 
     let coord = &hive.coord_orb;
@@ -66,7 +66,7 @@ pub(super) fn draw_hive_to_canvas(
     let _ = ctx.fill_text(
         &compact_line(&hive.coord_name, 16),
         hive.center_cell.cx,
-        240.0,
+        hive.center_cell.cy + 16.0,
     );
 
     ctx.set_fill_style_str(
@@ -80,7 +80,7 @@ pub(super) fn draw_hive_to_canvas(
     let _ = ctx.fill_text(
         &format!("{} of {} done", hive.total_done, hive.total_workers),
         hive.center_cell.cx,
-        256.0,
+        hive.center_cell.cy + 33.0,
     );
 
     for cell in &hive.group_cells {
@@ -89,7 +89,7 @@ pub(super) fn draw_hive_to_canvas(
         ctx.set_fill_style_str(&theme.ink);
         ctx.set_font("600 10.5px system-ui, -apple-system, sans-serif");
         ctx.set_text_align("center");
-        let _ = ctx.fill_text(&compact_line(&cell.title, 16), cell.cx, cell.cy - 46.0);
+        let _ = ctx.fill_text(&compact_line(&cell.title, 16), cell.cx, cell.cy - 66.0);
 
         let complete = cell.total_count > 0 && cell.done_count == cell.total_count;
         ctx.set_fill_style_str(if complete { &theme.success } else { &theme.muted });
@@ -97,7 +97,7 @@ pub(super) fn draw_hive_to_canvas(
         let _ = ctx.fill_text(
             &format!("{}/{}", cell.done_count, cell.total_count),
             cell.cx,
-            cell.cy - 32.5,
+            cell.cy - 50.0,
         );
 
         for orb in &cell.orbs {

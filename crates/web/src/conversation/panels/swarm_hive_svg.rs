@@ -57,12 +57,12 @@ pub(in crate::conversation::panels) fn render_hive_svg(
             let title = compact_line(&cell.title, 16);
             let count_str = format!("{}/{}", cell.done_count, cell.total_count);
             let cx_str = format!("{:.1}", cell.cx);
-            let title_y = format!("{:.1}", cell.cy - 46.0);
-            let count_y = format!("{:.1}", cell.cy - 32.5);
+            let title_y = format!("{:.1}", cell.cy - 66.0);
+            let count_y = format!("{:.1}", cell.cy - 50.0);
             let overflow = cell.overflow_count;
             let ov_x = format!("{:.1}", cell.cx - 14.0);
-            let ov_y = format!("{:.1}", cell.cy + 47.0);
-            let ov_ty = format!("{:.1}", cell.cy + 57.5);
+            let ov_y = format!("{:.1}", cell.cy + 58.0);
+            let ov_ty = format!("{:.1}", cell.cy + 68.5);
             let orbs = cell.orbs.clone();
 
             view! {
@@ -284,7 +284,7 @@ pub(in crate::conversation::panels) fn render_hive_svg(
                     <text
                         class="swarm-hive-center__eyebrow"
                         x=cx_c.clone()
-                        y=format!("{:.1}", center.cy - 51.0)
+                        y=format!("{:.1}", center.cy - 58.0)
                         text-anchor="middle">
                         "COORDINATOR"
                     </text>
@@ -331,7 +331,7 @@ pub(in crate::conversation::panels) fn render_hive_svg(
                     <text
                         class="swarm-hive-center__title"
                         x=cx_c.clone()
-                        y="240.0"
+                        y=format!("{:.1}", center.cy + 16.0)
                         text-anchor="middle">
                         {coord_title}
                     </text>
@@ -342,7 +342,7 @@ pub(in crate::conversation::panels) fn render_hive_svg(
                             "swarm-hive-center__sub"
                         }
                         x=cx_c
-                        y="256.0"
+                        y=format!("{:.1}", center.cy + 33.0)
                         text-anchor="middle">
                         {coord_progress}
                     </text>

@@ -361,53 +361,49 @@ button.swarm-accent-file:focus-visible {
   }
 }
 
+.swarm-ov-stage__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 10px;
+  background: var(--color-bg-chrome);
+  border-bottom: 1px solid var(--color-border-tertiary);
+  flex: none;
+}
 .swarm-ov-stage__badge {
-  position: absolute;
-  top: 9px;
-  left: 9px;
-  z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: calc(100% - 54px);
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgb(16 17 22 / 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgb(255 255 255 / 0.14);
-  color: #F5F5F7;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text-secondary);
   font: 600 11px/1.25 var(--font-mono-stack);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  pointer-events: none;
 }
 .swarm-ov-stage__badge.is-now {
-  border-color: color-mix(in srgb, var(--color-success) 45%, rgb(255 255 255 / 0.16));
+  color: var(--color-text-primary);
 }
 .swarm-ov-stage__expand {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 27px;
-  height: 27px;
+  flex: none;
+  width: 20px;
+  height: 20px;
   padding: 0;
-  border-radius: 7px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  background: rgb(16 17 22 / 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #F5F5F7;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  transition: background-color 140ms ease, transform 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 .swarm-ov-stage__expand:hover {
-  background: rgb(34 37 48 / 0.92);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 .swarm-ov-stage__expand:active {
   transform: scale(0.95);
@@ -439,7 +435,7 @@ button.swarm-accent-file:focus-visible {
   flex-direction: column;
   gap: 10px;
   flex: 1;
-  padding: 44px 14px 14px;
+  padding: 14px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--color-brand) 11%, #14151D), #101116);
   color: #F5F5F7;
   min-width: 0;

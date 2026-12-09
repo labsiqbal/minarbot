@@ -4,7 +4,8 @@ use super::swarm_api::{SwarmEvent, SwarmWorker, WorkerStatus};
 use super::swarm_files::compact_line;
 use super::swarm_graph::canonical_member_key;
 use super::{
-    HiveAgentOrb, HiveCell, HiveFlowEdge, HiveFlowKind, HiveOrbState, HIVE_CENTER_X, HIVE_CENTER_Y,
+    HiveAgentOrb, HiveCell, HiveFlowEdge, HiveFlowKind, HiveOrbState, HIVE_COORD_RADIUS,
+    HIVE_HEIGHT,
 };
 
 pub(super) struct WorkGroupSpec {
@@ -164,37 +165,48 @@ pub(super) const fn balanced_honeycomb_angles(count: usize) -> &'static [f64] {
     }
 }
 
+pub(super) fn hive_stage_metrics(angles: &[f64]) -> (f64, f64, f64) {
+    let has_north = angles.iter().any(|&a| (a + 90.0).abs() < 1.0);
+    let has_south = angles.iter().any(|&a| (a - 90.0).abs() < 1.0);
+    match (has_north, has_south) {
+        (false, true) => (204.0, HIVE_COORD_RADIUS, 184.0),
+        (true, false) => (HIVE_HEIGHT - 204.0, HIVE_COORD_RADIUS, 184.0),
+        (true, true) => (HIVE_HEIGHT * 0.5, 86.0, 164.0),
+        (false, false) => (HIVE_HEIGHT * 0.5, HIVE_COORD_RADIUS, 184.0),
+    }
+}
+
 pub(super) fn cell_orb_offsets(count: usize, has_overflow: bool) -> Vec<(f64, f64)> {
-    let lift = if has_overflow { -5.0 } else { 0.0 };
+    let lift = if has_overflow { -3.0 } else { 0.0 };
     match count {
         0 => Vec::new(),
         1 => vec![(0.0, 8.0 + lift)],
-        2 => vec![(-25.0, 8.0 + lift), (25.0, 8.0 + lift)],
+        2 => vec![(-36.0, 8.0 + lift), (36.0, 8.0 + lift)],
         3 => vec![
-            (0.0, -7.0 + lift),
-            (-27.0, 25.0 + lift),
-            (27.0, 25.0 + lift),
+            (0.0, -14.0 + lift),
+            (-36.0, 30.0 + lift),
+            (36.0, 30.0 + lift),
         ],
         4 => vec![
-            (-23.0, -8.0 + lift),
-            (23.0, -8.0 + lift),
-            (-23.0, 26.0 + lift),
-            (23.0, 26.0 + lift),
+            (-36.0, -14.0 + lift),
+            (36.0, -14.0 + lift),
+            (-36.0, 31.0 + lift),
+            (36.0, 31.0 + lift),
         ],
         5 => vec![
-            (-22.0, -9.0 + lift),
-            (22.0, -9.0 + lift),
-            (-35.0, 25.0 + lift),
-            (0.0, 27.0 + lift),
-            (35.0, 25.0 + lift),
+            (-36.0, -14.0 + lift),
+            (36.0, -14.0 + lift),
+            (-48.0, 23.0 + lift),
+            (0.0, 35.0 + lift),
+            (48.0, 23.0 + lift),
         ],
         _ => vec![
-            (-35.0, -9.0 + lift),
-            (0.0, -9.0 + lift),
-            (35.0, -9.0 + lift),
-            (-35.0, 25.0 + lift),
-            (0.0, 27.0 + lift),
-            (35.0, 25.0 + lift),
+            (-48.0, -11.0 + lift),
+            (0.0, -15.0 + lift),
+            (48.0, -11.0 + lift),
+            (-48.0, 26.0 + lift),
+            (0.0, 35.0 + lift),
+            (48.0, 26.0 + lift),
         ],
     }
 }
@@ -204,8 +216,11 @@ pub(super) fn apply_handoff_shift(
     key: &str,
     base: (f64, f64),
     cell_center: (f64, f64),
+    stage_center: (f64, f64),
     max_radial: f64,
     shift_px: f64,
+    min_y: Option<f64>,
+    siblings: &[(f64, f64)],
     is_sender: bool,
     is_mentioned: bool,
     cur_sender: Option<&str>,
@@ -221,7 +236,7 @@ pub(super) fn apply_handoff_shift(
             if key == "coordinator" {
                 None
             } else {
-                Some((HIVE_CENTER_X, HIVE_CENTER_Y))
+                Some(stage_center)
             }
         } else {
             let mut sx = 0.0;
@@ -257,17 +272,36 @@ pub(super) fn apply_handoff_shift(
     if dist < 16.0 {
         return base;
     }
-    let step = shift_px.min(dist * 0.35);
-    let mut nx = base.0 + (dx / dist) * step;
-    let mut ny = base.1 + (dy / dist) * step;
-    let rdx = nx - cell_center.0;
-    let rdy = ny - cell_center.1;
-    let rdist = rdx.hypot(rdy);
-    if rdist > max_radial && rdist > 1.0 {
-        nx = cell_center.0 + (rdx / rdist) * max_radial;
-        ny = cell_center.1 + (rdy / rdist) * max_radial;
+    let max_step = shift_px.min(dist * 0.35);
+    let ux = dx / dist;
+    let uy = dy / dist;
+
+    for frac in [1.0, 0.75, 0.5, 0.25] {
+        let mut nx = base.0 + ux * (max_step * frac);
+        let mut ny = base.1 + uy * (max_step * frac);
+        if let Some(floor_y) = min_y {
+            if ny < floor_y {
+                ny = floor_y;
+            }
+        }
+        let rdx = nx - cell_center.0;
+        let rdy = ny - cell_center.1;
+        let rdist = rdx.hypot(rdy);
+        if rdist > max_radial && rdist > 1.0 {
+            nx = cell_center.0 + (rdx / rdist) * max_radial;
+            ny = cell_center.1 + (rdy / rdist) * max_radial;
+        }
+        if min_y.is_some_and(|floor_y| ny < floor_y) {
+            continue;
+        }
+        let clear = siblings
+            .iter()
+            .all(|&(sx, sy)| (nx - sx).hypot(ny - sy) >= 36.0);
+        if clear {
+            return (nx, ny);
+        }
     }
-    (nx, ny)
+    base
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -379,6 +413,66 @@ fn clip_circle(center: (f64, f64), toward: (f64, f64), r: f64) -> (f64, f64) {
     (center.0 + vx * t, center.1 + vy * t)
 }
 
+pub(super) fn cell_monograms(labels: &[String]) -> Vec<String> {
+    let mut monos: Vec<String> = labels.iter().map(|l| worker_monogram(l)).collect();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for m in &monos {
+        *counts.entry(m.clone()).or_insert(0) += 1;
+    }
+    for (idx, label) in labels.iter().enumerate() {
+        if counts.get(&monos[idx]).copied().unwrap_or(0) > 1 {
+            let alt = first_word_monogram(label);
+            if alt.len() == 2 {
+                monos[idx] = alt;
+            }
+        }
+    }
+    let mut counts2: HashMap<String, usize> = HashMap::new();
+    for m in &monos {
+        *counts2.entry(m.clone()).or_insert(0) += 1;
+    }
+    for (idx, label) in labels.iter().enumerate() {
+        if counts2.get(&monos[idx]).copied().unwrap_or(0) > 1 {
+            if let Some(alt2) = second_word_second_char_monogram(label) {
+                if !monos.contains(&alt2) {
+                    monos[idx] = alt2;
+                }
+            }
+        }
+    }
+    monos
+}
+
+fn first_word_monogram(name: &str) -> String {
+    let first = name
+        .split(['-', '_', ' '])
+        .find(|s| !s.is_empty())
+        .unwrap_or(name);
+    first
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(2)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn second_word_second_char_monogram(name: &str) -> Option<String> {
+    let parts: Vec<&str> = name
+        .split(['-', '_', ' '])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() >= 2 {
+        let c1 = parts[0].chars().find(|c| c.is_ascii_alphanumeric())?;
+        let c2 = parts[1]
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .nth(1)?;
+        Some(format!("{}{}", c1.to_ascii_uppercase(), c2.to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
 pub(super) fn worker_monogram(name: &str) -> String {
     let parts: Vec<&str> = name
         .split(['-', '_', ' '])
@@ -468,5 +562,57 @@ pub(super) const fn status_to_hive(status: WorkerStatus) -> HiveOrbState {
         WorkerStatus::Done => HiveOrbState::Done,
         WorkerStatus::Failed => HiveOrbState::Failed,
         WorkerStatus::Stopped => HiveOrbState::Stopped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disambiguates_colliding_cell_monograms_and_enforces_orb_clearance(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let monos = cell_monograms(&[
+            "dsp-lead".to_owned(),
+            "synth-core".to_owned(),
+            "seq-controls".to_owned(),
+        ]);
+        assert_eq!(monos, vec!["DL", "SY", "SE"]);
+
+        for count in 1..=6 {
+            for overflow in [false, true] {
+                let slots = cell_orb_offsets(count, overflow);
+                assert!(slots.iter().all(|&(_, oy)| oy >= -18.0));
+                for (i, &a) in slots.iter().enumerate() {
+                    for &b in &slots[i + 1..] {
+                        let d = (a.0 - b.0).hypot(a.1 - b.1);
+                        assert!(d >= 36.0, "count={count} overflow={overflow} d={d:.1}");
+                    }
+                }
+            }
+        }
+
+        // Leaning upward toward (380, 50) clamps at cy - 20 and avoids 36px sibling collision.
+        let mut base_positions = HashMap::new();
+        base_positions.insert("target".to_owned(), (380.0, 50.0));
+        let mentions: HashSet<String> = ["target".to_owned()].into_iter().collect();
+        let (_, ny) = apply_handoff_shift(
+            "ui-lead",
+            (200.0, 100.0 - 16.0),
+            (200.0, 100.0),
+            (380.0, 204.0),
+            76.0,
+            6.0,
+            Some(100.0 - 20.0),
+            &[(200.0, 100.0 + 30.0)],
+            true,
+            false,
+            Some("ui-lead"),
+            &mentions,
+            &base_positions,
+            &HashMap::new(),
+        );
+        assert!(ny >= 80.0, "expected ny >= cy - 20 (80.0), got {ny:.1}");
+        Ok(())
     }
 }
