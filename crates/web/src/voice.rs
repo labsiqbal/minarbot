@@ -1,4 +1,4 @@
-use crate::general::{Row, Section, Switch};
+use crate::general::{Section, Switch};
 use crate::speech::{self, key, ENABLED, VOICE};
 use leptos::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
@@ -14,9 +14,6 @@ fn voices(engine: &SpeechSynthesis) -> impl Iterator<Item = SpeechSynthesisVoice
 }
 
 pub fn settings() -> impl IntoView {
-    let info_icon = use_context::<crate::shell::Icons>()
-        .map(|icons| icons.info)
-        .unwrap_or_default();
     let voice_icon = use_context::<crate::shell::Icons>()
         .map(|icons| icons.voice)
         .unwrap_or_default();
@@ -141,13 +138,16 @@ pub fn settings() -> impl IntoView {
         <div hidden=move || options.with(Vec::is_empty)>
             <Section title="Voice">
                 <div class="k-card">
-                    <Row title="Read aloud">
-                        <button type="button" class="k-icon-btn" aria-label="About read aloud" title="Adds Listen to replies. Local voices only.">
-                            <span class="appearance-icon" inner_html=info_icon.clone()></span>
-                        </button>
-                        <Switch label="Read aloud" checked=Signal::derive(move || current.with(|value| value.0))
-                            disabled=Signal::derive(|| false) on_change=move |enabled| save(ENABLED, if enabled { "true" } else { "false" }) />
-                    </Row>
+                    <div class="k-row">
+                        <div class="k-row__main"><span class="k-row__text">
+                            <span class="k-row__title">"Read aloud"</span>
+                            <span class="k-row__meta">"Adds a Listen action to agent replies using local browser voices."</span>
+                        </span></div>
+                        <span class="k-row__trailing">
+                            <Switch label="Read aloud" checked=Signal::derive(move || current.with(|value| value.0))
+                                disabled=Signal::derive(|| false) on_change=move |enabled| save(ENABLED, if enabled { "true" } else { "false" }) />
+                        </span>
+                    </div>
                     <div class="k-row" hidden=move || !current.with(|value| value.0)>
                         <div class="k-row__main"><span class="k-row__text">
                             <span class="k-row__title"><label for="local-voice">"Voice"</label></span>

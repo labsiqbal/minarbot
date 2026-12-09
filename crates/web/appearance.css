@@ -73,8 +73,6 @@ dialog.k-dialog:modal { overflow: visible; }
 .leptos-workspace .project-home a { text-decoration: none; }
 .first-run .connection-select select:disabled { opacity: 1; }
 .first-run .connection-select .k-select__chev { right: 12px; }
-.leptos-workspace .project-navigation__chevron { display: flex; color: var(--color-ink); }
-.project-navigation__chevron svg { width: 14px; height: 14px; }
 .leptos-workspace .project-navigation__name .lucide { flex-shrink: 0; color: var(--color-text-secondary); }
 .leptos-workspace .project-navigation__header [aria-haspopup="menu"] .lucide-ellipsis { width: 15px; height: 15px; }
 .leptos-workspace .project-navigation__section .lucide-ellipsis { width: 14px; height: 14px; }
@@ -188,11 +186,8 @@ dialog.k-dialog:modal { overflow: visible; }
 .memory-view .system-menu > button:focus-visible { background: var(--color-bg-hover); }
 .memory-summary { max-height: 280px; }
 
-.leptos-workspace .project-navigation__name:is(a) { color: inherit; }
+.leptos-workspace .project-navigation__name:is(a, button) { color: var(--color-ink); }
 .leptos-workspace .project-navigation__name svg { flex-shrink: 0; color: var(--color-text-secondary); }
-.leptos-workspace .project-navigation__header > .k-icon-btn:first-child { color: var(--color-ink); }
-.project-navigation__header > .k-icon-btn:first-child > span { display: flex; }
-.project-navigation__header > .k-icon-btn:first-child svg { width: 14px; height: 14px; }
 .bs-root.bs-set3-environment > .k-page-head { padding-right: 40px; }
 .bs-root.bs-set3-environment :is(.k-row__title, .k-row__meta) { white-space: normal; overflow-wrap: anywhere; }
 

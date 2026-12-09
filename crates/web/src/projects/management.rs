@@ -337,18 +337,18 @@ pub fn project_menu_on(
     } else {
         vec![
             MenuItem::new(
+                "Open project",
+                UiAction::new(move |()| {
+                    crate::router::open(&settings_href);
+                }),
+            ),
+            MenuItem::new(
                 "New section",
                 UiAction::new(move |()| commands.name.set(Some(new_section.clone()))),
             ),
             MenuItem::new(
                 "Rename",
                 UiAction::new(move |()| commands.name.set(Some(rename.clone()))),
-            ),
-            MenuItem::new(
-                "Project settings",
-                UiAction::new(move |()| {
-                    crate::router::open(&settings_href);
-                }),
             ),
             archive_item_on(commands, scope, project, "Archive"),
         ]
@@ -689,50 +689,66 @@ struct ArchivedProject {
     revision: u64,
 }
 
-pub fn archived_projects_on(
-    commands: Commands,
-    machine: Signal<Option<String>>,
-    enabled: Signal<bool>,
-) -> impl IntoView {
+pub fn archived_projects_section() -> impl IntoView {
+    let Some(commands) = use_context::<Commands>() else {
+        return ().into_any();
+    };
+    let machine = StoredValue::new(crate::machine_scope::current());
     let archive = query::<Archive>(move || {
-        if !enabled.get() {
-            return String::new();
-        }
-        api_on(machine.get().as_deref(), "/api/projects?archived=1")
+        machine.with_value(|m| api_on(m.as_deref(), "/api/projects?archived=1"))
     });
     Effect::new(move |previous: Option<u64>| {
         let version = commands.version.get();
-        if previous.is_some_and(|previous| previous != version) && enabled.get_untracked() {
+        if previous.is_some_and(|previous| previous != version) {
             archive.reload.run(());
         }
         version
     });
     view! {
-        <Show when=move || enabled.get()>
+        <crate::general::Section title="Archived projects">
             <ErrorNotice error=archive.error.into() retry=archive.reload />
-        </Show>
-        <details class="project-navigation__archive" hidden=move || !enabled.get() || archive.data.with(|data| data.as_ref().is_none_or(|data| data.projects.is_empty()))>
-            <summary class="project-navigation__new">"Archived projects"</summary>
             {move || archive.data.get().map(|data| {
-                let target = machine.get();
-                data.projects.into_iter().map(|row| {
-                    let href = page_on(target.as_deref(), &format!("/projects/{}", row.id));
-                    let command = change_on(target.as_deref(), &row.id, row.revision, "restore", json!({"confirmed":true}));
-                    let label = format!("Menu project {}", row.name);
-                    view! { <div class="project-navigation__header">
-                        <a href=href class="project-navigation__name">{row.name.clone()}</a>
-                        <Menu label=label disabled=move || commands.journal.locked() items=vec![
-                            MenuItem::new("Restore project", UiAction::new(move |()| {
-                                confirm(commands.confirmation, format!("Restore project {}?", row.name),
-                                    "The project returns to the sidebar.", "Restore project", false, UiAction::new({
-                                        let command = command.clone();
-                                        move |()| commands.execute(command.clone(), None)
-                                    }));
-                            }))
-                        ] />
-                    </div> }
-                }).collect_view().into_any()
+                if data.projects.is_empty() {
+                    view! {
+                        <div class="k-card">
+                            <div class="k-row">
+                                <div class="k-row__main">
+                                    <span class="k-row__text">
+                                        <span class="k-row__title">"No archived projects"</span>
+                                        <span class="k-row__meta">"Archived projects stay read-only and can be restored here at any time."</span>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    }.into_any()
+                } else {
+                    let scope = machine.get_value();
+                    view! {
+                        <div class="k-card">
+                            {data.projects.into_iter().map(|row| {
+                                let href = page_on(scope.as_deref(), &format!("/projects/{}", row.id));
+                                let restore_cmd = change_on(scope.as_deref(), &row.id, row.revision, "restore", json!({"confirmed":true}));
+                                let aria = format!("Restore project {}", row.name);
+                                view! {
+                                    <div class="k-row is-clickable">
+                                        <button type="button" class="k-row__main" on:click=move |_| crate::router::open(&href)>
+                                            <span class="k-row__text">
+                                                <span class="k-row__title">{row.name}</span>
+                                                <span class="k-row__meta">"Archived · Read-only"</span>
+                                            </span>
+                                        </button>
+                                        <span class="k-row__trailing">
+                                            <Button label="Restore" aria=aria size="sm" variant="secondary"
+                                                disabled=move || commands.journal.locked()
+                                                click=UiAction::new(move |()| commands.execute(restore_cmd.clone(), None)) />
+                                        </span>
+                                    </div>
+                                }
+                            }).collect_view()}
+                        </div>
+                    }.into_any()
+                }
             })}
-        </details>
-    }
+        </crate::general::Section>
+    }.into_any()
 }

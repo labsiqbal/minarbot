@@ -135,10 +135,20 @@ select.k-input::picker-icon, select.k-select::picker-icon, .connection-select se
 .k-card { display: flex; flex-direction: column; padding: 4px; border-radius: 14px; background: var(--color-bg-chrome); border: 0.5px solid var(--color-border-tertiary); }
 .k-row { display: flex; align-items: center; gap: 4px; min-height: 52px; border-radius: 10px; }
 .k-row + .k-row { box-shadow: var(--color-border-tertiary) 0 -0.5px 0; }
-.k-row:hover + .k-row, .k-row:hover { box-shadow: none; }
+.k-row.is-clickable:hover,
+.k-row:has(> button.k-row__main:not(:disabled)):hover,
+.k-row:has(> a.k-row__main):hover { background: var(--color-bg-hover); box-shadow: none; }
+.k-row.is-clickable:hover + .k-row,
+.k-row:has(> button.k-row__main:not(:disabled)):hover + .k-row,
+.k-row:has(> a.k-row__main):hover + .k-row { box-shadow: none; }
 .k-row__main { display: flex; align-items: center; gap: 12px; flex: 1 1 0; min-width: 0; min-height: 52px; padding: 8px 10px; border-radius: 10px; text-align: left; }
-button.k-row__main:hover:not(:disabled) { background: var(--color-bg-hover); }
+button.k-row__main:hover:not(:disabled),
+a.k-row__main:hover { background: transparent; }
 button.k-row__main:disabled { cursor: default; }
+.k-row:hover .k-row__trailing :is(.k-btn--ghost, .k-icon-btn):hover:not(:disabled) {
+  background: var(--color-bg-active);
+  color: var(--color-ink);
+}
 .k-row__leading { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px; background: var(--color-brand-soft); color: var(--color-brand-text); }
 .k-row__leading:has(.bs-avatar) { border-radius: 50%; background: transparent; }
 .k-row__text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }

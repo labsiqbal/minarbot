@@ -285,7 +285,6 @@ fn render_project_item(
     notices: Option<&Vec<attention::Notice>>,
     route_path: impl Fn() -> String + Copy + Send + 'static,
     project_commands: Commands,
-    chevron_icon: StoredValue<String>,
     folder_icon: StoredValue<String>,
     open_icon: StoredValue<String>,
     section_icon: StoredValue<String>,
@@ -367,17 +366,13 @@ fn render_project_item(
         expanded.set(show);
         key.with_value(|key| save_preference(key, if show { "open" } else { "closed" }));
     };
-    let name = project.name.clone();
     Some(
         view! {
             <div class="project-navigation__project">
                 <div class="project-navigation__header" class:is-selected=current>
-                    <button class="k-icon-btn" type="button" aria-expanded=move || if open() { "true" } else { "false" }
-                        aria-label=move || format!("{} project {name}", if open() { "Collapse" } else { "Expand" })
-                        on:click=move |_| change(!expanded.get_untracked())>
-                        <span class="project-navigation__chevron" class:is-open=open inner_html=chevron_icon.get_value()></span>
-                    </button>
-                    <a class="project-navigation__name" href=path aria-current=current.then_some("page")
+                    <button type="button" class="project-navigation__name"
+                        aria-expanded=move || if open() { "true" } else { "false" }
+                        on:click=move |_| change(!expanded.get_untracked())
                         on:keydown=move |event: web_sys::KeyboardEvent| match event.key().as_str() {
                             "ArrowRight" => { event.prevent_default(); change(true); }
                             "ArrowLeft" => { event.prevent_default(); change(false); }
@@ -388,7 +383,7 @@ fn render_project_item(
                         {machine_name.map(|device| view! {
                             <span class="project-navigation__device" title=format!("On {device}")>{device.clone()}</span>
                         })}
-                    </a>
+                    </button>
                     {management::project_menu_on(project_commands, machine_id, project)}
                 </div>
                 <div class="project-navigation__sections" hidden=move || !open()>
@@ -415,7 +410,6 @@ pub(super) fn project_rows(
     retry: impl Fn() + Copy + Send + 'static,
     route_path: impl Fn() -> String + Copy + Send + 'static,
     project_commands: Commands,
-    chevron_icon: StoredValue<String>,
     folder_icon: StoredValue<String>,
     open_icon: StoredValue<String>,
     section_icon: StoredValue<String>,
@@ -480,7 +474,6 @@ pub(super) fn project_rows(
                                 notices.as_ref(),
                                 route_path,
                                 project_commands,
-                                chevron_icon,
                                 folder_icon,
                                 open_icon,
                                 section_icon,
@@ -549,7 +542,6 @@ pub(super) fn project_rows(
                             notices.as_ref(),
                             route_path,
                             project_commands,
-                            chevron_icon,
                             folder_icon,
                             open_icon,
                             section_icon,

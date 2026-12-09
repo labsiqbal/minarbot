@@ -1,5 +1,8 @@
 .conversation-row { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
 .conversation-row.is-current { background: var(--color-bg-active); }
+.conversation-row:not(.is-current):hover { background: var(--color-bg-hover); }
 .conversation-row > .panel-row { flex: 1 1 0; min-width: 0; height: auto; min-height: 36px; }
+.conversation-row > .panel-row--link:hover { background: transparent; }
 .conversation-row > .k-icon-btn { flex-shrink: 0; width: 28px; height: 28px; margin-right: 4px; }
+.conversation-row > .k-icon-btn:hover:not(:disabled) { background: var(--color-bg-active); color: var(--color-ink); }
 .conversation-row .panel-row__title { overflow: hidden; text-overflow: ellipsis; }

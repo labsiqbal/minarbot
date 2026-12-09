@@ -280,55 +280,71 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
     });
 
     view! {
-        <section class="k-card k-stack" aria-label="Background model">
-            <Section title="Background model"
-                actions=Box::new(move || view! {
-                    <Switch label="Route background memory, summaries, and routing to a dedicated provider".to_owned()
-                        checked=enabled disabled=busy
-                        change=Callback::new(move |on| { notice.set(String::new()); enabled.set(on); }) />
-                }.into_any())>
-                <p class="k-field__hint">"Offload memory extraction, conversation compaction, and routing to a local or OpenAI-compatible endpoint so primary Codex, Claude Code, and Antigravity sessions keep their interactive quota."</p>
-                <div class="k-grid-2">
-                    <label class="k-field">
-                        <span class="k-field__label">"Background provider"</span>
-                        <span class="connection-select">
-                            <select class="k-input" prop:value=instance_id
-                                on:change=move |ev| { notice.set(String::new()); instance_id.set(event_target_value(&ev)); }>
-                                <option value="">"Choose a provider…"</option>
-                                <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
-                                    let pid = p.id.clone();
-                                    let selected = move || instance_id.with(|cur| cur == &pid);
-                                    let kind_name = super::kind_label(&p.kind);
-                                    let label = if p.display_name.eq_ignore_ascii_case(kind_name) {
-                                        p.display_name.clone()
-                                    } else {
-                                        format!("{} ({kind_name})", p.display_name)
-                                    };
-                                    view! { <option value=p.id.clone() selected=selected>{label}</option> }
-                                } />
-                            </select>
-                            <span class="k-select__chev" aria-hidden="true"><Icon name="chevron-down" /></span>
+        <Section title="Background model">
+            <div class="k-card">
+                <div class="k-row provider-bg-row">
+                    <div class="k-row__main">
+                        <span class="k-row__text">
+                            <span class="k-row__title">"Use a dedicated background model"</span>
+                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota."</span>
                         </span>
-                    </label>
-                    <label class="k-field">
-                        <span class="k-field__label">"Background model ID"</span>
-                        <input class="k-input" list="background-provider-models" placeholder="Select or type a model ID"
-                            prop:value=model
-                            on:input=move |ev| { notice.set(String::new()); model.set(event_target_value(&ev)); } />
-                        <datalist id="background-provider-models">
-                            <For each=move || models.data.with(|d| d.as_ref().map(|m| m.models.clone()).unwrap_or_default())
-                                key=|m| m.clone()
-                                children=move |m| view! { <option value=m></option> } />
-                        </datalist>
-                    </label>
+                    </div>
+                    <span class="k-row__trailing">
+                        <Switch label="Use a dedicated background model".to_owned()
+                            checked=enabled disabled=busy
+                            change=Callback::new(move |on| {
+                                notice.set(String::new());
+                                error.set(String::new());
+                                enabled.set(on);
+                                if !on && bg.data.with_untracked(|d| d.as_ref().is_some_and(|d| d.enabled)) {
+                                    save.run(());
+                                }
+                            }) />
+                    </span>
                 </div>
-                <ErrorNotice error=error.into() />
-                <div class="provider-detail-footer">
-                    <span role="status">{notice}</span>
-                    <Button label="Save background model" variant="primary" click=save busy=busy />
+                <div class="provider-bg-config" hidden=move || !enabled.get()>
+                    <div class="k-grid-2">
+                        <label class="k-field">
+                            <span class="k-field__label">"Background provider"</span>
+                            <span class="connection-select">
+                                <select class="k-input k-select" prop:value=instance_id
+                                    on:change=move |ev| { notice.set(String::new()); instance_id.set(event_target_value(&ev)); }>
+                                    <option value="">"Choose a provider…"</option>
+                                    <For each=move || eligible.get() key=|p| p.id.clone() children=move |p| {
+                                        let pid = p.id.clone();
+                                        let selected = move || instance_id.with(|cur| cur == &pid);
+                                        let kind_name = super::kind_label(&p.kind);
+                                        let label = if p.display_name.eq_ignore_ascii_case(kind_name) {
+                                            p.display_name.clone()
+                                        } else {
+                                            format!("{} ({kind_name})", p.display_name)
+                                        };
+                                        view! { <option value=p.id.clone() selected=selected>{label}</option> }
+                                    } />
+                                </select>
+                                <span class="k-select__chev" aria-hidden="true"><Icon name="chevron-down" /></span>
+                            </span>
+                        </label>
+                        <label class="k-field">
+                            <span class="k-field__label">"Background model ID"</span>
+                            <input class="k-input" list="background-provider-models" placeholder="Select or type a model ID"
+                                prop:value=model
+                                on:input=move |ev| { notice.set(String::new()); model.set(event_target_value(&ev)); } />
+                            <datalist id="background-provider-models">
+                                <For each=move || models.data.with(|d| d.as_ref().map(|m| m.models.clone()).unwrap_or_default())
+                                    key=|m| m.clone()
+                                    children=move |m| view! { <option value=m></option> } />
+                            </datalist>
+                        </label>
+                    </div>
+                    <div class="provider-bg-footer">
+                        <span role="status" class="provider-bg-status">{notice}</span>
+                        <Button label="Save background model" variant="primary" size="sm" click=save busy=busy />
+                    </div>
                 </div>
-            </Section>
-        </section>
+            </div>
+            <ErrorNotice error=error.into() />
+        </Section>
     }
 }
 

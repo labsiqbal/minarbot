@@ -132,9 +132,6 @@ struct ConversationSettings {
 }
 
 fn conversations(error_icon: String) -> impl IntoView {
-    let info_icon = use_context::<crate::shell::Icons>()
-        .map(|icons| icons.info)
-        .unwrap_or_default();
     let archive = RwSignal::new(None);
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -169,15 +166,20 @@ fn conversations(error_icon: String) -> impl IntoView {
     };
     view! {
         <Section title="Conversations">
-            <div class="k-card"><Row title="Auto-archive agent deliveries">
-                <span class="settings-fact">"7 days"</span>
-                <button type="button" class="k-icon-btn" aria-label="About auto-archive" title="After work settles; history stays saved.">
-                    <span class="appearance-icon" inner_html=info_icon.clone()></span>
-                </button>
-                <Switch label="Auto-archive agent deliveries"
-                    checked=Signal::derive(move || archive.get().unwrap_or(true))
-                    disabled=Signal::derive(move || archive.get().is_none() || busy.get()) on_change=change />
-            </Row></div>
+            <div class="k-card">
+                <div class="k-row">
+                    <div class="k-row__main"><span class="k-row__text">
+                        <span class="k-row__title">"Auto-archive agent deliveries"</span>
+                        <span class="k-row__meta">"Moves settled deliveries to archive after 7 days; conversation history stays saved."</span>
+                    </span></div>
+                    <span class="k-row__trailing">
+                        <span class="settings-fact">"7 days"</span>
+                        <Switch label="Auto-archive agent deliveries"
+                            checked=Signal::derive(move || archive.get().unwrap_or(true))
+                            disabled=Signal::derive(move || archive.get().is_none() || busy.get()) on_change=change />
+                    </span>
+                </div>
+            </div>
             <ErrorAlert message=error icon=error_icon />
         </Section>
     }
@@ -258,6 +260,7 @@ pub fn panel(error_icon: String) -> impl IntoView {
             {time_zone(error_icon.clone())}
             {crate::voice::settings()}
             {conversations(error_icon)}
+            {crate::projects::management::archived_projects_section()}
         </div>
     }
 }

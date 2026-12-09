@@ -430,7 +430,6 @@ pub(crate) fn WorkspaceShell(
         let _ = (hidden(), route_path());
         request_animation_frame(move || widths.fit());
     });
-    let chevron_icon = StoredValue::new(icons.chevron.clone());
     let folder_icon = StoredValue::new(icons.folder.clone());
     let open_icon = StoredValue::new(icons.folder_open.clone());
     let section_icon = StoredValue::new(icons.hash.clone());
@@ -446,7 +445,6 @@ pub(crate) fn WorkspaceShell(
         retry,
         route_path,
         project_commands,
-        chevron_icon,
         folder_icon,
         open_icon,
         section_icon,
@@ -609,7 +607,6 @@ pub(crate) fn WorkspaceShell(
                                     on:click=move |_| new_project()>
                                     <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
                                 </button>
-                                {management::archived_projects_on(project_commands, target_remote_machine, can_manage_selected_projects)}
                                 {project_commands.recovery()}
                                 {crate::system::kit::error(lifecycle.error)}
                             </nav>
