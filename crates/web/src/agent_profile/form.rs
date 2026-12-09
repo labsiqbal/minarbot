@@ -1,43 +1,12 @@
-use super::providers::{
-    catalog_options, provider_options, recommended_model, ModelSelect, Models, ProviderInstances,
-    Text,
-};
+use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
+use super::swarm_fields::{model_section, number, switch_row, ModelSectionProps, SwarmState};
 use super::validation::*;
 use super::*;
 use crate::{
-    connection_ui::{self as ui, query, query_request, ErrorNotice, Switch},
+    connection_ui::{self as ui, query, query_request},
     shell::{Machines, RefreshMachines},
 };
 use wasm_bindgen::JsCast;
-
-fn number(
-    id: &'static str,
-    label: &'static str,
-    value: RwSignal<String>,
-    min: u64,
-    max: u64,
-    locked: Signal<bool>,
-    changed: Callback<()>,
-) -> impl IntoView {
-    view! {
-        <label class="k-field" for=id><span class="k-field__label">{label}</span>
-          <input id=id name=id type="number" class="k-input" readonly=locked min=min.to_string() max=max.to_string()
-            step="1" required prop:value=value on:input=move |event| {
-                value.set(event_target_value(&event));
-                changed.run(());
-            } />
-        </label>
-    }
-}
-
-fn switch_row(
-    label: &'static str,
-    checked: Signal<bool>,
-    disabled: Signal<bool>,
-    change: Callback<bool>,
-) -> impl IntoView {
-    view! { <Row title=text(label) trailing=content(move || view! { <Switch label=label checked disabled change /> }) /> }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -120,6 +89,7 @@ pub(super) fn agent_form(
             .map(|agent| agent.role.clone())
             .unwrap_or_default(),
     ));
+    let swarm = SwarmState::new(lifecycle, &profile, &saved, remote);
     let instructions = RwSignal::new(initial("instructions", profile.instructions));
     let model = RwSignal::new(initial(
         "model",
@@ -219,6 +189,7 @@ pub(super) fn agent_form(
         model.set(String::new());
         model_options.set(json!({}));
         model_edited.set(false);
+        swarm.reset();
         setup.set(false);
         submit_error.set(String::new());
     };
@@ -397,7 +368,10 @@ pub(super) fn agent_form(
     let submit = move |event: web_sys::SubmitEvent| {
         event.prevent_default();
         let remote = remote.get_untracked();
-        if journal.locked() || models.busy.get_untracked() {
+        if journal.locked()
+            || models.busy.get_untracked()
+            || (!remote && swarm.enabled.get_untracked() && swarm.models.busy.get_untracked())
+        {
             return;
         }
         submit_error.set(String::new());
@@ -415,16 +389,22 @@ pub(super) fn agent_form(
             budget.get_untracked().parse::<u64>().ok(),
         );
         let model_value = model.get_untracked().trim().to_owned();
+        let primary_provider = provider_instance.get_untracked();
         let invalid = if name_value.is_empty() {
             Some(("name", "profile", "Enter a name."))
         } else if brief.is_empty() {
             Some(("instructions", "profile", "Instructions are required."))
         } else if remote && !can_create_remotely.get_untracked() {
             Some(("agent-machine", "profile", "Choose an available machine."))
-        } else if provider_instance.with_untracked(String::is_empty) {
+        } else if primary_provider.is_empty() {
             Some(("provider-instance", "model", "Choose a provider."))
         } else if model_value.is_empty() {
             Some(("model", "model", "Model is required."))
+        } else if let Some(err) = (!remote)
+            .then(|| swarm.validate(primary_provider.trim()))
+            .flatten()
+        {
+            Some(err)
         } else if !thread_limit.is_some_and(|value| (1..=32).contains(&value)) {
             Some(("threadLimit", "advanced", "Use 1–32 parallel chats."))
         } else if !tool_budget.is_some_and(|value| (10..=200).contains(&value)) {
@@ -454,8 +434,11 @@ pub(super) fn agent_form(
         let mut body = json!({
             "name": name_value, "role": role.get_untracked().trim(), "model":model_value,
             "instructions":brief, "threadLimit":thread_limit, "toolBudget":tool_budget,
-            "providerInstance":provider_instance.get_untracked(), "modelOptions":model_options.get_untracked(),
+            "providerInstance":primary_provider, "modelOptions":model_options.get_untracked(),
         });
+        if !remote {
+            swarm.write_body(&mut body);
+        }
         if let Some(revision) = revision {
             body["revision"] = json!(revision);
             body["webAccess"] = json!(web.get_untracked());
@@ -503,11 +486,6 @@ pub(super) fn agent_form(
         ];
         content(move || view! { <Menu name="Agent profile actions".to_owned() items>{icon(icons().more)}</Menu> })
     });
-    let catalog = Signal::derive(move || {
-        models
-            .data
-            .with(|data| data.as_ref().map(catalog_options).unwrap_or_default())
-    });
     let name_label = Signal::derive(move || {
         if !editing && setup.get() {
             "Temporary name".to_owned()
@@ -531,7 +509,6 @@ pub(super) fn agent_form(
             {editing.then(|| view! { <span class="agent-profile__count" aria-hidden="true">{move || format!("{}/8000", instructions.with(|text| text.encode_utf16().count()))}</span> })}
         </label>
     };
-    let goal_open = goal.with_untracked(|value| !value.is_empty());
     let instance_options = Signal::derive(move || {
         if remote.get() {
             return selected_peer.with(|peer| {
@@ -561,74 +538,23 @@ pub(super) fn agent_form(
             .data
             .with(|data| data.as_ref().map(provider_options).unwrap_or_default())
     });
-    let model_options_for_selection = Signal::derive(move || {
-        models.data.with(|data| {
-            data.as_ref()
-                .and_then(|data| {
-                    data.catalog
-                        .iter()
-                        .find(|entry| entry.id == model.get())
-                        .map(|entry| entry.options.clone())
-                })
-                .unwrap_or_default()
-        })
+    let model_fields = model_section(ModelSectionProps {
+        editing,
+        remote,
+        locked,
+        sandboxed,
+        provider_instance,
+        model,
+        model_options,
+        model_edited,
+        goal,
+        learn,
+        instances,
+        models,
+        instance_options,
+        swarm,
+        clear_error,
     });
-    let model_fields = view! {
-        <ui::Field label="Provider" name="provider-instance">
-            <span class="connection-select"><select class="k-input" id="provider-instance" name="providerInstance" aria-label="Provider instance" prop:value=provider_instance disabled=move || locked.get() || (!remote.get() && instances.busy.get())
-                on:change=move |event| {
-                    clear_error.run(());
-                    models.invalidate();
-                    models.data.set(None);
-                    provider_instance.set(event_target_value(&event));
-                    model.set(String::new());
-                    model_options.set(json!({}));
-                    model_edited.set(false);
-                }>
-                <option value="">{move || if !remote.get() && instances.busy.get() { "Loading providers..." } else { "Choose a provider" }}</option>
-                {move || instance_options.get().into_iter().map(|(id, label, available, reason)| {
-                    // Options arrive after the select renders; each marks itself selected.
-                    let selected = id.clone();
-                    view! { <option value=id prop:selected=move || provider_instance.with(|value| *value == selected) disabled=!available>{if available { label } else { format!("{label} · {reason}") }}</option> }
-                }).collect_view()}
-            </select><span class="k-select__chev" aria-hidden="true"><ui::Icon name="chevron-down" /></span></span>
-            <span class="k-field__hint" role="status" hidden=move || remote.get() || !instances.busy.get()>"Loading providers…"</span>
-            <Show when=move || !remote.get()><ErrorNotice error=instances.error.into() retry=instances.reload /></Show>
-            <span class="k-field__hint" role="status" hidden=move || !remote.get() || instance_options.with(|options| options.iter().any(|(_, _, ready, _)| *ready))>
-                "No providers available on this machine."
-            </span>
-        </ui::Field>
-        <div class="k-stack agent-model-field">
-            <ModelSelect id="model" label=text("Model") value=model locked=Signal::derive(move || locked.get() || provider_instance.with(String::is_empty) || models.busy.get()) catalog required=true placeholder="Choose a model" changed=Callback::new(move |()| { model_edited.set(true); clear_error.run(()); }) />
-            <span class="k-field__hint" role="status" hidden=move || !models.busy.get()>"Loading models"</span>
-            <ErrorNotice error=models.error.into() retry=models.reload />
-        </div>
-        <Show when=move || !model_options_for_selection.with(Vec::is_empty)>
-            <div class="agent-model-options"><h3>Model options</h3>
-                {move || model_options_for_selection.get().into_iter().map(|option| {
-                    let key = option.id.clone();
-                    if option.kind == "boolean" {
-                        let checked = Signal::derive({ let key = key.clone(); move || model_options.with(|value| value.get(&key).and_then(Value::as_bool).unwrap_or(false)) });
-                        let change_key = option.id.clone();
-                        let label = option_label(&option.id);
-                        view! { <ui::Row title=label.clone() trailing=content(move || view! { <Switch label=label.clone() checked disabled=locked change=Callback::new(move |value| model_options.update(|options| options[&change_key] = json!(value))) /> }) /> }.into_any()
-                    } else {
-                        let values = option.values.clone();
-                        let change_key = option.id.clone();
-                        let value_key = change_key.clone();
-                        let label = option_label(&option.id);
-                        view! { <ui::Field label=label.clone() name="model-option"><span class="connection-select"><select class="k-input k-select" aria-label=label.clone() prop:value=move || model_options.with(|options| options.get(&value_key).and_then(Value::as_str).unwrap_or_default().to_owned()) disabled=locked on:change=move |event| { let value = event_target_value(&event); model_options.update(|options| if value.is_empty() { if let Some(options) = options.as_object_mut() { options.remove(&change_key); } } else { options[&change_key] = json!(value); }) }><option value="">"Default"</option>{values.into_iter().map(|value| { let text = value_label(&value); view! { <option value=value.clone()>{text}</option> } }).collect_view()}</select><span class="k-select__chev" aria-hidden="true"><ui::Icon name="chevron-down" /></span></span></ui::Field> }.into_any()
-                    }
-                }).collect_view()}
-            </div>
-        </Show>
-        {editing.then(|| view! {
-            <ui::Disclosure title="Goal judge model" open=goal_open>
-                <ModelSelect id="goalJudgeModel" label=text("Goal judge model") value=goal locked catalog optional=true placeholder="Use agent model" />
-            </ui::Disclosure>
-            <Card>{switch_row("Learn from conversations", learn.into(), locked, Callback::new(move |value| learn.set(value)))}</Card>
-        })}
-    };
     let limits = move || {
         view! {
             {number("threadLimit", "Parallel chats", threads, 1, 32, locked, clear_error)}
@@ -762,7 +688,7 @@ pub(super) fn agent_form(
             <Button label=if onboarding.is_some() { "Back" } else { "Cancel" }
                 click=Callback::new(move |()| if let Some(setup) = onboarding { setup.back.run(()); } else { close(); }) disabled=journal.busy />
             <button type="submit" form="agent-form" class="k-btn k-btn--primary k-btn--md" class:is-busy=journal.busy
-                disabled=move || journal.busy.get() || journal.invalid.get() || models.busy.get() on:click=move |event| {
+                disabled=move || journal.busy.get() || journal.invalid.get() || models.busy.get() || (!remote.get() && swarm.enabled.get() && swarm.models.busy.get()) on:click=move |event| {
                     if journal.pending.with_untracked(Option::is_some) { event.prevent_default(); send(Value::Null); }
                 }>{move || if journal.busy.get() { "Saving..." } else if journal.pending.with(Option::is_some) { if editing { "Retry saved change" } else { "Retry creation" } }
                 else if editing { "Save changes" } else if setup.get() { "Create and draft" } else { "Create agent" }}</button>

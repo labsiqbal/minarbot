@@ -80,30 +80,32 @@
 :is(.chat, .right-panel) :is(.markdown, .md) > :last-child { margin-bottom: 0; }
 
 /* Interactive workspace file chips inside chat and preview panels */
+:is(.chat, .right-panel) :is(.markdown, .md) a.file-chip,
+:is(.chat, .right-panel) :is(.markdown, .md) span.file-chip--inline {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  vertical-align: baseline;
+  padding: 0.08em 0.42em 0.08em 0.34em; border-radius: 5px;
+  border: 1px solid var(--color-border-tertiary);
+  background: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  color: var(--color-ink);
+  font-family: var(--font-mono-stack); font-size: .86em; font-weight: 500; line-height: 1.35;
+  text-decoration: none;
+}
 :is(.chat, .right-panel) :is(.markdown, .md) a.file-chip {
-  display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline;
-  padding: 1px 7px 1px 5px; border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--color-link, var(--color-brand)) 28%, var(--color-border-secondary));
-  background: color-mix(in srgb, var(--color-link, var(--color-brand)) 8%, var(--color-bg-pane));
-  color: var(--color-link, var(--color-brand-text));
-  font-family: var(--font-mono-stack); font-size: .86em; line-height: 1.45;
-  text-decoration: none; cursor: pointer;
+  cursor: pointer;
   transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out), color 120ms var(--ease-out);
 }
 :is(.chat, .right-panel) :is(.markdown, .md) a.file-chip:hover {
-  background: color-mix(in srgb, var(--color-link, var(--color-brand)) 16%, var(--color-bg-pane));
-  border-color: color-mix(in srgb, var(--color-link, var(--color-brand)) 50%, transparent);
+  background: color-mix(in srgb, var(--color-brand) 12%, var(--color-bg-hover));
+  border-color: color-mix(in srgb, var(--color-brand) 42%, var(--color-border-primary));
+  color: var(--color-link, var(--color-brand-text));
   text-decoration: none;
 }
 :is(.chat, .right-panel) :is(.markdown, .md) a.file-chip:focus-visible {
   outline: 2px solid var(--color-border-focus); outline-offset: 2px;
 }
 :is(.chat, .right-panel) :is(.markdown, .md) span.file-chip--inline {
-  display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline;
-  padding: 1px 6px 1px 5px; border-radius: 6px;
-  border: 1px solid var(--color-border-tertiary); background: var(--color-bg-subtle);
-  color: var(--color-text-primary);
-  font-family: var(--font-mono-stack); font-size: .86em; line-height: 1.45;
+  color: var(--color-text-primary); font-weight: 400;
 }
 
 /* ---------- dividers, events, notices ---------- */
