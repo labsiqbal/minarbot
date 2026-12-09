@@ -36,7 +36,9 @@ pub(super) fn settings(room: Channel, dialog: NodeRef<leptos::html::Dialog>) -> 
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let key = StoredValue::new(format!("minarbot:channel-command:{}", room.id));
-    let endpoint = StoredValue::new(format!("/api/channels/{}/edit", room.id));
+    let endpoint =
+        StoredValue::new(crate::machine_scope::api(&format!("/api/channels/{}/edit", room.id)));
+    let agents_endpoint = StoredValue::new(crate::machine_scope::api("/api/agents"));
     let raw = saved(&key.get_value());
     let command = raw
         .as_ref()
@@ -79,8 +81,9 @@ pub(super) fn settings(room: Channel, dialog: NodeRef<leptos::html::Dialog>) -> 
         if loaded.get_untracked() {
             return;
         }
+        let path = agents_endpoint.get_value();
         leptos::task::spawn_local(async move {
-            let result = get::<routes::Directory>("/api/agents").await;
+            let result = get::<routes::Directory>(&path).await;
             match result {
                 Ok(value) => {
                     directory.try_set(value.agents);
@@ -273,8 +276,10 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
         }
         let id = id.get_value();
         busy.set(true);
+        let channels_url = chat.api("/api/channels");
+        let read_url = chat.api(&format!("/api/channels/{id}/read"));
         leptos::task::spawn_local(async move {
-            let result = get::<Vec<Channel>>("/api/channels").await;
+            let result = get::<Vec<Channel>>(&channels_url).await;
             if busy.is_disposed() {
                 return;
             }
@@ -286,7 +291,7 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
                 {
                     if let Some(request) = uuid() {
                         match post::<Channel>(
-                            &format!("/api/channels/{id}/read"),
+                            &read_url,
                             &json!({"id":request,"position":room.activity}).to_string(),
                         )
                         .await

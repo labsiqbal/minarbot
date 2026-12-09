@@ -5,10 +5,13 @@ pub enum WorkspaceRoute {
     Home,
     /// `/welcome`: first run, a full page without the sidebar.
     Welcome,
+    /// `/agents` or `/machines/{machine}/agents`: the agent cards window.
+    AgentsBoard(Option<String>),
     Routines,
     Workflows,
     Calendar,
-    Project(String),
+    /// `/projects/{project}` or `/machines/{machine}/projects/{project}`.
+    Project(Option<String>, String),
 }
 
 impl WorkspaceRoute {
@@ -16,23 +19,36 @@ impl WorkspaceRoute {
         match path {
             "/" => return Some(Self::Home),
             "/welcome" => return Some(Self::Welcome),
+            "/agents" => return Some(Self::AgentsBoard(None)),
             "/routines" => return Some(Self::Routines),
             "/workflows" => return Some(Self::Workflows),
             "/calendar" => return Some(Self::Calendar),
             _ => {}
         }
-        let id = path.strip_prefix("/projects/")?;
-        valid_id(id).then(|| Self::Project(id.to_ascii_lowercase()))
+        if let Some(id) = path.strip_prefix("/projects/") {
+            return valid_id(id).then(|| Self::Project(None, id.to_ascii_lowercase()));
+        }
+        let parts: Vec<_> = path.strip_prefix('/')?.split('/').collect();
+        match parts.as_slice() {
+            ["machines", machine, "agents"] if valid_id(machine) => {
+                Some(Self::AgentsBoard(Some(machine.to_ascii_lowercase())))
+            }
+            ["machines", machine, "projects", id] if valid_id(machine) && valid_id(id) => Some(
+                Self::Project(Some(machine.to_ascii_lowercase()), id.to_ascii_lowercase()),
+            ),
+            _ => None,
+        }
     }
 
     pub fn title(&self) -> &'static str {
         match self {
             Self::Home => "Conversation",
             Self::Welcome => "Set up Minarbot",
+            Self::AgentsBoard(_) => "Agents",
             Self::Routines => "Routines",
             Self::Workflows => "Workflows",
             Self::Calendar => "Automation calendar",
-            Self::Project(_) => "Project",
+            Self::Project(_, _) => "Project",
         }
     }
 }

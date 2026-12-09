@@ -1,6 +1,6 @@
 use super::{
     phone::PhonePage,
-    sidebar_rows::{project_rows, remote_rows},
+    sidebar_rows::{agents_nav_item, device_switcher, project_rows, vulpine_brand_crest},
     *,
 };
 
@@ -24,6 +24,7 @@ pub(crate) fn WorkspaceShell(
         crate::system::kit::named_confirmation("agent-lifecycle-confirm");
     provide_context(confirm_agent);
     let projects = RwSignal::new(None::<Result<Projects, String>>);
+    let remote_projects = RwSignal::new(RemoteProjectsMap::new());
     let summaries = RwSignal::new(Vec::<Summary>::new());
     let machines = RwSignal::new(None::<Result<Machines, String>>);
     provide_context(machines.read_only());
@@ -34,6 +35,23 @@ pub(crate) fn WorkspaceShell(
             crate::router::Router::page_path,
         )
     });
+    let initial_device = machine_from_path(&route_path.get_untracked())
+        .map_or(DeviceFilter::All, DeviceFilter::Remote);
+    let selected_device = RwSignal::new(initial_device);
+    provide_context(SelectedDevice(selected_device));
+    let phone_projects = RwSignal::new(false);
+    provide_context(PhoneProjects(phone_projects));
+
+    // Automatically sync `selected_device` when navigating to `/machines/{m}/...`.
+    Effect::new(move |_| {
+        let path = route_path.get();
+        if let Some(machine_id) = machine_from_path(&path) {
+            if selected_device.get_untracked() != DeviceFilter::Remote(machine_id.clone()) {
+                selected_device.set(DeviceFilter::Remote(machine_id));
+            }
+        }
+    });
+
     let collapsed = RwSignal::new(preference(COLLAPSED).as_deref() == Some("1"));
     let narrow = || {
         window()
@@ -43,25 +61,27 @@ pub(crate) fn WorkspaceShell(
             .is_some_and(|query| query.matches())
     };
     let narrow_open = RwSignal::new(false);
-    // Phones get bottom tabs: the agent list is the page at `/` and every
-    // chat is a page of its own. Hosted Hub has no router and keeps the drawer.
     let phone = move || router.is_some_and(crate::router::Router::phone);
     let phone_page = Memo::new(move |_| {
         if !phone() {
             return PhonePage::None;
         }
-        // Settings draws over the page it opened from, inside the outlet.
         if router.is_some_and(|router| {
             matches!(router.kind(), Some(crate::router::RouteKind::Settings(_)))
         }) {
             return PhonePage::Tab;
         }
+        if phone_projects.get() {
+            return PhonePage::List;
+        }
         match router.and_then(|router| router.page().and_then(|url| router.kind_of(&url))) {
-            Some(crate::router::RouteKind::AgentList) => PhonePage::List,
+            Some(
+                crate::router::RouteKind::AgentList | crate::router::RouteKind::AgentsBoard(_),
+            ) => PhonePage::Tab,
             Some(
                 crate::router::RouteKind::Conversation
                 | crate::router::RouteKind::Inbox(_)
-                | crate::router::RouteKind::Project(_),
+                | crate::router::RouteKind::Project(..),
             ) => PhonePage::Detail,
             _ => PhonePage::Tab,
         }
@@ -76,7 +96,6 @@ pub(crate) fn WorkspaceShell(
             }
         });
     };
-    // First run is a page of its own, without the sidebar or the tabs.
     let welcome = move || {
         router.is_some_and(|router| {
             router.page().and_then(|url| router.kind_of(&url))
@@ -122,9 +141,37 @@ pub(crate) fn WorkspaceShell(
     provide_context(DirectoryRefresh(Callback::new(move |()| {
         refresh_directory()
     })));
+    let fetch_remote_projects = move || {
+        let targets: Vec<String> = machines.with_untracked(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|m| {
+                    m.machines
+                        .iter()
+                        .filter(|row| row.status == "online" && row.agent_access)
+                        .map(|row| row.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        for machine_id in targets {
+            leptos::task::spawn_local(async move {
+                let url = format!("/api/machines/{machine_id}/forward/projects");
+                let result = api::read::<Projects>(&url).await;
+                let _ = remote_projects.try_maybe_update(|map| {
+                    if map.get(&machine_id) == Some(&result) {
+                        return (false, ());
+                    }
+                    map.insert(machine_id, result);
+                    (true, ())
+                });
+            });
+        }
+    };
     let projects_reading = RwSignal::new(false);
     let projects_failed = RwSignal::new(false);
     let refresh_projects = crate::connection_ui::UiAction::new(move |()| {
+        fetch_remote_projects();
         if projects_reading.get_untracked() {
             return;
         }
@@ -143,9 +190,41 @@ pub(crate) fn WorkspaceShell(
             });
         });
     });
+    Effect::new(move |_| {
+        let has_remote = machines.with(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .is_some_and(|list| {
+                    list.machines
+                        .iter()
+                        .any(|m| m.status == "online" && m.agent_access)
+                })
+        });
+        if has_remote {
+            fetch_remote_projects();
+        }
+    });
     let project_commands = Commands::new(refresh_projects);
     provide_context(project_commands);
-    let new_project = move || project_commands.create.set(true);
+    let target_remote_machine = Signal::derive(move || match selected_device.get() {
+        DeviceFilter::Remote(id) => Some(id),
+        DeviceFilter::All | DeviceFilter::ThisDevice => None,
+    });
+    let can_manage_selected_projects = Signal::derive(move || match selected_device.get() {
+        DeviceFilter::Remote(id) => machines.with(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|list| list.machines.iter().find(|m| m.id == id))
+                .is_some_and(|m| m.status == "online" && m.agent_access)
+        }),
+        DeviceFilter::All | DeviceFilter::ThisDevice => true,
+    });
+    let new_project = move || {
+        if !can_manage_selected_projects.get_untracked() {
+            return;
+        }
+        project_commands.open_create(target_remote_machine.get_untracked());
+    };
     let summaries_reading = RwSignal::new(false);
     let summaries_failed = RwSignal::new(false);
     let refresh_summaries = move || {
@@ -229,8 +308,6 @@ pub(crate) fn WorkspaceShell(
         refresh_machines,
     );
     let search = RwSignal::new(String::new());
-    let agent_search = search;
-    let project_search = search;
     let online = RwSignal::new(false);
     let attention = RwSignal::new(false);
     let viewport = RwSignal::new(narrow());
@@ -297,11 +374,11 @@ pub(crate) fn WorkspaceShell(
         let path = route_path.get();
         if previous.as_ref().is_some_and(|previous| previous != &path) {
             narrow_open.set(false);
+            phone_projects.set(false);
         }
         path
     });
     let route_path = move || route_path.get();
-    // Settings links return to the page under Settings.
     let current_url = move || match router {
         Some(router) => router.with_url(|url| {
             if matches!(
@@ -321,14 +398,13 @@ pub(crate) fn WorkspaceShell(
             <button type="button" class="sidebar__automation-item" aria-label=label title=label aria-current=move || (route_path() == path).then_some("page")
                 on:click=move |_| {
                     narrow_open.set(false);
+                    phone_projects.set(false);
                     crate::router::open(path);
                 }><span class="appearance-icon" inner_html=icon></span>{if label == "Automation calendar" { "Calendar" } else { label }}</button>
         }
     };
     let filters = NodeRef::<leptos::html::Div>::new();
     let filters_trigger = NodeRef::<leptos::html::Button>::new();
-    // The footer's automation links fold behind one toggle, so a narrow
-    // sidebar keeps every footer control in view.
     let automation_open = RwSignal::new(preference(AUTOMATION).as_deref() != Some("0"));
     let toggle_automation = move || {
         automation_open.update(|open| *open = !*open);
@@ -347,103 +423,23 @@ pub(crate) fn WorkspaceShell(
         let _ = viewport.get();
         is_collapsed()
     };
-    // A shown or hidden sidebar, or a route without the details panel,
-    // changes the room each pane may take.
     Effect::new(move |_| {
         let _ = (hidden(), route_path());
         request_animation_frame(move || widths.fit());
     });
-    let agent_rows = move || {
-        let Some(result) = directory.get() else {
-            return view! { <p class="machine-group__note" role="status">"Loading agents…"</p> }
-                .into_any();
-        };
-        let Ok(directory) = result else {
-            return view! { <p class="machine-group__note" role="alert">"Agents could not be loaded."</p><button class="k-btn k-btn--sm" on:click=move |_| retry()>"Retry"</button> }.into_any();
-        };
-        let query = agent_search.get().trim().to_lowercase();
-        let summaries = summaries.get();
-        let has_local_agents = !directory.agents.is_empty();
-        let pending = pending.get();
-        let items = directory.agents.into_iter().chain(directory.guide).filter_map(|agent| {
-            let path = format!("/agents/{}", agent.id);
-            let current = {
-                let base = route_path();
-                base == path || base.strip_prefix(&path).is_some_and(|suffix| suffix.starts_with('/'))
-            };
-            let summary = summaries.iter().find(|row| row.agent == agent.id);
-            let mut detail = summary.filter(|row| !row.preview.is_empty()).map(|row| plain_preview(&row.preview)).unwrap_or_else(|| agent.role.clone());
-            if agent.hidden && !current || !format!("{} {} {}", agent.name, agent.role, detail).to_lowercase().contains(&query) {
-                return None;
-            }
-            let mut destinations = std::collections::HashSet::new();
-            let inputs = pending.iter().flatten().filter(|input| input.agent == agent.id).collect::<Vec<_>>();
-            let first = inputs.first().map(|input| (*input).clone());
-            let active = pending.as_ref().map_or_else(|| summary.map_or(0, |row| row.needs_you as usize),
-                |_| inputs.iter().filter(|input| destinations.insert(input.conversation())).count());
-            if attention.get() && active == 0 { return None; }
-            if agent.hidden { detail = "Hidden".into(); }
-            let working = summary.is_some_and(|row| row.status == "running");
-            let queued = summary.is_some_and(|row| row.status == "queued");
-            let status = if active > 0 { "Needs you" } else if working { "Working" } else if queued { "Queued" } else { "Idle" };
-            let dot = if active > 0 || agent.provider_available == Some(false) { "is-attention" } else if working { "is-working" } else { "is-idle" };
-            let time = summary.filter(|_| active == 0).and_then(|row| row.time.as_deref());
-            let avatar = (agent.avatar_revision > 0).then(|| format!("/api/agents/{}/avatar/image?v={}", agent.id, agent.avatar_revision));
-            let face = crate::mascot::face(&agent.name);
-            let actions = agent_profile::row_actions(lifecycle, agent.id.clone(), agent.name.clone(), agent.hidden, agent.visibility_revision, agent.builtin);
-            let default_href = summary
-                .and_then(|row| row.latest_thread.as_deref())
-                .filter(|tid| crate::workspace_route::valid_id(tid))
-                .map_or(path, |tid| format!("/agents/{}/conversations/{tid}", agent.id));
-            let href = first.as_ref().map_or(default_href, attention::Notice::href);
-            let badge = if active == 1 { "Needs you".into() } else { format!("Needs you in {active} conversations") };
-            Some(view! {
-                <div class="sidebar-agent" on:contextmenu=agent_context_menu on:keydown=agent_menu_key>
-                <a class="bot-row" class:is-selected=current href=href aria-current=current.then_some("page") on:click=move |event| {
-                    if let Some(input) = &first {
-                        if event.button() == 0 && !event.ctrl_key() && !event.meta_key() && !event.shift_key() && !event.alt_key() {
-                            event.prevent_default();
-                            input.open();
-                        }
-                    }
-                }>
-                    <span class="bot-row__avatar" aria-hidden="true"><span class="avatar bs-avatar">
-                        {if let Some(src) = avatar { view! { <img src=src alt="" /> }.into_any() } else { face }}
-                    </span><span class=format!("status-dot {dot}")></span></span>
-                    <span class="sr-only">{status}{(agent.provider_available == Some(false)).then_some(" - Provider account unavailable")}</span>
-                    <span class="bot-row__text"><span class="bot-row__name">{agent.name}</span><span class="bot-row__preview">{detail}</span></span>
-                    {time.map(|time| view! { <time class="bot-row__time" datetime=time.to_owned()>{relative_time(time)}</time> })}
-                    {(active > 0).then(|| view! { <span class="needs-you-badge"><span class="k-badge is-warn" title=badge.clone()><span aria-hidden="true">{active}</span><span class="sr-only">{badge.clone()}</span></span></span> })}
-                </a>{actions}
-                </div>
-            })
-        }).collect_view();
-        if items.is_empty() && has_local_agents {
-            view! { <p class="machine-group__note" role="status">{if attention.get() && query.is_empty() { "No agents need you." } else if query.is_empty() && !online.get() { "No agents yet." } else { "No matching agents." }}</p> }.into_any()
-        } else {
-            items.into_any()
-        }
-    };
-    let hidden_agents =
-        agent_profile::hidden_agents(lifecycle, directory.read_only(), agent_search);
     let chevron_icon = StoredValue::new(icons.chevron.clone());
-    let remote_rows = remote_rows(
-        agent_search,
-        online,
-        attention,
-        machines,
-        route_path,
-        lifecycle,
-        chevron_icon,
-    );
     let folder_icon = StoredValue::new(icons.folder.clone());
     let open_icon = StoredValue::new(icons.folder_open.clone());
     let section_icon = StoredValue::new(icons.hash.clone());
     let project_rows = project_rows(
-        project_search,
+        selected_device,
+        search,
+        online,
         attention,
         pending,
         projects,
+        remote_projects,
+        machines,
         retry,
         route_path,
         project_commands,
@@ -482,10 +478,32 @@ pub(crate) fn WorkspaceShell(
         }
         lifecycle.open(target);
     };
+    let create_agent_target = move || match selected_device.get_untracked() {
+        DeviceFilter::Remote(id) => machines.with_untracked(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|list| list.machines.iter().find(|m| m.id == id))
+                .map_or(DialogTarget::Create(None), |m| {
+                    if m.agent_access {
+                        DialogTarget::Machine(m.id.clone(), None)
+                    } else {
+                        DialogTarget::Create(Some(m.id.clone()))
+                    }
+                })
+        }),
+        DeviceFilter::All | DeviceFilter::ThisDevice => DialogTarget::Create(None),
+    };
     let directory_ready = move || directory.with(|data| data.as_ref().is_some_and(Result::is_ok));
     let conversation_creation = Signal::derive(move || {
-        router.is_some_and(|router| router.kind().is_some_and(|kind| kind.is_conversation())) && route_path().strip_prefix("/agents/").and_then(|path| path.split('/').next())
-            .is_some_and(|id| directory.with(|result| matches!(result, Some(Ok(data)) if data.agents.iter().any(|agent| agent.id == id && !agent.hidden))))
+        router.is_some_and(|router| router.kind().is_some_and(|kind| kind.is_conversation()))
+            && route_path()
+                .strip_prefix("/agents/")
+                .and_then(|path| path.split('/').next())
+                .is_some_and(|id| {
+                    directory.with(|result| {
+                        matches!(result, Some(Ok(data)) if data.agents.iter().any(|agent| agent.id == id && !agent.hidden))
+                    })
+                })
     });
     let plus = icons.plus.clone();
     let message_icon = icons.message.clone();
@@ -495,6 +513,7 @@ pub(crate) fn WorkspaceShell(
         directory,
         machines,
         projects,
+        remote_projects,
         base_path: Signal::derive(current_url),
         new_conversation: conversation_creation,
         new_project: project_commands.create,
@@ -502,6 +521,7 @@ pub(crate) fn WorkspaceShell(
         attention,
     };
     let (update_capsule, update_dialog, is_nightly) = crate::system::updates::workspace();
+    let add_machine_href = move || settings_link("/settings/machines");
     view! {
         <div class="app bs-root leptos-workspace" class:is-sidebar-collapsed=hidden class:is-welcome=welcome
             data-phone-page=move || phone_page.get().name()>
@@ -512,14 +532,18 @@ pub(crate) fn WorkspaceShell(
             <button type="button" class="sidebar-backdrop" hidden=move || !viewport.get() || !narrow_open.get()
                 tabindex="-1" aria-label="Close workspace navigation" on:click=move |_| close_sidebar()></button>
             <button type="button" class="phone-back icon-btn icon-btn--bordered" aria-label="Back to agents"
-                // The inbox has its own way up, to its chat.
                 hidden=move || phone_page.get() != PhonePage::Detail
                     || router.is_some_and(|router| matches!(router.kind(), Some(crate::router::RouteKind::Inbox(_))))
-                on:click=move |_| if let Some(router) = router { router.up("/"); }>
+                on:click=move |_| if let Some(router) = router {
+                    let parent = machine_from_path(&route_path())
+                        .map_or_else(|| "/".to_owned(), |m| format!("/machines/{m}/agents"));
+                    router.up(&parent);
+                }>
                 <crate::connection_ui::Icon name="chevron-left" />
             </button>
             <aside class="sidebar bs-root" node_ref=sidebar tabindex="-1" aria-label="Workspace navigation" hidden=hidden>
                 <div class="sidebar__titlebar">
+                    {vulpine_brand_crest()}
                     <span class="sidebar__bots-label">"Minarbot"</span>
                     <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
                     <div class="sidebar__controls">
@@ -535,10 +559,10 @@ pub(crate) fn WorkspaceShell(
                                     start_conversation();
                                 }><span class="appearance-icon" aria-hidden="true" inner_html=message_icon></span>"New conversation"</button>
                                 <button type="button" class="k-menu__item" disabled=move || !directory_ready()
-                                    on:click=move |_| open_lifecycle(DialogTarget::Create(None))><crate::connection_ui::Icon name="plus" />"New agent"</button>
+                                    on:click=move |_| open_lifecycle(create_agent_target())><crate::connection_ui::Icon name="plus" />"New agent"</button>
                                 <button type="button" class="k-menu__item" disabled=move || !directory_ready()
                                     on:click=move |_| open_lifecycle(DialogTarget::Import)><crate::connection_ui::Icon name="download" />"Import template"</button>
-                                <button type="button" class="k-menu__item" on:click=move |_| {
+                                <button type="button" class="k-menu__item" disabled=move || !can_manage_selected_projects.get() on:click=move |_| {
                                     if let Some(menu) = create_menu.get_untracked() { menu.set_open(false); }
                                     if let Some(trigger) = create_trigger.get_untracked() { let _ = trigger.focus(); }
                                     new_project();
@@ -549,12 +573,13 @@ pub(crate) fn WorkspaceShell(
                         <button type="button" class="k-icon-btn" aria-label="Collapse sidebar" on:click=move |_| toggle_sidebar()><span class="appearance-icon" inner_html=icons.panel></span></button>
                     </div>
                 </div>
+                {device_switcher(selected_device, machines, route_path, add_machine_href)}
                 <div class="sidebar__tabs"><div class="k-tabs">
                     <div class="sidebar__search">
                         <span class="appearance-icon" inner_html=icons.search></span>
                         <input class="k-input" type="search"
-                            aria-label="Search agents and projects"
-                            placeholder="Search agents & projects"
+                            aria-label="Search projects"
+                            placeholder="Search projects & rooms"
                             prop:value=move || search.get()
                             on:input=move |event| search.set(event_target_value(&event)) />
                         <button type="button" class="k-icon-btn" aria-label="Filter sidebar" popovertarget="workspace-filters" node_ref=filters_trigger
@@ -566,41 +591,27 @@ pub(crate) fn WorkspaceShell(
                                 }
                             }><span class="appearance-icon" inner_html=icons.filter></span></button>
                     </div>
-                    // Outside the search field, so its input styles and focus ring stay off the menu.
                     <div id="workspace-filters" popover="auto" class="k-pop k-menu sidebar-filters" node_ref=filters>
                         <label class="k-menu__item"><input type="checkbox" prop:checked=online on:change=move |event| online.set(event_target_checked(&event)) />"Only online"</label>
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
+                    {agents_nav_item(selected_device, directory, summaries, pending, machines, route_path, move || {
+                        narrow_open.set(false);
+                        phone_projects.set(false);
+                    })}
                     <div class="sidebar__scroll">
-                        <details id="workspace-panel-projects" class="sidebar__section" open><summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
+                        <details id="workspace-panel-projects" class="sidebar__section" open>
+                            <summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
                             <nav class="project-navigation" aria-label="Projects">
                                 {project_rows}
-                                <button type="button" class="project-navigation__new" on:click=move |_| new_project()>
+                                <button type="button" class="project-navigation__new"
+                                    disabled=move || !can_manage_selected_projects.get()
+                                    on:click=move |_| new_project()>
                                     <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
                                 </button>
-                                {move || management::archived_projects(project_commands)}
+                                {management::archived_projects_on(project_commands, target_remote_machine, can_manage_selected_projects)}
                                 {project_commands.recovery()}
-                            </nav>
-                        </details>
-                        <details id="workspace-panel-agents" class="sidebar__section" open><summary class="sidebar__section-head">"Agents"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
-                            <nav class="machine-groups" aria-label="Machines">
-                                <details class="machine-group" open>
-                                    <summary class="machine-group__header">
-                                        <span class="machine-group__chevron" inner_html=chevron_icon.get_value()></span>
-                                        <span class="appearance-icon" inner_html=monitor.clone()></span><span class="machine-group__name">"This device"</span>
-                                    </summary>
-                                    <div class="machine-group__content"><nav class="bot-list" aria-label="Choose agent">{agent_rows}
-                                        <Show when=move || agent_search.with(String::is_empty) && !attention.get() && directory.with(|data| matches!(data, Some(Ok(data)) if data.agents.is_empty()))>
-                                            <button type="button" class="bot-list__empty" on:click=move |_| lifecycle.open(DialogTarget::Create(None))>
-                                                <span class="bot-list__empty-plus"><crate::connection_ui::Icon name="plus" /></span>
-                                                <span><span class="bot-row__name">"New agent"</span></span>
-                                            </button>
-                                        </Show>
-                                    </nav></div>
-                                </details>
-                                {remote_rows}
                                 {crate::system::kit::error(lifecycle.error)}
-                                {hidden_agents}
                             </nav>
                         </details>
                     </div>

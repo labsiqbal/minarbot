@@ -98,13 +98,13 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                         let role = if lead == Some(member.id.as_str()) { "Lead" } else { member.role.as_deref().unwrap_or_default() };
                         let picture = avatar(Some(member.clone()), &member.name, false, 32);
                         view! { <li>{picture}<div>
-                            <strong><a class="section-member-link" href=link(&format!("/agents/{}", member.id))>{member.name.clone()}</a></strong>
+                            <strong><a class="section-member-link" href=chat.page(&format!("/agents/{}", member.id))>{member.name.clone()}</a></strong>
                             <span>{role.to_owned()}</span>
                         </div></li> }
                     }).collect_view()}
                 </ul>
             </div>
-            {config.room.filter(|room| room.project.is_some()).map(|room| view! { <div class="details__sections details-activity">{routines::section(room.id)}</div> })}
+            {config.room.filter(|room| room.project.is_some()).map(|room| view! { <div class="details__sections details-activity">{routines::section(room.id, chat.machine())}</div> })}
         }.into_any();
     }
     let Some(agent) = config.agent else {

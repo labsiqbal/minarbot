@@ -1,5 +1,5 @@
-use super::{api, Directory, Icons, Machines, Projects};
-use crate::{settings, workspace_route::valid_id};
+use super::{api, Directory, Icons, Machines, Projects, RemoteProjectsMap};
+use crate::{machine_scope::page_on, settings, workspace_route::valid_id};
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -84,6 +84,7 @@ pub(super) struct Data {
     pub directory: RwSignal<Option<Result<Directory, String>>>,
     pub machines: RwSignal<Option<Result<Machines, String>>>,
     pub projects: RwSignal<Option<Result<Projects, String>>>,
+    pub remote_projects: RwSignal<RemoteProjectsMap>,
     pub base_path: Signal<String>,
     pub new_conversation: Signal<bool>,
     pub new_project: RwSignal<bool>,
@@ -137,6 +138,13 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
         item.destination = Destination::NewConversation;
         items.push(item);
     }
+    items.push(Item::link(
+        "Agents",
+        "Agents",
+        "All agents & live cards",
+        icons.message.clone(),
+        "/agents".to_owned(),
+    ));
     for agent in agents().filter(|agent| valid_id(&agent.id)) {
         let mut item = Item::link(
             &agent.name,
@@ -167,6 +175,13 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
                 valid_id(&machine.id) && (!data.online.get() || machine.status == "online")
             })
         {
+            items.push(Item::link(
+                format!("Agents on {}", machine.name),
+                "Agents",
+                &machine.name,
+                icons.message.clone(),
+                format!("/machines/{}/agents", machine.id),
+            ));
             for agent in machine.agents.iter().filter(|agent| valid_id(&agent.id)) {
                 let mut item = Item::link(
                     &agent.name,
@@ -225,6 +240,44 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
                         None => project.name.clone(),
                     };
                     items.push(thread_link(&thread.agent, &thread.id, thread.name, detail));
+                }
+            }
+        }
+    }
+    if let Some(Ok(machines)) = data.machines.get() {
+        let remote_map = data.remote_projects.get();
+        for machine in machines
+            .machines
+            .into_iter()
+            .filter(|m| valid_id(&m.id) && m.status == "online" && m.agent_access)
+        {
+            if let Some(Ok(remote)) = remote_map.get(&machine.id) {
+                let scope = Some(machine.id.as_str());
+                for project in remote
+                    .projects
+                    .iter()
+                    .filter(|project| !project.archived && valid_id(&project.id))
+                {
+                    items.push(Item::link(
+                        &project.name,
+                        "Projects",
+                        &machine.name,
+                        icons.folder.clone(),
+                        page_on(scope, &format!("/projects/{}", project.id)),
+                    ));
+                    for section in project
+                        .sections
+                        .iter()
+                        .filter(|section| !section.archived && valid_id(&section.id))
+                    {
+                        items.push(Item::link(
+                            format!("# {}", section.name),
+                            "Sections",
+                            format!("{} · {}", project.name, machine.name),
+                            icons.hash.clone(),
+                            page_on(scope, &format!("/rooms/{}", section.id)),
+                        ));
+                    }
                 }
             }
         }

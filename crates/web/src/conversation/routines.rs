@@ -121,15 +121,18 @@ fn enabled(row: &Value) -> bool {
     row["enabled"] == true || row["enabled"] == 1
 }
 
-async fn section_rows(channel: &str) -> Result<Vec<Value>, String> {
+async fn section_rows(machine: Option<&str>, channel: &str) -> Result<Vec<Value>, String> {
     let mut items = Vec::new();
     let mut after = String::new();
     loop {
-        let page: Value = api::read(&format!(
-            "/api/routines?reportTo={channel}&after={}",
-            ui::encode(&after)
-        ))
-        .await?;
+        let path = crate::machine_scope::api_on(
+            machine,
+            &format!(
+                "/api/routines?reportTo={channel}&after={}",
+                ui::encode(&after)
+            ),
+        );
+        let page: Value = api::read(&path).await?;
         let next = page["next_after"].as_str().unwrap_or_default();
         items.extend(page["routines"].as_array().into_iter().flatten().cloned());
         if next.is_empty() {
@@ -142,8 +145,9 @@ async fn section_rows(channel: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-pub(super) fn section(channel: String) -> impl IntoView {
+pub(super) fn section(channel: String, machine: Option<String>) -> impl IntoView {
     let channel = StoredValue::new(channel);
+    let machine = StoredValue::new(machine);
     let rows = RwSignal::new(None::<Vec<Value>>);
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -153,8 +157,9 @@ pub(super) fn section(channel: String) -> impl IntoView {
         }
         busy.set(true);
         let channel = channel.get_value();
+        let target_machine = machine.get_value();
         leptos::task::spawn_local(async move {
-            let result = section_rows(&channel).await;
+            let result = section_rows(target_machine.as_deref(), &channel).await;
             if busy.try_get_untracked().is_none() {
                 return;
             }
@@ -171,7 +176,11 @@ pub(super) fn section(channel: String) -> impl IntoView {
                     });
                     error.set(String::new());
                 }
-                Err(message) => error.set(message),
+                Err(message) => {
+                    if target_machine.is_none() {
+                        error.set(message);
+                    }
+                }
             }
         });
     });
@@ -185,6 +194,7 @@ pub(super) fn section(channel: String) -> impl IntoView {
         <section class="activity-section" aria-label="Routines reporting here" hidden=move || error.with(String::is_empty) && rows.with(|rows| rows.as_ref().is_none_or(Vec::is_empty))>
             {move || {
                 let entries = rows.get();
+                let target_machine = machine.get_value();
                 disclose("Routines", entries.as_ref().map_or(0, Vec::len), view! {
                     {kit::error(error)}
                     <div class="panel-card">{match entries {
@@ -195,7 +205,7 @@ pub(super) fn section(channel: String) -> impl IntoView {
                             let label = format!("{} · {}", routine_label::trigger(&row), if enabled(&row) { "Enabled" } else { "Paused" });
                             let href = row["last_thread"].as_str().zip(row["agent"].as_str())
                                 .filter(|(thread, agent)| protocol::id(thread) && protocol::id(agent))
-                                .map(|(thread, agent)| routes::link(&format!("/agents/{agent}/conversations/{thread}")));
+                                .map(|(thread, agent)| crate::machine_scope::page_on(target_machine.as_deref(), &format!("/agents/{agent}/conversations/{thread}")));
                             view! { <div class="panel-row"><span class="panel-row__text"><span class="panel-row__title">{name}</span>
                                 <span class="panel-row__meta">{label}</span>{href.map(|href| view! { <a class="link-btn link-btn--small" href=href>"Open last run"</a> })}
                             </span></div> }
