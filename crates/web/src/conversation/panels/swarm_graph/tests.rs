@@ -148,7 +148,7 @@ fn ignores_unknown_at_tokens_like_css_media_in_graph() -> Result<(), Box<dyn std
     let mut detail = sample_detail(2);
     detail.events[0].text =
         "@worker-1 Include @media (prefers-reduced-motion: reduce) and @keyframes pulse.".into();
-    for mode in [GraphMode::Traffic, GraphMode::Hierarchy] {
+    for mode in [GraphMode::Hive, GraphMode::Traffic, GraphMode::Hierarchy] {
         let scene = build_graph_scene(
             &detail,
             4,

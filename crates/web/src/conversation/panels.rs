@@ -13,6 +13,7 @@ mod swarm_gif;
 mod swarm_gif_canvas;
 mod swarm_graph;
 mod swarm_graph_layout;
+mod swarm_hive;
 mod swarm_network;
 mod swarm_overview;
 mod swarm_overview_preview;

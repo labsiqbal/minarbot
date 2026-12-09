@@ -1,16 +1,21 @@
+use std::collections::HashSet;
 use std::time::Duration;
+
+#[path = "swarm_network_svg.rs"]
+mod swarm_network_svg;
 
 use super::delegations::open_workspace_file;
 use super::swarm::CHEVRON_DOWN_ICON;
-use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse};
-use super::swarm_data::{avatar_initial, file_basename};
-use super::swarm_files::compact_line;
+use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse, SwarmEvent};
+use super::swarm_data::file_basename;
 use super::swarm_gif_canvas::export_network_gif;
 use super::swarm_graph::{
-    build_graph_scene, step_delay_ms, EdgeKind, GraphMode, GraphOptions, NodeStepState, PacingMode,
+    build_graph_scene, step_delay_ms, GraphMode, GraphOptions, GraphScene, PacingMode,
 };
+use super::swarm_hive::{build_hive_scene, render_hive_svg, HiveScene};
 use super::swarm_rich_text::render_rich_message;
 use crate::conversation::*;
+use swarm_network_svg::render_network_svg;
 
 const SKIP_BACK_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>"#;
 const CHEVRON_LEFT_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>"#;
@@ -19,12 +24,37 @@ const PLAY_ICON: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" fill=
 const PAUSE_ICON: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></svg>"#;
 const DOWNLOAD_ICON: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>"#;
 
+#[derive(Clone, Debug, PartialEq)]
+enum ActiveScene {
+    Hive(Box<HiveScene>),
+    Network(GraphScene),
+}
+
+impl ActiveScene {
+    fn timeline_meta(&self) -> (usize, usize, i64, Option<SwarmEvent>) {
+        match self {
+            Self::Hive(h) => (
+                h.step_index,
+                h.total_steps,
+                h.elapsed_ms,
+                h.current_event.clone(),
+            ),
+            Self::Network(g) => (
+                g.step_index,
+                g.total_steps,
+                g.elapsed_ms,
+                g.current_event.clone(),
+            ),
+        }
+    }
+}
+
 pub(super) fn view(
     chat: Chat,
     detail: Memo<Option<SwarmDetailResponse>>,
     jump_seq: RwSignal<Option<u64>>,
 ) -> impl IntoView {
-    let mode = RwSignal::new(GraphMode::Traffic);
+    let mode = RwSignal::new(GraphMode::Hive);
     let hide_idle = RwSignal::new(false);
     let expand_broadcasts = RwSignal::new(false);
     let pacing = RwSignal::new(PacingMode::Even);
@@ -91,8 +121,11 @@ pub(super) fn view(
             return;
         }
         let cur = step.get();
-        let events = detail
-            .with(|d| d.as_ref().map(SwarmDetailResponse::sorted_events).unwrap_or_default());
+        let events = detail.with(|d| {
+            d.as_ref()
+                .map(SwarmDetailResponse::sorted_events)
+                .unwrap_or_default()
+        });
         let total = events.len();
         if total <= 1 || cur >= total {
             playing.set(false);
@@ -118,15 +151,23 @@ pub(super) fn view(
         }
     });
 
-    let scene = Memo::new(move |_| {
+    let active_scene = Memo::new(move |_| {
         detail.with(|opt| {
             opt.as_ref().map(|d| {
-                let opts = GraphOptions {
-                    mode: mode.get(),
-                    hide_idle: hide_idle.get(),
-                    expand_broadcasts: expand_broadcasts.get(),
-                };
-                build_graph_scene(d, step.get(), opts)
+                let cur_mode = mode.get();
+                let hide = hide_idle.get();
+                let expand = expand_broadcasts.get();
+                let s = step.get();
+                if cur_mode == GraphMode::Hive {
+                    ActiveScene::Hive(Box::new(build_hive_scene(d, s, hide, expand)))
+                } else {
+                    let opts = GraphOptions {
+                        mode: cur_mode,
+                        hide_idle: hide,
+                        expand_broadcasts: expand,
+                    };
+                    ActiveScene::Network(build_graph_scene(d, s, opts))
+                }
             })
         })
     });
@@ -137,11 +178,10 @@ pub(super) fn view(
                 let Some(data) = detail.get() else {
                     return view! { <div class="swarm-sub-empty">"No swarm activity to graph yet."</div> }.into_any();
                 };
-                let Some(graph) = scene.get() else {
+                let Some(scene) = active_scene.get() else {
                     return view! { <div class="swarm-sub-empty">"No swarm activity to graph yet."</div> }.into_any();
                 };
-                let total = graph.total_steps;
-                let cur_idx = graph.step_index;
+                let (cur_idx, total, elapsed_ms, current_event) = scene.timeline_meta();
                 let can_scrub = total > 0;
                 let is_playing = playing.get();
                 let is_live = live.get();
@@ -151,12 +191,12 @@ pub(super) fn view(
                 let workspace_root = data.swarm.workspace_root.clone();
                 let known_members = data.participant_keys();
 
-                let meta_text = if let Some(ev) = &graph.current_event {
+                let meta_text = if let Some(ev) = &current_event {
                     format!(
                         "{cur_idx} of {total} · #{} at {} ({})",
                         ev.seq,
                         format_clock_ms(ev.created_at),
-                        format_elapsed_ms(graph.elapsed_ms)
+                        format_elapsed_ms(elapsed_ms)
                     )
                 } else {
                     "0 of 0 · Waiting for board events".to_owned()
@@ -192,7 +232,6 @@ pub(super) fn view(
                     });
                 };
 
-                let vb = format!("0 0 {} {}", graph.width, graph.height);
                 let expand_bc = expand_broadcasts.get();
                 let hide_idle_on = hide_idle.get();
                 let f_icon = file_icon.get_value();
@@ -289,11 +328,17 @@ pub(super) fn view(
                             </button>
                         </div>
 
-                        // Row 2: Tabular Readout + Mode Segmented Control & Pill Switches
+                        // Row 2: Tabular Readout + 3-Way Mode Segmented Control & Pill Switches
                         <div class="swarm-deck-row swarm-deck-row--meta">
                             <span class="swarm-deck-meta">{meta_text}</span>
                             <div class="swarm-deck-controls">
                                 <div class="swarm-segmented" role="group" aria-label="Graph layout mode">
+                                    <button type="button" class="swarm-segmented__btn"
+                                        class:is-active=cur_mode == GraphMode::Hive
+                                        aria-pressed=(cur_mode == GraphMode::Hive).to_string()
+                                        on:click=move |_| mode.set(GraphMode::Hive)>
+                                        "Hive"
+                                    </button>
                                     <button type="button" class="swarm-segmented__btn"
                                         class:is-active=cur_mode == GraphMode::Hierarchy
                                         aria-pressed=(cur_mode == GraphMode::Hierarchy).to_string()
@@ -387,293 +432,89 @@ pub(super) fn view(
 
                     // Interactive SVG Stage (100% CSP-compliant: zero inline style attributes!)
                     <div class="swarm-net-stage">
-                        <svg class="swarm-net-svg" viewBox=vb role="img" aria-label="Swarm communication graph">
-                            <defs>
-                                <marker id="swarm-arrow-default" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                                    <path d="M 1 1.5 L 9 5 L 1 8.5 L 2.8 5 z" class="swarm-svg-arrow is-default" />
-                                </marker>
-                                <marker id="swarm-arrow-active" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.8" markerHeight="5.8" orient="auto-start-reverse">
-                                    <path d="M 1 1.5 L 9 5 L 1 8.5 L 2.8 5 z" class="swarm-svg-arrow is-active" />
-                                </marker>
-                                <marker id="swarm-arrow-broadcast" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
-                                    <path d="M 1 1.5 L 9 5 L 1 8.5 L 2.8 5 z" class="swarm-svg-arrow is-broadcast" />
-                                </marker>
-                                <marker id="swarm-arrow-hierarchy" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="4.8" markerHeight="4.8" orient="auto-start-reverse">
-                                    <path d="M 1.2 1.8 L 8.8 5 L 1.2 8.2 L 2.8 5 z" class="swarm-svg-arrow is-hierarchy" />
-                                </marker>
-                            </defs>
-
-                            <g class="swarm-svg-edges">
-                                {graph.edges.into_iter().map(|edge| {
-                                    let dimmed = sel_node.as_deref().is_some_and(|sel| {
-                                        edge.from != sel && edge.to != sel
-                                    });
-                                    let kind_cls = match edge.kind {
-                                        EdgeKind::Direct => "is-direct",
-                                        EdgeKind::Broadcast => "is-broadcast",
-                                        EdgeKind::Hierarchy => "is-hierarchy",
-                                    };
-                                    let active_cls = if edge.is_active { "is-active" } else { "" };
-                                    let dim_cls = if dimmed { "is-dimmed" } else { "" };
-                                    let marker = match edge.kind {
-                                        EdgeKind::Hierarchy if edge.is_active => "url(#swarm-arrow-active)",
-                                        EdgeKind::Hierarchy => "url(#swarm-arrow-hierarchy)",
-                                        EdgeKind::Broadcast if edge.is_active => "url(#swarm-arrow-active)",
-                                        EdgeKind::Broadcast => "url(#swarm-arrow-broadcast)",
-                                        EdgeKind::Direct if edge.is_active => "url(#swarm-arrow-active)",
-                                        EdgeKind::Direct => "url(#swarm-arrow-default)",
-                                    };
-                                    let dash = if edge.kind == EdgeKind::Broadcast { "4 4" } else { "" };
-                                    let show_count = edge.kind == EdgeKind::Direct && edge.count >= 2;
-                                    let count_str = edge.count.to_string();
-                                    let pill_w = if edge.count >= 10 { 24.0 } else { 19.0 };
-                                    let pill_x = format!("{:.1}", edge.label_x - pill_w * 0.5);
-                                    let pill_y = format!("{:.1}", edge.label_y - 8.0);
-                                    let pill_w_str = format!("{:.1}", pill_w);
-                                    let lx = format!("{:.1}", edge.label_x);
-                                    let ly_text = format!("{:.1}", edge.label_y + 3.2);
-                                    let sw = format!("{:.2}", edge.stroke_width);
-                                    view! {
-                                        <g class=format!("swarm-svg-edge {kind_cls} {active_cls} {dim_cls}")>
-                                            <path
-                                                d=edge.path_d
-                                                fill="none"
-                                                stroke-width=sw
-                                                stroke-dasharray=dash
-                                                stroke-linecap="round"
-                                                marker-end=marker
-                                            />
-                                            {show_count.then(|| view! {
-                                                <g class="swarm-svg-count">
-                                                    <rect x=pill_x y=pill_y width=pill_w_str height="16" rx="8" />
-                                                    <text x=lx y=ly_text text-anchor="middle">{count_str}</text>
-                                                </g>
-                                            })}
-                                        </g>
-                                    }
-                                }).collect_view()}
-                            </g>
-
-                            <g class="swarm-svg-nodes">
-                                {graph.nodes.into_iter().map(|node| {
-                                    let rx = node.x - node.w * 0.5;
-                                    let ry = node.y - node.h * 0.5;
-                                    let capsule_r = node.h * 0.5;
-                                    let is_selected = sel_node.as_deref() == Some(node.key.as_str());
-                                    let is_highlighted = node.is_sender || node.is_mentioned || is_selected;
-                                    let is_working = node.state == NodeStepState::Working;
-                                    let node_key = node.key.clone();
-                                    let state_cls = node.state.css_class();
-                                    let role_cls = if node.is_coordinator { "is-coord" } else { "is-worker" };
-                                    let emphasis_cls = if node.is_sender {
-                                        "is-sender"
-                                    } else if node.is_mentioned {
-                                        "is-mentioned"
-                                    } else {
-                                        ""
-                                    };
-                                    let selected_cls = if is_selected { "is-selected" } else { "" };
-                                    let inactive_dash = if node.state.is_inactive_pill() { "4 3" } else { "" };
-                                    let show_bc_pill = !expand_bc && node.broadcast_count > 0;
-                                    let bc_text = format!("@all {}", node.broadcast_count);
-                                    let bc_w = if node.broadcast_count >= 10 { 48.0 } else { 44.0 };
-                                    let bc_x = rx + node.w - bc_w + 2.0;
-                                    let bc_y = ry - 8.5;
-
-                                    let is_coord = node.is_coordinator;
-                                    let coord_initial = avatar_initial(&node.label);
-                                    let show_lead_tag = is_coord && node.label.chars().count() <= 10;
-                                    let max_chars = if is_coord {
-                                        if show_lead_tag { 10 } else { 15 }
-                                    } else {
-                                        ((node.w - 36.0) / 6.8).floor().max(8.0) as usize
-                                    };
-                                    let label = compact_line(&node.label, max_chars);
-
-                                    view! {
-                                        <g class=format!("swarm-svg-node {role_cls} {state_cls} {emphasis_cls} {selected_cls}")
-                                            on:click=move |_| {
-                                                selected_node.update(|cur| {
-                                                    if cur.as_deref() == Some(node_key.as_str()) {
-                                                        *cur = None;
-                                                    } else {
-                                                        *cur = Some(node_key.clone());
-                                                    }
-                                                });
-                                            }>
-                                            <title>{node.tooltip}</title>
-
-                                            {is_highlighted.then(|| view! {
-                                                <rect
-                                                    class="swarm-svg-node__glow"
-                                                    x=format!("{:.1}", rx - 3.5)
-                                                    y=format!("{:.1}", ry - 3.5)
-                                                    width=format!("{:.1}", node.w + 7.0)
-                                                    height=format!("{:.1}", node.h + 7.0)
-                                                    rx=format!("{:.1}", capsule_r + 3.5)
-                                                    ry=format!("{:.1}", capsule_r + 3.5)
-                                                />
-                                            })}
-
-                                            {node.status_post_ring.then(|| view! {
-                                                <rect
-                                                    class="swarm-svg-node__status-ring"
-                                                    x=format!("{:.1}", rx - 5.5)
-                                                    y=format!("{:.1}", ry - 5.5)
-                                                    width=format!("{:.1}", node.w + 11.0)
-                                                    height=format!("{:.1}", node.h + 11.0)
-                                                    rx=format!("{:.1}", capsule_r + 5.5)
-                                                    ry=format!("{:.1}", capsule_r + 5.5)
-                                                    stroke-dasharray="3 3"
-                                                />
-                                            })}
-
-                                            <rect
-                                                class="swarm-svg-node__pill"
-                                                x=format!("{:.1}", rx)
-                                                y=format!("{:.1}", ry)
-                                                width=format!("{:.1}", node.w)
-                                                height=format!("{:.1}", node.h)
-                                                rx=format!("{:.1}", capsule_r)
-                                                ry=format!("{:.1}", capsule_r)
-                                                stroke-dasharray=inactive_dash
-                                            />
-
-                                            {if is_coord {
-                                                view! {
-                                                    <circle
-                                                        class="swarm-svg-node__emblem"
-                                                        cx=format!("{:.1}", rx + 18.0)
-                                                        cy=format!("{:.1}", node.y)
-                                                        r="9.5"
-                                                    />
-                                                    <text
-                                                        class="swarm-svg-node__emblem-text"
-                                                        x=format!("{:.1}", rx + 18.0)
-                                                        y=format!("{:.1}", node.y + 3.5)
-                                                        text-anchor="middle">
-                                                        {coord_initial}
-                                                    </text>
-                                                    <text
-                                                        class="swarm-svg-node__label is-coord"
-                                                        x=format!("{:.1}", rx + 34.0)
-                                                        y=format!("{:.1}", node.y + 4.0)>
-                                                        {label}
-                                                    </text>
-                                                    {show_lead_tag.then(|| view! {
-                                                        <text
-                                                            class="swarm-svg-node__role"
-                                                            x=format!("{:.1}", rx + node.w - 23.0)
-                                                            y=format!("{:.1}", node.y + 3.4)
-                                                            text-anchor="end">
-                                                            "Lead"
-                                                        </text>
-                                                    })}
-                                                    {is_working.then(|| view! {
-                                                        <circle
-                                                            class="swarm-svg-node__dot-halo"
-                                                            cx=format!("{:.1}", rx + node.w - 14.0)
-                                                            cy=format!("{:.1}", node.y)
-                                                            r="6"
-                                                        />
-                                                    })}
-                                                    <circle
-                                                        class=format!("swarm-svg-node__dot {state_cls}")
-                                                        cx=format!("{:.1}", rx + node.w - 14.0)
-                                                        cy=format!("{:.1}", node.y)
-                                                        r="3.5"
-                                                    />
-                                                }.into_any()
-                                            } else {
-                                                view! {
-                                                    {is_working.then(|| view! {
-                                                        <circle
-                                                            class="swarm-svg-node__dot-halo"
-                                                            cx=format!("{:.1}", rx + 15.0)
-                                                            cy=format!("{:.1}", node.y)
-                                                            r="6.2"
-                                                        />
-                                                    })}
-                                                    <circle
-                                                        class=format!("swarm-svg-node__dot {state_cls}")
-                                                        cx=format!("{:.1}", rx + 15.0)
-                                                        cy=format!("{:.1}", node.y)
-                                                        r="3.6"
-                                                    />
-                                                    <text
-                                                        class="swarm-svg-node__label"
-                                                        x=format!("{:.1}", rx + 26.0)
-                                                        y=format!("{:.1}", node.y + 4.0)>
-                                                        {label}
-                                                    </text>
-                                                }.into_any()
-                                            }}
-
-                                            {show_bc_pill.then(|| view! {
-                                                <g class="swarm-svg-bc-badge">
-                                                    <rect
-                                                        x=format!("{:.1}", bc_x)
-                                                        y=format!("{:.1}", bc_y)
-                                                        width=format!("{:.1}", bc_w)
-                                                        height="15"
-                                                        rx="7.5"
-                                                    />
-                                                    <text
-                                                        x=format!("{:.1}", bc_x + bc_w * 0.5)
-                                                        y=format!("{:.1}", bc_y + 10.5)
-                                                        text-anchor="middle">
-                                                        {bc_text}
-                                                    </text>
-                                                </g>
-                                            })}
-                                        </g>
-                                    }
-                                }).collect_view()}
-                            </g>
-                        </svg>
+                        {match scene {
+                            ActiveScene::Hive(hive) => render_hive_svg(&hive, &sel_node, selected_node).into_any(),
+                            ActiveScene::Network(graph) => render_network_svg(graph, expand_bc, sel_node, selected_node).into_any(),
+                        }}
                     </div>
 
-                    // Quiet, borderless micro-legend
-                    <div class="swarm-net-legend" aria-label="Graph legend">
-                        <span class="swarm-net-legend__item">
-                            <span class="swarm-legend-line is-solid" aria-hidden="true"></span>
-                            <span>"Direct @mention"</span>
-                        </span>
-                        <span class="swarm-net-legend__item">
-                            <span class="swarm-legend-line is-dashed" aria-hidden="true"></span>
-                            <span>"Broadcast"</span>
-                        </span>
-                        <span class="swarm-net-legend__item">
-                            <span class="swarm-legend-ring" aria-hidden="true"></span>
-                            <span>"Status post"</span>
-                        </span>
-                        <span class="swarm-net-legend__item">
-                            <span class="swarm-legend-pill">"@all N"</span>
-                            <span>"Broadcast count"</span>
-                        </span>
-                    </div>
+                    // Context-aware micro-legend
+                    {if cur_mode == GraphMode::Hive {
+                        view! {
+                            <div class="swarm-net-legend" aria-label="Hive graph legend">
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-line is-done" aria-hidden="true"></span>
+                                    <span>"Tasks done"</span>
+                                </span>
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-line is-sent" aria-hidden="true"></span>
+                                    <span>"Message just sent"</span>
+                                </span>
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-line is-waiting" aria-hidden="true"></span>
+                                    <span>"Waiting on"</span>
+                                </span>
+                            </div>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <div class="swarm-net-legend" aria-label="Graph legend">
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-line is-solid" aria-hidden="true"></span>
+                                    <span>"Direct @mention"</span>
+                                </span>
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-line is-dashed" aria-hidden="true"></span>
+                                    <span>"Broadcast"</span>
+                                </span>
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-ring" aria-hidden="true"></span>
+                                    <span>"Status post"</span>
+                                </span>
+                                <span class="swarm-net-legend__item">
+                                    <span class="swarm-legend-pill">"@all N"</span>
+                                    <span>"Broadcast count"</span>
+                                </span>
+                            </div>
+                        }.into_any()
+                    }}
 
                     // Bottom Selected #seq Event Card
-                    {graph.current_event.map(|ev| {
+                    {current_event.map(|ev| {
                         let is_coord = ev.sender.eq_ignore_ascii_case("coordinator");
+                        let targets_label = format_event_targets(&ev, &coord_name, is_coord, &known_members);
                         let sender_name = if is_coord { coord_name } else { ev.sender.clone() };
                         let clock = format_clock_ms(ev.created_at);
-                        let elapsed = format_elapsed_ms(graph.elapsed_ms);
+                        let elapsed = format_elapsed_ms(elapsed_ms);
                         let status_tag = ev.status_tag();
                         let clean_text = ev.clean_text();
                         let files = ev.clean_files(&workspace_root);
                         view! {
                             <article class="swarm-net-event" aria-label="Selected timeline event">
                                 <div class="swarm-net-event__head">
-                                    <span class="swarm-seq-pill is-static">{format!("#{}", ev.seq)}</span>
                                     <strong class="swarm-net-event__sender">{sender_name}</strong>
                                     {is_coord.then(|| view! { <span class="swarm-tag">"Lead"</span> })}
+                                    {(!targets_label.is_empty()).then(|| view! {
+                                        <span class="swarm-net-event__targets">
+                                            <span class="swarm-net-event__arrow" aria-hidden="true">" → "</span>
+                                            <span>{targets_label}</span>
+                                        </span>
+                                    })}
                                     {status_tag.map(|(label, tone)| view! {
                                         <span class=format!("k-badge {tone}")>{label}</span>
                                     })}
-                                    <span class="swarm-net-event__time">{format!("{clock} · {elapsed}")}</span>
+                                    <span class="swarm-net-event__time">
+                                        {format!("#{} · {clock} ({elapsed})", ev.seq)}
+                                    </span>
                                 </div>
-                                {render_rich_message(Some(chat), &clean_text, Some(&known_members), &workspace_root)}
+                                <div class="swarm-net-event__body">
+                                    {render_rich_message(
+                                        Some(chat),
+                                        &clean_text,
+                                        Some(&known_members),
+                                        &workspace_root,
+                                    )}
+                                </div>
                                 {(!files.is_empty()).then(|| view! {
                                     <div class="swarm-handoff__files" aria-label="Event files">
                                         {files.into_iter().map(move |rel| {
@@ -697,4 +538,27 @@ pub(super) fn view(
             }}
         </div>
     }
+}
+
+fn format_event_targets(
+    ev: &SwarmEvent,
+    coord_name: &str,
+    sender_is_coord: bool,
+    known_members: &HashSet<String>,
+) -> String {
+    let (mentions, is_broadcast) = ev.mentions_for_participants(known_members);
+    let mut out: Vec<String> = mentions
+        .into_iter()
+        .filter(|m| {
+            !m.eq_ignore_ascii_case(&ev.sender)
+                && !(sender_is_coord
+                    && (m.eq_ignore_ascii_case("coordinator")
+                        || m.eq_ignore_ascii_case(coord_name)))
+        })
+        .map(|m| format!("@{m}"))
+        .collect();
+    if is_broadcast {
+        out.push("@all".into());
+    }
+    out.join(" ")
 }

@@ -23,7 +23,7 @@ pub(super) struct LayoutContext<'a> {
 pub(super) fn compute_layout(ctx: &LayoutContext<'_>, mode: GraphMode) -> (f64, f64, LayoutMap) {
     match mode {
         GraphMode::Hierarchy => hierarchy::layout_hierarchy(ctx),
-        GraphMode::Traffic => traffic::layout_traffic(ctx),
+        GraphMode::Traffic | GraphMode::Hive => traffic::layout_traffic(ctx),
     }
 }
 

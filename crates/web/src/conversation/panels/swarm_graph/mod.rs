@@ -7,6 +7,7 @@ pub(super) const GRAPH_BASE_WIDTH: f64 = 720.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GraphMode {
+    Hive,
     Hierarchy,
     Traffic,
 }
@@ -435,6 +436,7 @@ pub(super) fn build_graph_scene(
     let mut edges = Vec::new();
 
     match options.mode {
+        GraphMode::Hive => {}
         GraphMode::Hierarchy => {
             for key in &visible_workers {
                 let parent = visible_parents
@@ -552,7 +554,7 @@ impl From<WorkerStatus> for NodeStepState {
     }
 }
 
-fn resolve_key(raw: &str, coord_alias: &str) -> String {
+pub(super) fn resolve_key(raw: &str, coord_alias: &str) -> String {
     let key = canonical_member_key(raw);
     if !coord_alias.is_empty() && key == coord_alias {
         "coordinator".to_owned()
