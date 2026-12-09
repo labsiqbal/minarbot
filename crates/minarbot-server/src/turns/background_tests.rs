@@ -13,7 +13,7 @@ async fn antigravity_routes_to_the_preassigned_owner_without_a_provider() -> Tes
             "INSERT INTO agents(id,name,model,instructions) VALUES('other','Other','','');
              INSERT INTO channels(id,name,instructions,lead) VALUES('room','Room','','agent');
              INSERT INTO channel_members VALUES('room','agent'),('room','other');
-             UPDATE turns SET channel='room',routing='pending' WHERE id='root';",
+             UPDATE turns SET channel='room',routing='pending',status='queued' WHERE id='root';",
         )?;
         (
             checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("No turn")?,

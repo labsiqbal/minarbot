@@ -23,7 +23,8 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let turn = one(&guard.connection, "SELECT * FROM turns WHERE id=?", [id])?
             .ok_or_else(Failure::storage)?;
-        tools::workspace(state, &guard.connection, &turn)?.filter(|b| b.write)
+        tools::workspace(state, &guard.connection, &turn)?
+            .filter(|b| b.write && !(turn["routing"] == "pending" && turn["channel"].is_string()))
     };
     if let Some(binding) = binding {
         crate::files::git::writes::capture(state, &binding, id).await?;

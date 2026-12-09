@@ -83,7 +83,7 @@ pub(super) async fn route(state: &AppState, id: &str, turn: &Value, profile: &Va
         })
     {
         db.connection.execute(
-            "UPDATE turns SET routing=?,status='done',reply=? WHERE id=? AND status='running'",
+            "UPDATE turns SET routing=?,status='done',reply=? WHERE id=? AND status IN('queued','running')",
             params![action, decision["message"].as_str(), id],
         )?;
     } else {
@@ -97,7 +97,7 @@ pub(super) async fn route(state: &AppState, id: &str, turn: &Value, profile: &Va
 
 fn assign(db: &Connection, id: &str, recipient: &str) -> Result<()> {
     db.execute(
-        "UPDATE turns SET agent=?,routing='assigned',status='queued',revision=revision+1 WHERE id=? AND status='running'",
+        "UPDATE turns SET agent=?,routing='assigned',status='queued',revision=revision+1 WHERE id=? AND status IN('queued','running')",
         params![recipient, id],
     )?;
     Ok(())
