@@ -305,9 +305,13 @@ fn draw_scene_to_canvas(
         ctx.quadratic_curve_to(edge.cx, edge.cy, edge.x2, edge.y2);
         ctx.stroke();
 
-        if edge.kind != EdgeKind::Hierarchy {
+        {
             let angle = (edge.y2 - edge.cy).atan2(edge.x2 - edge.cx);
-            let len = 8.0 + edge.stroke_width;
+            let len = if edge.kind == EdgeKind::Hierarchy {
+                6.2 + edge.stroke_width * 0.6
+            } else {
+                8.0 + edge.stroke_width
+            };
             ctx.set_fill_style_str(color);
             ctx.begin_path();
             ctx.move_to(edge.x2, edge.y2);

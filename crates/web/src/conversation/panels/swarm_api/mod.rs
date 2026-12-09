@@ -1,10 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+
+mod time;
 
 use super::swarm_files::dedupe_workspace_files;
 use crate::conversation::timeline::clean_harness_jargon;
+use time::de_timestamp_ms;
+pub(super) use time::{format_clock_ms, format_elapsed_ms, parse_iso_ms};
 
 pub(super) const FALLBACK_SWARM_ID: &str = "__conversation_delegation__";
 
@@ -116,6 +119,19 @@ impl SwarmDetailResponse {
         out
     }
 
+    fn worker_status_counts(&self) -> (usize, usize, usize, usize) {
+        let (mut done, mut working, mut failed, mut stopped) = (0, 0, 0, 0);
+        for w in &self.workers {
+            match w.status_kind() {
+                WorkerStatus::Done => done += 1,
+                WorkerStatus::Working | WorkerStatus::Waiting => working += 1,
+                WorkerStatus::Failed => failed += 1,
+                WorkerStatus::Stopped => stopped += 1,
+            }
+        }
+        (done, working, failed, stopped)
+    }
+
     pub(super) fn segment_classes(&self) -> Vec<&'static str> {
         if self.workers.is_empty() {
             return if self.swarm.is_running() {
@@ -124,18 +140,7 @@ impl SwarmDetailResponse {
                 Vec::new()
             };
         }
-        let mut done = 0_usize;
-        let mut working = 0_usize;
-        let mut failed = 0_usize;
-        let mut stopped = 0_usize;
-        for worker in &self.workers {
-            match worker.status_kind() {
-                WorkerStatus::Done => done += 1,
-                WorkerStatus::Working | WorkerStatus::Waiting => working += 1,
-                WorkerStatus::Failed => failed += 1,
-                WorkerStatus::Stopped => stopped += 1,
-            }
-        }
+        let (done, working, failed, stopped) = self.worker_status_counts();
         let mut out = Vec::with_capacity(self.workers.len());
         out.extend(std::iter::repeat_n("is-done", done));
         out.extend(std::iter::repeat_n("is-working", working));
@@ -153,18 +158,7 @@ impl SwarmDetailResponse {
                 "Ready".into()
             };
         }
-        let mut done = 0_usize;
-        let mut working = 0_usize;
-        let mut failed = 0_usize;
-        let mut stopped = 0_usize;
-        for w in &self.workers {
-            match w.status_kind() {
-                WorkerStatus::Done => done += 1,
-                WorkerStatus::Working | WorkerStatus::Waiting => working += 1,
-                WorkerStatus::Failed => failed += 1,
-                WorkerStatus::Stopped => stopped += 1,
-            }
-        }
+        let (done, working, failed, stopped) = self.worker_status_counts();
         if working > 0 {
             if done > 0 {
                 format!("{working} active · {done}/{total} done")
@@ -226,6 +220,59 @@ impl SwarmDetailResponse {
             }
         }
         out
+    }
+
+    /// Infer parent worker display names from the earliest non-coordinator `assign`/`spawn` event
+    /// mentioning each worker (used as fallback for legacy payloads where `spawnedBy == "coordinator"`).
+    pub(super) fn inferred_parent_map(&self) -> HashMap<String, String> {
+        let coord_alias = self.swarm.coordinator_label().trim().to_ascii_lowercase();
+        let mut map = HashMap::new();
+        for ev in self.sorted_events() {
+            let kind = ev.kind.trim();
+            if !kind.eq_ignore_ascii_case("assign") && !kind.eq_ignore_ascii_case("spawn") {
+                continue;
+            }
+            let raw_sender = ev.sender.trim().trim_start_matches('@');
+            let sender_key = raw_sender.to_ascii_lowercase();
+            if sender_key.is_empty()
+                || sender_key == "coordinator"
+                || (!coord_alias.is_empty() && sender_key == coord_alias)
+            {
+                continue;
+            }
+            let (mentions, _) = ev.effective_mentions();
+            for target in mentions {
+                let target_key = target.trim().trim_start_matches('@').to_ascii_lowercase();
+                if target_key.is_empty()
+                    || target_key == "coordinator"
+                    || (!coord_alias.is_empty() && target_key == coord_alias)
+                    || target_key == sender_key
+                {
+                    continue;
+                }
+                map.entry(target_key).or_insert_with(|| raw_sender.to_owned());
+            }
+        }
+        map
+    }
+
+    pub(super) fn peer_parent_for(
+        &self,
+        worker: &SwarmWorker,
+        inferred: &HashMap<String, String>,
+    ) -> Option<String> {
+        let coord_alias = self.swarm.coordinator_label().trim().to_ascii_lowercase();
+        let self_key = worker.name.trim().trim_start_matches('@').to_ascii_lowercase();
+        if let Some(parent) = worker.peer_parent() {
+            let p_key = parent.to_ascii_lowercase();
+            if p_key != self_key && (coord_alias.is_empty() || p_key != coord_alias) {
+                return Some(parent.to_owned());
+            }
+        }
+        inferred
+            .get(&self_key)
+            .filter(|p| !p.eq_ignore_ascii_case(&self_key))
+            .cloned()
     }
 }
 
@@ -303,6 +350,16 @@ pub(super) struct SwarmWorker {
     pub last_read_seq: u64,
     #[serde(default, alias = "last_post_seq")]
     pub last_post_seq: u64,
+    #[serde(
+        default = "default_coordinator",
+        alias = "spawned_by",
+        deserialize_with = "de_spawned_by"
+    )]
+    pub spawned_by: String,
+    #[serde(default = "default_depth_one", deserialize_with = "de_depth")]
+    pub depth: u32,
+    #[serde(default, alias = "wake_count")]
+    pub wake_count: u32,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -329,27 +386,13 @@ impl SwarmWorker {
     }
 
     pub(super) fn harness_summary(&self) -> Option<String> {
-        let mut parts: Vec<String> = Vec::new();
-        let harness = self
-            .runtime
-            .as_deref()
-            .or(self.provider_instance.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(h) = harness {
-            parts.push(h.to_owned());
-        }
-        if let Some(model) = self.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            parts.push(model.to_owned());
-        }
-        if let Some(effort) = self
-            .effort
-            .as_deref()
+        let harness = self.runtime.as_deref().or(self.provider_instance.as_deref());
+        let parts: Vec<&str> = [harness, self.model.as_deref(), self.effort.as_deref()]
+            .into_iter()
+            .flatten()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            parts.push(effort.to_owned());
-        }
+            .collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
@@ -370,6 +413,49 @@ impl SwarmWorker {
     pub(super) fn clean_files(&self, workspace_root: &str) -> Vec<String> {
         dedupe_workspace_files(self.files.iter().map(String::as_str), workspace_root, 12)
     }
+
+    pub(super) fn normalized_spawned_by(&self) -> &str {
+        let trimmed = self.spawned_by.trim().trim_start_matches('@');
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("coordinator") {
+            "coordinator"
+        } else {
+            trimmed
+        }
+    }
+
+    pub(super) fn peer_parent(&self) -> Option<&str> {
+        let parent = self.normalized_spawned_by();
+        (parent != "coordinator").then_some(parent)
+    }
+}
+
+fn default_coordinator() -> String {
+    "coordinator".to_owned()
+}
+
+fn default_depth_one() -> u32 {
+    1
+}
+
+fn de_spawned_by<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    let trimmed = raw.as_deref().map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        Ok(default_coordinator())
+    } else {
+        Ok(trimmed.to_owned())
+    }
+}
+
+fn de_depth<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<u32>::deserialize(deserializer)?;
+    Ok(raw.filter(|&d| d > 0).unwrap_or(1))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -506,128 +592,10 @@ pub(super) fn extract_mentions_from_text(text: &str) -> (Vec<String>, bool) {
     (mentions, broadcast)
 }
 
-pub(super) fn normalize_timestamp_ms(raw: i64) -> i64 {
-    if raw == 0 {
-        0
-    } else if raw.abs() > 1_000_000_000_000 {
-        raw
-    } else {
-        raw.saturating_mul(1000)
-    }
-}
-
-fn de_timestamp_ms<'de, D>(deserializer: D) -> Result<i64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let opt = Option::<Value>::deserialize(deserializer)?;
-    let Some(value) = opt else {
-        return Ok(0);
-    };
-    if let Some(n) = value.as_i64() {
-        return Ok(normalize_timestamp_ms(n));
-    }
-    if let Some(n) = value.as_u64() {
-        return Ok(normalize_timestamp_ms(n.min(i64::MAX as u64) as i64));
-    }
-    if let Some(f) = value.as_f64() {
-        if f.is_finite() {
-            return Ok(normalize_timestamp_ms(f as i64));
-        }
-    }
-    if let Some(raw) = value.as_str() {
-        let trimmed = raw.trim();
-        if let Ok(parsed) = trimmed.parse::<i64>() {
-            return Ok(normalize_timestamp_ms(parsed));
-        }
-        return Ok(parse_iso_ms(trimmed).unwrap_or(0));
-    }
-    Ok(0)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
-    let parsed = js_sys::Date::parse(raw);
-    parsed.is_finite().then_some(parsed as i64)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
-    // Minimal RFC3339 parser for native unit tests (YYYY-MM-DDTHH:MM:SSZ).
-    let (date, rest) = raw.split_once('T')?;
-    let mut d = date.split('-');
-    let year: i64 = d.next()?.parse().ok()?;
-    let month: i64 = d.next()?.parse().ok()?;
-    let day: i64 = d.next()?.parse().ok()?;
-    let time = rest.trim_end_matches('Z').split('.').next()?;
-    let mut t = time.split(':');
-    let hour: i64 = t.next()?.parse().ok()?;
-    let min: i64 = t.next()?.parse().ok()?;
-    let sec: i64 = t.next()?.parse().ok()?;
-    let days = (year - 1970) * 365 + (month - 1) * 30 + (day - 1);
-    Some(((days * 86_400) + hour * 3600 + min * 60 + sec) * 1000)
-}
-
-pub(super) fn format_clock_ms(ms: i64) -> String {
-    let norm = normalize_timestamp_ms(ms);
-    if norm <= 0 {
-        return "--:--".into();
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(norm as f64));
-        let h24 = date.get_hours();
-        let mins = date.get_minutes();
-        let (h12, suffix) = match h24 {
-            0 => (12, "AM"),
-            1..=11 => (h24, "AM"),
-            12 => (12, "PM"),
-            _ => (h24 - 12, "PM"),
-        };
-        format!("{h12}:{mins:02} {suffix}")
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let total_secs = (norm / 1000).rem_euclid(86_400);
-        let h24 = (total_secs / 3600) as u32;
-        let mins = ((total_secs % 3600) / 60) as u32;
-        let (h12, suffix) = match h24 {
-            0 => (12, "AM"),
-            1..=11 => (h24, "AM"),
-            12 => (12, "PM"),
-            _ => (h24 - 12, "PM"),
-        };
-        format!("{h12}:{mins:02} {suffix}")
-    }
-}
-
-pub(super) fn format_elapsed_ms(delta_ms: i64) -> String {
-    let secs = (delta_ms.max(0)) / 1000;
-    if secs < 60 {
-        format!("+{secs}s")
-    } else if secs < 3600 {
-        format!("+{}m {:02}s", secs / 60, secs % 60)
-    } else {
-        format!("+{}h {:02}m", secs / 3600, (secs % 3600) / 60)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn normalizes_seconds_and_milliseconds_and_formats_elapsed(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(normalize_timestamp_ms(1_700_000_000), 1_700_000_000_000);
-        assert_eq!(normalize_timestamp_ms(1_700_000_000_123), 1_700_000_000_123);
-        assert_eq!(format_elapsed_ms(0), "+0s");
-        assert_eq!(format_elapsed_ms(14_500), "+14s");
-        assert_eq!(format_elapsed_ms(78_000), "+1m 18s");
-        assert_eq!(format_elapsed_ms(3_840_000), "+1h 04m");
-        Ok(())
-    }
 
     #[test]
     fn deserializes_swarm_detail_and_extracts_mentions() -> Result<(), Box<dyn std::error::Error>> {
@@ -682,10 +650,43 @@ mod tests {
             detail.workers[0].harness_summary().as_deref(),
             Some("claude · sonnet · high")
         );
+        assert_eq!(detail.workers[0].spawned_by, "coordinator");
+        assert_eq!(detail.workers[0].depth, 1);
+        assert_eq!(detail.workers[0].wake_count, 0);
+        assert_eq!(detail.workers[0].peer_parent(), None);
         let (mentions, broadcast) = detail.events[0].effective_mentions();
         assert_eq!(mentions, vec!["design-tokens"]);
         assert!(broadcast);
         assert_eq!(detail.events[0].status_tag(), Some(("brief", "is-info")));
+        Ok(())
+    }
+
+    #[test]
+    fn parses_peer_delegation_fields_and_infers_legacy_parent(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let payload = json!({
+            "swarm": { "id": "sw-2", "agentName": "Kira" },
+            "workers": [
+                { "name": "ui-lead", "spawnedBy": "", "depth": 0, "wakeCount": 2 },
+                { "name": "theme-tokens", "spawnedBy": "ui-lead", "depth": 2, "wakeCount": 1 },
+                { "name": "legacy-child" }
+            ],
+            "events": [
+                { "seq": 1, "sender": "ui-lead", "kind": "assign", "text": "@legacy-child Build CSS" }
+            ]
+        });
+        let detail: SwarmDetailResponse = serde_json::from_value(payload)?;
+        assert_eq!(detail.workers[0].spawned_by, "coordinator");
+        assert_eq!(detail.workers[0].depth, 1);
+        assert_eq!(detail.workers[0].wake_count, 2);
+        assert_eq!(detail.workers[1].spawned_by, "ui-lead");
+        assert_eq!(detail.workers[1].depth, 2);
+        assert_eq!(detail.workers[1].peer_parent(), Some("ui-lead"));
+        let inferred = detail.inferred_parent_map();
+        assert_eq!(
+            detail.peer_parent_for(&detail.workers[2], &inferred).as_deref(),
+            Some("ui-lead")
+        );
         Ok(())
     }
 

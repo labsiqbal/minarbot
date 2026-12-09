@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::swarm_api::{SwarmDetailResponse, SwarmEvent, SwarmWorker, WorkerStatus};
-use super::swarm_graph_layout::{compute_layout, make_edge};
+use super::swarm_graph_layout::{compute_layout, make_edge, smart_curve_offset, LayoutContext};
 
 pub(super) const GRAPH_BASE_WIDTH: f64 = 720.0;
 
@@ -315,7 +315,33 @@ pub(super) fn build_graph_scene(
         .cloned()
         .collect();
 
-    let (width, height, positions) = compute_layout(&coord_key, &visible_workers, options.mode);
+    // Resolve each visible worker's parent (`worker.spawned_by`, falling back to earliest
+    // non-coordinator `assign`/`spawn` event on legacy data, then `coordinator` if hidden/absent).
+    let inferred_parents = detail.inferred_parent_map();
+    let visible_set: HashSet<&str> = std::iter::once(coord_key.as_str())
+        .chain(visible_workers.iter().map(String::as_str))
+        .collect();
+    let mut visible_parents: HashMap<String, String> = HashMap::with_capacity(visible_workers.len());
+    for key in &visible_workers {
+        let raw_parent = worker_map
+            .get(key)
+            .and_then(|w| detail.peer_parent_for(w, &inferred_parents))
+            .or_else(|| inferred_parents.get(key).cloned());
+        let parent_key = raw_parent
+            .as_deref()
+            .map(|p| resolve_key(p, &coord_alias))
+            .filter(|p| p != key && visible_set.contains(p.as_str()))
+            .unwrap_or_else(|| coord_key.clone());
+        visible_parents.insert(key.clone(), parent_key);
+    }
+
+    let layout_ctx = LayoutContext {
+        coord_key: &coord_key,
+        workers: &visible_workers,
+        parents: &visible_parents,
+        direct_counts: &direct_counts,
+    };
+    let (width, height, positions) = compute_layout(&layout_ctx, options.mode);
 
     let mut nodes = Vec::with_capacity(1 + visible_workers.len());
     if let Some(&(x, y, w, h)) = positions.get(&coord_key) {
@@ -366,15 +392,25 @@ pub(super) fn build_graph_scene(
             .unwrap_or(NodeStepState::Idle);
         let is_sender = cur_sender.as_deref() == Some(key.as_str());
         let is_mentioned = cur_mentions.contains(key);
+        let peer_parent_label = worker
+            .and_then(|w| detail.peer_parent_for(w, &inferred_parents))
+            .or_else(|| inferred_parents.get(key).cloned());
         let tooltip = match worker {
             Some(w) => {
                 let extra = w
                     .harness_summary()
                     .or_else(|| w.role.clone())
                     .unwrap_or_else(|| w.state.clone());
-                format!("{} · {} ({})", w.name, extra, w.status_kind().label())
+                if let Some(parent) = peer_parent_label {
+                    format!("{} (via @{parent}) · {} ({})", w.name, extra, w.status_kind().label())
+                } else {
+                    format!("{} · {} ({})", w.name, extra, w.status_kind().label())
+                }
             }
-            None => label.clone(),
+            None => match peer_parent_label {
+                Some(parent) => format!("{label} (via @{parent})"),
+                None => label.clone(),
+            },
         };
         nodes.push(GraphNode {
             id: label.clone(),
@@ -401,38 +437,50 @@ pub(super) fn build_graph_scene(
     match options.mode {
         GraphMode::Hierarchy => {
             for key in &visible_workers {
-                let is_active = (cur_sender.as_deref() == Some(coord_key.as_str())
+                let parent = visible_parents
+                    .get(key)
+                    .map_or(coord_key.as_str(), String::as_str);
+                let is_active = (cur_sender.as_deref() == Some(parent)
                     && (cur_mentions.contains(key) || cur_broadcast))
                     || (cur_sender.as_deref() == Some(key.as_str())
-                        && cur_mentions.contains(&coord_key));
-                if let (Some(src), Some(dst)) = (node_pos.get(coord_key.as_str()), node_pos.get(key.as_str())) {
+                        && cur_mentions.contains(parent));
+                if let (Some(src), Some(dst)) = (node_pos.get(parent), node_pos.get(key.as_str())) {
+                    let curve = smart_curve_offset(src, dst, &nodes, 0.0, width);
                     edges.push(make_edge(
                         src,
                         dst,
                         1,
                         EdgeKind::Hierarchy,
                         is_active,
-                        0.0,
+                        curve,
                     ));
                 }
             }
-            // If current event is peer-to-peer or broadcast in Hierarchy mode, overlay it cleanly.
+            // If current event is cross-branch peer-to-peer or broadcast in Hierarchy mode, overlay it cleanly.
             if let Some(sender) = &cur_sender {
                 for target in &cur_mentions {
-                    if sender != &coord_key && target != &coord_key {
-                        if let (Some(src), Some(dst)) = (node_pos.get(sender.as_str()), node_pos.get(target.as_str())) {
+                    let is_hierarchy_pair = visible_parents.get(target).map(String::as_str)
+                        == Some(sender.as_str())
+                        || visible_parents.get(sender).map(String::as_str) == Some(target.as_str());
+                    if !is_hierarchy_pair {
+                        if let (Some(src), Some(dst)) =
+                            (node_pos.get(sender.as_str()), node_pos.get(target.as_str()))
+                        {
                             let count = direct_counts
                                 .get(&(sender.clone(), target.clone()))
                                 .copied()
                                 .unwrap_or(1);
-                            edges.push(make_edge(src, dst, count, EdgeKind::Direct, true, 18.0));
+                            let curve = smart_curve_offset(src, dst, &nodes, 20.0, width);
+                            edges.push(make_edge(src, dst, count, EdgeKind::Direct, true, curve));
                         }
                     }
                 }
                 if options.expand_broadcasts && cur_broadcast {
                     for peer in &visible_workers {
                         if peer != sender {
-                            if let (Some(src), Some(dst)) = (node_pos.get(sender.as_str()), node_pos.get(peer.as_str())) {
+                            if let (Some(src), Some(dst)) =
+                                (node_pos.get(sender.as_str()), node_pos.get(peer.as_str()))
+                            {
                                 edges.push(make_edge(src, dst, 1, EdgeKind::Broadcast, true, 14.0));
                             }
                         }
@@ -451,7 +499,8 @@ pub(super) fn build_graph_scene(
                     continue;
                 };
                 let is_bidir = pair_set.contains(&(to.clone(), from.clone()));
-                let curve = if is_bidir { 26.0 } else { 12.0 };
+                let base_curve = if is_bidir { 26.0 } else { 12.0 };
+                let curve = smart_curve_offset(src, dst, &nodes, base_curve, width);
                 let is_active =
                     cur_sender.as_deref() == Some(from.as_str()) && cur_mentions.contains(&to);
                 edges.push(make_edge(src, dst, count, EdgeKind::Direct, is_active, curve));
@@ -513,171 +562,4 @@ fn resolve_key(raw: &str, coord_alias: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::conversation::panels::swarm_api::SwarmRunSummary;
-
-    fn sample_detail(worker_count: usize) -> SwarmDetailResponse {
-        let workers: Vec<SwarmWorker> = (1..=worker_count)
-            .map(|i| SwarmWorker {
-                name: format!("worker-{i}"),
-                role: Some("Builder".into()),
-                model: Some("sonnet".into()),
-                state: if i == worker_count { "stopped".into() } else { "done".into() },
-                ..SwarmWorker::default()
-            })
-            .collect();
-        let events = vec![
-            SwarmEvent {
-                seq: 1,
-                sender: "coordinator".into(),
-                kind: "broadcast".into(),
-                text: "@all Start parallel build".into(),
-                broadcast: true,
-                created_at: 1_700_000_000_000,
-                ..SwarmEvent::default()
-            },
-            SwarmEvent {
-                seq: 2,
-                sender: "coordinator".into(),
-                kind: "spawn".into(),
-                text: "@worker-1 Build tokens.css".into(),
-                mentions: vec!["worker-1".into()],
-                created_at: 1_700_000_005_000,
-                ..SwarmEvent::default()
-            },
-            SwarmEvent {
-                seq: 3,
-                sender: "worker-1".into(),
-                kind: "post".into(),
-                text: "Checking progress without mentions".into(),
-                created_at: 1_700_000_012_000,
-                ..SwarmEvent::default()
-            },
-            SwarmEvent {
-                seq: 4,
-                sender: "coordinator".into(),
-                kind: "post".into(),
-                text: "@worker-1 Please also check dark mode".into(),
-                mentions: vec!["worker-1".into()],
-                created_at: 1_700_000_020_000,
-                ..SwarmEvent::default()
-            },
-        ];
-        SwarmDetailResponse {
-            swarm: SwarmRunSummary {
-                id: "sw-test".into(),
-                agent_name: "Kira".into(),
-                state: "done".into(),
-                worker_count,
-                event_count: events.len(),
-                ..SwarmRunSummary::default()
-            },
-            workers,
-            events,
-        }
-    }
-
-    #[test]
-    fn traffic_mode_computes_weighted_edges_broadcasts_and_status_ring(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let detail = sample_detail(3);
-        let scene_step3 = build_graph_scene(
-            &detail,
-            3,
-            GraphOptions {
-                mode: GraphMode::Traffic,
-                hide_idle: false,
-                expand_broadcasts: false,
-            },
-        );
-        let w1 = scene_step3
-            .nodes
-            .iter()
-            .find(|n| n.key == "worker-1")
-            .ok_or("worker-1 node")?;
-        assert!(w1.status_post_ring);
-        let coord = scene_step3
-            .nodes
-            .iter()
-            .find(|n| n.is_coordinator)
-            .ok_or("coordinator node")?;
-        assert_eq!(coord.broadcast_count, 1);
-
-        let scene_step4 = build_graph_scene(
-            &detail,
-            4,
-            GraphOptions {
-                mode: GraphMode::Traffic,
-                hide_idle: true,
-                expand_broadcasts: true,
-            },
-        );
-        let direct = scene_step4
-            .edges
-            .iter()
-            .find(|e| e.kind == EdgeKind::Direct && e.from == "coordinator" && e.to == "worker-1")
-            .ok_or("direct edge")?;
-        assert_eq!(direct.count, 2);
-        assert!(direct.stroke_width > 1.5);
-        assert!(direct.is_active);
-        assert!(scene_step4
-            .edges
-            .iter()
-            .any(|e| e.kind == EdgeKind::Broadcast));
-        // Stopped/idle worker-3 should be hidden when hide_idle=true.
-        assert!(!scene_step4.nodes.iter().any(|n| n.key == "worker-3"));
-        Ok(())
-    }
-
-    #[test]
-    fn hierarchy_layout_scales_cleanly_to_twenty_workers() -> Result<(), Box<dyn std::error::Error>> {
-        let detail = sample_detail(20);
-        let scene = build_graph_scene(
-            &detail,
-            4,
-            GraphOptions {
-                mode: GraphMode::Hierarchy,
-                hide_idle: false,
-                expand_broadcasts: false,
-            },
-        );
-        assert_eq!(scene.nodes.len(), 21);
-        assert_eq!(scene.edges.len(), 20);
-        // Verify no two nodes overlap.
-        for (i, a) in scene.nodes.iter().enumerate() {
-            for b in &scene.nodes[i + 1..] {
-                let dx = (a.x - b.x).abs();
-                let dy = (a.y - b.y).abs();
-                let overlap = dx < (a.w + b.w) * 0.45 && dy < (a.h + b.h) * 0.45;
-                assert!(!overlap, "Nodes {} and {} overlapped", a.id, b.id);
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn ignores_unknown_at_tokens_like_css_media_in_graph() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let mut detail = sample_detail(2);
-        detail.events[0].text =
-            "@worker-1 Include @media (prefers-reduced-motion: reduce) and @keyframes pulse.".into();
-        for mode in [GraphMode::Traffic, GraphMode::Hierarchy] {
-            let scene = build_graph_scene(
-                &detail,
-                4,
-                GraphOptions {
-                    mode,
-                    hide_idle: false,
-                    expand_broadcasts: false,
-                },
-            );
-            assert!(!scene.nodes.iter().any(|n| n.key == "media" || n.key == "keyframes"));
-            assert!(!scene
-                .edges
-                .iter()
-                .any(|e| e.to == "media" || e.to == "keyframes"));
-        }
-        Ok(())
-    }
-}
+mod tests;
