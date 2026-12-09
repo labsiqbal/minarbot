@@ -153,6 +153,67 @@ pub(super) async fn verify_and_resolve(
     Ok(resolved)
 }
 
+pub(super) async fn fetch_categories(
+    client: &reqwest::Client,
+    base: &str,
+    timeout: Duration,
+    key: &str,
+) -> Result<Vec<Value>> {
+    let response = client
+        .get(format!("{base}/toolkits/categories"))
+        .header("x-api-key", key)
+        .header("User-Agent", "Minarbot")
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| {
+            error(
+                502,
+                "Composio request failed or exceeded its time, size, or JSON limits.",
+            )
+        })?;
+    if !response.status().is_success() {
+        return Err(error(
+            502,
+            format!(
+                "Composio request failed (HTTP {}). Check server configuration and app access.",
+                response.status().as_u16()
+            ),
+        ));
+    }
+    let mut value = super::composio::read_json(response, 8 * 1024 * 1024).await?;
+    super::composio::redact(&mut value, key);
+    let rows = value["items"]
+        .as_array()
+        .filter(|rows| rows.iter().all(Value::is_object))
+        .ok_or_else(|| error(502, "Invalid Composio page."))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(id) = row["id"].as_str().filter(|s| {
+            !s.is_empty()
+                && s.encode_utf16().count() <= 100
+                && !s.chars().any(|c| c < ' ' || c == '\u{7f}')
+        }) else {
+            continue;
+        };
+        let Some(name) = row["name"].as_str().filter(|s| {
+            !s.is_empty()
+                && s.encode_utf16().count() <= 100
+                && !s.chars().any(|c| c < ' ' || c == '\u{7f}')
+        }) else {
+            continue;
+        };
+        if seen.insert(id.to_owned()) {
+            out.push(json!({ "id": id, "name": name }));
+            if out.len() >= 12 {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
