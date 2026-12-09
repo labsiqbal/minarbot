@@ -1,3 +1,4 @@
+use super::permission_fields::{default_model_options, ensure_default_permission_mode};
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{model_section, number, switch_row, ModelSectionProps, SwarmState};
 use super::validation::*;
@@ -107,14 +108,18 @@ pub(super) fn agent_form(
             setup.provider.get_untracked()
         }),
     ));
-    let model_options = RwSignal::new(
-        saved["modelOptions"]
+    let model_options = RwSignal::new({
+        let mut opts = saved["modelOptions"]
             .as_object()
             .cloned()
             .or_else(|| profile.model_options.as_object().cloned())
             .map(Value::Object)
-            .unwrap_or_else(|| json!({})),
-    );
+            .unwrap_or_else(default_model_options);
+        if !editing {
+            ensure_default_permission_mode(&mut opts);
+        }
+        opts
+    });
     let goal = RwSignal::new(initial(
         "goalJudgeModel",
         profile.goal_judge_model.unwrap_or_default(),
@@ -187,7 +192,7 @@ pub(super) fn agent_form(
         machine.set(selected);
         provider_instance.set(String::new());
         model.set(String::new());
-        model_options.set(json!({}));
+        model_options.set(default_model_options());
         model_edited.set(false);
         swarm.reset();
         setup.set(false);
@@ -212,7 +217,7 @@ pub(super) fn agent_form(
                 if !journal.locked() && provider_instance.get_untracked() != *provider {
                     provider_instance.set(provider.clone());
                     model.set(String::new());
-                    model_options.set(json!({}));
+                    model_options.set(default_model_options());
                     model_edited.set(false);
                 } else {
                     models.reload.run(());
@@ -431,10 +436,12 @@ pub(super) fn agent_form(
             });
             return;
         }
+        let mut submitted_model_options = model_options.get_untracked();
+        ensure_default_permission_mode(&mut submitted_model_options);
         let mut body = json!({
             "name": name_value, "role": role.get_untracked().trim(), "model":model_value,
             "instructions":brief, "threadLimit":thread_limit, "toolBudget":tool_budget,
-            "providerInstance":primary_provider, "modelOptions":model_options.get_untracked(),
+            "providerInstance":primary_provider, "modelOptions":submitted_model_options,
         });
         if !remote {
             swarm.write_body(&mut body);

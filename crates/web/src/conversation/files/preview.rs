@@ -58,6 +58,11 @@ pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
                 .map_or_else(|| name.get_value(), |value| value.name.clone())
         })
     };
+    let download_title = if workspace {
+        "Download original file"
+    } else {
+        "Download original. Preview removes scripts, forms, links and external resources."
+    };
     let icons = use_context::<Icons>().unwrap_or_default();
     view! {
         <div><section class="k-section">
@@ -68,7 +73,7 @@ pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
                     <span node_ref=title tabindex="-1" class="right-panel__path">{label}</span>
                 </span></h2>
                 <div class="k-section__actions"><a href=original download=label class="k-icon-btn" aria-label="Download original"
-                    title="Download original. Preview removes scripts, forms, links and external resources."><span class="appearance-icon" inner_html=icons.download></span></a></div>
+                    title=download_title><span class="appearance-icon" inner_html=icons.download></span></a></div>
             </div>
             {if file.transcribe {
                 transcribe(path.get_value().replace("/panel/files/", "/files/")).into_any()
@@ -102,6 +107,7 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
     let data = RwSignal::new(None::<Result<Value, String>>);
     let refresh = RwSignal::new(0_u32);
     let show_source = RwSignal::new(false);
+    let is_workspace = path.contains("/workspace/file?");
     let request = url(&path, &[("preview", "html")]);
     let render = url(&path, &[("preview", "render")]);
     let source_path = StoredValue::new(path);
@@ -123,17 +129,63 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                         aria-pressed=move || show_source.get().to_string()
                         on:click=move |_| show_source.set(true)>"Source"</button>
                 </div>
+                <button
+                    type="button"
+                    class="k-btn k-btn--sm k-btn--ghost right-panel__html-reload"
+                    aria-label="Reload preview"
+                    title="Reload preview"
+                    on:click=move |_| refresh.update(|n| *n = n.wrapping_add(1))
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
+                        <path d="M21 3v5h-5"></path>
+                        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
+                        <path d="M8 16H3v5"></path>
+                    </svg>
+                    <span>"Reload"</span>
+                </button>
             </div>
             <section class="k-stack" aria-label=label>
                 {move || if show_source.get() {
+                    let _ = refresh.get();
                     text_preview(source_path.get_value(), file_name.get_value(), true).into_any()
                 } else {
                     match data.get() {
-                        Some(Ok(_)) => view! {
-                            <p class="k-field__hint">"Sanitized preview — scripts, forms, and external assets are stripped. Switch to Source to read raw HTML."</p>
-                            <iframe title=format!("Visual preview {}", file_name.get_value()) sandbox="" referrerpolicy="no-referrer"
-                                class="right-panel__preview conversation-html-preview" src=render.clone()></iframe>
-                        }.into_any(),
+                        Some(Ok(_)) if is_workspace => {
+                            let render_src = render.clone();
+                            view! {
+                                {move || {
+                                    let _ = refresh.get();
+                                    view! {
+                                        <iframe
+                                            title=format!("Visual preview {}", file_name.get_value())
+                                            sandbox="allow-scripts"
+                                            referrerpolicy="no-referrer"
+                                            class="right-panel__preview right-panel__preview--workspace conversation-html-preview"
+                                            src=render_src.clone()
+                                        ></iframe>
+                                    }
+                                }}
+                            }.into_any()
+                        }
+                        Some(Ok(_)) => {
+                            let render_src = render.clone();
+                            view! {
+                                <p class="k-field__hint">"Sanitized preview — scripts, forms, and external assets are stripped. Switch to Source to read raw HTML."</p>
+                                {move || {
+                                    let _ = refresh.get();
+                                    view! {
+                                        <iframe
+                                            title=format!("Visual preview {}", file_name.get_value())
+                                            sandbox=""
+                                            referrerpolicy="no-referrer"
+                                            class="right-panel__preview conversation-html-preview"
+                                            src=render_src.clone()
+                                        ></iframe>
+                                    }
+                                }}
+                            }.into_any()
+                        }
                         Some(Err(message)) => retry(message, refresh).into_any(),
                         None => view! { <p role="status">"Loading preview..."</p> }.into_any(),
                     }

@@ -68,13 +68,6 @@ pub(super) fn render_timeline_scoped(
     workspace_connected: Signal<bool>,
     workspace_root: Signal<Option<String>>,
 ) -> impl IntoView {
-    let first_work_key = move || {
-        timeline.with(|blocks| {
-            blocks.iter().find_map(|block| {
-                matches!(block, timeline::TimelineBlock::Work(_)).then(|| block.key())
-            })
-        })
-    };
     let last_work_key = move || {
         timeline.with(|blocks| {
             blocks.iter().rev().find_map(|block| {
@@ -182,11 +175,7 @@ pub(super) fn render_timeline_scoped(
                                 {inspect.map(|(inspect_cb, inspect_icon)| {
                                     view! {
                                         <button type="button" class="link-btn link-btn--small conversation-inspect" aria-label="Inspect run" title="Inspect run"
-                                            hidden=move || {
-                                                let wk = work_key.get_value();
-                                                first_work_key().as_deref() != Some(wk.as_str())
-                                                    && last_work_key().as_deref() != Some(wk.as_str())
-                                            }
+                                            hidden=move || last_work_key().as_deref() != Some(work_key.get_value().as_str())
                                             on:click=move |event| inspect_cb.run(event)>
                                             <span class="appearance-icon" inner_html=inspect_icon.get_value()></span>
                                         </button>

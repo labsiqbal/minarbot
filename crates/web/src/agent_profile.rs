@@ -3,6 +3,8 @@ mod avatar;
 mod form;
 mod journal;
 #[cfg(not(feature = "hub"))]
+mod permission_fields;
+#[cfg(not(feature = "hub"))]
 mod providers;
 #[cfg(not(feature = "hub"))]
 mod resources;
