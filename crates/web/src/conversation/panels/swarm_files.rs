@@ -1,0 +1,223 @@
+use std::collections::HashSet;
+
+use crate::conversation::results;
+use serde_json::Value;
+
+const FILE_EXTENSIONS: &[&str] = &[
+    "md", "html", "htm", "css", "rs", "ts", "tsx", "js", "jsx", "json", "toml", "yaml", "yml",
+    "py", "go", "sql", "sh", "svg", "xml", "txt", "png", "jpg", "jpeg", "webp", "pdf", "csv",
+];
+
+pub(super) fn clean_task_brief(raw: &str) -> String {
+    let mut kept = Vec::new();
+    for line in raw.lines() {
+        let mut trimmed = line.trim();
+        if let Some(rest) = strip_ascii_prefix(trimmed, "delegate:") {
+            trimmed = rest.trim_start();
+        }
+        if let Some(rest) = strip_ascii_prefix(trimmed, "workspace folder:") {
+            // If the workspace folder boilerplate is alone on this line, drop the line.
+            // If another sentence follows after a period, keep only the remainder.
+            if let Some((_, after)) = rest.split_once(". ") {
+                trimmed = after.trim();
+            } else {
+                continue;
+            }
+        }
+        if !trimmed.is_empty() {
+            kept.push(trimmed);
+        }
+    }
+    compact_line(&kept.join(" "), 180)
+}
+
+fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    (text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix))
+        .then(|| &text[prefix.len()..])
+}
+
+pub(super) fn compact_line(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let mut out: String = collapsed
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect();
+    if let Some((head, _)) = out.rsplit_once(' ') {
+        if head.chars().count() > max_chars / 2 {
+            out = head.to_owned();
+        }
+    }
+    out.push('…');
+    out
+}
+
+pub(super) fn normalize_workspace_file(raw: &str) -> Option<String> {
+    let mut token = raw
+        .trim()
+        .trim_matches(['`', '\'', '"', '(', ')', '[', ']', '<', '>'])
+        .trim_end_matches([',', ';', '.']);
+    if token.is_empty()
+        || token.contains("://")
+        || token.starts_with("http:")
+        || token.starts_with("https:")
+        || token.starts_with("mailto:")
+        || token.starts_with('-')
+    {
+        return None;
+    }
+    if let Some(stripped) = token.strip_prefix("./") {
+        token = stripped;
+    }
+    if let Some((head, suffix)) = token.rsplit_once(':') {
+        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit() || c == '-') {
+            token = head;
+        }
+    }
+    if !results::valid_workspace_file_relpath(token) {
+        return None;
+    }
+    if !looks_like_workspace_file(token) {
+        return None;
+    }
+    Some(token.to_owned())
+}
+
+fn looks_like_workspace_file(path: &str) -> bool {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    if file_name.is_empty() || file_name == "." || file_name == ".." {
+        return false;
+    }
+    let Some((stem, ext)) = file_name.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() || stem.ends_with('.') {
+        return false;
+    }
+    let ext_lower = ext.to_ascii_lowercase();
+    if !FILE_EXTENSIONS.contains(&ext_lower.as_str()) {
+        return false;
+    }
+    if !path.contains('/')
+        && matches!(ext_lower.as_str(), "rs" | "sh" | "py" | "md" | "go")
+        && matches!(
+            file_name.to_ascii_lowercase().as_str(),
+            "docs.rs" | "crates.io" | "bun.sh" | "deno.sh" | "astral.sh"
+        )
+    {
+        return false;
+    }
+    true
+}
+
+pub(super) fn extract_files_from_exchange(
+    value: &Value,
+    include_text_mentions: bool,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |candidate: &str| {
+        if out.len() >= 12 {
+            return;
+        }
+        if let Some(clean) = normalize_workspace_file(candidate) {
+            if seen.insert(clean.clone()) {
+                out.push(clean);
+            }
+        }
+    };
+
+    if let Some(files) = value["files"].as_array() {
+        for item in files {
+            if let Some(path) = item.as_str() {
+                push(path);
+            }
+        }
+    }
+
+    if include_text_mentions {
+        for field in ["reply", "task"] {
+            if let Some(text) = value[field].as_str() {
+                scan_text_file_mentions(text, &mut push);
+            }
+        }
+    }
+
+    out
+}
+
+fn scan_text_file_mentions(text: &str, push: &mut impl FnMut(&str)) {
+    let mut in_fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut rest = line;
+        while let Some((_, after_open)) = rest.split_once('`') {
+            let Some((code, after_close)) = after_open.split_once('`') else {
+                break;
+            };
+            if !code.is_empty() && !code.contains(char::is_whitespace) {
+                push(code);
+            }
+            rest = after_close;
+        }
+        let mut link_rest = line;
+        while let Some((_, after_link)) = link_rest.split_once("](") {
+            let Some((target, remainder)) = after_link.split_once(')') else {
+                break;
+            };
+            let target = target.split_whitespace().next().unwrap_or_default();
+            if !target.is_empty() {
+                push(target);
+            }
+            link_rest = remainder;
+        }
+    }
+}
+
+pub(super) fn file_basename(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cleans_delegate_and_workspace_boilerplate() -> Result<(), Box<dyn std::error::Error>> {
+        let cleaned = clean_task_brief(
+            "Delegate: Workspace folder: /home/iqbal/demo\nWrite the launch brief in brief.md",
+        );
+        assert_eq!(cleaned, "Write the launch brief in brief.md");
+        let inline = clean_task_brief(
+            "Workspace folder: /home/iqbal/demo. Build index.html with responsive styles.",
+        );
+        assert_eq!(inline, "Build index.html with responsive styles.");
+        Ok(())
+    }
+
+    #[test]
+    fn extracts_explicit_and_mentioned_workspace_files() -> Result<(), Box<dyn std::error::Error>> {
+        let exchange = json!({
+            "id": "ex-1",
+            "name": "Sora",
+            "status": "done",
+            "files": ["brief.md", "./index.html", "../escape.txt"],
+            "reply": "Created `brief.md`, updated [styles](./assets/styles.css), and checked `src/app.rs:42`. Ignore https://example.com/page.html and `docs.rs`."
+        });
+        let files = extract_files_from_exchange(&exchange, true);
+        assert_eq!(
+            files,
+            vec!["brief.md", "index.html", "src/app.rs", "assets/styles.css"]
+        );
+        Ok(())
+    }
+}

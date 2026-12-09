@@ -198,7 +198,13 @@ fn text_preview(path: String, name: String, force_raw: bool) -> impl IntoView {
             .iter()
             .any(|ext| name.to_ascii_lowercase().ends_with(ext));
     let pdf = !force_raw && name.to_ascii_lowercase().ends_with(".pdf");
-    let scope = path.split("/files/").next().unwrap_or_default().to_owned();
+    let scope = path
+        .split("/panel/")
+        .next()
+        .filter(|prefix| prefix.len() < path.len())
+        .or_else(|| path.split("/files/").next())
+        .unwrap_or_default()
+        .to_owned();
     view! {
         {move || match first.get() {
             Some(Ok(page)) => {
