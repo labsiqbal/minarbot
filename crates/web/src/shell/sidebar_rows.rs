@@ -16,7 +16,7 @@ pub(super) fn vulpine_brand_crest() -> impl IntoView {
     }
 }
 
-/// Segmented device filter pills right below the sidebar titlebar.
+/// Frameless device context strip below the sidebar titlebar (quiet indicator when unpaired, inline filter chips when paired).
 pub(super) fn device_switcher(
     selected_device: RwSignal<DeviceFilter>,
     machines: RwSignal<Option<Result<Machines, String>>>,
@@ -111,7 +111,7 @@ pub(super) fn device_switcher(
     }
 }
 
-/// Prominent `Agents` navigation item right below `.sidebar__search`.
+/// Borderless `Agents` navigation row right below `.sidebar__search`.
 pub(super) fn agents_nav_item(
     selected_device: RwSignal<DeviceFilter>,
     directory: RwSignal<Option<Result<Directory, String>>>,
