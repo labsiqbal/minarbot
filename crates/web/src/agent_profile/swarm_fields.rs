@@ -1,3 +1,7 @@
+use super::permission_fields::{
+    agent_permission_field, default_model_options, normalize_swarm_model_options,
+    swarm_permission_field,
+};
 use super::providers::{
     catalog_options, recommended_model, ModelSelect, Models, ProviderInstances,
 };
@@ -205,11 +209,7 @@ impl SwarmState {
         body["swarmEnabled"] = json!(enabled);
         body["swarmProviderInstance"] = json!(provider);
         body["swarmModel"] = json!(model);
-        body["swarmModelOptions"] = if options.is_object() {
-            options
-        } else {
-            json!({})
-        };
+        body["swarmModelOptions"] = normalize_swarm_model_options(options);
         body["swarmMaxParallel"] = json!(max_parallel);
     }
 }
@@ -228,10 +228,10 @@ pub(super) fn model_options_editor(
     field_prefix: &'static str,
 ) -> impl IntoView {
     view! {
-        <Show when=move || !options_list.with(Vec::is_empty)>
+        <Show when=move || options_list.with(|opts| opts.iter().any(|opt| opt.id != "permissionMode"))>
             <div class="agent-model-options">
                 <h3>{heading}</h3>
-                {move || options_list.get().into_iter().map(|option| {
+                {move || options_list.get().into_iter().filter(|opt| opt.id != "permissionMode").map(|option| {
                     let key = option.id.clone();
                     if option.kind == "boolean" {
                         let checked = Signal::derive({
@@ -423,7 +423,7 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
                     models.data.set(None);
                     provider_instance.set(event_target_value(&event));
                     model.set(String::new());
-                    model_options.set(json!({}));
+                    model_options.set(default_model_options());
                     model_edited.set(false);
                 }>
                 <option value="">{move || if !remote.get() && instances.busy.get() { "Loading providers..." } else { "Choose a provider" }}</option>
@@ -445,6 +445,7 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
             <ErrorNotice error=models.error.into() retry=models.reload />
         </div>
         {model_options_editor(model_options_for_selection, model_options, locked, "Model options", "model-option")}
+        {agent_permission_field(model_options, provider_instance, instances, instance_options, locked, clear_error)}
         <Show when=move || !remote.get()>
             <div class="agent-swarm-section k-stack">
                 <Card>
@@ -557,6 +558,7 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
                                 </span>
                             </ui::Field>
                         </Show>
+                        {swarm_permission_field(swarm.model_options, locked, clear_error)}
                         <div class="agent-swarm-parallel k-stack">
                             {number(
                                 "swarmMaxParallel",
