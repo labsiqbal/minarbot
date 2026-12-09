@@ -1,6 +1,7 @@
 pub(crate) mod access;
 pub(crate) mod agent_folders;
 pub(crate) mod agents;
+pub(crate) mod agents_board;
 pub(crate) mod avatar;
 pub(crate) mod conversations;
 mod deletion;
@@ -288,6 +289,7 @@ pub fn handles(path: &str) -> bool {
                 | "models"
                 | "test"
         ] | ["api", "provider-instances", "detected" | "background"]
+            | ["api", "agents", "board"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
             | ["api", "settings", "library-docs" | "decisions"]
@@ -526,6 +528,9 @@ fn route(
             headers,
             get,
         )?,
+        ["api", "agents", "board"] if get => {
+            return agents_board::response(state, db, q, headers);
+        }
         ["api", "agents"] if get => {
             let mut value = agents::list(state, db)?;
             if let Some(items) = value["agents"].as_array_mut() {
@@ -730,6 +735,7 @@ pub fn routes() -> Router<AppState> {
             any(crate::dispatch),
         )
         .route("/api/project-folders", any(crate::dispatch))
+        .route("/api/agents/board", any(crate::dispatch))
         .route("/api/agents/{id}/edit", any(crate::dispatch))
         .route("/api/agents/{id}/folder", any(crate::dispatch))
         .route("/api/agents/{id}/folder/reset", any(crate::dispatch))
@@ -778,23 +784,4 @@ pub fn routes() -> Router<AppState> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn commit_failure_rolls_back_and_releases_transaction() -> Result<()> {
-        let db = Connection::open_in_memory()?;
-        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE parents(id INTEGER PRIMARY KEY); CREATE TABLE children(parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)")?;
-        assert!(transaction(&db, || {
-            db.execute("INSERT INTO children VALUES(1)", [])?;
-            Ok(())
-        })
-        .is_err());
-        assert!(db.is_autocommit());
-        assert!(!exists(&db, "SELECT 1 FROM children", [])?);
-        transaction(&db, || {
-            db.execute("INSERT INTO parents VALUES(1)", [])?;
-            Ok(())
-        })?;
-        Ok(())
-    }
-}
+mod tests;
