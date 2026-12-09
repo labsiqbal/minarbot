@@ -62,7 +62,7 @@
 1526 crates/minarbot-server/src/computer/devices.rs
 898 crates/minarbot-server/src/computer/devices/host.rs
 2233 crates/minarbot-server/src/computer/hub.rs
-1482 crates/minarbot-server/src/connectors/composio.rs
+1472 crates/minarbot-server/src/connectors/composio.rs
 893 crates/minarbot-server/src/data/agents.rs
 873 crates/minarbot-server/src/data/provider_instances.rs
 1592 crates/minarbot-server/src/files/git_writes.rs

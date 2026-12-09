@@ -1,0 +1,178 @@
+use super::*;
+use std::time::Duration;
+
+fn api_origin(base: &str) -> &str {
+    base.strip_suffix("/api/v3.1")
+        .or_else(|| base.strip_suffix("/api/v3"))
+        .unwrap_or(base)
+}
+
+fn extract_project_api_key(v: &Value) -> Option<String> {
+    const FIELDS: &[&str] = &["api_key", "apiKey", "key", "token"];
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map {
+                if let Some(s) = val.as_str() {
+                    if FIELDS.contains(&k.as_str()) && s.starts_with("ak_") {
+                        return Some(s.to_owned());
+                    }
+                }
+            }
+            for val in map.values() {
+                if let Some(found) = extract_project_api_key(val) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => items.iter().find_map(extract_project_api_key),
+        _ => None,
+    }
+}
+
+async fn resolve_user_api_key(
+    client: &reqwest::Client,
+    base: &str,
+    timeout: Duration,
+    user_key: &str,
+) -> Result<String> {
+    let origin = api_origin(base);
+    let session_resp = client
+        .get(format!("{origin}/api/v3/auth/session/info"))
+        .header("x-user-api-key", user_key)
+        .header("User-Agent", "Minarbot")
+        .header("Accept", "application/json")
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| {
+            error(
+                502,
+                "Composio key verification failed. Check your connection and try again.",
+            )
+        })?;
+    if !session_resp.status().is_success() {
+        return Err(error(
+            if matches!(session_resp.status().as_u16(), 401 | 403) {
+                400
+            } else {
+                502
+            },
+            "Composio rejected this User API key (uak_… expired or revoked). Generate a fresh API key in platform.composio.dev -> Settings -> API Keys.",
+        ));
+    }
+    let info = super::composio::read_json(session_resp, 65536).await?;
+    let project_id = string(&info["project"], "id");
+    let org_id = {
+        let direct = string(&info["project"], "org_id");
+        if direct.is_empty() {
+            string(&info["project"]["org"], "id")
+        } else {
+            direct
+        }
+    };
+    if project_id.is_empty() || org_id.is_empty() {
+        return Err(error(
+            502,
+            "Composio session did not return a default project. Paste a Project API key (ak_…) from Project Settings -> API Keys.",
+        ));
+    }
+    let create_resp = client
+        .post(format!(
+            "{origin}/api/v3/org/project/{project_id}/api_keys/create"
+        ))
+        .header("x-user-api-key", user_key)
+        .header("x-org-id", org_id)
+        .header("x-project-id", project_id)
+        .header("User-Agent", "Minarbot")
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .timeout(timeout)
+        .json(&json!({ "name": "Minarbot" }))
+        .send()
+        .await
+        .map_err(|_| {
+            error(
+                502,
+                "Composio project key creation failed. Paste a Project API key (ak_…) directly.",
+            )
+        })?;
+    if !create_resp.status().is_success() {
+        return Err(error(
+            if matches!(create_resp.status().as_u16(), 401 | 403) {
+                400
+            } else {
+                502
+            },
+            "Composio could not mint a Project API key from this User API key. Paste a Project API key (ak_…) from Project Settings -> API Keys.",
+        ));
+    }
+    let created = super::composio::read_json(create_resp, 65536).await?;
+    extract_project_api_key(&created).ok_or_else(|| {
+        error(
+            502,
+            "Composio did not return an ak_ Project API key. Paste a Project API key (ak_…) from Project Settings -> API Keys.",
+        )
+    })
+}
+
+pub(super) async fn verify_and_resolve(
+    client: &reqwest::Client,
+    base: &str,
+    timeout: Duration,
+    candidate: &str,
+) -> Result<String> {
+    let resolved = if candidate.starts_with("uak_") {
+        resolve_user_api_key(client, base, timeout, candidate).await?
+    } else {
+        candidate.to_owned()
+    };
+    let response = client
+        .get(format!("{base}/toolkits/categories"))
+        .header("x-api-key", &resolved)
+        .header("User-Agent", "Minarbot")
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| {
+            error(
+                502,
+                "Composio key verification failed. Check your connection and try again.",
+            )
+        })?;
+    if !response.status().is_success() {
+        return Err(error(
+            if matches!(response.status().as_u16(), 401 | 403) {
+                400
+            } else {
+                502
+            },
+            "Composio could not verify this API key. Check that the key is active in platform.composio.dev -> Settings -> API Keys.",
+        ));
+    }
+    Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_nested_project_api_key_and_strips_api_suffix() {
+        assert_eq!(
+            api_origin("https://backend.composio.dev/api/v3.1"),
+            "https://backend.composio.dev"
+        );
+        assert_eq!(api_origin("http://127.0.0.1:9999"), "http://127.0.0.1:9999");
+        let payload = json!({
+            "data": {
+                "api_key": "ak_live_test_12345"
+            }
+        });
+        assert_eq!(
+            extract_project_api_key(&payload).as_deref(),
+            Some("ak_live_test_12345")
+        );
+        assert!(extract_project_api_key(&json!({"key": "uak_wrong_kind"})).is_none());
+    }
+}
