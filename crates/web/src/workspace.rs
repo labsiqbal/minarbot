@@ -10,12 +10,12 @@ pub fn setup(error_icon: String) -> impl IntoView {
 }
 
 #[cfg(feature = "workspace")]
-pub fn project(id: String, error_icon: String) -> impl IntoView {
+pub fn project(machine: Option<String>, id: String, error_icon: String) -> impl IntoView {
     document().set_title(&format!(
         "{} · Minarbot",
-        WorkspaceRoute::Project(String::new()).title()
+        WorkspaceRoute::Project(None, String::new()).title()
     ));
-    projects::page(id, error_icon)
+    projects::page(machine, id, error_icon)
 }
 
 pub fn heading(title: String, description: String) -> impl IntoView {

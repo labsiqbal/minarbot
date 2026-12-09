@@ -17,10 +17,11 @@ pub(crate) enum RouteKind {
     Setup,
     /// `/` on a phone: the agent list, with no chat beside it.
     AgentList,
+    AgentsBoard(Option<String>),
     Conversation,
     Inbox(String),
     Automation,
-    Project(String),
+    Project(Option<String>, String),
     Settings(SettingsRoute),
 }
 
@@ -36,13 +37,14 @@ impl RouteKind {
             return match route {
                 WorkspaceRoute::Home => (!has_param(query, "computer")).then_some(Self::Root),
                 WorkspaceRoute::Welcome => Some(Self::Setup),
+                WorkspaceRoute::AgentsBoard(machine) => Some(Self::AgentsBoard(machine)),
                 WorkspaceRoute::Workflows if workflow_scope(url).is_some() => {
                     Some(Self::Conversation)
                 }
                 WorkspaceRoute::Routines | WorkspaceRoute::Workflows | WorkspaceRoute::Calendar => {
                     Some(Self::Automation)
                 }
-                WorkspaceRoute::Project(id) => Some(Self::Project(id)),
+                WorkspaceRoute::Project(machine, id) => Some(Self::Project(machine, id)),
             };
         }
         let parts = path.strip_prefix('/')?.split('/').collect::<Vec<_>>();
@@ -55,6 +57,9 @@ impl RouteKind {
                 Self::Inbox(agent.to_ascii_lowercase())
             }
             ["rooms", room] if valid_id(room) => Self::Conversation,
+            ["machines", machine, "rooms", room] if valid_id(machine) && valid_id(room) => {
+                Self::Conversation
+            }
             ["machines", machine, "agents", agent] if valid_id(machine) && valid_id(agent) => {
                 Self::Conversation
             }

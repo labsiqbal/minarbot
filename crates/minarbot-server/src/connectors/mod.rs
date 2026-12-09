@@ -1,5 +1,6 @@
 pub mod calendar;
 pub(crate) mod composio;
+mod composio_key;
 pub mod config;
 pub(crate) mod http;
 pub mod mail;
@@ -73,6 +74,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/connected-apps/key", any(entry))
         .route("/api/connected-apps/key/remove", any(entry))
+        .route("/api/connected-apps/logo/{toolkit}", any(entry))
         .route("/api/connected-apps/accounts", any(entry))
         .route("/api/connected-apps/connect/{toolkit}", any(entry))
         .route("/api/connected-apps/disconnect/{account}", any(entry))
@@ -228,11 +230,25 @@ pub(crate) async fn entry(State(state): State<AppState>, request: Request) -> Re
         if agent_email {
             return mailbox::owner_route(&state, &path, &method, &query, &value);
         }
+        if let Some(toolkit) = path.strip_prefix("/api/connected-apps/logo/") {
+            if method == Method::GET {
+                return composio_key::logo(&state, toolkit).await;
+            }
+            return Err(error(405, "Method not allowed."));
+        }
         let result = composio::route(&state, &path, &method, &query, &value).await?;
         Ok(crate::json_response(200, result))
     }
     .await;
     let mut response = result.unwrap_or_else(|e: Failure| crate::local_error(e.status, &e.message));
     crate::security_headers(&mut response);
+    if path_name.starts_with("/api/connected-apps/logo/")
+        && response.status() == axum::http::StatusCode::OK
+    {
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, max-age=86400"),
+        );
+    }
     response
 }

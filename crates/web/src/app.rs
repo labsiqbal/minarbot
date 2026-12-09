@@ -144,12 +144,17 @@ fn outlet(router: Router, error_icon: StoredValue<String>) -> impl IntoView {
             RouteKind::Setup => {
                 lazy_view::load("setup", move || setup(error_icon.get_value())).into_any()
             }
-            RouteKind::Project(id) => {
-                lazy_view::load("project", move || project(id.clone(), error_icon.get_value()))
-                    .into_any()
+            RouteKind::AgentsBoard(machine) => {
+                lazy_view::load("agents", move || agents_board(machine.clone())).into_any()
             }
-            // The shell shows the agent list itself.
-            RouteKind::Settings(_) | RouteKind::AgentList => ().into_any(),
+            RouteKind::AgentList => {
+                lazy_view::load("agents", move || agents_board(None)).into_any()
+            }
+            RouteKind::Project(machine, id) => lazy_view::load("project", move || {
+                project(machine.clone(), id.clone(), error_icon.get_value())
+            })
+            .into_any(),
+            RouteKind::Settings(_) => ().into_any(),
         })}
         <Show when=move || settings.with(Option::is_some)>
             {lazy_view::load("Settings", move || settings_overlay(settings))}
@@ -196,9 +201,14 @@ fn setup(error_icon: String) -> lazy_view::ChunkView {
     Ok(crate::workspace::setup(error_icon).into_any())
 }
 
+#[leptos::wasm_split::wasm_split(app_agents_board, wasm_split_path = leptos::wasm_split, fallible)]
+fn agents_board(machine: Option<String>) -> lazy_view::ChunkView {
+    Ok(crate::shell::agents_board::page(machine).into_any())
+}
+
 #[leptos::wasm_split::wasm_split(app_project, wasm_split_path = leptos::wasm_split, fallible)]
-fn project(id: String, error_icon: String) -> lazy_view::ChunkView {
-    Ok(crate::workspace::project(id, error_icon).into_any())
+fn project(machine: Option<String>, id: String, error_icon: String) -> lazy_view::ChunkView {
+    Ok(crate::workspace::project(machine, id, error_icon).into_any())
 }
 
 async fn settings_overlay(section: Memo<Option<SettingsRoute>>) -> Result<AnyView, JsValue> {

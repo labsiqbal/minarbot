@@ -73,9 +73,12 @@
 .right-panel .details__identity { padding-inline: var(--panel-inset); }
 .right-panel .details__sections .section-label--row { padding-inline: 0; }
 .right-panel .conversation-row { border-radius: 8px; padding-right: 4px; }
-.right-panel .conversation-row:is(.is-current, :has([aria-current=true])) { background: var(--color-bg-hover); }
-.right-panel .conversation-row .panel-row { background: transparent; }
+.right-panel .conversation-row:is(.is-current, :has([aria-current=true])) { background: var(--color-bg-active); }
+.right-panel .conversation-row:not(.is-current):not(:has([aria-current=true])):hover { background: var(--color-bg-hover); }
+.right-panel .conversation-row .panel-row,
+.right-panel .conversation-row > .panel-row--link:hover { background: transparent; }
 .right-panel .conversation-row .k-icon-btn { flex: none; }
+.right-panel .conversation-row > .k-icon-btn:hover:not(:disabled) { background: var(--color-bg-active); color: var(--color-ink); }
 .right-panel__preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .right-panel__members { list-style: none; margin: 0; padding: 0; }
 .right-panel__members li { display: flex; gap: 10px; align-items: center; min-height: 60px; }

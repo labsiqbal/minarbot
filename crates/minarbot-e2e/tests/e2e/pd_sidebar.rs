@@ -151,7 +151,7 @@ async fn sidebar_http_edits_retain_agents_history_through_delete_conflicts_retry
         .ok_or("summary for A")?;
     ensure!(
         row == json!({"agent": a_id, "preview": "History retained.", "time": history[0]["created"],
-            "status": "idle", "needs_you": 0}),
+            "status": "idle", "needs_you": 0, "latestThread": null}),
         "summary row: {row}"
     );
     let plain = app
@@ -468,13 +468,13 @@ async fn sidebar_summary_bounds_entries_and_text_redacts_credentials_and_selects
     ensure!(listed == expected, "summary order differs");
     ensure!(
         result["summaries"][500]
-            == json!({"agent": GUIDE, "preview": "", "time": null, "status": "idle", "needs_you": 0}),
+            == json!({"agent": GUIDE, "preview": "", "time": null, "status": "idle", "needs_you": 0, "latestThread": null}),
         "guide row: {}",
         result["summaries"][500]
     );
     ensure!(
         users[1]
-            == json!({"agent": second, "preview": "", "time": null, "status": "idle", "needs_you": 0}),
+            == json!({"agent": second, "preview": "", "time": null, "status": "idle", "needs_you": 0, "latestThread": null}),
         "room-only agent: {}",
         users[1]
     );
@@ -498,7 +498,7 @@ async fn sidebar_summary_bounds_entries_and_text_redacts_credentials_and_selects
         all.last()
             == Some(
                 &json!({"agent": "remote@machine", "preview": "Latest reply",
-                "time": "1970-01-01T00:00:02.000Z", "status": "done", "needs_you": 0})
+                "time": "1970-01-01T00:00:02.000Z", "status": "done", "needs_you": 0, "latestThread": null})
             ),
         "remote row: {:?}",
         all.last()
@@ -509,7 +509,14 @@ async fn sidebar_summary_bounds_entries_and_text_redacts_credentials_and_selects
         .unwrap_or_default();
     keys.sort();
     ensure!(
-        keys == ["agent", "needs_you", "preview", "status", "time"],
+        keys == [
+            "agent",
+            "latestThread",
+            "needs_you",
+            "preview",
+            "status",
+            "time"
+        ],
         "summary keys: {keys:?}"
     );
     let text = result.to_string();

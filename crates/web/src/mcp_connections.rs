@@ -607,19 +607,19 @@ fn editor(
                 <fieldset class="k-fieldset" disabled=move || state.locked()>
                     <Field label="Name" name="mcp-name"><input class="k-input" id="mcp-name" name="name" required maxlength="80" prop:value=state.name
                         on:input=move |event| { state.name.set(event_target_value(&event)); state.tested.set(None); } /></Field>
-                    <Field label="URL" name="mcp-url"><input class="k-input" id="mcp-url" name="url" type="url" required readonly=edit maxlength="2000" prop:value=state.url
-                        on:input=move |event| { state.url.set(event_target_value(&event)); state.tested.set(None); } /></Field>
+                    <Field label="URL" name="mcp-url"
+                        hint=if edit { "Streamable HTTP endpoint. Saved URLs cannot be changed." } else { "Streamable HTTP endpoint. Testing contacts this service before saving." }>
+                        <input class="k-input" id="mcp-url" name="url" type="url" required readonly=edit maxlength="2000" prop:value=state.url
+                            on:input=move |event| { state.url.set(event_target_value(&event)); state.tested.set(None); } />
+                    </Field>
                     {edit.then(|| view! { <Check label="Replace token" checked=state.rotate change=Callback::new(move |value| { state.rotate.set(value); state.token.set(String::new()); state.tested.set(None); }) /> })}
                     <Show when=move || !edit || state.rotate.get()>
-                        <Field label="Token" name="mcp-token" optional=true>
+                        <Field label="Token" name="mcp-token" optional=true
+                            hint=if edit { "Bearer authentication token. Leave blank when replacing to remove authentication." } else { "Sent as a Bearer token when contacting the MCP server." }>
                             <input class="k-input" id="mcp-token" name="token" type="password" autocomplete="off" maxlength="4096" prop:value=state.token
                                 on:input=move |event| { state.token.set(event_target_value(&event)); state.tested.set(None); } />
                         </Field>
                     </Show>
-                    <button type="button" class="k-icon-btn" aria-label="Connection details"
-                        title="Streamable HTTP. Testing contacts the service. Saved URLs cannot be changed. Token uses Bearer authentication; an empty replacement removes authentication.">
-                        <Icon name="info" />
-                    </button>
                     {move || state.tested.get().map(|test| view! {
                         <div class="k-inline"><span tabindex="0" title="Valid for 10 minutes"><Badge success=true>"Tested"</Badge></span>
                             <span class="k-field__hint">{format!("{} items", test.tools.len())}</span></div>

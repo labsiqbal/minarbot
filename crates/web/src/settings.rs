@@ -102,7 +102,12 @@ fn close(return_to: &str) {
 }
 
 fn visible(item: &Item, group: &str, query: &str, hub: bool) -> bool {
-    let label = format!("{group} {}", item.label).to_lowercase();
+    let extra = if item.id == "general" {
+        " archived projects notifications time zone voice conversations"
+    } else {
+        ""
+    };
+    let label = format!("{group} {}{extra}", item.label).to_lowercase();
     (item.id != "hub" || hub) && query.split_whitespace().all(|term| label.contains(term))
 }
 

@@ -172,6 +172,9 @@ fn client() -> Result<reqwest::Client> {
         .build()
         .map_err(|_| Failure::storage())
 }
+pub(super) async fn read_json(response: reqwest::Response, limit: usize) -> Result<Value> {
+    read(response, limit).await
+}
 async fn read(mut response: reqwest::Response, limit: usize) -> Result<Value> {
     let mut bytes = vec![];
     while let Some(chunk) = response.chunk().await.map_err(|_| {
@@ -213,6 +216,7 @@ async fn request(
     let mut call = client()?
         .request(method, format!("{}{path}", base(state)))
         .header("x-api-key", &key)
+        .header("User-Agent", "Minarbot")
         .header("Content-Type", "application/json")
         .timeout(timeout(state));
     if let Some(body) = body {
@@ -562,32 +566,18 @@ pub async fn route(
                 }
                 check_revision(&guard.connection, v)?;
             }
-            let response = client()?
-                .get(format!("{}/toolkits/categories", base(state)))
-                .header("x-api-key", candidate)
-                .timeout(timeout(state))
-                .send()
-                .await
-                .map_err(|_| {
-                    error(
-                        502,
-                        "Composio key verification failed. Check your connection and try again.",
-                    )
-                })?;
-            if !response.status().is_success() {
-                return Err(error(
-                    if matches!(response.status().as_u16(), 401 | 403) {
-                        400
-                    } else {
-                        502
-                    },
-                    "Composio could not verify this API key. Check the key and try again.",
-                ));
-            }
+            let http = client()?;
+            let verified = super::composio_key::verify_and_resolve(
+                &http,
+                base(state),
+                timeout(state),
+                candidate,
+            )
+            .await?;
             let guard = lock(state)?;
             command(&guard.connection, id, &data, || {
                 check_revision(&guard.connection, v)?;
-                let encrypted = encrypt(state, candidate).map_err(|_| {
+                let encrypted = encrypt(state, &verified).map_err(|_| {
                     error(
                         409,
                         "Composio key file is unavailable. Check its permissions on this host.",
@@ -642,7 +632,7 @@ pub async fn route(
                     .append_pair("limit", "50")
                     .append_pair("sort_by", "usage");
                 for (name, value) in q {
-                    if name == "project" {
+                    if name == "project" || value.is_empty() {
                         continue;
                     }
                     bounded(&json!(value), if name == "after" { 1024 } else { 100 })?;
@@ -662,13 +652,11 @@ pub async fn route(
                 None,
             )
             .await?;
+            let http = client()?;
             let categories =
-                request(state, "/toolkits/categories", reqwest::Method::GET, None).await?;
+                super::composio_key::fetch_categories(&http, base(state), timeout(state), &key)
+                    .await?;
             let items=page(&rows,50)?.iter().map(|r|{if !slug(string(r,"slug"))||!r["name"].is_string(){return Err(error(502,"Invalid Composio toolkit."));}Ok(json!({"slug":r["slug"],"name":string(r,"name").chars().take(160).collect::<String>(),"description":string(&r["meta"],"description").chars().take(1000).collect::<String>(),"managedAuth":r["composio_managed_auth_schemes"].as_array().is_some_and(|a|a.iter().any(|s|s=="OAUTH2"))}))}).collect::<Result<Vec<_>>>()?;
-            let categories = page(&categories, 200)?
-                .iter()
-                .map(|r| Ok(json!({"id":bounded(&r["id"],100)?,"name":bounded(&r["name"],100)?})))
-                .collect::<Result<Vec<_>>>()?;
             Ok(
                 json!({"configured":true,"items":items,"categories":categories,"next_after":rows.get("next_cursor").cloned().unwrap_or(Value::Null)}),
             )
@@ -973,8 +961,8 @@ pub async fn tools(state: &AppState, turn: &Value) -> Result<Vec<Value>> {
             }
         }
     }
-    if json!(result).to_string().len() > 64000 {
-        return Err(error(502, "Connected apps tool catalog exceeds 64 KB."));
+    if json!(result).to_string().len() > 256 * 1024 {
+        return Err(error(502, "Connected apps tool catalog exceeds 256 KB."));
     }
     Ok(result)
 }
@@ -1034,7 +1022,7 @@ async fn scoped_tools(state: &AppState, agent: &str, project: &str) -> Result<Ve
                     .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
                 || !row["input_parameters"].is_object()
                 || row["input_parameters"]["type"] != "object"
-                || row["input_parameters"].to_string().len() > 16000
+                || row["input_parameters"].to_string().len() > 64000
             {
                 return Err(error(502, "Invalid Composio tool metadata."));
             }
@@ -1055,8 +1043,8 @@ async fn scoped_tools(state: &AppState, agent: &str, project: &str) -> Result<Ve
                 return Err(error(502, "Duplicate Composio tool."));
             }
             result.push(tool);
-            if json!(result).to_string().len() > 64000 {
-                return Err(error(502, "Connected apps tool catalog exceeds 64 KB."));
+            if json!(result).to_string().len() > 256 * 1024 {
+                return Err(error(502, "Connected apps tool catalog exceeds 256 KB."));
             }
             if result.len() == 32 {
                 return Ok(result);

@@ -104,9 +104,6 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .remote-conversation .composer__input { min-height: round(up, calc(2lh + 8px), 1px); field-sizing: content; }
 .remote-conversation .composer__cta .appearance-icon[hidden] { display: none; }
 .leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__name svg { color: var(--color-text-secondary); }
-.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child { color: var(--color-ink); }
-.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child > span { display: flex; }
-.leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__header > .k-icon-btn:first-child svg { width: 14px; height: 14px; }
 
 .chat-list-menu { position: relative; flex: none; margin-right: 4px; }
 .chat-list-menu > .k-icon-btn { width: 28px; height: 28px; }

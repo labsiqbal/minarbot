@@ -26,6 +26,8 @@ struct Account {
 struct Toolkit {
     slug: String,
     name: String,
+    #[serde(default)]
+    description: String,
     #[serde(rename = "managedAuth")]
     managed_auth: bool,
 }
@@ -504,6 +506,42 @@ fn badge(account: Account) -> impl IntoView {
     view! { <Badge success=active>{if active { "Connected".into() } else { account.status }}</Badge> }
 }
 
+fn app_logo(slug: &str, name: &str) -> impl IntoView {
+    let failed = RwSignal::new(false);
+    let initial = name
+        .trim()
+        .chars()
+        .next()
+        .and_then(|c| c.to_uppercase().next())
+        .unwrap_or('A')
+        .to_string();
+    view! {
+        <span class="app-tile__logo" class:is-fallback=move || failed.get()>
+            <img
+                class="app-tile__logo-img"
+                src=format!("/api/connected-apps/logo/{}", encode(slug))
+                alt=""
+                loading="lazy"
+                hidden=move || failed.get()
+                on:error=move |_| failed.set(true)
+            />
+            <span class="app-tile__logo-fallback" aria-hidden="true" hidden=move || !failed.get()>{initial}</span>
+        </span>
+    }
+}
+
+fn category_label(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.chars().any(char::is_uppercase) {
+        return trimmed.to_owned();
+    }
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn browse(apps: Apps) -> impl IntoView {
     let reload = UiAction::new(move |()| apps.catalog.reload.run(()));
     let check = UiAction::new(move |()| apps.refresh());
@@ -519,12 +557,27 @@ fn browse(apps: Apps) -> impl IntoView {
                 None if apps.accounts.error.with(String::is_empty) => view! { <Loading count=2 label="Loading connected apps..." /> }.into_any(),
                 None => ().into_any(),
                 Some(rows) if rows.items.is_empty() => view! { <Empty title="No connected accounts" /> }.into_any(),
-                Some(rows) => view! { <div class="k-card">{rows.items.into_iter().map(|row| {
-                    let title = apps.title(&row.toolkit);
-                    let slug = row.toolkit.clone();
-                    let id = row.id.clone();
-                    view! { <Row title=title click=UiAction::new(move |()| apps.selected.set(slug.clone())) meta=Box::new(move || view! { <span>{id}</span>{badge(row)} }.into_any()) /> }
-                }).collect_view()}</div> }.into_any(),
+                Some(rows) => view! {
+                    <div class="apps-accounts-grid">{rows.items.into_iter().map(|row| {
+                        let title = apps.title(&row.toolkit);
+                        let logo = app_logo(&row.toolkit, &title);
+                        let slug = row.toolkit.clone();
+                        let id = row.id.clone();
+                        view! {
+                            <button type="button" class="apps-account-card" on:click=move |_| apps.selected.set(slug.clone())>
+                                {logo}
+                                <span class="apps-account-card__body">
+                                    <span class="apps-account-card__title">{title}</span>
+                                    <span class="apps-account-card__meta">{id}</span>
+                                </span>
+                                <span class="apps-account-card__status">
+                                    {badge(row)}
+                                    <span class="apps-account-card__chev"><Icon name="chevron-right" /></span>
+                                </span>
+                            </button>
+                        }
+                    }).collect_view()}</div>
+                }.into_any(),
             }}
         </Section>
         <Section title="Browse apps">
@@ -541,14 +594,15 @@ fn browse(apps: Apps) -> impl IntoView {
                 <Button label="Search" icon="search" submit=true disabled=move || apps.journal.locked() />
             </form>
             {move || apps.catalog.data.get().map(|catalog| view! {
-                <div class="k-row-actions" aria-label="App categories">
-                    {std::iter::once(Category { id:String::new(), name:"All apps".into() }).chain(catalog.categories).map(|category| {
+                <div class="k-row-actions apps-categories" aria-label="App categories">
+                    {std::iter::once(Category { id: String::new(), name: "All apps".into() }).chain(catalog.categories).map(|category| {
+                        let label = category_label(&category.name);
                         let id = StoredValue::new(category.id);
                         let active = move || apps.category.with(|category| id.with_value(|id| category == id));
                         view! {
                             <button type="button" class="k-btn k-btn--sm" class:k-btn--brand=active class:k-btn--ghost=move || !active()
                                 aria-pressed=move || active().to_string() disabled=move || apps.journal.locked()
-                                on:click=move |_| { apps.category.set(id.get_value()); apps.cursor.set(Vec::new()); reload.run(()); }>{category.name}</button>
+                                on:click=move |_| { apps.category.set(id.get_value()); apps.cursor.set(Vec::new()); reload.run(()); }>{label}</button>
                         }
                     }).collect_view()}
                 </div>
@@ -557,20 +611,59 @@ fn browse(apps: Apps) -> impl IntoView {
                 None if apps.catalog.error.with(String::is_empty) => view! { <Loading /> }.into_any(),
                 None => ().into_any(),
                 Some(catalog) if catalog.items.is_empty() => view! { <Empty title="No apps found" /> }.into_any(),
-                Some(catalog) => view! { <div class="k-card">{catalog.items.into_iter().map(|row| {
-                    let active = apps.accounts.data.with(|rows| rows.as_ref().is_some_and(|rows| rows.items.iter().any(|account| account.toolkit == row.slug && account.status == "ACTIVE")));
-                    let slug = StoredValue::new(row.slug);
-                    let manage = UiAction::new(move |()| apps.selected.set(slug.get_value()));
-                    let connect = UiAction::new(move |()| apps.execute(Command::new(format!("{PATH}/connect/{}", encode(&slug.get_value())), json!({}))));
-                    let meta = move || view! { <Badge success=true>"Connected"</Badge> }.into_any();
-                    let trailing = move || view! { <Button label=if active { "Manage" } else if row.managed_auth { "Connect" } else { "Custom auth needed" }
-                        size="sm" disabled=move || apps.journal.locked() || !active && !row.managed_auth
-                            || apps.project.is_some() && (apps.catalog.busy.get() || apps.accounts.busy.get()
-                            || !apps.catalog.error.with(String::is_empty) || !apps.accounts.error.with(String::is_empty))
-                        click=if active { manage } else { connect } /> }.into_any();
-                    if active { view! { <Row title=row.name icon="blocks" click=manage meta=Box::new(meta) trailing=Box::new(trailing) /> }.into_any() }
-                    else { view! { <Row title=row.name icon="blocks" trailing=Box::new(trailing) /> }.into_any() }
-                }).collect_view()}</div> }.into_any(),
+                Some(catalog) => view! {
+                    <div class="apps-grid">{catalog.items.into_iter().map(|row| {
+                        let active = apps.accounts.data.with(|rows| {
+                            rows.as_ref().is_some_and(|rows| {
+                                rows.items.iter().any(|account| account.toolkit == row.slug && account.status == "ACTIVE")
+                            })
+                        });
+                        let logo = app_logo(&row.slug, &row.name);
+                        let managed_auth = row.managed_auth;
+                        let desc = if !row.description.trim().is_empty() {
+                            row.description
+                        } else if managed_auth {
+                            "OAuth 2.0 managed connection".into()
+                        } else {
+                            "Requires custom auth setup".into()
+                        };
+                        let slug = StoredValue::new(row.slug);
+                        let manage = UiAction::new(move |()| apps.selected.set(slug.get_value()));
+                        let connect = UiAction::new(move |()| {
+                            apps.execute(Command::new(
+                                format!("{PATH}/connect/{}", encode(&slug.get_value())),
+                                json!({}),
+                            ))
+                        });
+                        view! {
+                            <article class="app-tile" class:is-connected=active>
+                                <div class="app-tile__head">
+                                    {logo}
+                                    {active.then(|| view! { <Badge success=true>"Connected"</Badge> })}
+                                </div>
+                                <div class="app-tile__body">
+                                    <h3 class="app-tile__title">{row.name}</h3>
+                                    <p class="app-tile__desc">{desc}</p>
+                                </div>
+                                <div class="app-tile__foot">
+                                    <Button
+                                        label=if active { "Manage" } else if managed_auth { "Connect" } else { "Custom auth needed" }
+                                        size="sm"
+                                        variant="secondary"
+                                        disabled=move || apps.journal.locked()
+                                            || !active && !managed_auth
+                                            || apps.project.is_some()
+                                                && (apps.catalog.busy.get()
+                                                    || apps.accounts.busy.get()
+                                                    || !apps.catalog.error.with(String::is_empty)
+                                                    || !apps.accounts.error.with(String::is_empty))
+                                        click=if active { manage } else { connect }
+                                    />
+                                </div>
+                            </article>
+                        }
+                    }).collect_view()}</div>
+                }.into_any(),
             }}
             <Pager cursor=apps.cursor next=Signal::derive(move || apps.catalog.data.get().and_then(|catalog| catalog.next_after))
                 previous_label="Previous apps" next_label="Next apps" refresh=reload disabled=move || apps.journal.locked() />

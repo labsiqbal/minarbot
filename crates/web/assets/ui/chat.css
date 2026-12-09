@@ -25,8 +25,9 @@
 
 /* ---------- transcript ---------- */
 .transcript-wrap { container-type: inline-size; position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
-.transcript { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 60px 16px 16px; scroll-padding-top: 60px; overflow-anchor: none; scrollbar-gutter: stable; }
-.transcript .transcript__col { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; max-width: var(--chat-content-max, 880px); margin: 0 auto; min-height: 100%; min-width: 0; justify-content: flex-end; }
+.transcript { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 60px 16px 16px; scroll-padding-top: 60px; overflow-anchor: none; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--color-border-secondary) transparent; }
+.transcript .transcript__col,
+.chat .transcript .transcript__col { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: 100%; max-width: min(100%, var(--chat-content-max, 760px)); margin-inline: auto; min-height: 100%; min-width: 0; justify-content: flex-end; }
 .transcript__col > * { max-width: 100%; min-width: 0; }
 .chat .agent-message .message-body { color: var(--color-text-primary); line-height: 1.68; margin-top: 2px; min-width: 0; }
 
@@ -162,13 +163,20 @@
 
 /* ---------- composer ---------- */
 .composer-area { flex-shrink: 0; padding: 0 16px 16px; position: relative; min-width: 0; }
+.chat .composer-area:not(:has(.composer__slash-menu:not([hidden]))) { overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable both-edges; scrollbar-width: thin; }
+@media (min-width: 768px) {
+  :root:not([data-content-width='full']) .chat :is(.transcript, .composer-area) {
+    padding-inline: clamp(20px, 4vw, 48px);
+  }
+}
 .composer__inner { min-width: 0; }
-.composer-area .composer {
-  display: flex; flex-direction: column; max-width: var(--chat-content-max, 880px); margin: 0 auto; padding: 0; min-width: 0;
+.composer-area .composer,
+.chat .composer-area .composer {
+  display: flex; flex-direction: column; width: 100%; max-width: min(100%, var(--chat-content-max, 760px)); margin-inline: auto; padding: 0; min-width: 0;
   background: var(--color-bg-pane); border: 1px solid var(--color-border-secondary); border-radius: 16px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 5%); transition: border-color 120ms;
 }
-.composer-area .composer__note, .composer-area .composer__foot { max-width: var(--chat-content-max, 880px); margin-inline: auto; }
+.composer-area .composer__note, .composer-area .composer__foot { max-width: var(--chat-content-max, 760px); margin-inline: auto; }
 .composer:focus-within { border-color: var(--color-border-primary); }
 .composer__left { min-width: 0; padding: 14px 16px 8px; }
 .composer__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 0 8px 8px; }
@@ -194,7 +202,7 @@
   .composer__input { font-size: max(var(--text-message), 16px); }
 }
 .composer-area .composer__error {
-  max-width: var(--chat-content-max, 880px); margin: 0 auto 8px; padding: 6px 12px; border-radius: 12px; background: var(--color-danger-bg); color: var(--color-danger-text);
+  max-width: var(--chat-content-max, 760px); margin: 0 auto 8px; padding: 6px 12px; border-radius: 12px; background: var(--color-danger-bg); color: var(--color-danger-text);
   font-size: 13px; line-height: 18px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
 .composer__error[hidden] { display: none; }
@@ -328,7 +336,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .composer { box-shadow: none; } }
 
 /* Queue and voice patterns on Minarbot surfaces and controls. */
-.composer-area .queued-runs { max-width: var(--chat-content-max, 880px); margin: 0 auto 8px; max-height: 240px; overflow: auto; border: 1px solid var(--color-border-tertiary); border-radius: 14px; background: var(--color-bg-pane); padding: 8px 12px; }
+.composer-area .queued-runs { max-width: var(--chat-content-max, 760px); margin: 0 auto 8px; max-height: 240px; overflow: auto; border: 1px solid var(--color-border-tertiary); border-radius: 14px; background: var(--color-bg-pane); padding: 8px 12px; }
 .queued-runs__heading { align-items: center; color: var(--color-text-secondary); font-size: 12px; display: flex; gap: 8px; }
 .queued-runs ol { list-style: none; padding: 0; margin: 0; }
 .queued-run + .queued-run { border-top: 1px solid var(--color-border-tertiary); }

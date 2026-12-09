@@ -7,7 +7,8 @@ pub(super) enum Route {
     Default,
     /// An agent, on a paired machine or this one, and one of its conversations.
     Agent(Option<String>, String, Option<String>),
-    Channel(String),
+    /// A room/section, on a paired machine or this one.
+    Channel(Option<String>, String),
 }
 
 pub(super) fn route(path: &str) -> Option<Route> {
@@ -43,7 +44,15 @@ pub(super) fn route(path: &str) -> Option<Route> {
             ))
         }
         ["rooms", channel] if protocol::id(channel) => {
-            Some(Route::Channel(channel.to_ascii_lowercase()))
+            Some(Route::Channel(None, channel.to_ascii_lowercase()))
+        }
+        ["machines", machine, "rooms", channel]
+            if protocol::id(machine) && protocol::id(channel) =>
+        {
+            Some(Route::Channel(
+                Some(machine.to_ascii_lowercase()),
+                channel.to_ascii_lowercase(),
+            ))
         }
         _ => None,
     }
@@ -83,17 +92,25 @@ pub(super) async fn load(
     thread_cache: ThreadCache,
 ) -> Result<Loaded, ApiError> {
     let machine = match &route {
-        Route::Agent(machine, ..) => machine.clone(),
-        Route::Default | Route::Channel(_) => None,
+        Route::Agent(machine, ..) | Route::Channel(machine, _) => machine.clone(),
+        Route::Default => None,
     };
-    if let (Some(machine), Route::Agent(_, agent, _)) = (&machine, &route) {
+    if let Some(machine_id) = &machine {
         let paired: PairedMachines = get("/api/machines").await?;
-        if !paired
+        let has_access = paired
             .machines
             .iter()
-            .any(|item| item.id == *machine && item.agent_access)
-        {
-            return Ok(Loaded::Messaging(machine.clone(), agent.clone()));
+            .any(|item| item.id == *machine_id && item.agent_access);
+        if !has_access {
+            return match &route {
+                Route::Agent(_, agent, _) => {
+                    Ok(Loaded::Messaging(machine_id.clone(), agent.clone()))
+                }
+                Route::Channel(_, _) => Err(load_error(
+                    "Turn on agent access in Settings > Machines on the paired machine to open its project rooms.",
+                )),
+                Route::Default => Err(load_error("Conversation not found.")),
+            };
         }
     }
     let on = |path: &str| crate::machine_scope::api_on(machine.as_deref(), path);
@@ -103,13 +120,18 @@ pub(super) async fn load(
             && js_sys::Date::now() - loaded <= 10_000.0
             && match &route {
                 Route::Agent(_, id, _) => agents.iter().any(|agent| agent.id == *id),
-                Route::Default | Route::Channel(_) => true,
+                Route::Default | Route::Channel(..) => true,
             }
     });
     let agents = if let Some((_, agents)) = fresh {
         agents
     } else if machine.is_some() {
-        get::<Directory>(&on("/api/agents")).await?.agents
+        let directory: Directory = get(&on("/api/agents")).await?;
+        directory
+            .agents
+            .into_iter()
+            .chain(directory.guide)
+            .collect::<Vec<_>>()
     } else {
         let directory: Directory = get("/api/agents").await?;
         let agents = directory
@@ -120,6 +142,10 @@ pub(super) async fn load(
         directory_cache.try_set(Some((js_sys::Date::now(), agents.clone())));
         agents
     };
+    let prefix = machine
+        .as_ref()
+        .map(|machine| format!("{machine}:"))
+        .unwrap_or_default();
     Ok(Loaded::Conversation(Box::new(match route {
         Route::Default => {
             let agent = agents
@@ -150,13 +176,17 @@ pub(super) async fn load(
                 .ok_or_else(|| load_error("Agent not found."))?;
             let thread = if let Some(id) = thread_id {
                 let cached = thread_cache.get_untracked().filter(|(loaded, thread)| {
-                    thread.id == id && js_sys::Date::now() - loaded <= 10_000.0
+                    machine.is_none()
+                        && thread.id == id
+                        && js_sys::Date::now() - loaded <= 10_000.0
                 });
                 let thread = if let Some((_, thread)) = cached {
                     thread
                 } else {
                     let thread: Thread = get(&on(&format!("/api/threads/{id}"))).await?;
-                    thread_cache.try_set(Some((js_sys::Date::now(), thread.clone())));
+                    if machine.is_none() {
+                        thread_cache.try_set(Some((js_sys::Date::now(), thread.clone())));
+                    }
                     thread
                 };
                 if thread.id != id || thread.agent != agent.id || thread.deleted != 0 {
@@ -168,11 +198,7 @@ pub(super) async fn load(
             };
             ConversationConfig {
                 scope: format!(
-                    "{}{}",
-                    machine
-                        .as_ref()
-                        .map(|machine| format!("{machine}:"))
-                        .unwrap_or_default(),
+                    "{prefix}{}",
                     thread
                         .as_ref()
                         .map_or_else(|| id.clone(), |thread| format!("thread:{}", thread.id))
@@ -195,15 +221,15 @@ pub(super) async fn load(
                 room: None,
             }
         }
-        Route::Channel(id) => {
-            let channels: Vec<Channel> = get("/api/channels").await?;
+        Route::Channel(_, id) => {
+            let channels: Vec<Channel> = get(&on("/api/channels")).await?;
             let channel = channels
                 .into_iter()
                 .find(|row| row.id == id)
                 .ok_or_else(|| load_error("Section not found."))?;
             let project: Option<Value> =
                 if let Some(project) = channel.project.as_deref().filter(|id| protocol::id(id)) {
-                    get(&format!("/api/projects/{project}")).await.ok()
+                    get(&on(&format!("/api/projects/{project}"))).await.ok()
                 } else {
                     None
                 };
@@ -230,9 +256,9 @@ pub(super) async fn load(
                 .cloned()
                 .collect();
             ConversationConfig {
-                base: format!("/api/channels/{id}"),
-                machine: None,
-                scope: format!("channel:{id}"),
+                base: on(&format!("/api/channels/{id}")),
+                machine: machine.clone(),
+                scope: format!("{prefix}channel:{id}"),
                 channel: true,
                 name,
                 archived: channel.archived != 0,

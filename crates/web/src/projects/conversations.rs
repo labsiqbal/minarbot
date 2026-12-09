@@ -7,6 +7,85 @@ use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+#[derive(Deserialize)]
+struct FolderListing {
+    path: String,
+    parent: Option<String>,
+    folders: Vec<FolderEntry>,
+}
+
+#[derive(Deserialize)]
+struct FolderEntry {
+    name: String,
+    path: String,
+}
+
+pub(super) fn folder_browser(on_select: Callback<String>, open: RwSignal<bool>) -> impl IntoView {
+    folder_browser_on(crate::machine_scope::current(), on_select, open)
+}
+
+pub(crate) fn folder_browser_on(
+    machine: Option<String>,
+    on_select: Callback<String>,
+    open: RwSignal<bool>,
+) -> impl IntoView {
+    let listing = RwSignal::new(None::<Result<FolderListing, String>>);
+    let machine = StoredValue::new(machine);
+    let container = NodeRef::<leptos::html::Section>::new();
+    request_animation_frame(move || {
+        if let Some(el) = container.get_untracked() {
+            let options = web_sys::ScrollIntoViewOptions::new();
+            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+            el.scroll_into_view_with_scroll_into_view_options(&options);
+        }
+    });
+    let read = move |folder: Option<String>| {
+        listing.set(None);
+        let base =
+            crate::machine_scope::api_on(machine.get_value().as_deref(), "/api/project-folders");
+        leptos::task::spawn_local(async move {
+            let mut url = base;
+            if let Some(folder) = folder {
+                if let Ok(query) = web_sys::UrlSearchParams::new() {
+                    query.set("path", &folder);
+                    url.push('?');
+                    url.push_str(&query.to_string().as_string().unwrap_or_default());
+                }
+            }
+            listing.try_set(Some(api::read(&url).await));
+        });
+    };
+    read(None);
+    view! {
+        <section class="project-browser" node_ref=container aria-label="Choose existing folder">
+            <div class="k-row-actions">
+                <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
+                    on:click=move |_| read(listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).and_then(|data| data.parent.clone())))>"Parent folder"</button>
+                <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
+                    on:click=move |_| {
+                        if let Some(folder) = listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).map(|data| data.path.clone())) {
+                            on_select.run(folder);
+                            open.set(false);
+                        }
+                    }>"Use this folder"</button>
+                <button type="button" class="k-btn k-btn--sm k-btn--secondary" on:click=move |_| open.set(false)>"Close browser"</button>
+            </div>
+            {move || listing.with(|listing| match listing {
+                None => view! { <p role="status">"Loading folders..."</p> }.into_any(),
+                Some(Err(error)) => view! { <p role="alert">{error.clone()}</p> }.into_any(),
+                Some(Ok(data)) => view! {
+                    <p class="project-path">{data.path.clone()}</p>
+                    <div class="k-card">{data.folders.iter().map(|entry| {
+                        let folder = entry.path.clone();
+                        view! { <button type="button" class="k-row k-row--button" on:click=move |_| read(Some(folder.clone()))>{entry.name.clone()}</button> }
+                    }).collect_view()}</div>
+                    {data.folders.is_empty().then(|| view! { <p class="k-field__hint">"No available subfolders."</p> })}
+                }.into_any(),
+            })}
+        </section>
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct ThreadDetail {
     id: String,
@@ -46,6 +125,7 @@ pub(super) fn section(
     on_new: Callback<()>,
 ) -> impl IntoView {
     let show_archived = RwSignal::new(false);
+    let machine = StoredValue::new(crate::machine_scope::current());
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     let editing = RwSignal::new(None::<(ThreadDetail, &'static str)>);
     let new_name = RwSignal::new(String::new());
@@ -58,8 +138,12 @@ pub(super) fn section(
         }
         busy.set(true);
         error.set(String::new());
+        let url = crate::machine_scope::api_on(
+            machine.get_value().as_deref(),
+            &format!("/api/threads/{thread_id}"),
+        );
         leptos::task::spawn_local(async move {
-            let result = api::read::<ThreadDetail>(&format!("/api/threads/{thread_id}")).await;
+            let result = api::read::<ThreadDetail>(&url).await;
             if busy.is_disposed() {
                 return;
             }
@@ -107,7 +191,10 @@ pub(super) fn section(
                 "archived": action == "archive" || (action == "rename" && detail.archived != 0),
             })
         };
-        let endpoint = format!("/api/threads/{}/{operation}", detail.id);
+        let endpoint = crate::machine_scope::api_on(
+            machine.get_value().as_deref(),
+            &format!("/api/threads/{}/{operation}", detail.id),
+        );
         busy.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
@@ -166,9 +253,13 @@ pub(super) fn section(
             )
             .danger(),
         ];
+        let thread_href = crate::machine_scope::page_on(
+            machine.get_value().as_deref(),
+            &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
+        );
         view! {
             <div class="k-row is-clickable" class:project-section--archived=archived>
-                <a class="k-row__main" href=format!("/agents/{}/conversations/{}", thread.agent, thread.id)>
+                <a class="k-row__main" href=thread_href>
                     <span class="k-row__text">
                         <span class="k-row__title">{thread.name.clone()}</span>
                         <span class="k-row__meta">

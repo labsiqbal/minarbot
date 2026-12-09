@@ -268,7 +268,18 @@ pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> i
                                 source["agent"].as_str().or(agent.as_deref()).unwrap_or_default(),
                                 source["thread"].as_str(),
                                 source["channel"].as_str(),
-                            ).map(|path| chat.page(&path)).or_else(|| chat.config.with_value(|config| config.channel).then(|| chat.base().replace("/api/channels/", "/rooms/")))?;
+                            )
+                            .map(|path| chat.page(&path))
+                            .or_else(|| {
+                                chat.config
+                                    .with_value(|config| {
+                                        config
+                                            .channel
+                                            .then(|| config.room.as_ref().map(|r| r.id.clone()))
+                                            .flatten()
+                                    })
+                                    .map(|id| chat.page(&format!("/rooms/{id}")))
+                            })?;
                             Some(format!("{path}?focus={turn}"))
                         });
                         view! { <li>{if let Some(href) = href {
