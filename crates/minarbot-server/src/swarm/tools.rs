@@ -68,6 +68,7 @@ fn spec_spawn() -> Value {
                 "properties": {
                     "title": {"type": "string", "maxLength": 120},
                     "goal": {"type": "string", "maxLength": 2000},
+                    "permission_mode": {"type": "string", "enum": ["inherit", "bypass", "turbo", "auto_edits", "ask"]},
                     "workers": {
                         "type": "array",
                         "minItems": 1,
@@ -79,7 +80,8 @@ fn spec_spawn() -> Value {
                                 "role": {"type": "string", "maxLength": 80},
                                 "brief": {"type": "string", "minLength": 1, "maxLength": 8000, "description": "Clear assignment, owned files, and definition of done."},
                                 "read_only": {"type": "boolean"},
-                                "isolation": {"type": "string", "enum": ["shared", "worktree"]}
+                                "isolation": {"type": "string", "enum": ["shared", "worktree"]},
+                                "permission_mode": {"type": "string", "enum": ["inherit", "bypass", "turbo", "auto_edits", "ask"]}
                             },
                             "required": ["name", "brief"],
                             "additionalProperties": false

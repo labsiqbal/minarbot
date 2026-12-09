@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS swarm_workers(
     runtime TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL,
     effort TEXT NOT NULL DEFAULT '',
+    model_options TEXT NOT NULL DEFAULT '{}',
     isolation TEXT NOT NULL DEFAULT 'shared',
     worktree_path TEXT NOT NULL DEFAULT '',
     branch_name TEXT NOT NULL DEFAULT '',

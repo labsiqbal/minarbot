@@ -146,8 +146,21 @@ pub async fn local(
     api::local(state, request).await
 }
 
+pub(crate) use store::WorkerPermissionInfo;
+
 pub(crate) fn is_worker_turn(db: &Connection, turn_id: &str) -> Result<bool> {
     store::is_worker_turn_in_db(db, turn_id)
+}
+
+pub(crate) fn worker_permission_info(
+    db: &Connection,
+    turn_id: &str,
+) -> Result<Option<WorkerPermissionInfo>> {
+    store::worker_permission_info(db, turn_id)
+}
+
+pub(crate) fn is_worker_read_only(db: &Connection, turn_id: &str) -> Result<bool> {
+    store::is_worker_read_only(db, turn_id)
 }
 
 pub(crate) fn worker_tool_policy(db: &Connection, turn_id: &str) -> Result<Option<(i64, bool)>> {
@@ -212,7 +225,7 @@ pub(crate) fn worker_harness_override(
     }
     let Some(row) = one(
         db,
-        "SELECT w.provider_instance,w.model,r.agent
+        "SELECT w.provider_instance,w.model,w.model_options,r.agent
          FROM swarm_workers w
          JOIN swarm_runs r ON r.id=w.swarm_id
          WHERE w.worker_turn=?",
@@ -223,9 +236,23 @@ pub(crate) fn worker_harness_override(
     };
     let agent = string(&row, "agent");
     let resolved = agents::swarm::resolve_effective(db, agent).ok();
-    let model_options = resolved
+    let mut model_options = resolved
         .map(|r| r.model_options)
         .unwrap_or_else(|| json!({}));
+    if !model_options.is_object() {
+        model_options = json!({});
+    }
+    let worker_opts: Value =
+        serde_json::from_str(string(&row, "model_options")).unwrap_or_else(|_| json!({}));
+    if let (Some(dst), Some(pm)) = (
+        model_options.as_object_mut(),
+        worker_opts
+            .get("permissionMode")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != "inherit"),
+    ) {
+        dst.insert("permissionMode".to_owned(), json!(pm));
+    }
     Ok(Some(WorkerHarnessOverride {
         provider_instance: string(&row, "provider_instance").to_owned(),
         model: string(&row, "model").to_owned(),

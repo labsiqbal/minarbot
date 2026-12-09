@@ -2,7 +2,7 @@
 //! harness, its runtime protocols and the streamed reply.
 
 mod acp;
-mod approval;
+pub(crate) mod approval;
 mod claude;
 mod codex;
 mod execute;

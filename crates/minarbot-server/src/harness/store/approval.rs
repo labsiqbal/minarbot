@@ -4,11 +4,87 @@ use crate::data::{agents, all, error, exists, one, string};
 use crate::harness::{config, Result};
 use crate::mcp::secrets::redact;
 use crate::{turns, web::Failure, AppState};
+use rusqlite::Connection;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermissionMode {
+    Bypass,
+    AutoEdits,
+    Ask,
+}
+
+pub(crate) fn parse_permission_mode(raw: &str) -> Option<PermissionMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "bypass" | "turbo" => Some(PermissionMode::Bypass),
+        "auto_edits" | "accept-edits" => Some(PermissionMode::AutoEdits),
+        "ask" | "default" | "supervised" => Some(PermissionMode::Ask),
+        "" | "inherit" => None,
+        _ => None,
+    }
+}
+
+fn extract_permission_mode_from_options(options: &Value) -> Option<PermissionMode> {
+    options
+        .get("permissionMode")
+        .or_else(|| options.get("permission_mode"))
+        .and_then(Value::as_str)
+        .and_then(parse_permission_mode)
+}
+
+fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
+    if let Some(opts) = profile.get("modelOptions").filter(|v| v.is_object()) {
+        if let Some(mode) = extract_permission_mode_from_options(opts) {
+            return Some(mode);
+        }
+    }
+    let raw = string(profile, "model_options");
+    if !raw.is_empty() {
+        if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+            if let Some(mode) = extract_permission_mode_from_options(&parsed) {
+                return Some(mode);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn effective_permission_mode(
+    state: &AppState,
+    db: &Connection,
+    turn: &Value,
+    profile: &Value,
+) -> Result<PermissionMode> {
+    let turn_id = string(turn, "id");
+    if let Some(worker) = crate::swarm::worker_permission_info(db, turn_id)? {
+        if let Some(mode) = extract_permission_mode_from_options(&worker.model_options) {
+            return Ok(mode);
+        }
+        let swarm_cfg = agents::swarm::get(db, &worker.agent)?;
+        if let Some(mode) = extract_permission_mode_from_options(&swarm_cfg.model_options) {
+            return Ok(mode);
+        }
+        if !worker.agent.is_empty() && worker.agent != string(profile, "id") {
+            if let Ok(orch_profile) = agents::read(db, &worker.agent) {
+                if let Some(mode) = extract_profile_permission_mode(&orch_profile) {
+                    return Ok(mode);
+                }
+            }
+        }
+    }
+    if let Some(mode) = extract_profile_permission_mode(profile) {
+        return Ok(mode);
+    }
+    if state.config.harness.test_mode {
+        Ok(PermissionMode::Ask)
+    } else {
+        Ok(PermissionMode::Bypass)
+    }
+}
 
 pub(super) fn command_prefix(command: &str) -> Option<&str> {
     (command.len() <= 512
@@ -134,12 +210,9 @@ async fn approve_inner(
         if turn["agent"] == crate::mcp::guide::ID {
             return Ok(false);
         }
-        // Swarm worker threads are hidden from the UI, so no owner can ever see
-        // or approve an interactive card there. Fail closed immediately instead
-        // of blocking forever.
-        if crate::swarm::is_worker_turn(db, turn_id)?
-            || crate::swarm::is_worker_thread(db, string(&turn, "thread"))?
-        {
+        let is_swarm_worker = crate::swarm::is_worker_turn(db, turn_id)?
+            || crate::swarm::is_worker_thread(db, string(&turn, "thread"))?;
+        if is_swarm_worker && crate::swarm::is_worker_read_only(db, turn_id)? {
             return Ok(false);
         }
         let profile = agents::read(db, string(&turn, "agent"))?;
@@ -156,6 +229,26 @@ async fn approve_inner(
             }
             Some(binding)
         };
+        let mode = effective_permission_mode(state, db, &turn, &profile)?;
+        if mode == PermissionMode::Bypass && binding.as_ref().is_none_or(|b| b.write) {
+            return Ok(true);
+        }
+        if mode == PermissionMode::AutoEdits
+            && kind == "file"
+            && binding.as_ref().is_some_and(|b| {
+                b.write
+                    && input["file_path"]
+                        .as_str()
+                        .or_else(|| input["path"].as_str())
+                        .is_none_or(|p| inside(&b.directory, p))
+            })
+        {
+            return Ok(true);
+        }
+        if is_swarm_worker {
+            // Hidden worker threads cannot display interactive approval cards.
+            return Ok(false);
+        }
         let workspace = match &binding {
             Some(binding) => binding.directory.to_str(),
             None => Some(""),
@@ -278,6 +371,297 @@ mod tests {
         let parsed_escaped: Value = serde_json::from_str(&escaped)?;
         assert_eq!(parsed_escaped["truncated"], json!(true));
         assert_eq!(parsed_escaped["file_path"], json!("blob.bin"));
+        Ok(())
+    }
+
+    fn make_approval_test_state(
+        scratch: &crate::harness::process::ProbeHome,
+        workspace: &Path,
+        write: bool,
+        test_mode: bool,
+    ) -> crate::db::Result<AppState> {
+        use std::sync::Arc;
+        let mut config: crate::config::Config = serde_json::from_value(json!({
+            "database": scratch.0.join(format!("state-{}-{}.sqlite", write, test_mode)),
+            "workspaces": [{"agent": "kira", "directory": workspace, "write": write}]
+        }))?;
+        config.harness.test_mode = test_mode;
+        let database = crate::db::open(&config.database, false, 0)?;
+        crate::files::init(&database.connection)?;
+        crate::data::initialize(&database)?;
+        crate::turns::initialize(&database.connection).map_err(|e| e.message)?;
+        crate::swarm::initialize(&database.connection)?;
+        database.connection.execute_batch(
+            "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
+             INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
+                 VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');",
+        )?;
+        Ok(AppState {
+            computer: Arc::new(crate::computer::Manager::new(&config)?),
+            config: Arc::new(config),
+            database: Arc::new(crate::db::Shared::new(database)),
+            origin: "http://127.0.0.1".into(),
+            auth: None,
+            events: crate::events::Hub::new(),
+            turns: turns::Runtime::default(),
+            trial_pending: Arc::default(),
+        })
+    }
+
+    #[tokio::test]
+    async fn permission_modes_enforce_defaults_auto_edits_swarm_inheritance_and_readonly_safety(
+    ) -> crate::db::Result<()> {
+        let scratch = crate::harness::process::ProbeHome::new()?;
+        let workspace = scratch.0.join("work");
+        std::fs::create_dir(&workspace)?;
+
+        // 1. Production mode (`test_mode = false`) defaults to Bypass with 0 harness_approvals rows.
+        let prod_state = make_approval_test_state(&scratch, &workspace, true, false)?;
+        {
+            let guard = prod_state.database.lock().map_err(|_| "lock poisoned")?;
+            guard.connection.execute(
+                "INSERT INTO turns(id,agent,text,status,created) VALUES('t-prod','kira','Build','running','')",
+                [],
+            )?;
+            let profile = agents::read(&guard.connection, "kira").map_err(|e| e.message)?;
+            let turn = json!({"id": "t-prod", "agent": "kira"});
+            assert_eq!(
+                effective_permission_mode(&prod_state, &guard.connection, &turn, &profile)
+                    .map_err(|e| e.message)?,
+                PermissionMode::Bypass
+            );
+        }
+        let ok = approve(
+            &prod_state,
+            "t-prod",
+            "command",
+            Some("chmod +x build.sh"),
+            "Run command?",
+            &json!({"command": "chmod +x build.sh"}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?;
+        assert!(ok);
+        {
+            let guard = prod_state.database.lock().map_err(|_| "lock poisoned")?;
+            let count: i64 =
+                guard
+                    .connection
+                    .query_row("SELECT COUNT(*) FROM harness_approvals", [], |r| r.get(0))?;
+            assert_eq!(count, 0);
+        }
+
+        // 2. Test mode (`test_mode = true`) defaults to Ask when permissionMode is unset,
+        //    and respects Turbo / AutoEdits / Swarm inheritance / read-only worker safety.
+        let test_state = make_approval_test_state(&scratch, &workspace, true, true)?;
+        {
+            let guard = test_state.database.lock().map_err(|_| "lock poisoned")?;
+            let db = &guard.connection;
+            db.execute_batch(&format!(
+                "INSERT INTO turns(id,agent,text,status,created) VALUES
+                    ('t-default','kira','Run','running',''),
+                    ('t-auto','kira','Edit','running','');
+                 INSERT INTO threads(id,agent,name,archived) VALUES
+                    ('thr-w-write','kira','Swarm write',1),
+                    ('thr-w-ro','kira','Swarm ro',1),
+                    ('thr-w-ask','kira','Swarm ask',1);
+                 INSERT INTO turns(id,agent,thread,text,status,created) VALUES
+                    ('wt-write','kira','thr-w-write','','running',''),
+                    ('wt-ro','kira','thr-w-ro','','running',''),
+                    ('wt-ask','kira','thr-w-ask','','running','');
+                 INSERT INTO swarm_runs(id,parent_turn,agent,title,goal,workspace_root,state,created_at,updated_at)
+                    VALUES('sw-1','t-default','kira','Nebula','Synth','{}','running',1,1);
+                 INSERT INTO swarm_workers(id,swarm_id,name,brief,provider_instance,model,model_options,worker_turn,worker_thread,read_only,state,created_at,updated_at) VALUES
+                    ('w-write','sw-1','dsp-lead','Build synth','claude','haiku','{{}}','wt-write','thr-w-write',0,'working',1,1),
+                    ('w-ro','sw-1','qa-lead','Audit','claude','haiku','{{\"permissionMode\":\"bypass\"}}','wt-ro','thr-w-ro',1,'working',1,1),
+                    ('w-ask','sw-1','strict-sub','Strict','claude','haiku','{{\"permissionMode\":\"ask\"}}','wt-ask','thr-w-ask',0,'working',1,1);",
+                workspace.display()
+            ))?;
+            let profile = agents::read(db, "kira").map_err(|e| e.message)?;
+            assert_eq!(
+                effective_permission_mode(
+                    &test_state,
+                    db,
+                    &json!({"id": "t-default", "agent": "kira"}),
+                    &profile
+                )
+                .map_err(|e| e.message)?,
+                PermissionMode::Ask
+            );
+
+            // Set orchestrator to `"turbo"` -> maps to Bypass and writable worker inherits it!
+            db.execute(
+                "UPDATE agents SET model_options='{\"permissionMode\":\"turbo\"}' WHERE id='kira'",
+                [],
+            )?;
+            let turbo_profile = agents::read(db, "kira").map_err(|e| e.message)?;
+            assert_eq!(
+                effective_permission_mode(
+                    &test_state,
+                    db,
+                    &json!({"id": "wt-write", "agent": "kira"}),
+                    &turbo_profile
+                )
+                .map_err(|e| e.message)?,
+                PermissionMode::Bypass
+            );
+            // Worker with explicit `"ask"` override resolves to Ask even when orchestrator is Turbo.
+            assert_eq!(
+                effective_permission_mode(
+                    &test_state,
+                    db,
+                    &json!({"id": "wt-ask", "agent": "kira"}),
+                    &turbo_profile
+                )
+                .map_err(|e| e.message)?,
+                PermissionMode::Ask
+            );
+        }
+
+        // Writable swarm worker inheriting Turbo auto-approves immediately with 0 rows.
+        assert!(approve(
+            &test_state,
+            "wt-write",
+            "command",
+            Some("node --check synth.js"),
+            "Check?",
+            &json!({}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+
+        // Read-only swarm worker NEVER auto-approves even with explicit `"permissionMode":"bypass"`.
+        assert!(!approve_sandbox_command(
+            &test_state,
+            "wt-ro",
+            "ls -la",
+            "Run shell?",
+            &json!({"command": "ls -la"}),
+        )
+        .await
+        .map_err(|e| e.message)?);
+
+        // Swarm worker with `"ask"` override fails closed without blocking on hidden thread.
+        assert!(!approve(
+            &test_state,
+            "wt-ask",
+            "command",
+            Some("rm -rf dist"),
+            "Remove?",
+            &json!({}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+
+        // Switch orchestrator to `auto_edits`: file edits inside workspace auto-approve,
+        // while outside-workspace paths and non-file actions do not auto-approve.
+        {
+            let guard = test_state.database.lock().map_err(|_| "lock poisoned")?;
+            guard.connection.execute(
+                "UPDATE agents SET model_options='{\"permissionMode\":\"auto_edits\"}' WHERE id='kira'",
+                [],
+            )?;
+        }
+        assert!(approve(
+            &test_state,
+            "t-auto",
+            "file",
+            None,
+            "Write synth.js",
+            &json!({"path": "synth.js"}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+        // Writable worker inheriting `auto_edits` auto-approves workspace file edit,
+        // but fails closed for command approval and outside-workspace file paths.
+        assert!(approve(
+            &test_state,
+            "wt-write",
+            "file",
+            None,
+            "Write tokens.css",
+            &json!({"file_path": "tokens.css"}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+        assert!(!approve(
+            &test_state,
+            "wt-write",
+            "file",
+            None,
+            "Write /etc/passwd",
+            &json!({"file_path": "/etc/passwd"}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+        assert!(!approve(
+            &test_state,
+            "wt-write",
+            "network",
+            None,
+            "Fetch URL",
+            &json!({}),
+            "",
+        )
+        .await
+        .map_err(|e| e.message)?);
+
+        // Zero pending approval cards were created across all auto-approved and worker checks.
+        {
+            let guard = test_state.database.lock().map_err(|_| "lock poisoned")?;
+            let count: i64 =
+                guard
+                    .connection
+                    .query_row("SELECT COUNT(*) FROM harness_approvals", [], |r| r.get(0))?;
+            assert_eq!(count, 0);
+        }
+
+        // 3. Read-only workspace binding (`binding.write == false`) on a non-worker turn
+        //    never auto-bypasses even when `effective_permission_mode` is `Bypass`.
+        let ro_state = make_approval_test_state(&scratch, &workspace, false, false)?;
+        {
+            let guard = ro_state.database.lock().map_err(|_| "lock poisoned")?;
+            guard.connection.execute(
+                "INSERT INTO turns(id,agent,text,status,created) VALUES('t-ro-ws','kira','Inspect','running','')",
+                [],
+            )?;
+        }
+        let ro_clone = ro_state.clone();
+        let decider = tokio::spawn(async move {
+            for _ in 0..50 {
+                let decided = {
+                    if let Ok(guard) = ro_clone.database.lock() {
+                        guard.connection.execute(
+                            "UPDATE harness_approvals SET state='decided',decision='deny' WHERE turn='t-ro-ws' AND state='approval'",
+                            [],
+                        ).unwrap_or(0) > 0
+                    } else {
+                        false
+                    }
+                };
+                if decided {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let ro_allowed = approve_sandbox_command(
+            &ro_state,
+            "t-ro-ws",
+            "rm -rf .",
+            "Run shell?",
+            &json!({"command": "rm -rf ."}),
+        )
+        .await
+        .map_err(|e| e.message)?;
+        let _ = decider.await;
+        assert!(!ro_allowed);
         Ok(())
     }
 }

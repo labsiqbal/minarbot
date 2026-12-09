@@ -37,6 +37,10 @@ pub(crate) fn ensure_schema(db: &Connection) -> crate::db::Result<()> {
             "wake_count",
             "ALTER TABLE swarm_workers ADD COLUMN wake_count INTEGER NOT NULL DEFAULT 0",
         ),
+        (
+            "model_options",
+            "ALTER TABLE swarm_workers ADD COLUMN model_options TEXT NOT NULL DEFAULT '{}'",
+        ),
     ] {
         if !existing.contains(column) {
             db.execute(ddl, [])?;
@@ -490,6 +494,57 @@ pub(crate) fn worker_tool_policy(db: &Connection, turn_id: &str) -> Result<Optio
         [turn_id],
     )?
     .map(|row| (row["depth"].as_i64().unwrap_or(1), row["read_only"] == 1)))
+}
+
+pub(crate) struct WorkerPermissionInfo {
+    pub(crate) agent: String,
+    pub(crate) model_options: Value,
+    pub(crate) read_only: bool,
+}
+
+pub(crate) fn worker_permission_info(
+    db: &Connection,
+    turn_id: &str,
+) -> Result<Option<WorkerPermissionInfo>> {
+    if !has_swarm_tables(db)? {
+        return Ok(None);
+    }
+    let row = match one(
+        db,
+        "SELECT w.model_options,w.read_only,r.agent
+         FROM swarm_workers w
+         JOIN swarm_runs r ON r.id=w.swarm_id
+         WHERE w.worker_turn=?",
+        [turn_id],
+    )? {
+        Some(row) => Some(row),
+        None if table(db, "turns")? => one(
+            db,
+            "SELECT w.model_options,w.read_only,r.agent
+             FROM swarm_workers w
+             JOIN swarm_runs r ON r.id=w.swarm_id
+             JOIN turns t ON (w.worker_thread!='' AND w.worker_thread=t.thread)
+             WHERE t.id=? LIMIT 1",
+            [turn_id],
+        )?,
+        None => None,
+    };
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let model_options = serde_json::from_str(string(&row, "model_options"))
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    Ok(Some(WorkerPermissionInfo {
+        agent: string(&row, "agent").to_owned(),
+        model_options,
+        read_only: row["read_only"] == 1,
+    }))
+}
+
+pub(crate) fn is_worker_read_only(db: &Connection, turn_id: &str) -> Result<bool> {
+    Ok(worker_permission_info(db, turn_id)?.is_some_and(|info| info.read_only))
 }
 
 pub(crate) fn is_worker_turn_in_db(db: &Connection, turn_id: &str) -> Result<bool> {

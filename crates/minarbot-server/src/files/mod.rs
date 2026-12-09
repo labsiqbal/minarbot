@@ -10,6 +10,7 @@ pub(crate) mod sites;
 pub(crate) mod skills;
 pub(crate) mod surfaces;
 pub(crate) mod workspace;
+pub(crate) mod workspace_preview;
 // ponytail: turns lane connects workspace tool calls; HTTP routes do not expose host writes.
 pub(crate) mod writes;
 pub use workspace::validate_bindings as validate_workspaces;

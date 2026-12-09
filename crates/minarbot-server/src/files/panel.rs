@@ -394,17 +394,15 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
     if op == "entries" || op == "file" && preview.is_none() {
         return workspace::response(&binding.directory, op == "entries", &args);
     }
-    let (name, bytes) =
-        workspace::download(&binding.directory, parameter(&args, "path").unwrap_or(""))?;
+    let relative_path = parameter(&args, "path").unwrap_or("");
+    let (name, bytes) = workspace::download(&binding.directory, relative_path)?;
     let response = match preview {
         Some("html" | "render") => {
-            let html = preview::html(&name, &bytes)?;
+            let html = workspace_preview::bundle(&binding.directory, relative_path, &name, &bytes)?;
             if preview == Some("html") {
                 json_response(200, json!({"html":html}))
             } else {
-                let mut response = preview::render(html, false);
-                response.headers_mut().remove(header::CONTENT_DISPOSITION);
-                response
+                workspace_preview::render(html)
             }
         }
         Some("image") => {

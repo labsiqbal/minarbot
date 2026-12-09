@@ -20,6 +20,7 @@ pub(crate) struct ParsedWorker {
     pub(crate) brief: String,
     pub(crate) read_only: bool,
     pub(crate) isolation: String,
+    pub(crate) permission_mode: Option<String>,
 }
 
 pub(crate) struct PreparedWorker {
@@ -44,9 +45,32 @@ pub(crate) struct SpawnContext {
     pub(crate) runtime: String,
     pub(crate) model: String,
     pub(crate) effort: String,
+    pub(crate) inherited_permission_mode: Option<String>,
+}
+
+fn parse_spawn_permission_mode(value: Option<&Value>) -> Result<Option<String>> {
+    let Some(v) = value else {
+        return Ok(None);
+    };
+    let raw = v
+        .as_str()
+        .map(str::trim)
+        .ok_or_else(|| error(400, "Worker permission_mode must be a string."))?;
+    match raw {
+        "" | "inherit" => Ok(Some("inherit".to_owned())),
+        "bypass" | "turbo" | "auto_edits" | "ask" => Ok(Some(raw.to_owned())),
+        _ => Err(error(
+            400,
+            "Worker permission_mode must be \"inherit\", \"bypass\", \"turbo\", \"auto_edits\", or \"ask\".",
+        )),
+    }
 }
 
 pub(crate) fn parse_workers(args: &Value) -> Result<Vec<ParsedWorker>> {
+    let top_permission_mode = parse_spawn_permission_mode(
+        args.get("permission_mode")
+            .or_else(|| args.get("permissionMode")),
+    )?;
     let raw_workers = args["workers"]
         .as_array()
         .filter(|arr| !arr.is_empty() && arr.len() <= store::MAX_WORKERS_PER_SWARM)
@@ -95,12 +119,18 @@ pub(crate) fn parse_workers(args: &Value) -> Result<Vec<ParsedWorker>> {
                 ))
             }
         };
+        let worker_permission_mode = parse_spawn_permission_mode(
+            item.get("permission_mode")
+                .or_else(|| item.get("permissionMode")),
+        )?
+        .or_else(|| top_permission_mode.clone());
         out.push(ParsedWorker {
             name,
             role,
             brief,
             read_only,
             isolation,
+            permission_mode: worker_permission_mode,
         });
     }
     Ok(out)
@@ -180,6 +210,15 @@ pub(crate) fn resolve_spawn_context(
         let effective_write = parent_write && caller["read_only"] != 1;
         let max_parallel = (run["max_parallel"].as_i64().unwrap_or(6).max(1) as usize)
             .clamp(1, store::MAX_WORKERS_PER_SWARM);
+        let inherited_permission_mode =
+            serde_json::from_str::<Value>(string(&caller, "model_options"))
+                .ok()
+                .and_then(|v| {
+                    v.get("permissionMode")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty() && *s != "inherit")
+                        .map(str::to_owned)
+                });
         return Ok(SpawnContext {
             swarm_id,
             title: string(&run, "title").to_owned(),
@@ -194,6 +233,7 @@ pub(crate) fn resolve_spawn_context(
             runtime,
             model,
             effort,
+            inherited_permission_mode,
         });
     }
 
@@ -260,6 +300,7 @@ pub(crate) fn resolve_spawn_context(
         runtime: resolved.runtime,
         model: resolved.model,
         effort: resolved.effort,
+        inherited_permission_mode: None,
     })
 }
 
@@ -353,13 +394,22 @@ pub(crate) fn insert_spawned_workers(
                 "UPDATE turns SET text=? WHERE id=?",
                 params![prompt, worker_turn],
             )?;
+            let effective_pm = item
+                .worker
+                .permission_mode
+                .as_deref()
+                .filter(|s| *s != "inherit")
+                .or(ctx.inherited_permission_mode.as_deref());
+            let worker_model_options = effective_pm
+                .map(|pm| serde_json::json!({"permissionMode": pm}).to_string())
+                .unwrap_or_else(|| "{}".to_owned());
             db.execute(
                 "INSERT INTO swarm_workers(
                     id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,
-                    isolation,worktree_path,branch_name,read_only,spawned_by,depth,
+                    model_options,isolation,worktree_path,branch_name,read_only,spawned_by,depth,
                     worker_thread,wake_count,state,worker_turn,last_read_seq,last_post_seq,
                     files_json,error,created_at,updated_at
-                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'working',?,0,0,'[]','',?,?)",
+                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'working',?,0,0,'[]','',?,?)",
                 params![
                     worker_id,
                     ctx.swarm_id,
@@ -370,6 +420,7 @@ pub(crate) fn insert_spawned_workers(
                     ctx.runtime,
                     ctx.model,
                     ctx.effort,
+                    worker_model_options,
                     item.isolation,
                     item.worktree_path,
                     item.branch_name,

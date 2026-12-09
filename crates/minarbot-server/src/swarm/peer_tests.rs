@@ -336,3 +336,77 @@ fn read_only_worker_excludes_run_shell_from_offered_specs() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn swarm_spawn_persists_and_merges_worker_permission_mode_override() -> Result<()> {
+    let db = setup_peer_db()?;
+    let upd = agents::swarm::parse_update(
+        &db,
+        &json!({
+            "swarmEnabled": true,
+            "swarmModelOptions": {"effort": "low", "permissionMode": "auto_edits"}
+        }),
+    )?;
+    agents::swarm::save_update(&db, "kira", &upd)?;
+
+    // Reject invalid permission_mode value.
+    assert_eq!(
+        parse_workers(&json!({
+            "permission_mode": "invalid-mode",
+            "workers": [{"name": "w1", "brief": "Test"}]
+        }))
+        .err()
+        .map(|e| e.status),
+        Some(400)
+    );
+
+    let coord_turn = json!({"id": "coord-turn", "agent": "kira", "text": "Build Nebula"});
+    let spawn_args = json!({
+        "title": "Nebula Synth",
+        "permission_mode": "bypass",
+        "workers": [
+            {"name": "dsp-core", "brief": "Write synth.js"},
+            {"name": "strict-auditor", "brief": "Check output", "permission_mode": "ask"},
+            {"name": "inherit-worker", "brief": "Follow swarm config", "permission_mode": "inherit"}
+        ]
+    });
+    let parsed = parse_workers(&spawn_args)?;
+    let ctx = resolve_spawn_context(
+        &db,
+        &coord_turn,
+        &spawn_args,
+        &parsed,
+        "/tmp/nebula".to_owned(),
+        true,
+        1_700_000_000_000,
+    )?;
+    let prepared: Vec<PreparedWorker> = parsed
+        .into_iter()
+        .map(|worker| PreparedWorker {
+            worker,
+            read_only: false,
+            isolation: "shared".to_owned(),
+            worktree_path: String::new(),
+            branch_name: String::new(),
+        })
+        .collect();
+    let (launches, _) = insert_spawned_workers(&db, &ctx, &prepared, 1_700_000_000_000)?;
+    assert_eq!(launches.len(), 3);
+
+    // Worker 0 inherits top-level `permission_mode: "bypass"`, overriding `swarmModelOptions`.
+    let ov0 = crate::swarm::worker_harness_override(&db, &launches[0].worker_turn)?
+        .ok_or_else(Failure::storage)?;
+    assert_eq!(ov0.model_options["permissionMode"], json!("bypass"));
+    assert_eq!(ov0.model_options["effort"], json!("low"));
+
+    // Worker 1 has explicit per-worker `permission_mode: "ask"`.
+    let ov1 = crate::swarm::worker_harness_override(&db, &launches[1].worker_turn)?
+        .ok_or_else(Failure::storage)?;
+    assert_eq!(ov1.model_options["permissionMode"], json!("ask"));
+
+    // Worker 2 explicitly set `"inherit"`, keeping `swarmModelOptions["permissionMode"] == "auto_edits"`.
+    let ov2 = crate::swarm::worker_harness_override(&db, &launches[2].worker_turn)?
+        .ok_or_else(Failure::storage)?;
+    assert_eq!(ov2.model_options["permissionMode"], json!("auto_edits"));
+    Ok(())
+}

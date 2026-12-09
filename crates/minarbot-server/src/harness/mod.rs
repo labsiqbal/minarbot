@@ -7,7 +7,7 @@ pub(crate) mod process;
 mod protocol;
 pub(crate) mod sandbox;
 mod snapshot;
-mod store;
+pub(crate) mod store;
 pub use store::steers;
 
 use crate::{
