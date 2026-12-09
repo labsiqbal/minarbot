@@ -20,7 +20,12 @@
 body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 @media (min-width: 768px) {
   body[data-view="conversation"] .leptos-workspace > .sidebar { flex-basis: var(--sidebar-width, 300px); }
-  .conversation-panel-shell.is-resizable { position: relative; flex-basis: var(--details-width, 360px); }
+  .conversation-panel-shell.is-resizable { position: relative; flex: 0 1 var(--details-width, 360px); max-width: none; }
+}
+@media (min-width: 960px) {
+  .conversation-panel-shell.is-resizable.is-swarm-wide {
+    flex-basis: max(var(--details-width, 360px), min(880px, calc(100vw - var(--sidebar-width, 280px) - 240px)));
+  }
 }
 .chat-pilot-menu summary { list-style: none; cursor: pointer; }
 .chat__pill-chev > svg { opacity: 0.5; flex-shrink: 0; }
@@ -59,7 +64,7 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
   position: static; inset: auto; margin: 0; padding: 0; border: 0; color: inherit;
   background: transparent; max-width: none; max-height: none; height: 100%; flex: 0 1 360px; min-width: 0;
 }
-.conversation-panel-shell > .conversation-panel { width: 100%; }
+.conversation-panel-shell > .conversation-panel { flex: 1 1 auto; width: 100%; max-width: none; }
 .conversation-panel-shell.is-overlay[open] {
   position: fixed; top: 0; right: 0; bottom: 0; width: 100%; height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -170,7 +175,34 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
   .workflow-step-conversation .chat-pilot-menu > .chat__pill { gap: 4px; }
 }
 
-.inline-delegation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; min-width: 0; }
+.inline-delegation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; min-width: 0; }
+.inline-swarm-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding: 8px 12px;
+  border: .5px solid var(--color-border-secondary);
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--color-brand-soft), transparent 140%), var(--color-bg-chrome);
+  min-width: 0;
+}
+.inline-swarm-bar__lead { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; flex-wrap: wrap; }
+.inline-swarm-bar__icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 22px; height: 22px; border-radius: 6px;
+  background: var(--color-brand-soft); color: var(--color-brand-text);
+}
+.inline-swarm-bar__icon svg { width: 14px; height: 14px; }
+.inline-swarm-bar__title { font-size: 12.5px; font-weight: 600; color: var(--color-text-primary); letter-spacing: -0.01em; }
+.inline-swarm-bar__pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.inline-swarm-bar__meter {
+  flex: 1 1 80px; min-width: 64px; max-width: 140px; height: 5px;
+  border-radius: 999px; background: var(--color-bg-tertiary); overflow: hidden;
+  display: flex;
+}
+.inline-swarm-bar__fill { height: 100%; transition: width 220ms var(--ease-out); }
+.inline-swarm-bar__fill.is-done { background: var(--color-success); }
+.inline-swarm-bar__fill.is-working { background: var(--color-brand); }
+.inline-swarm-bar__cta { flex: none; margin-inline-start: auto; }
+
 .inline-delegation__exchange {
   border: .5px solid var(--color-border-secondary);
   border-radius: 10px;
@@ -188,16 +220,55 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 .inline-delegation__chev {
   display: inline-flex; align-items: center; justify-content: center;
   flex: none; color: var(--color-text-secondary);
-  transition: transform 160ms var(--ease-out);
+  transform: rotate(0deg);
+  transition: transform 150ms ease;
 }
 .inline-delegation__chev svg { width: 14px; height: 14px; }
 .inline-delegation__exchange[open] > .inline-delegation__summary > .inline-delegation__chev { transform: rotate(90deg); }
 .inline-delegation__name { font-weight: 500; color: var(--color-text-primary); }
-.inline-delegation__open { margin-inline-start: auto; font-size: 12px; }
+.inline-delegation__open { margin-inline-start: auto; font-size: 12px; white-space: nowrap; }
 .inline-delegation__body {
-  padding: 8px 12px 10px;
+  padding: 10px 12px 12px;
   border-top: .5px solid var(--color-border-tertiary);
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; font-size: 13px;
+}
+.inline-delegation__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.inline-delegation__role { font-size: 11.5px; font-weight: 500; color: var(--color-text-secondary); }
+.inline-delegation__model {
+  font: 11px/1.3 var(--font-mono-stack); color: var(--color-text-tertiary);
+  padding: 1px 6px; border-radius: 5px; background: var(--color-bg-tertiary);
+}
+.inline-delegation__task {
+  flex: 1 1 100%; margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.inline-delegation__files { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+
+.swarm-file-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 3px 8px; border-radius: 7px;
+  border: .5px solid var(--color-border-secondary);
+  background: var(--color-bg-pane); color: var(--color-text-primary);
+  font: 500 11.5px/1.35 var(--font-mono-stack);
+  cursor: pointer; transition: background 120ms ease, border-color 120ms ease;
+}
+.swarm-file-chip:hover { background: var(--color-bg-hover); border-color: var(--color-border-primary); }
+.swarm-file-chip:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
+.swarm-file-chip__icon { display: inline-flex; flex: none; color: var(--color-brand-text); }
+.swarm-file-chip__icon svg { width: 12px; height: 12px; }
+.swarm-file-chip__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.swarm-pulse-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: currentColor; animation: swarm-pulse 1.5s ease-in-out infinite;
+}
+@keyframes swarm-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.82); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .swarm-pulse-dot { animation: none; }
+  .inline-delegation__chev { transition: none; }
 }
 
 .chats-group {
