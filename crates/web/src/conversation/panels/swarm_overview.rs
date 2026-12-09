@@ -6,7 +6,7 @@ use super::swarm_data::{
     avatar_hue_class, avatar_initial, compact_line, file_basename, ExchangeItem, ExchangeState,
     RosterEntry, SwarmSnapshot, SwarmWave, SWARM_ICON,
 };
-use super::swarm_feed::render_rich_message;
+use super::swarm_feed::render_rich_message_for;
 use crate::conversation::turn::body_reply_scoped;
 use crate::conversation::*;
 
@@ -35,6 +35,8 @@ pub(super) fn view_backend_swarm(
     let progress_label = detail.progress_text();
     let harness_badges = detail.harness_badges();
     let all_files = detail.all_files();
+    let workspace_root = detail.swarm.workspace_root.clone();
+    let known_members = detail.participant_keys();
     let worker_total = detail.workers.len();
     let events = detail.sorted_events();
     let first_ts = events.first().map_or(0, |e| e.created_at);
@@ -153,8 +155,9 @@ pub(super) fn view_backend_swarm(
                                 let elapsed = format_elapsed_ms(ev.created_at - first_ts);
                                 let tag = ev.status_tag();
                                 let clean = ev.clean_text();
-                                let files = ev.files.clone();
+                                let files = ev.clean_files(&workspace_root);
                                 let f_icon = file_icon.clone();
+                                let known_ref = known_members.clone();
                                 view! {
                                     <article class="swarm-handoff">
                                         <div class="swarm-handoff__head">
@@ -170,7 +173,7 @@ pub(super) fn view_backend_swarm(
                                             })}
                                             <span class="swarm-handoff__time">{format!("{clock} · {elapsed}")}</span>
                                         </div>
-                                        {render_rich_message(&clean)}
+                                        {render_rich_message_for(&clean, &known_ref)}
                                         {(!files.is_empty()).then(|| view! {
                                             <div class="swarm-handoff__files" aria-label="Files">
                                                 {files.into_iter().map(move |rel| {

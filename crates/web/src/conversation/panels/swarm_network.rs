@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::delegations::open_workspace_file;
 use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse};
 use super::swarm_data::file_basename;
-use super::swarm_feed::render_rich_message;
+use super::swarm_feed::render_rich_message_for;
 use super::swarm_files::compact_line;
 use super::swarm_gif_canvas::export_network_gif;
 use super::swarm_graph::{
@@ -139,6 +139,8 @@ pub(super) fn view(
                 let cur_mode = mode.get();
                 let sel_node = selected_node.get();
                 let coord_name = data.swarm.coordinator_label();
+                let workspace_root = data.swarm.workspace_root.clone();
+                let known_members = data.participant_keys();
 
                 let meta_text = if let Some(ev) = &graph.current_event {
                     format!(
@@ -532,7 +534,7 @@ pub(super) fn view(
                         let elapsed = format_elapsed_ms(graph.elapsed_ms);
                         let status_tag = ev.status_tag();
                         let clean_text = ev.clean_text();
-                        let files = ev.files.clone();
+                        let files = ev.clean_files(&workspace_root);
                         view! {
                             <article class="swarm-net-event" aria-label="Selected timeline event">
                                 <div class="swarm-net-event__head">
@@ -544,7 +546,7 @@ pub(super) fn view(
                                     })}
                                     <span class="swarm-net-event__time">{format!("{clock} · {elapsed}")}</span>
                                 </div>
-                                {render_rich_message(&clean_text)}
+                                {render_rich_message_for(&clean_text, &known_members)}
                                 {(!files.is_empty()).then(|| view! {
                                     <div class="swarm-handoff__files" aria-label="Event files">
                                         {files.into_iter().map(move |rel| {

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::delegations::open_workspace_file;
 use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse, SwarmEvent};
 use super::swarm_data::{avatar_hue_class, avatar_initial, file_basename};
@@ -19,7 +21,15 @@ pub(super) enum RichToken {
     Tag(String, &'static str),
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(super) fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
+    tokenize_feed_text_for(text, None)
+}
+
+pub(super) fn tokenize_feed_text_for(
+    text: &str,
+    known_members: Option<&HashSet<String>>,
+) -> Vec<RichToken> {
     let mut out = Vec::new();
     let mut plain = String::new();
     let bytes = text.as_bytes();
@@ -48,15 +58,21 @@ pub(super) fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
                     end += 1;
                 }
                 if end > start {
-                    flush_plain(&mut plain, &mut out);
-                    let token = &text[i..end];
-                    if text[start..end].eq_ignore_ascii_case("all") {
-                        out.push(RichToken::Broadcast(token.to_owned()));
-                    } else {
-                        out.push(RichToken::Mention(token.to_owned()));
+                    let name = &text[start..end];
+                    let is_all = name.eq_ignore_ascii_case("all");
+                    let is_known = known_members
+                        .is_none_or(|set| set.contains(&name.to_ascii_lowercase()));
+                    if is_all || is_known {
+                        flush_plain(&mut plain, &mut out);
+                        let token = &text[i..end];
+                        if is_all {
+                            out.push(RichToken::Broadcast(token.to_owned()));
+                        } else {
+                            out.push(RichToken::Mention(token.to_owned()));
+                        }
+                        i = end;
+                        continue;
                     }
-                    i = end;
-                    continue;
                 }
             }
         } else if bytes[i] == b'[' {
@@ -86,8 +102,11 @@ pub(super) fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
     out
 }
 
-pub(super) fn render_rich_message(text: &str) -> impl IntoView {
-    let tokens = tokenize_feed_text(text);
+pub(super) fn render_rich_message_for(
+    text: &str,
+    known_members: &HashSet<String>,
+) -> impl IntoView {
+    let tokens = tokenize_feed_text_for(text, Some(known_members));
     view! {
         <p class="swarm-feed__text">
             {tokens.into_iter().map(|tok| match tok {
@@ -119,6 +138,8 @@ pub(super) fn view(
                 };
                 let events = data.sorted_events();
                 let coord_name = data.swarm.coordinator_label();
+                let workspace_root = data.swarm.workspace_root.clone();
+                let known_members = data.participant_keys();
                 let first_ts = events.first().map_or(0, |e| e.created_at);
                 let mut members: Vec<(String, String)> = vec![
                     ("coordinator".into(), format!("{coord_name} (Lead)")),
@@ -139,7 +160,7 @@ pub(super) fn view(
                         if !sel_member.is_empty() && !ev.sender.eq_ignore_ascii_case(&sel_member) {
                             return false;
                         }
-                        let (mentions, is_bc) = ev.effective_mentions();
+                        let (mentions, is_bc) = ev.mentions_for_participants(&known_members);
                         match active_filter {
                             FeedFilter::All => {}
                             FeedFilter::Mentions => {
@@ -229,10 +250,11 @@ pub(super) fn view(
                                     let clock = format_clock_ms(ev.created_at);
                                     let elapsed = format_elapsed_ms(ev.created_at - first_ts);
                                     let status_tag = ev.status_tag();
-                                    let (_, is_bc) = ev.effective_mentions();
+                                    let (_, is_bc) = ev.mentions_for_participants(&known_members);
                                     let clean_text = ev.clean_text();
-                                    let files = ev.files.clone();
+                                    let files = ev.clean_files(&workspace_root);
                                     let f_icon = f_icon.clone();
+                                    let known_ref = known_members.clone();
                                     view! {
                                         <li class="swarm-feed__item" class:is-lead=is_coord class:is-broadcast=is_bc>
                                             <div class="swarm-feed__head">
@@ -249,7 +271,7 @@ pub(super) fn view(
                                                 })}
                                                 <span class="swarm-feed__time">{format!("{clock} · {elapsed}")}</span>
                                             </div>
-                                            {render_rich_message(&clean_text)}
+                                            {render_rich_message_for(&clean_text, &known_ref)}
                                             {(!files.is_empty()).then(|| view! {
                                                 <div class="swarm-handoff__files" aria-label="Referenced files">
                                                     {files.into_iter().map(move |rel| {

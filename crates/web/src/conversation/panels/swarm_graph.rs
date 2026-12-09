@@ -176,20 +176,20 @@ pub(super) fn build_graph_scene(
             worker_map.insert(key, worker);
         }
     }
-    // Include any sender or mentioned participant from events even if not in workers list.
+    // Include actual event senders even if not yet listed in workers,
+    // but never invent phantom nodes from unknown @tokens (e.g. CSS `@media`) in freeform text.
     for ev in &events {
         let sender_key = resolve_key(&ev.sender, &coord_alias);
-        if sender_key != coord_key && !worker_map.contains_key(&sender_key) && !worker_order.contains(&sender_key) {
+        if sender_key != coord_key
+            && !worker_map.contains_key(&sender_key)
+            && !worker_order.contains(&sender_key)
+        {
             worker_order.push(sender_key);
         }
-        let (mentions, _) = ev.effective_mentions();
-        for m in mentions {
-            let mk = resolve_key(&m, &coord_alias);
-            if mk != coord_key && !worker_map.contains_key(&mk) && !worker_order.contains(&mk) {
-                worker_order.push(mk);
-            }
-        }
     }
+    let known_participants: HashSet<String> = std::iter::once(coord_key.clone())
+        .chain(worker_order.iter().cloned())
+        .collect();
 
     // Compute per-node activity, cumulative mentions, and broadcasts up to `step_index`.
     let mut active_set: HashSet<String> = HashSet::new();
@@ -238,12 +238,16 @@ pub(super) fn build_graph_scene(
 
         for target_raw in &mentions {
             let target = resolve_key(target_raw, &coord_alias);
-            if target == sender {
+            if target == sender || !known_participants.contains(&target) {
                 continue;
             }
             seen_activity.insert(target.clone());
             *direct_counts.entry((sender.clone(), target.clone())).or_insert(0) += 1;
-            if target != coord_key && (ev.kind.eq_ignore_ascii_case("spawn") || sender == coord_key) {
+            if target != coord_key
+                && (ev.kind.eq_ignore_ascii_case("spawn")
+                    || ev.kind.eq_ignore_ascii_case("assign")
+                    || sender == coord_key)
+            {
                 active_set.insert(target.clone());
                 node_step_state.entry(target).or_insert(NodeStepState::Working);
             }
@@ -283,7 +287,11 @@ pub(super) fn build_graph_scene(
     let (cur_sender, cur_mentions, cur_broadcast) = if let Some(ev) = &current_event {
         let sender = resolve_key(&ev.sender, &coord_alias);
         let (ms, bc) = ev.effective_mentions();
-        let mset: HashSet<String> = ms.iter().map(|m| resolve_key(m, &coord_alias)).collect();
+        let mset: HashSet<String> = ms
+            .iter()
+            .map(|m| resolve_key(m, &coord_alias))
+            .filter(|k| k != &sender && known_participants.contains(k))
+            .collect();
         (Some(sender), mset, bc)
     } else {
         (None, HashSet::new(), false)
@@ -644,6 +652,31 @@ mod tests {
                 let overlap = dx < (a.w + b.w) * 0.45 && dy < (a.h + b.h) * 0.45;
                 assert!(!overlap, "Nodes {} and {} overlapped", a.id, b.id);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ignores_unknown_at_tokens_like_css_media_in_graph() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut detail = sample_detail(2);
+        detail.events[0].text =
+            "@worker-1 Include @media (prefers-reduced-motion: reduce) and @keyframes pulse.".into();
+        for mode in [GraphMode::Traffic, GraphMode::Hierarchy] {
+            let scene = build_graph_scene(
+                &detail,
+                4,
+                GraphOptions {
+                    mode,
+                    hide_idle: false,
+                    expand_broadcasts: false,
+                },
+            );
+            assert!(!scene.nodes.iter().any(|n| n.key == "media" || n.key == "keyframes"));
+            assert!(!scene
+                .edges
+                .iter()
+                .any(|e| e.to == "media" || e.to == "keyframes"));
         }
         Ok(())
     }

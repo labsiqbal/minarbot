@@ -54,6 +54,7 @@ pub(super) fn view(
                 };
                 let can_stop = data.supports_stop();
                 let swarm_id = data.swarm.id.clone();
+                let workspace_root = data.swarm.workspace_root.clone();
                 let coord_name = data.swarm.coordinator_label();
                 let coord_initial = avatar_initial(&coord_name);
                 let coord_hue = avatar_hue_class(&coord_name);
@@ -140,6 +141,7 @@ pub(super) fn view(
                                     worker_card(
                                         chat,
                                         swarm_id.clone(),
+                                        workspace_root.clone(),
                                         can_stop,
                                         worker,
                                         stopping,
@@ -156,9 +158,11 @@ pub(super) fn view(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn worker_card(
     chat: Chat,
     swarm_id: String,
+    workspace_root: String,
     can_stop: bool,
     worker: SwarmWorker,
     stopping: RwSignal<HashSet<String>>,
@@ -180,7 +184,7 @@ fn worker_card(
     let stop_key = format!("{swarm_id}:{}", worker.name);
     let stop_key_label = stop_key.clone();
     let worker_name_for_stop = worker.name.clone();
-    let files = worker.files.clone();
+    let files = worker.clean_files(&workspace_root);
     let seq_meta = format!("read #{} · post #{}", worker.last_read_seq, worker.last_post_seq);
 
     view! {

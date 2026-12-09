@@ -156,6 +156,7 @@ pub(super) fn synthesize_fallback_detail(snapshot: &SwarmSnapshot) -> SwarmDetai
             goal: snapshot.goal.clone(),
             agent: "coordinator".into(),
             agent_name: lead_name,
+            workspace_root: String::new(),
             state: state.into(),
             worker_count: workers.len(),
             active_count,

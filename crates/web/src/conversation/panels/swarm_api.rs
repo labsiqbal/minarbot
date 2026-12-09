@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::swarm_files::normalize_workspace_file;
+use super::swarm_files::dedupe_workspace_files;
 use crate::conversation::timeline::clean_harness_jargon;
 
 pub(super) const FALLBACK_SWARM_ID: &str = "__conversation_delegation__";
@@ -30,6 +30,8 @@ pub(super) struct SwarmRunSummary {
     pub agent: String,
     #[serde(default, alias = "agent_name")]
     pub agent_name: String,
+    #[serde(default, alias = "workspace_root")]
+    pub workspace_root: String,
     #[serde(default)]
     pub state: String,
     #[serde(default, alias = "worker_count")]
@@ -178,30 +180,39 @@ impl SwarmDetailResponse {
         }
     }
 
-    pub(super) fn all_files(&self) -> Vec<String> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        let mut push = |raw: &str| {
-            if out.len() >= 24 {
-                return;
-            }
-            if let Some(clean) = normalize_workspace_file(raw) {
-                if seen.insert(clean.clone()) {
-                    out.push(clean);
-                }
-            }
-        };
+    pub(super) fn participant_keys(&self) -> HashSet<String> {
+        let mut known = HashSet::new();
+        known.insert("coordinator".to_owned());
+        let coord = self.swarm.coordinator_label().trim().to_ascii_lowercase();
+        if !coord.is_empty() {
+            known.insert(coord);
+        }
         for worker in &self.workers {
-            for file in &worker.files {
-                push(file);
+            let key = worker.name.trim().to_ascii_lowercase();
+            if !key.is_empty() {
+                known.insert(key);
             }
         }
         for event in &self.events {
-            for file in &event.files {
-                push(file);
+            let sender = event.sender.trim().to_ascii_lowercase();
+            if !sender.is_empty() {
+                known.insert(sender);
             }
         }
-        out
+        known
+    }
+
+    pub(super) fn all_files(&self) -> Vec<String> {
+        let iter = self
+            .workers
+            .iter()
+            .flat_map(|worker| worker.files.iter().map(String::as_str))
+            .chain(
+                self.events
+                    .iter()
+                    .flat_map(|event| event.files.iter().map(String::as_str)),
+            );
+        dedupe_workspace_files(iter, &self.swarm.workspace_root, 24)
     }
 
     pub(super) fn harness_badges(&self) -> Vec<String> {
@@ -355,6 +366,10 @@ impl SwarmWorker {
             _ => "shared",
         }
     }
+
+    pub(super) fn clean_files(&self, workspace_root: &str) -> Vec<String> {
+        dedupe_workspace_files(self.files.iter().map(String::as_str), workspace_root, 12)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -406,17 +421,46 @@ impl SwarmEvent {
         (out, is_broadcast)
     }
 
+    pub(super) fn clean_files(&self, workspace_root: &str) -> Vec<String> {
+        dedupe_workspace_files(self.files.iter().map(String::as_str), workspace_root, 12)
+    }
+
+    pub(super) fn mentions_for_participants(&self, known: &HashSet<String>) -> (Vec<String>, bool) {
+        let (raw, is_broadcast) = self.effective_mentions();
+        let filtered = raw
+            .into_iter()
+            .filter(|name| known.contains(&name.to_ascii_lowercase()))
+            .collect();
+        (filtered, is_broadcast)
+    }
+
     pub(super) fn status_tag(&self) -> Option<(&'static str, &'static str)> {
-        let lower = self.text.to_ascii_lowercase();
-        let kind = self.kind.to_ascii_lowercase();
-        if lower.contains("[done]") || kind == "done" || kind == "complete" {
+        let kind = self.kind.trim().to_ascii_lowercase();
+        match kind.as_str() {
+            "assign" | "brief" | "spawn" => return Some(("brief", "is-info")),
+            "done" | "complete" => return Some(("done", "is-success")),
+            "failed" | "error" => return Some(("failed", "is-danger")),
+            "stopped" | "stop" => return Some(("stopped", "is-neutral")),
+            _ => {}
+        }
+        let mut rest = self.text.trim_start();
+        while let Some(after_at) = rest.strip_prefix('@') {
+            let end = after_at
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+                .unwrap_or(after_at.len());
+            if end == 0 {
+                break;
+            }
+            rest = after_at[end..]
+                .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ':'));
+        }
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("[done]") {
             Some(("done", "is-success"))
-        } else if lower.contains("[failed]") || kind == "failed" || kind == "error" {
+        } else if lower.starts_with("[failed]") {
             Some(("failed", "is-danger"))
-        } else if lower.contains("[stopped]") || kind == "stopped" || kind == "stop" {
+        } else if lower.starts_with("[stopped]") {
             Some(("stopped", "is-neutral"))
-        } else if kind == "spawn" || kind == "brief" || kind == "assign" {
-            Some(("spawn", "is-info"))
         } else {
             None
         }
@@ -641,7 +685,39 @@ mod tests {
         let (mentions, broadcast) = detail.events[0].effective_mentions();
         assert_eq!(mentions, vec!["design-tokens"]);
         assert!(broadcast);
+        assert_eq!(detail.events[0].status_tag(), Some(("brief", "is-info")));
         Ok(())
     }
 
+    #[test]
+    fn assign_brief_with_done_instruction_badges_brief_and_filters_unknown_mentions(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let assign_ev = SwarmEvent {
+            seq: 1,
+            sender: "coordinator".into(),
+            kind: "assign".into(),
+            text: "@design-tokens Add @media (prefers-reduced-motion: reduce). When written, call swarm_post with '@coordinator [done] <summary>'.".into(),
+            mentions: vec!["design-tokens".into()],
+            ..SwarmEvent::default()
+        };
+        assert_eq!(assign_ev.status_tag(), Some(("brief", "is-info")));
+        let known: HashSet<String> = ["coordinator", "design-tokens"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let (mentions, broadcast) = assign_ev.mentions_for_participants(&known);
+        assert_eq!(mentions, vec!["design-tokens", "coordinator"]);
+        assert!(!mentions.iter().any(|m| m.eq_ignore_ascii_case("media")));
+        assert!(!broadcast);
+
+        let post_done = SwarmEvent {
+            seq: 2,
+            sender: "design-tokens".into(),
+            kind: "post".into(),
+            text: "@coordinator [done] Wrote tokens.css".into(),
+            ..SwarmEvent::default()
+        };
+        assert_eq!(post_done.status_tag(), Some(("done", "is-success")));
+        Ok(())
+    }
 }

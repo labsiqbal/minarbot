@@ -477,10 +477,9 @@ pub(crate) fn normalize_rel_path(raw: &str, workspace_root: Option<&str>) -> Opt
         return None;
     }
     let segments: Vec<&str> = path.split('/').collect();
-    if segments
-        .iter()
-        .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
-    {
+    if segments.iter().any(|seg| {
+        seg.is_empty() || *seg == "." || *seg == ".." || seg.contains("...") || seg.contains('…')
+    }) {
         return None;
     }
     Some(segments.join("/"))

@@ -229,7 +229,9 @@ pub(crate) fn append_event(
             "UPDATE swarm_workers SET last_post_seq=?,updated_at=? WHERE swarm_id=? AND name=?",
             params![seq, now, swarm_id, sender],
         )?;
-    } else if kind == "done" || has_done_marker(text) {
+    } else if kind == "done"
+        || (!matches!(kind, "assign" | "brief" | "spawn") && has_done_marker(text))
+    {
         db.execute(
             "UPDATE swarm_runs SET state='done',updated_at=? WHERE id=?",
             params![now, swarm_id],

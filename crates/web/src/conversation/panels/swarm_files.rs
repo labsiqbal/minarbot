@@ -94,6 +94,10 @@ pub(super) fn compact_line(text: &str, max_chars: usize) -> String {
 }
 
 pub(super) fn normalize_workspace_file(raw: &str) -> Option<String> {
+    normalize_workspace_file_in(raw, "")
+}
+
+pub(super) fn normalize_workspace_file_in(raw: &str, workspace_root: &str) -> Option<String> {
     let mut token = raw
         .trim()
         .trim_matches(['`', '\'', '"', '(', ')', '[', ']', '<', '>'])
@@ -107,6 +111,24 @@ pub(super) fn normalize_workspace_file(raw: &str) -> Option<String> {
     {
         return None;
     }
+    if let Some(stripped) = token.strip_prefix("file://") {
+        token = stripped;
+    }
+    let root = workspace_root.trim().trim_end_matches('/');
+    if !root.is_empty() {
+        if let Some(rest) = token.strip_prefix(root) {
+            if let Some(sub) = rest.strip_prefix('/') {
+                token = sub;
+            }
+        }
+        if let Some(base) = root.rsplit('/').next().filter(|s| !s.is_empty()) {
+            if let Some(rest) = token.strip_prefix(base) {
+                if let Some(sub) = rest.strip_prefix('/') {
+                    token = sub;
+                }
+            }
+        }
+    }
     if let Some(stripped) = token.strip_prefix("./") {
         token = stripped;
     }
@@ -115,6 +137,12 @@ pub(super) fn normalize_workspace_file(raw: &str) -> Option<String> {
             token = head;
         }
     }
+    if token
+        .split('/')
+        .any(|seg| seg.contains("...") || seg.contains('…'))
+    {
+        return None;
+    }
     if !results::valid_workspace_file_relpath(token) {
         return None;
     }
@@ -122,6 +150,42 @@ pub(super) fn normalize_workspace_file(raw: &str) -> Option<String> {
         return None;
     }
     Some(token.to_owned())
+}
+
+pub(super) fn dedupe_workspace_files<'a>(
+    paths: impl IntoIterator<Item = &'a str>,
+    workspace_root: &str,
+    limit: usize,
+) -> Vec<String> {
+    let mut normalized = Vec::new();
+    let mut seen_exact = HashSet::new();
+    for raw in paths {
+        if let Some(clean) = normalize_workspace_file_in(raw, workspace_root) {
+            let key = clean.to_ascii_lowercase();
+            if seen_exact.insert(key) {
+                normalized.push(clean);
+            }
+        }
+    }
+    let root_names: HashSet<String> = normalized
+        .iter()
+        .filter(|path| !path.contains('/'))
+        .map(|path| path.to_ascii_lowercase())
+        .collect();
+    let mut out = Vec::new();
+    for path in normalized {
+        if out.len() >= limit {
+            break;
+        }
+        if path.contains('/') {
+            let base = file_basename(&path).to_ascii_lowercase();
+            if root_names.contains(&base) {
+                continue;
+            }
+        }
+        out.push(path);
+    }
+    out
 }
 
 fn looks_like_workspace_file(path: &str) -> bool {
@@ -256,6 +320,29 @@ mod tests {
         assert_eq!(
             files,
             vec!["brief.md", "index.html", "src/app.rs", "assets/styles.css"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dedupes_ellipsis_and_workspace_prefixed_file_chips() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let root = "/home/iqbal/scratch/pulse-swarm-demo";
+        let files = dedupe_workspace_files(
+            [
+                "tokens.css",
+                ".../scratch/pulse-swarm-demo/tokens.css",
+                "pulse-swarm-demo/tokens.css",
+                "/home/iqbal/scratch/pulse-swarm-demo/app.js",
+                "src/mod.rs",
+                "tests/mod.rs",
+            ],
+            root,
+            12,
+        );
+        assert_eq!(
+            files,
+            vec!["tokens.css", "app.js", "src/mod.rs", "tests/mod.rs"]
         );
         Ok(())
     }
