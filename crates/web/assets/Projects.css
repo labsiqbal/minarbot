@@ -117,7 +117,7 @@ a.device-pill:hover { color: var(--color-ink); background: var(--color-bg-hover)
 .page.is-wide.agents-board {
   container-type: inline-size;
   container-name: agents-board;
-  max-width: 1280px;
+  max-width: 1360px;
 }
 .agents-board__header {
   display: flex; align-items: flex-start; justify-content: space-between;
@@ -130,13 +130,13 @@ a.device-pill:hover { color: var(--color-ink); background: var(--color-bg-hover)
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
-@container agents-board (min-width: 500px) {
+@container agents-board (min-width: 460px) {
   .agents-board__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container agents-board (min-width: 780px) {
+@container agents-board (min-width: 740px) {
   .agents-board__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@container agents-board (min-width: 1120px) {
+@container agents-board (min-width: 1020px) {
   .agents-board__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
@@ -344,9 +344,10 @@ a.device-pill:hover { color: var(--color-ink); background: var(--color-bg-hover)
 .agents-board__guide-sep { color: var(--color-text-quaternary); }
 .agents-board__guide-cta { color: var(--color-brand-text); font-weight: 600; }
 
-.agents-board__hidden { min-width: 200px; max-width: 420px; margin-left: auto; }
+.agents-board__hidden { display: flex; flex-direction: column; align-items: flex-end; max-width: 420px; margin-left: auto; }
+.agents-board__hidden[open] { min-width: 260px; }
 .agents-board__hidden-toggle {
-  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
+  display: inline-flex; align-items: center; gap: 6px;
   min-height: 32px; padding: 0 12px; border-radius: 999px;
   background: var(--color-bg-tertiary); border: 0.5px solid var(--color-border-tertiary);
   color: var(--color-text-secondary); font-size: 12px; font-weight: 500;
@@ -358,7 +359,7 @@ a.device-pill:hover { color: var(--color-ink); background: var(--color-bg-hover)
 .agents-board__hidden-toggle svg { width: 13px; height: 13px; transition: transform 150ms var(--ease-out); }
 .agents-board__hidden[open] .agents-board__hidden-toggle svg { transform: rotate(180deg); }
 .agents-board__hidden-list {
-  display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding: 6px;
+  display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 8px; padding: 6px;
   border-radius: 12px; background: var(--color-bg-pane);
   border: 0.5px solid var(--color-border-secondary);
 }

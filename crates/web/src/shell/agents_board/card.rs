@@ -174,17 +174,28 @@ fn routine_summary(routine: Option<&Value>) -> Option<String> {
 
 fn format_place(place: &str) -> String {
     let trimmed = place.trim();
-    if trimmed.is_empty() {
-        return "Direct chat".to_owned();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("direct") {
+        return "Direct".to_owned();
     }
     if trimmed.starts_with('#')
         || trimmed.eq_ignore_ascii_case("direct chat")
         || trimmed.eq_ignore_ascii_case("main chat")
+        || trimmed.eq_ignore_ascii_case("routine")
+        || trimmed.eq_ignore_ascii_case("workflow")
         || trimmed.contains('/')
     {
         trimmed.to_owned()
     } else {
         format!("#{trimmed}")
+    }
+}
+
+fn format_activity_place(place: &str) -> String {
+    let formatted = format_place(place);
+    if formatted.eq_ignore_ascii_case("direct") {
+        "Direct chat".to_owned()
+    } else {
+        formatted
     }
 }
 
@@ -323,12 +334,12 @@ pub(super) fn render_card(
     let activity_place = active
         .map(|a| a.place.trim())
         .filter(|p| !p.is_empty())
-        .map(format_place)
+        .map(format_activity_place)
         .or_else(|| {
             (mood == Mood::Done)
                 .then(|| latest_done.map(|t| t.place.trim()).filter(|p| !p.is_empty()))
                 .flatten()
-                .map(format_place)
+                .map(format_activity_place)
         })
         .unwrap_or_else(|| {
             offline_status
@@ -466,6 +477,9 @@ mod tests {
         assert_eq!(Mood::from_agent(&parsed.agents[0]), Mood::NeedsYou);
         assert_eq!(isolation_tag(&parsed.agents[0].isolation_mode), "Sandboxed");
         assert_eq!(format_place("general"), "#general");
+        assert_eq!(format_place("Direct"), "Direct");
+        assert_eq!(format_place("Routine"), "Routine");
+        assert_eq!(format_activity_place("Direct"), "Direct chat");
         assert_eq!(format_place("Direct chat"), "Direct chat");
         Ok(())
     }

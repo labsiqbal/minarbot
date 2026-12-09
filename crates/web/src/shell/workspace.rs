@@ -579,7 +579,7 @@ pub(crate) fn WorkspaceShell(
                         <span class="appearance-icon" inner_html=icons.search></span>
                         <input class="k-input" type="search"
                             aria-label="Search projects"
-                            placeholder="Search projects & rooms"
+                            placeholder="Search projects…"
                             prop:value=move || search.get()
                             on:input=move |event| search.set(event_target_value(&event)) />
                         <button type="button" class="k-icon-btn" aria-label="Filter sidebar" popovertarget="workspace-filters" node_ref=filters_trigger
