@@ -1,8 +1,11 @@
+#[path = "swarm_gif_hive.rs"]
+mod swarm_gif_hive;
+
 use super::swarm_api::SwarmDetailResponse;
 use super::swarm_graph::{GraphOptions, PacingMode};
 
 #[cfg(target_arch = "wasm32")]
-use super::swarm_api::{format_clock_ms, format_elapsed_ms};
+use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmEvent};
 #[cfg(target_arch = "wasm32")]
 use super::swarm_data::avatar_initial;
 #[cfg(target_arch = "wasm32")]
@@ -10,22 +13,28 @@ use super::swarm_files::compact_line;
 #[cfg(target_arch = "wasm32")]
 use super::swarm_gif::{encode_gif89a, sample_frame_steps, RgbaFrame};
 #[cfg(target_arch = "wasm32")]
-use super::swarm_graph::{build_graph_scene, step_delay_ms, EdgeKind, GraphScene, NodeStepState};
+use super::swarm_graph::{
+    build_graph_scene, step_delay_ms, EdgeKind, GraphMode, GraphScene, NodeStepState,
+};
+#[cfg(target_arch = "wasm32")]
+use super::swarm_hive::build_hive_scene;
+#[cfg(target_arch = "wasm32")]
+use swarm_gif_hive::draw_hive_to_canvas;
 
 #[cfg(target_arch = "wasm32")]
 struct CanvasTheme {
-    bg: String,
-    card: String,
-    pill: String,
-    pill_coord: String,
-    border: String,
-    ink: String,
-    muted: String,
-    brand: String,
-    success: String,
-    warn: String,
-    danger: String,
-    palette_seeds: Vec<[u8; 3]>,
+    pub bg: String,
+    pub card: String,
+    pub pill: String,
+    pub pill_coord: String,
+    pub border: String,
+    pub ink: String,
+    pub muted: String,
+    pub brand: String,
+    pub success: String,
+    pub warn: String,
+    pub danger: String,
+    pub palette_seeds: Vec<[u8; 3]>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -138,8 +147,32 @@ pub(super) fn export_network_gif(
 
     let mut frames = Vec::with_capacity(steps.len());
     for &step in &steps {
-        let scene = build_graph_scene(detail, step, options);
-        draw_scene_to_canvas(&ctx, f64::from(width), f64::from(height), detail, &scene, &theme);
+        if options.mode == GraphMode::Hive {
+            let hive = build_hive_scene(
+                detail,
+                step,
+                options.hide_idle,
+                options.expand_broadcasts,
+            );
+            draw_hive_to_canvas(
+                &ctx,
+                f64::from(width),
+                f64::from(height),
+                detail,
+                &hive,
+                &theme,
+            );
+        } else {
+            let scene = build_graph_scene(detail, step, options);
+            draw_scene_to_canvas(
+                &ctx,
+                f64::from(width),
+                f64::from(height),
+                detail,
+                &scene,
+                &theme,
+            );
+        }
         let rgba = read_canvas_rgba(&ctx, width, height)?;
         let delay_ms = step_delay_ms(&events, step, pacing, speed);
         let delay_cs = ((delay_ms / 10).clamp(15, 350)) as u16;
@@ -232,12 +265,16 @@ fn trigger_gif_download(bytes: &[u8], filename: &str) -> Result<(), String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn draw_scene_to_canvas(
+#[allow(clippy::too_many_arguments)]
+fn draw_frame_chrome(
     ctx: &web_sys::CanvasRenderingContext2d,
     width: f64,
     height: f64,
     detail: &SwarmDetailResponse,
-    scene: &GraphScene,
+    step_index: usize,
+    total_steps: usize,
+    elapsed_ms: i64,
+    current_event: Option<&SwarmEvent>,
     theme: &CanvasTheme,
 ) {
     ctx.set_fill_style_str(&theme.bg);
@@ -257,14 +294,12 @@ fn draw_scene_to_canvas(
     let title = compact_line(&detail.swarm.display_title(), 42);
     let _ = ctx.fill_text(&title, 16.0, 26.0);
 
-    let meta = if let Some(ev) = &scene.current_event {
+    let meta = if let Some(ev) = current_event {
         format!(
-            "{} of {} · #{} at {} ({})",
-            scene.step_index,
-            scene.total_steps,
+            "{step_index} of {total_steps} · #{} at {} ({})",
             ev.seq,
             format_clock_ms(ev.created_at),
-            format_elapsed_ms(scene.elapsed_ms)
+            format_elapsed_ms(elapsed_ms)
         )
     } else {
         "Swarm Graph".to_owned()
@@ -274,6 +309,82 @@ fn draw_scene_to_canvas(
     ctx.set_text_align("right");
     let _ = ctx.fill_text(&meta, width - 16.0, 26.0);
     ctx.set_text_align("left");
+}
+
+#[cfg(target_arch = "wasm32")]
+fn draw_frame_footer(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    width: f64,
+    height: f64,
+    detail: &SwarmDetailResponse,
+    current_event: Option<&SwarmEvent>,
+    theme: &CanvasTheme,
+) {
+    ctx.set_fill_style_str(&theme.card);
+    ctx.fill_rect(0.0, height - 76.0, width, 76.0);
+    ctx.set_stroke_style_str(&theme.border);
+    ctx.set_line_width(1.0);
+    ctx.begin_path();
+    ctx.move_to(0.0, height - 76.0);
+    ctx.line_to(width, height - 76.0);
+    ctx.stroke();
+
+    if let Some(ev) = current_event {
+        let sender = if ev.sender.eq_ignore_ascii_case("coordinator") {
+            format!("{} (coordinator)", detail.swarm.coordinator_label())
+        } else {
+            ev.sender.clone()
+        };
+        ctx.set_fill_style_str(&theme.brand);
+        ctx.set_font("600 11.5px ui-monospace, monospace");
+        let _ = ctx.fill_text(&format!("#{}  {}", ev.seq, sender), 16.0, height - 53.0);
+
+        ctx.set_fill_style_str(&theme.ink);
+        ctx.set_font("400 12px system-ui, -apple-system, sans-serif");
+        let line = compact_line(&ev.clean_text(), 96);
+        let _ = ctx.fill_text(&line, 16.0, height - 30.0);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn draw_signal_dot(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    x: f64,
+    y: f64,
+    theme: &CanvasTheme,
+) {
+    ctx.save();
+    ctx.set_fill_style_str(&theme.brand);
+    ctx.begin_path();
+    let _ = ctx.arc(x, y, 5.2, 0.0, std::f64::consts::TAU);
+    ctx.fill();
+    ctx.set_fill_style_str(&theme.ink);
+    ctx.begin_path();
+    let _ = ctx.arc(x, y, 2.5, 0.0, std::f64::consts::TAU);
+    ctx.fill();
+    ctx.restore();
+}
+
+#[cfg(target_arch = "wasm32")]
+fn draw_scene_to_canvas(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    width: f64,
+    height: f64,
+    detail: &SwarmDetailResponse,
+    scene: &GraphScene,
+    theme: &CanvasTheme,
+) {
+    draw_frame_chrome(
+        ctx,
+        width,
+        height,
+        detail,
+        scene.step_index,
+        scene.total_steps,
+        scene.elapsed_ms,
+        scene.current_event.as_ref(),
+        theme,
+    );
 
     let stage_top = 48.0;
     let stage_h = 326.0;
@@ -305,35 +416,49 @@ fn draw_scene_to_canvas(
         ctx.quadratic_curve_to(edge.cx, edge.cy, edge.x2, edge.y2);
         ctx.stroke();
 
-        {
-            let angle = (edge.y2 - edge.cy).atan2(edge.x2 - edge.cx);
-            let len = if edge.kind == EdgeKind::Hierarchy {
-                6.2 + edge.stroke_width * 0.6
-            } else {
-                8.0 + edge.stroke_width
-            };
-            ctx.set_fill_style_str(color);
-            ctx.begin_path();
-            ctx.move_to(edge.x2, edge.y2);
-            ctx.line_to(
-                edge.x2 - len * (angle - 0.42).cos(),
-                edge.y2 - len * (angle - 0.42).sin(),
-            );
-            ctx.line_to(
-                edge.x2 - len * (angle + 0.42).cos(),
-                edge.y2 - len * (angle + 0.42).sin(),
-            );
-            ctx.close_path();
-            ctx.fill();
-        }
+        let angle = (edge.y2 - edge.cy).atan2(edge.x2 - edge.cx);
+        let len = if edge.kind == EdgeKind::Hierarchy {
+            6.2 + edge.stroke_width * 0.6
+        } else {
+            8.0 + edge.stroke_width
+        };
+        ctx.set_fill_style_str(color);
+        ctx.begin_path();
+        ctx.move_to(edge.x2, edge.y2);
+        ctx.line_to(
+            edge.x2 - len * (angle - 0.42).cos(),
+            edge.y2 - len * (angle - 0.42).sin(),
+        );
+        ctx.line_to(
+            edge.x2 - len * (angle + 0.42).cos(),
+            edge.y2 - len * (angle + 0.42).sin(),
+        );
+        ctx.close_path();
+        ctx.fill();
         ctx.restore();
 
-        if edge.kind == EdgeKind::Direct && edge.count >= 2 {
+        let has_count_pill = edge.kind == EdgeKind::Direct && edge.count >= 2;
+        if edge.is_active {
+            let t = if has_count_pill { 0.68 } else { 0.5 };
+            let u = 1.0 - t;
+            let sx = u * u * edge.x1 + 2.0 * u * t * edge.cx + t * t * edge.x2;
+            let sy = u * u * edge.y1 + 2.0 * u * t * edge.cy + t * t * edge.y2;
+            draw_signal_dot(ctx, sx, sy, theme);
+        }
+
+        if has_count_pill {
             let pill_w = if edge.count >= 10 { 24.0 } else { 19.0 };
             ctx.set_fill_style_str(&theme.bg);
             ctx.set_stroke_style_str(color);
             ctx.set_line_width(1.0);
-            draw_rounded_rect(ctx, edge.label_x - pill_w * 0.5, edge.label_y - 8.0, pill_w, 16.0, 8.0);
+            draw_rounded_rect(
+                ctx,
+                edge.label_x - pill_w * 0.5,
+                edge.label_y - 8.0,
+                pill_w,
+                16.0,
+                8.0,
+            );
             ctx.fill();
             ctx.stroke();
             ctx.set_fill_style_str(&theme.ink);
@@ -372,8 +497,10 @@ fn draw_scene_to_canvas(
         } else {
             &theme.pill
         });
-        let stroke = if node.is_sender || node.is_mentioned {
+        let stroke = if node.is_sender {
             &theme.brand
+        } else if node.is_mentioned {
+            &theme.ink
         } else {
             &theme.border
         };
@@ -385,7 +512,10 @@ fn draw_scene_to_canvas(
         } else {
             1.1
         });
-        if node.state.is_inactive_pill() {
+        if node.is_mentioned && !node.is_sender {
+            let dashes = js_sys::Array::of2(&3.5.into(), &2.5.into());
+            let _ = ctx.set_line_dash(&dashes);
+        } else if node.state.is_inactive_pill() && !node.is_sender {
             let dashes = js_sys::Array::of2(&4.0.into(), &3.0.into());
             let _ = ctx.set_line_dash(&dashes);
         }
@@ -463,30 +593,14 @@ fn draw_scene_to_canvas(
     }
     ctx.restore();
 
-    ctx.set_fill_style_str(&theme.card);
-    ctx.fill_rect(0.0, height - 76.0, width, 76.0);
-    ctx.set_stroke_style_str(&theme.border);
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(0.0, height - 76.0);
-    ctx.line_to(width, height - 76.0);
-    ctx.stroke();
-
-    if let Some(ev) = &scene.current_event {
-        let sender = if ev.sender.eq_ignore_ascii_case("coordinator") {
-            format!("{} (coordinator)", detail.swarm.coordinator_label())
-        } else {
-            ev.sender.clone()
-        };
-        ctx.set_fill_style_str(&theme.brand);
-        ctx.set_font("600 11.5px ui-monospace, monospace");
-        let _ = ctx.fill_text(&format!("#{}  {}", ev.seq, sender), 16.0, height - 53.0);
-
-        ctx.set_fill_style_str(&theme.ink);
-        ctx.set_font("400 12px system-ui, -apple-system, sans-serif");
-        let line = compact_line(&ev.clean_text(), 96);
-        let _ = ctx.fill_text(&line, 16.0, height - 30.0);
-    }
+    draw_frame_footer(
+        ctx,
+        width,
+        height,
+        detail,
+        scene.current_event.as_ref(),
+        theme,
+    );
 }
 
 #[cfg(target_arch = "wasm32")]
