@@ -133,7 +133,7 @@ pub(super) fn view_backend_swarm(
 
             <section class="swarm-board" aria-label="Recent board handoffs">
                 <div class="swarm-section-head">
-                    <h3>"Recent board activity"</h3>
+                    <h3>"Recent activity"</h3>
                     <span class="k-badge is-neutral">{detail.events.len().to_string()}</span>
                 </div>
                 {if recent_events.is_empty() {
@@ -162,7 +162,7 @@ pub(super) fn view_backend_swarm(
                                     <article class="swarm-handoff">
                                         <div class="swarm-handoff__head">
                                             <button type="button" class="swarm-seq-pill"
-                                                title=format!("Inspect #{seq} in Network")
+                                                title=format!("Inspect #{seq} in Graph")
                                                 on:click=move |_| on_jump_seq.run(seq)>
                                                 {format!("#{seq}")}
                                             </button>

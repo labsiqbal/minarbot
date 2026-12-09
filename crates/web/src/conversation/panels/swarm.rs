@@ -6,15 +6,16 @@ use super::swarm_fallback::synthesize_fallback_detail;
 use super::{swarm_feed, swarm_network, swarm_overview, swarm_workers};
 use crate::conversation::*;
 
-const EXPAND_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>"#;
-const COMPACT_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>"#;
+const EXPAND_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>"#;
+const COMPACT_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>"#;
+pub(super) const CHEVRON_DOWN_ICON: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwarmTab {
     Overview,
     Feed,
     Subagents,
-    Network,
+    Graph,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,7 +204,7 @@ pub(super) fn panel(
 
     let on_jump_seq = Callback::new(move |seq: u64| {
         jump_seq.set(Some(seq));
-        active_tab.set(SwarmTab::Network);
+        active_tab.set(SwarmTab::Graph);
     });
     let on_open_subagents = Callback::new(move |()| {
         active_tab.set(SwarmTab::Subagents);
@@ -231,32 +232,43 @@ pub(super) fn panel(
                 });
                 let worker_badge_num = if active_workers > 0 { active_workers } else { worker_count };
                 let worker_badge_tone = if active_workers > 0 { "is-info" } else { "is-neutral" };
-                let show_session_bar = session_list.len() > 1 || !narrow.get();
+                let show_session_bar = !session_list.is_empty() || !narrow.get();
 
                 view! {
                     {show_session_bar.then(|| view! {
                         <div class="swarm-studio-bar">
                             {if session_list.len() > 1 {
                                 view! {
-                                    <select class="k-input swarm-session-select"
-                                        aria-label="Select swarm session"
-                                        prop:value=current_id.clone()
-                                        on:change=move |ev| {
-                                            let val = event_target_value(&ev);
-                                            if !val.is_empty() {
-                                                selected_swarm_id.set(Some(val));
-                                                swarm_refresh.update(|n| *n = n.wrapping_add(1));
-                                            }
-                                        }>
-                                        {session_list.into_iter().map(|opt| {
-                                            let label = if opt.running {
-                                                format!("● {}", opt.label)
-                                            } else {
-                                                opt.label
-                                            };
-                                            view! { <option value=opt.id>{label}</option> }
-                                        }).collect_view()}
-                                    </select>
+                                    <div class="swarm-select-wrap swarm-session-wrap">
+                                        <select class="swarm-select__native swarm-session-select"
+                                            aria-label="Select swarm session"
+                                            prop:value=current_id.clone()
+                                            on:change=move |ev| {
+                                                let val = event_target_value(&ev);
+                                                if !val.is_empty() {
+                                                    selected_swarm_id.set(Some(val));
+                                                    swarm_refresh.update(|n| *n = n.wrapping_add(1));
+                                                }
+                                            }>
+                                            {session_list.into_iter().map(|opt| {
+                                                let label = if opt.running {
+                                                    format!("● {}", opt.label)
+                                                } else {
+                                                    opt.label
+                                                };
+                                                view! { <option value=opt.id>{label}</option> }
+                                            }).collect_view()}
+                                        </select>
+                                        <span class="swarm-select__chev" aria-hidden="true" inner_html=CHEVRON_DOWN_ICON></span>
+                                    </div>
+                                }.into_any()
+                            } else if let Some(only) = session_list.into_iter().next() {
+                                let title = only.label.clone();
+                                view! {
+                                    <div class="swarm-studio-bar__title" title=title>
+                                        {only.running.then(|| view! { <span class="swarm-studio-bar__dot" aria-hidden="true"></span> })}
+                                        <span class="swarm-studio-bar__name">{only.label}</span>
+                                    </div>
                                 }.into_any()
                             } else {
                                 view! { <span class="swarm-studio-bar__label">"Swarm Studio"</span> }.into_any()
@@ -294,10 +306,10 @@ pub(super) fn panel(
                             <span class=format!("k-badge swarm-subtabs__badge {worker_badge_tone}")>{worker_badge_num.to_string()}</span>
                         </button>
                         <button type="button" role="tab" class="swarm-subtabs__tab"
-                            class:is-active=move || active_tab.get() == SwarmTab::Network
-                            aria-selected=move || (active_tab.get() == SwarmTab::Network).to_string()
-                            on:click=move |_| active_tab.set(SwarmTab::Network)>
-                            <span>"Network"</span>
+                            class:is-active=move || active_tab.get() == SwarmTab::Graph
+                            aria-selected=move || (active_tab.get() == SwarmTab::Graph).to_string()
+                            on:click=move |_| active_tab.set(SwarmTab::Graph)>
+                            <span>"Graph"</span>
                         </button>
                     </div>
 
@@ -327,7 +339,7 @@ pub(super) fn panel(
                             SwarmTab::Subagents => {
                                 swarm_workers::view(chat, effective_detail, swarm_refresh).into_any()
                             }
-                            SwarmTab::Network => {
+                            SwarmTab::Graph => {
                                 swarm_network::view(chat, effective_detail, jump_seq).into_any()
                             }
                         }}
@@ -345,7 +357,7 @@ fn empty_state(chat: Chat) -> impl IntoView {
             <h3 class="swarm-empty__title">"Swarm Studio"</h3>
             <p class="swarm-empty__desc">
                 "Start a message with "<code>"/swarm <goal>"</code>
-                " to coordinate specialist agents or subagents in parallel. Live status, shared board messages, subagents, and interactive network replay appear here."
+                " to coordinate specialist agents or subagents in parallel. Live status, shared board messages, subagents, and interactive graph replay appear here."
             </p>
             <div class="swarm-empty__example">
                 <code>"/swarm Launch a landing page with brief.md and index.html"</code>

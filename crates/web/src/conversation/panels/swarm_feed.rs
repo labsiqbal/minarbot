@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::delegations::open_workspace_file;
+use super::swarm::CHEVRON_DOWN_ICON;
 use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse, SwarmEvent};
 use super::swarm_data::{avatar_hue_class, avatar_initial, file_basename};
 use crate::conversation::*;
@@ -21,8 +22,8 @@ pub(super) enum RichToken {
     Tag(String, &'static str),
 }
 
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(super) fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
+#[cfg(test)]
+fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
     tokenize_feed_text_for(text, None)
 }
 
@@ -203,17 +204,20 @@ pub(super) fn view(
                             prop:value=move || search.get()
                             on:input=move |ev| search.set(event_target_value(&ev))
                         />
-                        <select
-                            class="k-input swarm-feed__select"
-                            aria-label="Filter by member"
-                            prop:value=move || member.get()
-                            on:change=move |ev| member.set(event_target_value(&ev))
-                        >
-                            <option value="">"All members"</option>
-                            {members.into_iter().map(|(val, label)| view! {
-                                <option value=val>{label}</option>
-                            }).collect_view()}
-                        </select>
+                        <div class="swarm-select-wrap swarm-feed__select-wrap">
+                            <select
+                                class="swarm-select__native swarm-feed__select"
+                                aria-label="Filter by member"
+                                prop:value=move || member.get()
+                                on:change=move |ev| member.set(event_target_value(&ev))
+                            >
+                                <option value="">"All members"</option>
+                                {members.into_iter().map(|(val, label)| view! {
+                                    <option value=val>{label}</option>
+                                }).collect_view()}
+                            </select>
+                            <span class="swarm-select__chev" aria-hidden="true" inner_html=CHEVRON_DOWN_ICON></span>
+                        </div>
                     </div>
                     <div class="swarm-feed__pills" role="group" aria-label="Message type filter">
                         {[
@@ -259,7 +263,7 @@ pub(super) fn view(
                                         <li class="swarm-feed__item" class:is-lead=is_coord class:is-broadcast=is_bc>
                                             <div class="swarm-feed__head">
                                                 <button type="button" class="swarm-seq-pill"
-                                                    title=format!("Inspect #{seq} in Network")
+                                                    title=format!("Inspect #{seq} in Graph")
                                                     on:click=move |_| on_jump_seq.run(seq)>
                                                     {format!("#{seq}")}
                                                 </button>

@@ -4,6 +4,8 @@ use super::swarm_graph::{GraphOptions, PacingMode};
 #[cfg(target_arch = "wasm32")]
 use super::swarm_api::{format_clock_ms, format_elapsed_ms};
 #[cfg(target_arch = "wasm32")]
+use super::swarm_data::avatar_initial;
+#[cfg(target_arch = "wasm32")]
 use super::swarm_files::compact_line;
 #[cfg(target_arch = "wasm32")]
 use super::swarm_gif::{encode_gif89a, sample_frame_steps, RgbaFrame};
@@ -152,7 +154,7 @@ pub(super) fn export_network_gif(
     let gif_bytes = encode_gif89a(width, height, &theme.palette_seeds, &frames)?;
     let byte_len = gif_bytes.len();
     let slug = slugify(&detail.swarm.display_title());
-    trigger_gif_download(&gif_bytes, &format!("{slug}-network.gif"))?;
+    trigger_gif_download(&gif_bytes, &format!("{slug}-graph.gif"))?;
     Ok(byte_len)
 }
 
@@ -265,7 +267,7 @@ fn draw_scene_to_canvas(
             format_elapsed_ms(scene.elapsed_ms)
         )
     } else {
-        "Swarm Network".to_owned()
+        "Swarm Graph".to_owned()
     };
     ctx.set_fill_style_str(&theme.muted);
     ctx.set_font("500 11.5px ui-monospace, monospace");
@@ -323,17 +325,17 @@ fn draw_scene_to_canvas(
         ctx.restore();
 
         if edge.kind == EdgeKind::Direct && edge.count >= 2 {
-            ctx.set_fill_style_str(&theme.card);
+            let pill_w = if edge.count >= 10 { 24.0 } else { 19.0 };
+            ctx.set_fill_style_str(&theme.bg);
             ctx.set_stroke_style_str(color);
-            ctx.set_line_width(1.2);
-            ctx.begin_path();
-            let _ = ctx.arc(edge.label_x, edge.label_y, 10.0, 0.0, std::f64::consts::TAU);
+            ctx.set_line_width(1.0);
+            draw_rounded_rect(ctx, edge.label_x - pill_w * 0.5, edge.label_y - 8.0, pill_w, 16.0, 8.0);
             ctx.fill();
             ctx.stroke();
             ctx.set_fill_style_str(&theme.ink);
-            ctx.set_font("600 10px ui-monospace, monospace");
+            ctx.set_font("600 9.5px ui-monospace, monospace");
             ctx.set_text_align("center");
-            let _ = ctx.fill_text(&edge.count.to_string(), edge.label_x, edge.label_y + 3.5);
+            let _ = ctx.fill_text(&edge.count.to_string(), edge.label_x, edge.label_y + 3.2);
             ctx.set_text_align("left");
         }
     }
@@ -341,13 +343,21 @@ fn draw_scene_to_canvas(
     for node in &scene.nodes {
         let rx = node.x - node.w * 0.5;
         let ry = node.y - node.h * 0.5;
+        let capsule_r = node.h * 0.5;
         if node.status_post_ring {
             ctx.save();
             ctx.set_stroke_style_str(&theme.brand);
-            ctx.set_line_width(1.5);
+            ctx.set_line_width(1.4);
             let dashes = js_sys::Array::of2(&3.0.into(), &3.0.into());
             let _ = ctx.set_line_dash(&dashes);
-            draw_rounded_rect(ctx, rx - 5.0, ry - 5.0, node.w + 10.0, node.h + 10.0, 14.0);
+            draw_rounded_rect(
+                ctx,
+                rx - 5.5,
+                ry - 5.5,
+                node.w + 11.0,
+                node.h + 11.0,
+                capsule_r + 5.5,
+            );
             ctx.stroke();
             ctx.restore();
         }
@@ -364,12 +374,18 @@ fn draw_scene_to_canvas(
             &theme.border
         };
         ctx.set_stroke_style_str(stroke);
-        ctx.set_line_width(if node.is_sender || node.is_mentioned { 2.0 } else { 1.1 });
+        ctx.set_line_width(if node.is_sender || node.is_mentioned {
+            1.8
+        } else if node.is_coordinator {
+            1.4
+        } else {
+            1.1
+        });
         if node.state.is_inactive_pill() {
             let dashes = js_sys::Array::of2(&4.0.into(), &3.0.into());
             let _ = ctx.set_line_dash(&dashes);
         }
-        draw_rounded_rect(ctx, rx, ry, node.w, node.h, 11.0);
+        draw_rounded_rect(ctx, rx, ry, node.w, node.h, capsule_r);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
@@ -381,33 +397,63 @@ fn draw_scene_to_canvas(
             NodeStepState::Failed => &theme.danger,
             NodeStepState::Stopped | NodeStepState::Idle => &theme.muted,
         };
-        ctx.set_fill_style_str(dot_color);
-        ctx.begin_path();
-        let _ = ctx.arc(rx + 14.0, node.y, 4.0, 0.0, std::f64::consts::TAU);
-        ctx.fill();
 
-        ctx.set_fill_style_str(if node.state.is_inactive_pill() {
-            &theme.muted
+        if node.is_coordinator {
+            ctx.set_fill_style_str(&theme.card);
+            ctx.set_stroke_style_str(&theme.brand);
+            ctx.set_line_width(1.0);
+            ctx.begin_path();
+            let _ = ctx.arc(rx + 18.0, node.y, 9.0, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.set_fill_style_str(&theme.brand);
+            ctx.set_font("600 10px system-ui, -apple-system, sans-serif");
+            ctx.set_text_align("center");
+            let _ = ctx.fill_text(&avatar_initial(&node.label), rx + 18.0, node.y + 3.5);
+            ctx.set_text_align("left");
+
+            ctx.set_fill_style_str(&theme.ink);
+            ctx.set_font("600 12px system-ui, -apple-system, sans-serif");
+            let label = compact_line(&node.label, 12);
+            let _ = ctx.fill_text(&label, rx + 34.0, node.y + 4.0);
+
+            ctx.set_fill_style_str(dot_color);
+            ctx.begin_path();
+            let _ = ctx.arc(rx + node.w - 14.0, node.y, 3.5, 0.0, std::f64::consts::TAU);
+            ctx.fill();
         } else {
-            &theme.ink
-        });
-        ctx.set_font("600 12px system-ui, -apple-system, sans-serif");
-        let label = compact_line(&node.label, 15);
-        let _ = ctx.fill_text(&label, rx + 24.0, node.y - 2.0);
-        ctx.set_fill_style_str(&theme.muted);
-        ctx.set_font("400 10px ui-monospace, monospace");
-        let sub = compact_line(&node.sublabel, 16);
-        let _ = ctx.fill_text(&sub, rx + 24.0, node.y + 12.0);
+            ctx.set_fill_style_str(dot_color);
+            ctx.begin_path();
+            let _ = ctx.arc(rx + 15.0, node.y, 3.6, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+
+            ctx.set_fill_style_str(if node.state.is_inactive_pill() {
+                &theme.muted
+            } else {
+                &theme.ink
+            });
+            ctx.set_font("550 11.5px system-ui, -apple-system, sans-serif");
+            let max_chars = ((node.w - 36.0) / 6.8).floor().max(8.0) as usize;
+            let label = compact_line(&node.label, max_chars);
+            let _ = ctx.fill_text(&label, rx + 26.0, node.y + 4.0);
+        }
 
         if node.broadcast_count > 0 {
             let badge = format!("@all {}", node.broadcast_count);
-            ctx.set_fill_style_str(&theme.warn);
-            draw_rounded_rect(ctx, rx + node.w - 42.0, ry - 9.0, 44.0, 16.0, 8.0);
+            let bc_w = if node.broadcast_count >= 10 { 48.0 } else { 44.0 };
+            let bc_x = rx + node.w - bc_w + 2.0;
+            let bc_y = ry - 8.5;
+            ctx.set_fill_style_str(&theme.card);
+            ctx.set_stroke_style_str(&theme.border);
+            ctx.set_line_width(1.0);
+            draw_rounded_rect(ctx, bc_x, bc_y, bc_w, 15.0, 7.5);
             ctx.fill();
-            ctx.set_fill_style_str("#ffffff");
+            ctx.stroke();
+            ctx.set_fill_style_str(&theme.muted);
             ctx.set_font("600 9px ui-monospace, monospace");
             ctx.set_text_align("center");
-            let _ = ctx.fill_text(&badge, rx + node.w - 20.0, ry + 2.5);
+            let _ = ctx.fill_text(&badge, bc_x + bc_w * 0.5, bc_y + 10.5);
             ctx.set_text_align("left");
         }
     }
