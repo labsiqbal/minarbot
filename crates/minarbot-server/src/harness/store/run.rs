@@ -77,7 +77,24 @@ pub async fn run(
         .transpose()
         .map_err(|_| Failure::storage())?;
     let (turn, profile, binding) = load(state, turn_id, phase, memory, &mut judge_home)?;
-    let original = string(&profile, "provider_instance");
+    let (original_owned, worker_options, is_swarm_worker) = {
+        let db = state.database.lock().map_err(|_| Failure::storage())?;
+        if let Some(ov) = crate::swarm::worker_harness_override(&db.connection, turn_id)? {
+            let inst = if !ov.provider_instance.is_empty() {
+                ov.provider_instance
+            } else {
+                string(&profile, "provider_instance").to_owned()
+            };
+            (inst, Some(ov.model_options), true)
+        } else {
+            (
+                string(&profile, "provider_instance").to_owned(),
+                None,
+                false,
+            )
+        }
+    };
+    let original = original_owned.as_str();
     let (instance_id, instance, model_owned) = {
         use data::provider_instances::{
             background_target, instance_from_db, launch_config_from_db,
@@ -118,7 +135,9 @@ pub async fn run(
         .as_ref()
         .map(|instance| instance.3.clone())
         .unwrap_or_default();
-    let model_options = if instance_id == original {
+    let model_options = if let Some(opts) = worker_options {
+        opts
+    } else if instance_id == original {
         serde_json::from_str(string(&profile, "model_options")).unwrap_or_else(|_| json!({}))
     } else {
         json!({})
@@ -167,6 +186,7 @@ pub async fn run(
     let saved = {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         if judging
+            || is_swarm_worker
             || exists(
                 &db.connection,
                 "SELECT 1 FROM dispatch_links WHERE target_turn=? AND mode='restart'",

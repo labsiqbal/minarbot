@@ -112,6 +112,56 @@ pub(super) fn enrich_exchange(
         .unwrap_or("");
     let files = collect_delivery_files(db, delivery_turn, reply_text, workspace_root)?;
     entry["files"] = json!(files);
+    attach_internal_swarm(db, entry, delivery_turn)?;
+    Ok(())
+}
+
+fn attach_internal_swarm(db: &Connection, entry: &mut Value, delivery_turn: &str) -> Result<()> {
+    if !table(db, "swarm_runs")? || !table(db, "swarm_workers")? || !table(db, "swarm_events")? {
+        return Ok(());
+    }
+    let thread = entry["deliveryThread"]
+        .as_str()
+        .or_else(|| entry["thread"].as_str())
+        .filter(|s| !s.is_empty());
+    let run = one(
+        db,
+        "SELECT id,state FROM swarm_runs WHERE parent_turn=? ORDER BY updated_at DESC LIMIT 1",
+        [delivery_turn],
+    )?;
+    let run = match (run, thread) {
+        (Some(found), _) => Some(found),
+        (None, Some(tid)) => one(
+            db,
+            "SELECT id,state FROM swarm_runs WHERE thread=? ORDER BY updated_at DESC LIMIT 1",
+            [tid],
+        )?,
+        (None, None) => None,
+    };
+    let Some(run) = run else {
+        return Ok(());
+    };
+    let swarm_id = string(&run, "id");
+    let worker_count: i64 = db.query_row(
+        "SELECT count(*) FROM swarm_workers WHERE swarm_id=?",
+        [swarm_id],
+        |r| r.get(0),
+    )?;
+    let active_count: i64 = db.query_row(
+        "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND state='working'",
+        [swarm_id],
+        |r| r.get(0),
+    )?;
+    let event_count: i64 = db.query_row(
+        "SELECT count(*) FROM swarm_events WHERE swarm_id=?",
+        [swarm_id],
+        |r| r.get(0),
+    )?;
+    entry["swarmId"] = json!(swarm_id);
+    entry["swarmWorkerCount"] = json!(worker_count);
+    entry["swarmActiveCount"] = json!(active_count);
+    entry["swarmEventCount"] = json!(event_count);
+    entry["swarmState"] = run["state"].clone();
     Ok(())
 }
 
@@ -211,7 +261,7 @@ fn turn_timestamps(
     Ok((started, updated))
 }
 
-fn collect_delivery_files(
+pub(crate) fn collect_delivery_files(
     db: &Connection,
     delivery_turn: &str,
     reply_text: &str,
@@ -391,7 +441,7 @@ fn looks_like_workspace_file_mention(token: &str, workspace_root: Option<&str>) 
     KNOWN_FILE_EXTS.contains(&ext.to_ascii_lowercase().as_str())
 }
 
-pub(super) fn normalize_rel_path(raw: &str, workspace_root: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_rel_path(raw: &str, workspace_root: Option<&str>) -> Option<String> {
     let mut path = raw
         .trim()
         .trim_matches(|c| matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']'));
@@ -512,6 +562,64 @@ mod tests {
             normalize_rel_path("https://example.com/index.html", None),
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn enriches_delegation_exchange_with_internal_swarm_metadata() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT,model TEXT,role TEXT DEFAULT '');
+             CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE,agent TEXT,thread TEXT,channel TEXT,text TEXT,reply TEXT,status TEXT,created TEXT,started_at TEXT,stopped_at TEXT);
+             INSERT INTO agents VALUES('kira','Kira','claude-sonnet-4-6','Frontend Builder');
+             INSERT INTO turns(id,agent,thread,text,reply,status,created,started_at,stopped_at) VALUES
+                 ('kira-child-1','kira','kira-thread-1','Build Pulse','Done','done','2026-12-09T10:00:00Z','2026-12-09T10:00:01Z','2026-12-09T10:00:45Z');",
+        )?;
+        crate::swarm::initialize(&db).map_err(|_| Failure::storage())?;
+        let run = crate::swarm::store::get_or_create_run(
+            &db,
+            "kira-child-1",
+            "kira",
+            Some("kira-thread-1"),
+            None,
+            "Pulse Swarm",
+            "Build Pulse Mastering",
+            "/tmp/pulse",
+            20,
+            1_700_000_000_000,
+        )?;
+        let swarm_id = string(&run, "id").to_owned();
+        db.execute(
+            "INSERT INTO swarm_workers(id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,isolation,state,created_at,updated_at) VALUES
+             ('w1',?,'design-tokens','CSS','tokens','claude','claude','haiku','medium','shared','done',1700000000000,1700000001000),
+             ('w2',?,'app-js','JS','js','claude','claude','haiku','medium','shared','working',1700000000000,1700000001000)",
+            [swarm_id.as_str(), swarm_id.as_str()],
+        )?;
+        crate::swarm::store::append_event(
+            &db,
+            &swarm_id,
+            crate::swarm::store::COORDINATOR,
+            "assign",
+            "@design-tokens tokens",
+            &[],
+            1_700_000_000_100,
+        )?;
+
+        let mut entry = json!({
+            "id": "kira-child-1",
+            "deliveryAgent": "kira",
+            "deliveryThread": "kira-thread-1",
+            "name": "Kira",
+            "task": "Build Pulse",
+            "reply": "Done",
+            "role": "",
+        });
+        enrich_exchange(&db, &mut entry, "kira-child-1", Some("/tmp/pulse"))?;
+        assert_eq!(entry["swarmId"], swarm_id);
+        assert_eq!(entry["swarmWorkerCount"], 2);
+        assert_eq!(entry["swarmActiveCount"], 1);
+        assert_eq!(entry["swarmEventCount"], 1);
+        assert_eq!(entry["swarmState"], "running");
         Ok(())
     }
 }

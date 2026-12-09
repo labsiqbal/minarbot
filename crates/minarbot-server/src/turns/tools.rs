@@ -18,11 +18,18 @@ pub(crate) fn project_context(db: &Connection, turn: &Value) -> Result<Option<Va
         Ok(None)
     }
 }
+/// Resolves the effective workspace binding for `turn`.
+/// Swarm subagent workers always receive their parent-bounded workspace (or
+/// detached worktree) with the enforced read-only ceiling before project or
+/// direct-folder lookup.
 pub fn workspace(
     state: &AppState,
     db: &Connection,
     turn: &Value,
 ) -> Result<Option<crate::config::WorkspaceConfig>> {
+    if let Some(binding) = crate::swarm::worker_workspace(db, turn)? {
+        return Ok(Some(binding));
+    }
     if turn["agent"] == crate::mcp::guide::ID {
         return Ok(Some(crate::config::WorkspaceConfig {
             agent: crate::mcp::guide::ID.into(),
@@ -179,6 +186,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         specs.extend(crate::files::components::specs());
     }
     specs.extend(crate::computer::craft::specs(state));
+    crate::swarm::tools::adjust_offered_specs(db, turn, &mut specs)?;
     if turn["profile_setup"] == 1 {
         specs.retain(|t| ["edit_profile", "ask_user"].contains(&string(&t["function"], "name")));
         for tool in &mut specs {
@@ -319,6 +327,9 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     if crate::computer::craft::is_tool(name) {
         return crate::computer::craft::run(state, turn, call, &args).await;
     }
+    if crate::swarm::tools::is_tool(name) {
+        return crate::swarm::tools::run(state, turn, call, &args).await;
+    }
     if name == "run_shell" {
         return super::shell::run(state, turn, call, args).await;
     }
@@ -429,23 +440,12 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
             return Err(error(409, "Task has stopped."));
         }
         let result = dispatch(state, db, turn, call, &args, avatar)?;
-        if ![
-            "delegate_task",
-            "transfer_task",
-            "send_message",
-            "wait_task",
-            "read_history",
-            "read_message",
-            "search_memory",
-            "read_provider_settings",
-            "list_skills",
-            "read_skill",
-            "read_skill_file",
-            "ask_user",
-            "wait_for_event",
-        ]
-        .contains(&name)
-        {
+        if !matches!(
+            name,
+            "delegate_task" | "transfer_task" | "send_message" | "wait_task" | "read_history"
+                | "read_message" | "search_memory" | "read_provider_settings" | "list_skills"
+                | "read_skill" | "read_skill_file" | "ask_user" | "wait_for_event"
+        ) {
             journal(db, turn, call, &result)?;
         }
         let wait = if name == "ask_user" {

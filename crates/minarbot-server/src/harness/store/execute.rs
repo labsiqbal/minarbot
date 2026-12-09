@@ -130,7 +130,10 @@ pub(super) async fn execute(
             .await?
         }
     }
-    if !ctx.judging {
+    let is_swarm_worker = ctx.state.database.lock().ok().is_some_and(|guard| {
+        crate::swarm::is_worker_turn(&guard.connection, string(ctx.turn, "id")).unwrap_or(false)
+    });
+    if !ctx.judging && !is_swarm_worker {
         save_session(
             ctx.state,
             ctx.turn,

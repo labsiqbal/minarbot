@@ -48,6 +48,15 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
         "SELECT t.id,t.agent,t.name,t.archived,p.folder,EXISTS(SELECT 1 FROM conversation_attention a WHERE a.thread=t.id) AS needs_you FROM local_project_threads p JOIN threads t ON t.id=p.thread WHERE p.project=? AND t.deleted=0 ORDER BY t.rowid DESC LIMIT 100",
         [id],
     )?;
+    if table(db, "swarm_workers")? {
+        let mut visible = Vec::with_capacity(threads.len());
+        for thread in threads {
+            if !crate::swarm::is_worker_thread(db, string(&thread, "id"))? {
+                visible.push(thread);
+            }
+        }
+        threads = visible;
+    }
     for thread in &mut threads {
         thread["archived"] = json!(thread["archived"] == 1);
     }

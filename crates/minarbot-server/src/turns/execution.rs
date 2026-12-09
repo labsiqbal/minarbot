@@ -84,22 +84,28 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         tools.extend(crate::connectors::composio::specs(&connector_tools));
         let early_replies = super::messaging::capture(db, id)?;
         room::admit(db, id)?;
+        let worker_override = crate::swarm::worker_harness_override(db, id)?;
+        let effective_instance = worker_override
+            .as_ref()
+            .map(|ov| ov.provider_instance.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| string(&profile, "provider_instance"));
+        let effective_model = worker_override
+            .as_ref()
+            .map(|ov| ov.model.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| string(&profile, "model"));
         let runtime = one(
             db,
             "SELECT kind FROM provider_instances WHERE id=?",
-            [string(&profile, "provider_instance")],
+            [effective_instance],
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
         let mut system = if turn["agent"] == crate::mcp::guide::ID {
             crate::mcp::guide::instructions()
         } else {
-            base_instructions(
-                &runtime,
-                string(&profile, "model"),
-                string(&turn, "agent"),
-                &tools,
-            )?
+            base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
         };
         let instructions_bytes = system.len();
         if let Some(channel) = turn["channel"].as_str() {
@@ -160,6 +166,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         if state.auth.is_none() {
             if let Some(instructions) = goals::instructions(db, id)? {
                 system.push_str(&format!("\n\n{instructions}"));
+            }
+            if let Some(swarm_notes) = crate::swarm::turn_instructions(db, &turn)? {
+                system.push_str(&format!("\n\n{swarm_notes}"));
             }
         }
         // The base instructions lead the system message. A harness gets them
@@ -243,7 +252,13 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     }
     let model = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        if let Some(model) = crate::automation::model(&guard.connection, id)? {
+        if let Some(ov) = crate::swarm::worker_harness_override(&guard.connection, id)? {
+            if !ov.model.is_empty() {
+                ov.model
+            } else {
+                string(&profile, "model").to_owned()
+            }
+        } else if let Some(model) = crate::automation::model(&guard.connection, id)? {
             model
         } else {
             string(&profile, "model").to_owned()
@@ -335,6 +350,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             }
             if !exhausted
                 && turn["profile_setup"] != 1
+                && !crate::swarm::is_worker_turn(db, id)?
                 && super::verification::nudge(db, id, &turn, &profile)?
             {
                 let system = messages[0]["content"].as_str().unwrap_or("").to_owned();

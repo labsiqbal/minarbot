@@ -82,6 +82,11 @@ pub(crate) fn summarize_with_context(
         "webSearch" | "WebSearch" | "web_search" => summarize_search(&parsed),
         "delegate_task" => summarize_delegate(&parsed, ctx),
         "wait_task" => summarize_wait_task(&parsed, ctx),
+        "swarm_spawn" => summarize_swarm_spawn(&parsed),
+        "swarm_wait" => summarize_swarm_wait(&parsed),
+        "swarm_post" => summarize_swarm_post(&parsed),
+        "swarm_read" => summarize_swarm_read(&parsed),
+        "swarm_stop" => summarize_swarm_stop(&parsed),
         _ => None,
     }?;
     if summary.contains("[REDACTED]") {
@@ -341,6 +346,72 @@ fn summarize_wait_task(args: &Value, ctx: &StepContext) -> Option<String> {
     }
 }
 
+fn summarize_swarm_spawn(args: &Value) -> Option<String> {
+    let workers = args.get("workers").and_then(Value::as_array)?;
+    if workers.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = workers
+        .iter()
+        .filter_map(|w| w.get("name").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let noun = if workers.len() == 1 {
+        "subagent"
+    } else {
+        "subagents"
+    };
+    if names.is_empty() {
+        Some(format!("Spawn {} {noun}", workers.len()))
+    } else {
+        Some(format!(
+            "Spawn {} {noun} ({})",
+            workers.len(),
+            names.join(", ")
+        ))
+    }
+}
+
+fn summarize_swarm_wait(args: &Value) -> Option<String> {
+    let timeout = args
+        .get("timeout_seconds")
+        .or_else(|| args.get("timeoutSeconds"))
+        .and_then(Value::as_u64);
+    match timeout {
+        Some(secs) => Some(format!("Wait for swarm updates ({secs}s)")),
+        None => Some("Wait for swarm updates".to_owned()),
+    }
+}
+
+fn summarize_swarm_post(args: &Value) -> Option<String> {
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .map(collapse_whitespace)
+        .filter(|s| !s.is_empty())?;
+    Some(format!("Post to swarm: {text}"))
+}
+
+fn summarize_swarm_read(args: &Value) -> Option<String> {
+    match args.get("since").and_then(Value::as_u64) {
+        Some(seq) if seq > 0 => Some(format!("Read swarm board after #{seq}")),
+        _ => Some("Read swarm board".to_owned()),
+    }
+}
+
+fn summarize_swarm_stop(args: &Value) -> Option<String> {
+    match args
+        .get("worker")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
+        Some(name) => Some(format!("Stop swarm worker {name}")),
+        None => Some("Stop all swarm workers".to_owned()),
+    }
+}
+
 fn collect_paths(args: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(items) = args.as_array() {
@@ -576,6 +647,43 @@ mod tests {
             )
             .as_deref(),
             Some("Waiting for delegated tasks")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn summarizes_swarm_tools() -> std::result::Result<(), String> {
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__swarm_spawn",
+                Some(r#"{"workers":[{"name":"design-tokens","brief":"tokens"},{"name":"app-js","brief":"js"}]}"#)
+            )
+            .as_deref(),
+            Some("Spawn 2 subagents (design-tokens, app-js)")
+        );
+        assert_eq!(
+            summarize("swarm_wait", Some(r#"{"since":3,"timeout_seconds":60}"#)).as_deref(),
+            Some("Wait for swarm updates (60s)")
+        );
+        assert_eq!(
+            summarize(
+                "swarm_post",
+                Some(r#"{"text":"@coordinator [done] Built tokens.css"}"#)
+            )
+            .as_deref(),
+            Some("Post to swarm: @coordinator [done] Built tokens.css")
+        );
+        assert_eq!(
+            summarize("swarm_read", Some(r#"{"since":4}"#)).as_deref(),
+            Some("Read swarm board after #4")
+        );
+        assert_eq!(
+            summarize("swarm_stop", Some(r#"{"worker":"design-tokens"}"#)).as_deref(),
+            Some("Stop swarm worker design-tokens")
+        );
+        assert_eq!(
+            summarize("swarm_stop", Some(r#"{"worker":"all"}"#)).as_deref(),
+            Some("Stop all swarm workers")
         );
         Ok(())
     }

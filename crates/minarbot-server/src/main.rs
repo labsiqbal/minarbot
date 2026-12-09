@@ -24,6 +24,7 @@ mod restore_cli;
 mod restore_fence;
 mod script_cli;
 mod skill_directory;
+mod swarm;
 mod system_keyring;
 mod tasks;
 mod turns;
@@ -205,6 +206,9 @@ async fn local(state: &AppState, request: Request) -> Result<Response, Failure> 
     }
     if turns::handles(path, request.method()) {
         return turns::local(state, request).await;
+    }
+    if swarm::handles(path) {
+        return swarm::local(state, request).await;
     }
     if push::handles(path) {
         return push::local(state, request).await;
@@ -732,6 +736,7 @@ async fn async_main() -> db::Result<()> {
         .merge(files::routes())
         .merge(updates::routes())
         .merge(turns::routes())
+        .merge(swarm::routes())
         .merge(tasks::routes())
         .merge(connectors::routes())
         .merge(automation::routes())
@@ -767,17 +772,7 @@ async fn async_main() -> db::Result<()> {
         let handle = axum_server::Handle::new();
         let stop = handle.clone();
         let task = tokio::spawn(async move {
-            shutdown().await;
-            computer::ssh::close(&shutdown_state).await;
-            let _ = computer::hub::stop(&shutdown_state).await;
-            if let Err(error) = turns::stop(&shutdown_state) {
-                eprintln!("Turn shutdown failed: {}", error.message);
-            }
-            if let Err(error) = computer::devices::close(&shutdown_state) {
-                eprintln!("Device shutdown failed: {}", error.message);
-            }
-            harness::stop(&shutdown_state).await;
-            shutdown_state.events.close();
+            shutdown_services(&shutdown_state).await;
             stop.graceful_shutdown(Some(Duration::from_secs(5)));
         });
         let result = axum_server::from_tcp_rustls(listener.into_std()?, configuration)?
@@ -792,17 +787,7 @@ async fn async_main() -> db::Result<()> {
             router.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(async move {
-            shutdown().await;
-            computer::ssh::close(&shutdown_state).await;
-            let _ = computer::hub::stop(&shutdown_state).await;
-            if let Err(error) = turns::stop(&shutdown_state) {
-                eprintln!("Turn shutdown failed: {}", error.message);
-            }
-            if let Err(error) = computer::devices::close(&shutdown_state) {
-                eprintln!("Device shutdown failed: {}", error.message);
-            }
-            harness::stop(&shutdown_state).await;
-            shutdown_state.events.close();
+            shutdown_services(&shutdown_state).await;
         })
         .await
     };
@@ -826,6 +811,21 @@ async fn async_main() -> db::Result<()> {
     result?;
     harness_homes.unlock()?;
     Ok(())
+}
+
+/// Gracefully stops active services before the HTTP listener exits.
+async fn shutdown_services(state: &AppState) {
+    shutdown().await;
+    computer::ssh::close(state).await;
+    let _ = computer::hub::stop(state).await;
+    if let Err(error) = turns::stop(state) {
+        eprintln!("Turn shutdown failed: {}", error.message);
+    }
+    if let Err(error) = computer::devices::close(state) {
+        eprintln!("Device shutdown failed: {}", error.message);
+    }
+    harness::stop(state).await;
+    state.events.close();
 }
 
 async fn shutdown() {

@@ -8,12 +8,12 @@ const SUMMARY_SQL: &str = r#"WITH attention_counts AS (
     )
     SELECT a.id AS agent,substr(t.reply,1,8192) AS reply,substr(t.text,1,8192) AS text,t.created,
       t.thread AS latest_thread,
-      CASE WHEN EXISTS(SELECT 1 FROM turns WHERE agent=a.id AND channel IS NULL AND status='running') THEN 'running'
-        WHEN EXISTS(SELECT 1 FROM turns WHERE agent=a.id AND channel IS NULL AND status='queued' AND paused=0) THEN 'queued'
+      CASE WHEN EXISTS(SELECT 1 FROM turns WHERE agent=a.id AND channel IS NULL AND status='running' AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)) THEN 'running'
+        WHEN EXISTS(SELECT 1 FROM turns WHERE agent=a.id AND channel IS NULL AND status='queued' AND paused=0 AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)) THEN 'queued'
         ELSE 'idle' END AS status,
       coalesce(n.needs_you,0) AS needs_you
     FROM agents a LEFT JOIN attention_counts n ON n.agent=a.id
-    LEFT JOIN turns t ON t.seq=(SELECT seq FROM turns WHERE agent=a.id AND channel IS NULL ORDER BY seq DESC LIMIT 1)
+    LEFT JOIN turns t ON t.seq=(SELECT seq FROM turns WHERE agent=a.id AND channel IS NULL AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id) ORDER BY seq DESC LIMIT 1)
     WHERE a.id=?1 OR a.rowid IN (SELECT rowid FROM agents WHERE id<>?1 ORDER BY rowid LIMIT 500)
     ORDER BY a.id=?1,a.rowid"#;
 pub fn read(db: &Connection, q: &[(String, String)]) -> Result<Value> {
@@ -186,6 +186,9 @@ fn navigable_thread(db: &Connection, id: &str) -> Result<bool> {
     {
         return Ok(false);
     }
+    if crate::swarm::is_worker_thread(db, id)? {
+        return Ok(false);
+    }
     Ok(conversations::thread_automation(db, id)?.is_none())
 }
 
@@ -198,6 +201,7 @@ pub(crate) fn attention(db: &Connection) -> Result<Value> {
         LEFT JOIN room_turns r ON r.turn=t.id
         WHERE t.attention_finished_at>=unixepoch()-120 AND t.status IN('done','failed')
           AND coalesce(th.deleted,0)=0 AND coalesce(th.archived,0)=0 AND coalesce(c.archived,0)=0
+          AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id)
         ORDER BY t.attention_finished_at DESC,t.seq DESC LIMIT 100", [])?;
     Ok(json!({"pending":pending,"finished":finished}))
 }

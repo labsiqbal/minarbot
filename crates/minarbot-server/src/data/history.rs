@@ -2,7 +2,7 @@ use super::*;
 use conversations::{clause, owner};
 
 #[path = "history_swarm.rs"]
-mod swarm;
+pub(crate) mod swarm;
 
 pub async fn search_sessions(
     state: &AppState,

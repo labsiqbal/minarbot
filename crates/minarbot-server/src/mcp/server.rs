@@ -6,7 +6,7 @@ use crate::mcp::validate::valid;
 use crate::turns::{harness, messaging};
 use axum::{extract::Request, http::Method, response::Response};
 use serde_json::{json, Value};
-static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(48);
 
 fn tools() -> Value {
     json!([
@@ -156,22 +156,24 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         let id = string(&turn, "id");
         let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
+        let swarm_worker = crate::swarm::is_worker_turn(&guard.connection, id)?;
         specs.retain(|spec| {
             let name = string(spec, "name");
-            (private
-                || !matches!(
-                    name,
-                    "list_routines"
-                        | "read_routine"
-                        | "set_routine_flow"
-                        | "read_provider_settings"
-                        | "edit_profile"
-                        | "list_sites"
-                        | "publish_site"
-                        | "delete_site"
-                        | "set_avatar"
-                        | "interrupt_agent"
-                ))
+            (!swarm_worker || !crate::swarm::tools::WORKER_FORBIDDEN_TOOLS.contains(&name))
+                && (private
+                    || !matches!(
+                        name,
+                        "list_routines"
+                            | "read_routine"
+                            | "set_routine_flow"
+                            | "read_provider_settings"
+                            | "edit_profile"
+                            | "list_sites"
+                            | "publish_site"
+                            | "delete_site"
+                            | "set_avatar"
+                            | "interrupt_agent"
+                    ))
                 && (messaging
                     || !matches!(name, "list_agents" | "send_message" | "interrupt_agent"))
         });

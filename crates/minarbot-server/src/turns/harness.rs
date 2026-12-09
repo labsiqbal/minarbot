@@ -170,6 +170,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
         specs.extend(crate::connectors::mailbox::specs()?);
     }
     specs.extend(crate::automation::tools(db, turn)?);
+    crate::swarm::tools::adjust_offered_specs(db, turn, &mut specs)?;
     // An engine refuses a session that names a tool twice; the first wins.
     let mut names = std::collections::HashSet::new();
     specs.retain(|t| names.insert(string(&t["function"], "name").to_owned()));

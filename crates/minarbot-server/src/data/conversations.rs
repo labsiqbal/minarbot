@@ -81,6 +81,15 @@ pub fn threads(db: &Connection, agent: &str, v: &Value, get: bool) -> Result<Val
                 [agent],
             )?
         };
+        if table(db, "swarm_workers")? {
+            let mut filtered = Vec::with_capacity(rows.len());
+            for row in rows {
+                if !crate::swarm::is_worker_thread(db, string(&row, "id"))? {
+                    filtered.push(row);
+                }
+            }
+            rows = filtered;
+        }
         for row in &mut rows {
             let id = string(row, "id").to_owned();
             row["delivery"] = json!(!row["delivery_sender"].is_null());

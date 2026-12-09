@@ -1,11 +1,19 @@
 #[path = "agent_isolation.rs"]
 pub(crate) mod isolation;
+#[path = "agent_swarm.rs"]
+pub(crate) mod swarm;
 use super::*;
 use axum::response::IntoResponse;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension};
 use std::path::PathBuf;
 
+/// Reads an agent profile including provider, isolation, and subagent swarm
+/// configuration (`swarmEnabled`, `swarmProviderInstance`, `swarmModel`,
+/// `swarmModelOptions`, `swarmMaxParallel`).
+///
+/// Internal fields (`provider_instance`, `model_options`, `runtime`) are kept
+/// here for server callers and stripped by [`public_profile`] for HTTP responses.
 pub fn read(db: &Connection, id: &str) -> Result<Value> {
     let mut agent = one(db, "SELECT * FROM agents WHERE id=?", [id])?
         .ok_or_else(|| error(404, "Agent not found."))?;
@@ -20,6 +28,7 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
     .map(|row| row["kind"].clone())
     .unwrap_or(Value::Null);
     agent["isolationMode"] = json!(isolation::get(db, id)?);
+    swarm::attach(db, &mut agent)?;
     agent["provider_account"] = json!("");
     agent["backup_model"] = json!("");
     Ok(agent)
@@ -120,6 +129,7 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
         a["blocked_reason"] = json!(blocked_reason);
         a["hidden"] = json!(hidden(db, &id)?);
         a["isolationMode"] = json!(isolation::get(db, &id)?);
+        swarm::attach(db, a)?;
         a["providerInstance"] = a["provider_instance"].clone();
         a["modelOptions"] =
             serde_json::from_str(string(a, "model_options")).unwrap_or_else(|_| json!({}));
@@ -179,23 +189,7 @@ pub(super) fn role(v: Option<&Value>) -> Result<String> {
     Ok(s.trim().into())
 }
 fn provider_instance(v: &Value) -> Result<Option<&str>> {
-    v.get("providerInstance")
-        .map(|value| {
-            value
-                .as_str()
-                .filter(|value| {
-                    (1..=64).contains(&value.len())
-                        && value
-                            .bytes()
-                            .next()
-                            .is_some_and(|byte| byte.is_ascii_alphabetic())
-                        && value
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-                })
-                .ok_or_else(|| error(400, "Invalid provider instance."))
-        })
-        .transpose()
+    swarm::parse_provider_instance(v, "providerInstance", false, "Invalid provider instance.")
 }
 fn model_options(v: &Value) -> Result<Option<String>> {
     v.get("modelOptions")
@@ -301,6 +295,7 @@ pub fn create(
     };
     let model_options = model_options(v)?;
     let isolation_mode = isolation::parse(v.get("isolationMode"))?;
+    let swarm_cfg = swarm::parse_update(db, v)?;
     bounds(v)?;
     let mut request = json!({"name":name,"model":model,"instructions":instructions});
     if setup {
@@ -326,6 +321,7 @@ pub fn create(
     if let Some(mode) = isolation_mode {
         request["isolationMode"] = json!(mode);
     }
+    swarm::copy_request_fields(v, &mut request);
     if let Some(old) = previous {
         if old != request {
             return Err(error(409, "ID was already used for a different agent."));
@@ -357,6 +353,7 @@ pub fn create(
     if let Some(mode) = isolation_mode {
         isolation::save(db, id, mode)?;
     }
+    swarm::save_update(db, id, &swarm_cfg)?;
     crate::connectors::mailbox::register(db, id, &name)?;
     if setup {
         let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear working instructions. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{instructions}",json!(name));
@@ -420,6 +417,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         .or(test_runtime_instance(state, db, v)?);
     let model_options = model_options(v)?;
     let isolation_mode = isolation::parse(v.get("isolationMode"))?;
+    let swarm_cfg = swarm::parse_update(db, v)?;
     let instance_kind = provider_instance
         .as_deref()
         .map(|id| provider_instance_kind(db, id))
@@ -485,6 +483,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
             request[key] = value.clone();
         }
     }
+    swarm::copy_request_fields(v, &mut request);
     if let Some(old) = receipt(
         db,
         "agent_edits",
@@ -532,6 +531,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     if let Some(mode) = isolation_mode {
         isolation::save(db, id, mode)?;
     }
+    swarm::save_update(db, id, &swarm_cfg)?;
     let binding_changed = instance_changed;
     let memory_model = memory_model.or(binding_changed.then_some(""));
     db.execute("UPDATE agents SET name=?,role=coalesce(?,role),model=?,instructions=?,thread_limit=coalesce(?,thread_limit),tool_budget=coalesce(?,tool_budget),provider_instance=coalesce(?,provider_instance),model_options=coalesce(?,model_options),web_access=coalesce(?,web_access),learn_from_conversations=coalesce(?,learn_from_conversations),memory_model=coalesce(?,memory_model),revision=revision+1 WHERE id=?",rusqlite::params![name,role,model,instructions,v["threadLimit"].as_i64(),v["toolBudget"].as_i64(),provider_instance,model_options,v["webAccess"].as_bool(),learn,memory_model,id])?;
