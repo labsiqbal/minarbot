@@ -411,7 +411,7 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                                 <div class="k-stack agent-model-field">
                                     <ModelSelect id="agent-template-model" label=text("Model") value=model
                                         locked=Signal::derive(move || locked.get() || provider_instance.with(String::is_empty) || models.busy.get())
-                                        catalog required=true placeholder="Choose a model"
+                                        catalog required=true placeholder=text("Choose a model")
                                         changed=Callback::new(move |()| {
                                             journal.error.set(String::new());
                                             model_edited.set(true);

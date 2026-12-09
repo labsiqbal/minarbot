@@ -181,7 +181,7 @@ pub(super) fn Text(
     #[prop(into)] locked: Signal<bool>,
     #[prop(default = 160)] max: u32,
     #[prop(optional, into)] optional: Signal<bool>,
-    #[prop(optional)] required: bool,
+    #[prop(optional, into)] required: Signal<bool>,
     #[prop(optional, into)] placeholder: Signal<String>,
     #[prop(optional)] changed: Option<Callback<()>>,
 ) -> impl IntoView {
@@ -190,7 +190,7 @@ pub(super) fn Text(
             <label class="k-field__label" for=id>{label}
               <span class="k-field__optional" hidden=move || !optional.get()>"Optional"</span></label>
             <input id=id name=id type="text" class="k-input" autofocus=id == "name" prop:value=value readonly=locked maxlength=max
-              required=required placeholder=move || placeholder.get() autocomplete="off"
+              required=move || required.get() placeholder=move || placeholder.get() autocomplete="off"
               on:input=move |event| {
                   value.set(event_target_value(&event));
                   if let Some(changed) = changed { changed.run(()); }
@@ -208,9 +208,9 @@ pub(super) fn ModelSelect(
     value: RwSignal<String>,
     #[prop(into)] locked: Signal<bool>,
     #[prop(into)] catalog: Signal<Vec<(String, String)>>,
-    #[prop(optional)] required: bool,
-    #[prop(optional)] optional: bool,
-    placeholder: &'static str,
+    #[prop(optional, into)] required: Signal<bool>,
+    #[prop(optional, into)] optional: Signal<bool>,
+    #[prop(into)] placeholder: Signal<String>,
     #[prop(optional)] changed: Option<Callback<()>>,
 ) -> impl IntoView {
     let changed = Callback::new(move |()| {
@@ -220,14 +220,14 @@ pub(super) fn ModelSelect(
     });
     view! {
         <Show when=move || !catalog.with(Vec::is_empty)
-            fallback=move || view! { <Text id label value locked required optional=optional placeholder=text(placeholder) changed=changed /> }>
+            fallback=move || view! { <Text id label value locked required optional placeholder changed=changed /> }>
             <div class="k-field">
                 <label class="k-field__label" for=id>{label}
-                  <span class="k-field__optional" hidden=!optional>"Optional"</span></label>
+                  <span class="k-field__optional" hidden=move || !optional.get()>"Optional"</span></label>
                 <span class="connection-select">
-                    <select id=id name=id class="k-input" required=required disabled=locked prop:value=move || value.get()
+                    <select id=id name=id class="k-input" required=move || required.get() disabled=locked prop:value=move || value.get()
                       on:change=move |event| { value.set(event_target_value(&event)); changed.run(()); }>
-                        <option value="">{placeholder}</option>
+                        <option value="">{move || placeholder.get()}</option>
                         {move || {
                             let current = value.get();
                             (!current.is_empty() && !catalog.with(|catalog| catalog.iter().any(|(id, _)| *id == current)))

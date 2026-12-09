@@ -44,11 +44,25 @@ pub(super) fn option_label(id: &str) -> String {
 }
 
 pub(super) fn value_label(value: &str) -> String {
-    option_label(value)
+    match value {
+        "xhigh" | "xHigh" => "Max".into(),
+        _ => option_label(value),
+    }
 }
 
 pub(super) const DEFAULT_THREAD_LIMIT: u64 = 2;
 pub(super) const DEFAULT_TOOL_BUDGET: u64 = 90;
+pub(super) const DEFAULT_SWARM_MAX_PARALLEL: u64 = 6;
+pub(super) const MIN_SWARM_MAX_PARALLEL: u64 = 1;
+pub(super) const MAX_SWARM_MAX_PARALLEL: u64 = 20;
+
+pub(super) const SWARM_FIELDS: &[&str] = &[
+    "swarmEnabled",
+    "swarmProviderInstance",
+    "swarmModel",
+    "swarmModelOptions",
+    "swarmMaxParallel",
+];
 
 pub(super) const CREATION_FIELDS: &[&str] = &[
     "id",
@@ -62,7 +76,65 @@ pub(super) const CREATION_FIELDS: &[&str] = &[
     "modelOptions",
     "isolationMode",
     "setup",
+    "swarmEnabled",
+    "swarmProviderInstance",
+    "swarmModel",
+    "swarmModelOptions",
+    "swarmMaxParallel",
 ];
+
+pub(super) fn valid_swarm_max_parallel(value: &Value) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|n| (MIN_SWARM_MAX_PARALLEL..=MAX_SWARM_MAX_PARALLEL).contains(&n))
+}
+
+pub(super) fn valid_swarm_model_options(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.len() <= 32
+            && map.iter().all(|(key, val)| {
+                !key.is_empty()
+                    && key.encode_utf16().count() <= 64
+                    && (val.is_boolean() || val.is_number() || bounded(val, 64, false))
+            })
+    })
+}
+
+pub(super) fn valid_swarm_fields(value: &Value) -> bool {
+    let enabled = match value.get("swarmEnabled") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return false,
+    };
+    let provider_ok = value
+        .get("swarmProviderInstance")
+        .is_none_or(|instance| bounded(instance, 64, false));
+    let model_ok = value
+        .get("swarmModel")
+        .is_none_or(|model| bounded(model, 160, false));
+    let options_ok = value
+        .get("swarmModelOptions")
+        .is_none_or(valid_swarm_model_options);
+    let max_parallel_ok = value
+        .get("swarmMaxParallel")
+        .is_none_or(valid_swarm_max_parallel);
+    if !(provider_ok && model_ok && options_ok && max_parallel_ok) {
+        return false;
+    }
+    if enabled {
+        let primary_provider = value["providerInstance"].as_str().unwrap_or_default().trim();
+        let swarm_provider = value["swarmProviderInstance"]
+            .as_str()
+            .unwrap_or_default()
+            .trim();
+        let swarm_model = value["swarmModel"].as_str().unwrap_or_default().trim();
+        if !swarm_provider.is_empty() && swarm_provider != primary_provider && swarm_model.is_empty()
+        {
+            return false;
+        }
+    }
+    true
+}
 
 pub(super) fn valid_base(value: &Value) -> bool {
     bounded(&value["name"], 80, true)
@@ -93,6 +165,7 @@ pub(super) fn valid_base(value: &Value) -> bool {
                 .as_u64()
                 .is_some_and(|value| (10..=200).contains(&value))
         })
+        && valid_swarm_fields(value)
 }
 
 pub(super) fn valid_creation(value: &Value) -> bool {
@@ -105,6 +178,7 @@ pub(super) fn valid_creation(value: &Value) -> bool {
             |machine| {
                 command_id(machine)
                     && value.get("setup").is_none()
+                    && SWARM_FIELDS.iter().all(|key| value.get(*key).is_none())
                     && bounded(&value["providerInstance"], 64, true)
             },
         )
@@ -173,4 +247,200 @@ pub(super) fn random_agent_name(existing: &[String]) -> String {
         .copied()
         .unwrap_or("Nova")
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::swarm_fields::has_effort_option;
+    use super::*;
+
+    fn base_create_payload() -> Value {
+        json!({
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "Kira",
+            "role": "Frontend Builder",
+            "model": "claude-sonnet-4-5",
+            "instructions": "Build clean interfaces.",
+            "threadLimit": 2,
+            "toolBudget": 90,
+            "providerInstance": "claude-main",
+            "modelOptions": {},
+            "swarmEnabled": true,
+            "swarmProviderInstance": "",
+            "swarmModel": "",
+            "swarmModelOptions": {"effort": "high"},
+            "swarmMaxParallel": 6
+        })
+    }
+
+    fn base_edit_payload() -> Value {
+        let mut value = base_create_payload();
+        value["revision"] = json!(2);
+        value["webAccess"] = json!(true);
+        value["learnFromConversations"] = json!(true);
+        value["isolationMode"] = json!("personal");
+        value["memoryModel"] = json!("");
+        value
+    }
+
+    #[test]
+    fn swarm_max_parallel_bounds_in_create_and_edit() -> Result<(), String> {
+        for valid in [1u64, 6, 20] {
+            let mut create = base_create_payload();
+            create["swarmMaxParallel"] = json!(valid);
+            if !valid_creation(&create) {
+                return Err(format!("expected creation valid for swarmMaxParallel={valid}"));
+            }
+            let mut edit = base_edit_payload();
+            edit["swarmMaxParallel"] = json!(valid);
+            if !valid_edit(&edit) {
+                return Err(format!("expected edit valid for swarmMaxParallel={valid}"));
+            }
+        }
+        for invalid in [json!(0), json!(21), json!(-1), json!("6")] {
+            let mut create = base_create_payload();
+            create["swarmMaxParallel"] = invalid.clone();
+            if valid_creation(&create) {
+                return Err(format!(
+                    "expected creation rejected for swarmMaxParallel={invalid}"
+                ));
+            }
+            let mut edit = base_edit_payload();
+            edit["swarmMaxParallel"] = invalid.clone();
+            if valid_edit(&edit) {
+                return Err(format!(
+                    "expected edit rejected for swarmMaxParallel={invalid}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn swarm_enabled_and_provider_model_contract() -> Result<(), String> {
+        let mut same_provider = base_create_payload();
+        same_provider["swarmProviderInstance"] = json!("claude-main");
+        same_provider["swarmModel"] = json!("");
+        if !valid_creation(&same_provider) {
+            return Err("same provider with empty swarmModel should be valid".into());
+        }
+
+        let mut cross_provider_missing_model = base_create_payload();
+        cross_provider_missing_model["swarmProviderInstance"] = json!("codex-main");
+        cross_provider_missing_model["swarmModel"] = json!("");
+        if valid_creation(&cross_provider_missing_model) {
+            return Err("different swarm provider without swarmModel should be rejected".into());
+        }
+
+        let mut cross_provider_with_model = cross_provider_missing_model.clone();
+        cross_provider_with_model["swarmModel"] = json!("gpt-5.3-codex");
+        if !valid_creation(&cross_provider_with_model) {
+            return Err("different swarm provider with explicit swarmModel should be valid".into());
+        }
+
+        let mut disabled_cross_provider = cross_provider_missing_model;
+        disabled_cross_provider["swarmEnabled"] = json!(false);
+        if !valid_creation(&disabled_cross_provider) {
+            return Err("disabled swarm should not require swarmModel".into());
+        }
+
+        let mut invalid_flag = base_create_payload();
+        invalid_flag["swarmEnabled"] = json!("yes");
+        if valid_creation(&invalid_flag) {
+            return Err("non-boolean swarmEnabled should be rejected".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn swarm_model_options_validation() -> Result<(), String> {
+        for valid in [
+            json!({}),
+            json!({"effort": "medium"}),
+            json!({"reasoningEffort": "xhigh", "fastMode": true}),
+        ] {
+            let mut payload = base_edit_payload();
+            payload["swarmModelOptions"] = valid.clone();
+            if !valid_edit(&payload) {
+                return Err(format!("expected valid swarmModelOptions={valid}"));
+            }
+        }
+        for invalid in [
+            json!(["high"]),
+            json!("high"),
+            json!({"": "high"}),
+            json!({"nested": {"effort": "high"}}),
+            json!({"effort": "x".repeat(65)}),
+        ] {
+            let mut payload = base_edit_payload();
+            payload["swarmModelOptions"] = invalid.clone();
+            if valid_edit(&payload) {
+                return Err(format!("expected rejected swarmModelOptions={invalid}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn profile_deserializes_swarm_fields_and_defaults() -> Result<(), String> {
+        let enabled_json = json!({
+            "model": "claude-sonnet-4-5",
+            "providerInstance": "claude-main",
+            "swarmEnabled": true,
+            "swarmProviderInstance": "codex-main",
+            "swarmModel": "gpt-5.3-codex",
+            "swarmModelOptions": {"reasoningEffort": "high"},
+            "swarmMaxParallel": 20
+        });
+        let profile: Profile =
+            serde_json::from_value(enabled_json).map_err(|err| err.to_string())?;
+        if !profile.swarm_enabled
+            || profile.swarm_provider_instance != "codex-main"
+            || profile.swarm_model != "gpt-5.3-codex"
+            || profile.swarm_model_options["reasoningEffort"].as_str() != Some("high")
+            || profile.swarm_max_parallel != Some(20)
+        {
+            return Err("parsed enabled swarm profile fields did not match".into());
+        }
+
+        let nullable_json = json!({
+            "swarmEnabled": 1,
+            "swarmProviderInstance": null,
+            "swarmModel": null
+        });
+        let fallback: Profile =
+            serde_json::from_value(nullable_json).map_err(|err| err.to_string())?;
+        if !fallback.swarm_enabled
+            || !fallback.swarm_provider_instance.is_empty()
+            || !fallback.swarm_model.is_empty()
+            || fallback.swarm_max_parallel.is_some()
+        {
+            return Err("parsed nullable/int swarm profile fields did not match".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effort_labels_and_detection() -> Result<(), String> {
+        if value_label("xhigh") != "Max" {
+            return Err(format!("expected Max, got {}", value_label("xhigh")));
+        }
+        let with_reasoning = vec![ModelOption {
+            id: "reasoningEffort".into(),
+            kind: "enum".into(),
+            values: vec!["low".into(), "high".into()],
+        }];
+        let without_effort = vec![ModelOption {
+            id: "fastMode".into(),
+            kind: "boolean".into(),
+            values: Vec::new(),
+        }];
+        if !has_effort_option(&with_reasoning) {
+            return Err("expected reasoningEffort to count as an effort option".into());
+        }
+        if has_effort_option(&without_effort) {
+            return Err("expected fastMode alone not to count as an effort option".into());
+        }
+        Ok(())
+    }
 }

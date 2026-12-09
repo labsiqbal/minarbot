@@ -7,6 +7,8 @@ mod providers;
 #[cfg(not(feature = "hub"))]
 mod resources;
 #[cfg(not(feature = "hub"))]
+mod swarm_fields;
+#[cfg(not(feature = "hub"))]
 mod templates;
 #[cfg(not(feature = "hub"))]
 mod validation;
@@ -19,8 +21,21 @@ use crate::{
 };
 use journal::{fields, revision, Journal, Recovery};
 use leptos::{prelude::*, task::spawn_local};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
+
+fn bool_or_int<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(Value::Bool(flag)) => flag,
+        Some(Value::Number(num)) => num.as_i64().is_some_and(|n| n != 0),
+        _ => false,
+    })
+}
+
+fn string_or_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 #[derive(Clone, Deserialize, Default)]
 #[serde(default)]
@@ -42,6 +57,16 @@ pub(crate) struct Profile {
     pub learn_from_conversations: Option<u8>,
     #[serde(alias = "isolationMode")]
     pub isolation_mode: String,
+    #[serde(alias = "swarmEnabled", deserialize_with = "bool_or_int")]
+    pub swarm_enabled: bool,
+    #[serde(alias = "swarmProviderInstance", deserialize_with = "string_or_null")]
+    pub swarm_provider_instance: String,
+    #[serde(alias = "swarmModel", deserialize_with = "string_or_null")]
+    pub swarm_model: String,
+    #[serde(alias = "swarmModelOptions")]
+    pub swarm_model_options: Value,
+    #[serde(alias = "swarmMaxParallel")]
+    pub swarm_max_parallel: Option<u64>,
 }
 
 #[derive(Clone)]

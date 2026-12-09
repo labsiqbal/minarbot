@@ -225,15 +225,25 @@
 .activity-step-state[data-state='Failed'] { color: var(--color-danger-text); }
 .turn-activity__inspect { margin-inline: 8px; }
 :is(.markdown, .md) a.file-chip, .file-chip {
-  display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline;
-  padding: 0 2px; border-radius: 5px; text-decoration: none;
-  font-size: inherit; line-height: inherit;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  vertical-align: baseline;
+  padding: 0.08em 0.42em 0.08em 0.34em; border-radius: 5px;
+  border: 1px solid var(--color-border-tertiary);
+  background: color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+  font-family: var(--font-mono-stack); font-size: .86em; line-height: 1.35;
+  text-decoration: none;
 }
-:is(.markdown, .md) a.file-chip { color: var(--color-link); }
-:is(.markdown, .md) a.file-chip:hover { text-decoration: underline; text-underline-offset: 3px; background: var(--color-bg-hover); }
+:is(.markdown, .md) a.file-chip { color: var(--color-ink); font-weight: 500; cursor: pointer; }
+:is(.markdown, .md) a.file-chip:hover {
+  text-decoration: none;
+  background: color-mix(in srgb, var(--color-brand) 12%, var(--color-bg-hover));
+  border-color: color-mix(in srgb, var(--color-brand) 42%, var(--color-border-primary));
+  color: var(--color-link, var(--color-brand-text));
+}
 .file-chip--inline { color: var(--color-text-primary); }
-.file-chip__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 14px; height: 14px; }
-.file-chip__icon > svg { width: 14px; height: 14px; display: block; }
+.file-chip__icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; align-self: center; width: 13px; height: 13px; }
+.file-chip__icon > svg { width: 13px; height: 13px; display: block; }
+.file-chip__name { align-self: baseline; min-width: 0; }
 .file-chip__icon--rust { color: #e4572e; }
 .file-chip__icon--css { color: #38bdf8; }
 .file-chip__icon--ts { color: #3b82f6; }
