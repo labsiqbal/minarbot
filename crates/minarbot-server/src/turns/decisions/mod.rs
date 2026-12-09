@@ -434,12 +434,14 @@ fn reply_candidate(
         return Ok(None);
     };
     turn["profile_setup"] = json!(super::profile::setup(db, &turn)? as i64);
+    let thread = string(&turn, "thread");
     let unattended = exists(
         db,
         "SELECT 1 FROM routine_runs WHERE turn=?1 UNION ALL SELECT 1 FROM coordination WHERE child=?1
          UNION ALL SELECT 1 FROM workflow_steps WHERE turn=?1",
         [id],
-    )?;
+    )? || crate::swarm::is_worker_turn(db, id)?
+        || (!thread.is_empty() && crate::swarm::is_worker_thread(db, thread)?);
     if unattended
         || string(&turn, "text").trim().is_empty()
         || turn["routing"] == "pending"

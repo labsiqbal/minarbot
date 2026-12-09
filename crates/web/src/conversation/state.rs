@@ -174,6 +174,17 @@ impl Chat {
                         .iter()
                         .any(|agent| agent.id == target.agent && agent.runnable);
                 }
+                let direct = self.addressed.with(|addressed| {
+                    addressed.strip_prefix("member:").map(|member_id| {
+                        config
+                            .members
+                            .iter()
+                            .any(|agent| agent.id == member_id && agent.runnable)
+                    })
+                });
+                if let Some(runnable) = direct {
+                    return runnable;
+                }
             }
             config.can_send
         })
@@ -230,7 +241,9 @@ impl Chat {
         self.draft.set(String::new());
         self.files.set(Vec::new());
         self.context.set(None);
-        self.addressed.set(String::new());
+        if !self.addressed.with_untracked(|value| value == "auto") {
+            self.addressed.set(String::new());
+        }
         self.error.set(String::new());
     }
 
@@ -258,16 +271,19 @@ impl Chat {
             let steer = steer
                 && context.is_none()
                 && target.as_ref().is_some_and(|run| run.capabilities.steer);
+            let (recipient, automatic) = if config.channel {
+                self.addressed.with_untracked(|addressed| {
+                    channel_recipient(target.as_ref().map(|run| run.agent.as_str()), addressed)
+                })
+            } else {
+                (None, None)
+            };
             let command = Command {
                 id,
                 text: self.draft.get_untracked().trim().into(),
                 files: (!files.is_empty()).then_some(files),
-                recipient: if config.channel {
-                    target.as_ref().map(|run| run.agent.clone())
-                } else {
-                    None
-                },
-                automatic: None,
+                recipient,
+                automatic,
                 dispatch_mode: steer.then(|| "steer".into()),
                 target_turn: if steer {
                     target.map(|run| run.id)
@@ -486,4 +502,69 @@ fn restore_details() -> bool {
     };
     viewport - sidebar >= 920.0
         && preference("minarbot:details-open").map_or(viewport >= 1280.0, |open| open == "1")
+}
+
+fn channel_recipient(
+    target_agent: Option<&str>,
+    addressed: &str,
+) -> (Option<String>, Option<bool>) {
+    if let Some(agent) = target_agent {
+        (Some(agent.to_owned()), None)
+    } else if addressed == "auto" {
+        (None, Some(true))
+    } else if let Some(member_id) = addressed
+        .strip_prefix("member:")
+        .filter(|id| protocol::id(id))
+    {
+        (Some(member_id.to_owned()), None)
+    } else {
+        (None, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_recipient_maps_everyone_best_fit_active_and_idle_members() -> Result<(), String> {
+        let member = "00000000-0000-4000-8000-000000000011";
+        let active = "00000000-0000-4000-8000-000000000022";
+        let turn_id = "00000000-0000-4000-8000-000000000033";
+
+        let cases = [
+            ((None, ""), (None, None)),
+            ((None, "auto"), (None, Some(true))),
+            (
+                (None, "member:00000000-0000-4000-8000-000000000011"),
+                (Some(member.to_owned()), None),
+            ),
+            ((None, "member:not-a-uuid"), (None, None)),
+            (
+                (Some(active), "00000000-0000-4000-8000-000000000099"),
+                (Some(active.to_owned()), None),
+            ),
+            ((None, "00000000-0000-4000-8000-000000000099"), (None, None)),
+        ];
+        for ((target, addressed), expected) in cases {
+            let actual = channel_recipient(target, addressed);
+            if actual != expected {
+                return Err(format!("for ({target:?}, {addressed:?}): got {actual:?}"));
+            }
+            let command = Command {
+                id: turn_id.to_owned(),
+                text: "Hello room".to_owned(),
+                files: None,
+                recipient: actual.0,
+                automatic: actual.1,
+                dispatch_mode: None,
+                target_turn: None,
+                html_context: None,
+            };
+            if !command.valid(true) {
+                return Err(format!("command invalid for ({target:?}, {addressed:?})"));
+            }
+        }
+        Ok(())
+    }
 }
