@@ -88,10 +88,7 @@ pub(super) fn panel(
                 }
                 let (status_label, status_tone) = data.summary.overall_status(data.lead_active);
                 let total = data.summary.total;
-                let done_pct = (data.summary.done * 100).checked_div(total).unwrap_or(0);
-                let warn_pct = (data.summary.needs_approval * 100).checked_div(total).unwrap_or(0);
-                let work_pct = (data.summary.working * 100).checked_div(total).unwrap_or(0);
-                let fail_pct = (data.summary.failed * 100).checked_div(total).unwrap_or(0);
+                let segments = data.summary.segment_classes();
                 let progress_label = data.summary.progress_text(data.lead_active);
                 let roster_len = data.roster.len();
                 let handoff_count = total;
@@ -130,10 +127,9 @@ pub(super) fn panel(
                             <div class="swarm-progress__bar" role="progressbar"
                                 aria-label="Swarm task progress"
                                 aria-valuemin="0" aria-valuemax=total.to_string() aria-valuenow=data.summary.done.to_string()>
-                                <span class="swarm-progress__seg is-done" style=format!("width: {done_pct}%")></span>
-                                <span class="swarm-progress__seg is-working" style=format!("width: {work_pct}%")></span>
-                                <span class="swarm-progress__seg is-warn" style=format!("width: {warn_pct}%")></span>
-                                <span class="swarm-progress__seg is-failed" style=format!("width: {fail_pct}%")></span>
+                                {segments.into_iter().map(|cls| view! {
+                                    <span class=format!("swarm-progress__seg {cls}")></span>
+                                }).collect_view()}
                             </div>
                             <div class="swarm-progress__meta">
                                 <span>{progress_label}</span>

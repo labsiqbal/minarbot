@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::swarm_files::{clean_task_brief, extract_files_from_exchange};
 pub(super) use super::swarm_files::{compact_line, file_basename};
-use crate::conversation::{protocol, routes, Turn};
+use crate::conversation::{protocol, routes, timeline::clean_harness_jargon, Turn};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -65,16 +65,6 @@ impl ExchangeState {
 
     pub(super) const fn is_working(self) -> bool {
         matches!(self, Self::Working)
-    }
-
-    pub(super) const fn priority(self) -> u8 {
-        match self {
-            Self::NeedsApproval => 5,
-            Self::Working => 4,
-            Self::Failed => 3,
-            Self::Stopped => 2,
-            Self::Done => 1,
-        }
     }
 }
 
@@ -190,6 +180,18 @@ impl SwarmSummary {
         } else {
             ("Ready", "is-neutral")
         }
+    }
+
+    /// Returns one CSS class per task segment for CSP-safe flex progress bars
+    /// (zero inline `style=` attributes).
+    pub(super) fn segment_classes(&self) -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(self.total);
+        out.extend(std::iter::repeat_n("is-done", self.done));
+        out.extend(std::iter::repeat_n("is-working", self.working));
+        out.extend(std::iter::repeat_n("is-warn", self.needs_approval));
+        out.extend(std::iter::repeat_n("is-danger", self.failed));
+        out.extend(std::iter::repeat_n("is-pending", self.stopped));
+        out
     }
 }
 
@@ -385,11 +387,18 @@ impl SwarmSnapshot {
                 if item.needs_you {
                     entry.needs_you = true;
                 }
-                if item.state.priority() > entry.state.priority()
-                    || (item.state == entry.state && item.delivery_thread.is_some())
-                {
-                    entry.state = item.state;
-                }
+                entry.state = match (entry.state, item.state) {
+                    (ExchangeState::NeedsApproval, _) | (_, ExchangeState::NeedsApproval) => {
+                        ExchangeState::NeedsApproval
+                    }
+                    (ExchangeState::Working, _) | (_, ExchangeState::Working) => {
+                        ExchangeState::Working
+                    }
+                    // When no active task is running or awaiting approval, use
+                    // the agent's latest task outcome (so a retried agent that
+                    // later succeeded shows Done rather than stale Failed).
+                    (_, latest) => latest,
+                };
                 if item.role.is_some() && entry.role.is_none() {
                     entry.role = item.role.clone();
                 }
@@ -512,15 +521,16 @@ pub(super) fn parse_exchange(value: &Value, include_text_mentions: bool) -> Exch
         .as_str()
         .or_else(|| value["prompt"].as_str())
         .map(clean_task_brief)
+        .map(|s| clean_harness_jargon(&s))
         .filter(|s| !s.is_empty());
     let error = value["error"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+        .map(clean_harness_jargon);
     let reply = value["reply"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+        .map(clean_harness_jargon);
     let needs_you = value["needsYou"].as_bool().unwrap_or(false)
         || value["needs_you"].as_bool().unwrap_or(false)
         || value["needs_you"].as_u64().is_some_and(|n| n > 0);
@@ -667,6 +677,55 @@ mod tests {
         assert_eq!(snapshot.roster[2].name, "Kira");
         assert!(snapshot.roster[2].needs_you);
         assert_eq!(snapshot.tab_badge(), Some((1, "is-warn")));
+        Ok(())
+    }
+
+    #[test]
+    fn roster_uses_latest_state_for_retried_agent_and_sanitizes_jargon(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let turn = Turn {
+            id: "turn-retry".into(),
+            text: "/swarm Build landing page".into(),
+            status: "done".into(),
+            exchanges: vec![
+                json!({
+                    "id": "e1",
+                    "name": "Kira",
+                    "status": "failed",
+                    "task": "Workspace folder (exact path): /home/iqbal/demo\nBuild index.html",
+                    "error": "Harness approval timed out on Coding harness."
+                }),
+                json!({
+                    "id": "e2",
+                    "name": "Kira",
+                    "status": "done",
+                    "task": "Retry index.html",
+                    "reply": "Built `index.html`."
+                }),
+            ],
+            ..Turn::default()
+        };
+        let snapshot = SwarmSnapshot::build(&[turn], None, "Nadia", &[]);
+        let kira = snapshot
+            .roster
+            .iter()
+            .find(|entry| entry.name == "Kira")
+            .ok_or("Kira roster entry")?;
+        assert_eq!(kira.state, ExchangeState::Done);
+        assert_eq!(kira.task_count, 2);
+        assert_eq!(kira.done_count, 1);
+        assert_eq!(
+            snapshot.summary.segment_classes(),
+            vec!["is-done", "is-danger"]
+        );
+        assert_eq!(
+            snapshot.waves[0].items[0].task.as_deref(),
+            Some("Build index.html")
+        );
+        assert_eq!(
+            snapshot.waves[0].items[0].error.as_deref(),
+            Some("Tool approval timed out on Agent engine.")
+        );
         Ok(())
     }
 }

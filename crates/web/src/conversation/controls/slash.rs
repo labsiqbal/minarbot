@@ -38,17 +38,17 @@ pub(super) fn matching_commands(draft: &str) -> Vec<SlashCommand> {
 
 pub(super) fn is_swarm_mode(draft: &str) -> bool {
     let trimmed = draft.trim_start();
-    trimmed == "/swarm"
-        || trimmed.starts_with("/swarm ")
-        || trimmed.starts_with("/swarm\n")
-        || trimmed.starts_with("/swarm\t")
+    trimmed.len() >= 6
+        && trimmed[..6].eq_ignore_ascii_case("/swarm")
+        && trimmed[6..].chars().next().is_none_or(char::is_whitespace)
 }
 
 pub(super) fn strip_swarm_prefix(draft: &str) -> String {
     let trimmed = draft.trim_start();
-    let Some(rest) = trimmed.strip_prefix("/swarm") else {
+    if !is_swarm_mode(trimmed) {
         return draft.to_owned();
-    };
+    }
+    let rest = &trimmed[6..];
     rest.strip_prefix([' ', '\t', '\n'])
         .unwrap_or(rest)
         .to_owned()

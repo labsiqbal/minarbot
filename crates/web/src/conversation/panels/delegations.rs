@@ -56,10 +56,7 @@ pub(super) fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                 };
                 let progress_text = summary.progress_text(turn_active);
                 let (_, status_tone) = summary.overall_status(turn_active);
-                let done_pct = (summary.done * 100).checked_div(summary.total).unwrap_or(0);
-                let working_pct = ((summary.working + summary.needs_approval) * 100)
-                    .checked_div(summary.total)
-                    .unwrap_or(0);
+                let segments = summary.segment_classes();
                 let chev = chevron.get_value();
                 let f_icon = file_icon.get_value();
 
@@ -75,10 +72,11 @@ pub(super) fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                                 {progress_text}
                             </span>
                         </div>
-                        {(summary.total > 0).then(|| view! {
+                        {(!segments.is_empty()).then(|| view! {
                             <div class="inline-swarm-bar__meter" aria-hidden="true">
-                                <span class="inline-swarm-bar__fill is-done" style=format!("width: {done_pct}%")></span>
-                                <span class="inline-swarm-bar__fill is-working" style=format!("width: {working_pct}%")></span>
+                                {segments.into_iter().map(|cls| view! {
+                                    <span class=format!("inline-swarm-bar__fill {cls}")></span>
+                                }).collect_view()}
                             </div>
                         })}
                         <button type="button" class="k-btn k-btn--sm k-btn--secondary inline-swarm-bar__cta"

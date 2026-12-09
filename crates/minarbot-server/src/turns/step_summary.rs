@@ -207,6 +207,16 @@ fn strip_ci_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &text[prefix.len()..])
 }
 
+fn strip_labeled_prefix<'a>(text: &'a str, label: &str) -> Option<&'a str> {
+    let mut rest = strip_ci_prefix(text, label)?;
+    let trimmed = rest.trim_start();
+    if let Some(after_open) = trimmed.strip_prefix('(') {
+        let (_, after_close) = after_open.split_once(')')?;
+        rest = after_close;
+    }
+    rest.trim_start().strip_prefix(':')
+}
+
 fn strip_workspace_boilerplate(line: &str) -> &str {
     let mut current = line.trim();
     loop {
@@ -215,14 +225,14 @@ fn strip_workspace_boilerplate(line: &str) -> &str {
             continue;
         }
         let mut stripped = false;
-        for prefix in [
-            "workspace folder:",
-            "working directory:",
-            "project folder:",
-            "workspace root:",
-            "workspace:",
+        for label in [
+            "workspace folder",
+            "working directory",
+            "project folder",
+            "workspace root",
+            "workspace",
         ] {
-            if let Some(rest) = strip_ci_prefix(current, prefix) {
+            if let Some(rest) = strip_labeled_prefix(current, label) {
                 let rest = rest.trim_start();
                 let after_path = if let Some(quoted) = rest.strip_prefix('`') {
                     quoted.split_once('`').map(|(_, tail)| tail).unwrap_or("")
@@ -520,6 +530,12 @@ mod tests {
             )
             .as_deref(),
             Some("Build hero section")
+        );
+        assert_eq!(
+            clean_task_text(
+                "Workspace folder (exact path): /home/iqbal/demo\nWrite Aurora Studio brief.md"
+            ),
+            "Write Aurora Studio brief.md"
         );
 
         let mut ctx = StepContext::default();

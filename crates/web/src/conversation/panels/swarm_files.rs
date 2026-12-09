@@ -8,21 +8,60 @@ const FILE_EXTENSIONS: &[&str] = &[
     "py", "go", "sql", "sh", "svg", "xml", "txt", "png", "jpg", "jpeg", "webp", "pdf", "csv",
 ];
 
+fn strip_workspace_label(text: &str) -> Option<&str> {
+    for label in [
+        "workspace folder",
+        "working directory",
+        "project folder",
+        "workspace root",
+        "workspace",
+    ] {
+        let Some(mut rest) = strip_ascii_prefix(text, label) else {
+            continue;
+        };
+        let trimmed = rest.trim_start();
+        if let Some(after_open) = trimmed.strip_prefix('(') {
+            let Some((_, after_close)) = after_open.split_once(')') else {
+                continue;
+            };
+            rest = after_close;
+        }
+        if let Some(after_colon) = rest.trim_start().strip_prefix(':') {
+            return Some(after_colon);
+        }
+    }
+    None
+}
+
 pub(super) fn clean_task_brief(raw: &str) -> String {
     let mut kept = Vec::new();
     for line in raw.lines() {
         let mut trimmed = line.trim();
-        if let Some(rest) = strip_ascii_prefix(trimmed, "delegate:") {
-            trimmed = rest.trim_start();
-        }
-        if let Some(rest) = strip_ascii_prefix(trimmed, "workspace folder:") {
-            // If the workspace folder boilerplate is alone on this line, drop the line.
-            // If another sentence follows after a period, keep only the remainder.
-            if let Some((_, after)) = rest.split_once(". ") {
-                trimmed = after.trim();
-            } else {
+        loop {
+            if let Some(rest) = strip_ascii_prefix(trimmed, "delegate:") {
+                trimmed = rest.trim_start();
                 continue;
             }
+            if let Some(rest) = strip_workspace_label(trimmed) {
+                let rest = rest.trim_start();
+                let after_path = if let Some(quoted) = rest.strip_prefix('`') {
+                    quoted.split_once('`').map(|(_, tail)| tail).unwrap_or("")
+                } else if let Some(quoted) = rest.strip_prefix('"') {
+                    quoted.split_once('"').map(|(_, tail)| tail).unwrap_or("")
+                } else {
+                    match rest.find(char::is_whitespace) {
+                        Some(idx) => &rest[idx..],
+                        None => "",
+                    }
+                };
+                trimmed = after_path
+                    .trim_start_matches(|c: char| {
+                        c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '-' | '—' | '·')
+                    })
+                    .trim_start();
+                continue;
+            }
+            break;
         }
         if !trimmed.is_empty() {
             kept.push(trimmed);

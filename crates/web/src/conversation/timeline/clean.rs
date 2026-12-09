@@ -1,10 +1,13 @@
 //! Client-side cleanup for historical step summaries and legacy error strings
 //! persisted in older conversation turns.
 
-/// Replaces legacy "Coding harness" terminology with clearer product wording.
+/// Replaces legacy "Coding harness" and "Harness approval" terminology with
+/// clearer product wording.
 pub(crate) fn clean_harness_jargon(text: &str) -> String {
     text.replace("Coding harness", "Agent engine")
         .replace("coding harness", "agent engine")
+        .replace("Harness approval", "Tool approval")
+        .replace("harness approval", "tool approval")
 }
 
 /// Cleans historical `delegate_task` and `wait_task` step summaries so older
@@ -39,6 +42,31 @@ fn clean_wait_summary(text: &str) -> Option<String> {
     })
 }
 
+fn strip_workspace_label(value: &str) -> Option<&str> {
+    for label in [
+        "workspace folder",
+        "working directory",
+        "project folder",
+        "workspace root",
+        "workspace",
+    ] {
+        let Some(mut rest) = strip_prefix_ignore_ascii_case(value, label) else {
+            continue;
+        };
+        let trimmed = rest.trim_start();
+        if let Some(after_open) = trimmed.strip_prefix('(') {
+            let Some((_, after_close)) = after_open.split_once(')') else {
+                continue;
+            };
+            rest = after_close;
+        }
+        if let Some(after_colon) = rest.trim_start().strip_prefix(':') {
+            return Some(after_colon);
+        }
+    }
+    None
+}
+
 fn clean_delegate_summary(text: &str) -> Option<String> {
     let mut current = text.trim();
     let mut stripped_delegate = false;
@@ -46,12 +74,17 @@ fn clean_delegate_summary(text: &str) -> Option<String> {
         current = rest.trim_start();
         stripped_delegate = true;
     }
-    while let Some(after_label) = strip_prefix_ignore_ascii_case(current, "workspace folder:") {
+    while let Some(after_label) = strip_workspace_label(current) {
         let after_ws = after_label.trim_start();
-        // Skip the path token (stopping at whitespace or newline).
-        let after_path = match after_ws.find(char::is_whitespace) {
-            Some(idx) => &after_ws[idx..],
-            None => "",
+        let after_path = if let Some(quoted) = after_ws.strip_prefix('`') {
+            quoted.split_once('`').map(|(_, tail)| tail).unwrap_or("")
+        } else if let Some(quoted) = after_ws.strip_prefix('"') {
+            quoted.split_once('"').map(|(_, tail)| tail).unwrap_or("")
+        } else {
+            match after_ws.find(char::is_whitespace) {
+                Some(idx) => &after_ws[idx..],
+                None => "",
+            }
         };
         current = after_path.trim_start_matches(|c: char| {
             c.is_whitespace() || matches!(c, '.' | ';' | '|' | '-' | '—' | ':')
@@ -155,8 +188,15 @@ mod tests {
             Some("Run workspace clippy check")
         );
         assert_eq!(
-            clean_harness_jargon("Coding harness stopped before completion."),
-            "Agent engine stopped before completion."
+            clean_step_summary(
+                "Delegate: Workspace folder (exact path): /home/iqbal/demo\nWrite product brief in brief.md"
+            )
+            .as_deref(),
+            Some("Write product brief in brief.md")
+        );
+        assert_eq!(
+            clean_harness_jargon("Coding harness stopped after Harness approval."),
+            "Agent engine stopped after Tool approval."
         );
         Ok(())
     }

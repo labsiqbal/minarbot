@@ -89,7 +89,7 @@ pub(super) fn decorate_with_workspace_root(
         }
 
         if tag_name == "a" {
-            if let Some(decorated) = try_decorate_anchor(tag, &rest[gt + 1..]) {
+            if let Some(decorated) = try_decorate_anchor(tag, &rest[gt + 1..], workspace_root) {
                 out.push_str(&decorated.html);
                 rest = decorated.after;
                 continue;
@@ -129,7 +129,11 @@ struct DecoratedAnchor<'a> {
     after: &'a str,
 }
 
-fn try_decorate_anchor<'a>(open_tag: &str, after_open: &'a str) -> Option<DecoratedAnchor<'a>> {
+fn try_decorate_anchor<'a>(
+    open_tag: &str,
+    after_open: &'a str,
+    workspace_root: Option<&str>,
+) -> Option<DecoratedAnchor<'a>> {
     if !open_tag.contains("data-minarbot-result") || open_tag.contains("target=\"_blank\"") {
         return None;
     }
@@ -143,18 +147,29 @@ fn try_decorate_anchor<'a>(open_tag: &str, after_open: &'a str) -> Option<Decora
         return None;
     }
     let label = decode(inner);
+    let label_trimmed = label.trim();
     let title = attr_value(open_tag, "title").map(|v| decode(&v));
     let candidate = title
         .as_deref()
         .filter(|t| !t.is_empty() && classify_token(t).is_some())
-        .or_else(|| {
-            let trimmed = label.trim();
-            classify_token(trimmed).map(|_| trimmed)
-        })?;
+        .or_else(|| classify_token(label_trimmed).map(|_| label_trimmed))?;
     let icon = classify_token(candidate)?;
+    let (raw_label_path, label_line) = split_line_suffix(label_trimmed);
+    let display = if (raw_label_path.starts_with('/')
+        || strip_file_scheme(raw_label_path).is_some())
+        && resolve_workspace_relpath(label_trimmed, workspace_root).is_some()
+    {
+        let rel = resolve_workspace_relpath(label_trimmed, workspace_root)?;
+        match label_line {
+            Some(suffix) => escape(&format!("{rel}:{suffix}")),
+            None => escape(&rel),
+        }
+    } else {
+        inner.to_owned()
+    };
     let updated_tag = add_class(open_tag, "file-chip");
     let html = format!(
-        "{updated_tag}{}<span class=\"file-chip__name\">{inner}</span></a>",
+        "{updated_tag}{}<span class=\"file-chip__name\">{display}</span></a>",
         icon_span(&icon)
     );
     Some(DecoratedAnchor {
@@ -271,21 +286,23 @@ fn try_chip_from_code(
     let icon_target = resolved_rel.as_deref().unwrap_or(raw_path);
     let icon = classify_token(icon_target)?;
 
+    let compact_display = resolved_rel.as_deref().and_then(|rel| {
+        (raw_path.starts_with('/') || strip_file_scheme(raw_path).is_some()).then(|| {
+            match line_suffix {
+                Some(suffix) => escape(&format!("{rel}:{suffix}")),
+                None => escape(rel),
+            }
+        })
+    });
+    let display = compact_display.as_deref().unwrap_or(inner_html);
+
     if workspace_connected && is_valid_scope(scope) {
         if let Some(rel) = resolved_rel.as_deref() {
-            let display = if raw_path.starts_with('/') || strip_file_scheme(raw_path).is_some() {
-                match line_suffix {
-                    Some(suffix) => escape(&format!("{rel}:{suffix}")),
-                    None => escape(rel),
-                }
-            } else {
-                inner_html.to_owned()
-            };
             if let Some(route) = workspace_file_route(scope, rel, page) {
                 return Some(format!(
                     "<a class=\"file-chip\" href=\"{}\" data-minarbot-result title=\"{}\">{}<span class=\"file-chip__name\">{display}</span></a>",
                     escape(&route),
-                    escape(rel),
+                    escape(trimmed),
                     icon_span(&icon),
                 ));
             }
@@ -293,8 +310,8 @@ fn try_chip_from_code(
     }
 
     Some(format!(
-        "<span class=\"file-chip file-chip--inline\" title=\"{}\">{}<span class=\"file-chip__name\">{inner_html}</span></span>",
-        escape(icon_target),
+        "<span class=\"file-chip file-chip--inline\" title=\"{}\">{}<span class=\"file-chip__name\">{display}</span></span>",
+        escape(trimmed),
         icon_span(&icon),
     ))
 }
@@ -643,7 +660,9 @@ mod tests {
         assert!(out.contains("<span class=\"file-chip__name\">Landing Page</span>"));
         assert!(out.contains("<span class=\"file-chip__name\">File Brief</span>"));
         assert!(out.contains("<span class=\"file-chip__name\">index.html</span>"));
+        assert!(out.contains("title=\"/workspace/demo/index.html\""));
         assert!(out.contains("<span class=\"file-chip__name\">src/app.js:12</span>"));
+        assert!(out.contains("title=\"/workspace/demo/src/app.js:12\""));
         // Paths outside workspace_root never become clickable workspace links.
         assert!(!out.contains("demo-other/index.html\" data-minarbot-result"));
         assert!(!out.contains("path%3D%2Fworkspace%2Fdemo-other"));

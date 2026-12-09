@@ -72,12 +72,16 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
         if uploading.get_untracked() || recording.get_untracked() != "idle" {
             return;
         }
+        let mut open_swarm_on_send = false;
         if chat.pending.with_untracked(Option::is_none) && !chat.locked() {
             let draft = chat.draft.get_untracked();
             if draft.trim().eq_ignore_ascii_case("/swarm-ui") {
                 chat.draft(String::new());
                 slash::dispatch_open_swarm();
                 return;
+            }
+            if slash::is_swarm_mode(&draft) {
+                open_swarm_on_send = true;
             }
             let mut parts = draft.trim().splitn(2, char::is_whitespace);
             if let Some(command @ ("/goal" | "/loop")) = parts.next() {
@@ -117,6 +121,9 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                 dialog_open(mode_dialog);
                 return;
             }
+        }
+        if open_swarm_on_send {
+            slash::dispatch_open_swarm();
         }
         chat.send(steer);
     };

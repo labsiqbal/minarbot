@@ -196,11 +196,14 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 .inline-swarm-bar__meter {
   flex: 1 1 80px; min-width: 64px; max-width: 140px; height: 5px;
   border-radius: 999px; background: var(--color-bg-tertiary); overflow: hidden;
-  display: flex;
+  display: flex; gap: 2px;
 }
-.inline-swarm-bar__fill { height: 100%; transition: width 220ms var(--ease-out); }
+.inline-swarm-bar__fill { flex: 1 1 0%; min-width: 0; height: 100%; border-radius: 999px; transition: background-color 220ms var(--ease-out); }
 .inline-swarm-bar__fill.is-done { background: var(--color-success); }
 .inline-swarm-bar__fill.is-working { background: var(--color-brand); }
+.inline-swarm-bar__fill.is-warn { background: var(--color-warn); }
+.inline-swarm-bar__fill.is-danger { background: var(--color-danger); }
+.inline-swarm-bar__fill.is-pending { background: var(--color-border-primary); }
 .inline-swarm-bar__cta { flex: none; margin-inline-start: auto; }
 
 .inline-delegation__exchange {
@@ -211,12 +214,13 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
   min-width: 0;
 }
 .inline-delegation__summary {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
   min-height: 36px; padding: 6px 10px;
   cursor: pointer; list-style: none; font-size: 13px;
 }
 .inline-delegation__summary::-webkit-details-marker { display: none; }
 .inline-delegation__summary:hover { background: var(--color-bg-hover); }
+.leptos-workspace .inline-delegation__chev,
 .inline-delegation__chev {
   display: inline-flex; align-items: center; justify-content: center;
   flex: none; color: var(--color-text-secondary);
@@ -225,7 +229,7 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 }
 .inline-delegation__chev svg { width: 14px; height: 14px; }
 .inline-delegation__exchange[open] > .inline-delegation__summary > .inline-delegation__chev { transform: rotate(90deg); }
-.inline-delegation__name { font-weight: 500; color: var(--color-text-primary); }
+.inline-delegation__name { font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
 .inline-delegation__open { margin-inline-start: auto; font-size: 12px; white-space: nowrap; }
 .inline-delegation__body {
   padding: 10px 12px 12px;

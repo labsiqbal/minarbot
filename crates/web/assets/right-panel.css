@@ -207,6 +207,7 @@
   display: inline-flex; align-items: center; gap: 7px;
   font-size: 12px; font-weight: 600; color: var(--color-text-secondary);
 }
+.swarm-panel .k-badge { display: inline-flex; align-items: center; gap: 5px; }
 .swarm-goal__icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 6px;
@@ -222,14 +223,15 @@
 }
 .swarm-progress { display: grid; gap: 6px; }
 .swarm-progress__bar {
-  display: flex; height: 6px; border-radius: 999px;
+  display: flex; gap: 2px; height: 6px; border-radius: 999px;
   background: var(--color-bg-tertiary); overflow: hidden;
 }
-.swarm-progress__seg { height: 100%; transition: width 240ms var(--ease-out); }
+.swarm-progress__seg { flex: 1 1 0%; min-width: 0; height: 100%; border-radius: 999px; transition: background-color 240ms var(--ease-out); }
 .swarm-progress__seg.is-done { background: var(--color-success); }
 .swarm-progress__seg.is-working { background: var(--color-brand); }
 .swarm-progress__seg.is-warn { background: var(--color-warn); }
-.swarm-progress__seg.is-failed { background: var(--color-danger); }
+.swarm-progress__seg.is-danger { background: var(--color-danger); }
+.swarm-progress__seg.is-pending { background: var(--color-border-primary); }
 .swarm-progress__meta {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums;
@@ -268,7 +270,7 @@
 .swarm-agent__identity { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .swarm-agent__name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .swarm-agent__name { font-size: 13px; font-weight: 600; color: var(--color-text-primary); overflow-wrap: anywhere; }
-.swarm-agent__badge { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.swarm-agent__badge { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
 .swarm-tag {
   font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
   padding: 1px 6px; border-radius: 999px;
@@ -385,8 +387,10 @@
 }
 .swarm-handoff__summary::-webkit-details-marker { display: none; }
 .swarm-handoff__summary:hover { color: var(--color-text-primary); }
+.leptos-workspace .swarm-handoff__chev,
 .swarm-handoff__chev {
-  display: inline-flex; flex: none; margin-top: 2px;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; margin-top: 2px;
+  transform: rotate(0deg);
   transition: transform 150ms ease;
 }
 .swarm-handoff__chev svg { width: 13px; height: 13px; }
