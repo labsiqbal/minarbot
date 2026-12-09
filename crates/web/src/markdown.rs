@@ -73,17 +73,31 @@ pub(crate) fn markdown(text: &str, scope: &str, files: Option<&str>) -> String {
 /// Renders a reply and decorates recognized file links and inline code file
 /// mentions with language icons and workspace preview links.
 pub(crate) fn markdown_reply(text: &str, scope: &str, files: Option<&str>) -> String {
-    markdown_reply_scoped(text, scope, files, true)
+    markdown_reply_with_workspace(text, scope, files, true, None)
 }
 
 /// Renders a reply and decorates recognized file links and inline code file
 /// mentions, emitting clickable workspace links only when `workspace_connected`
 /// is true.
+#[allow(dead_code)]
 pub(crate) fn markdown_reply_scoped(
     text: &str,
     scope: &str,
     files: Option<&str>,
     workspace_connected: bool,
+) -> String {
+    markdown_reply_with_workspace(text, scope, files, workspace_connected, None)
+}
+
+/// Renders a reply with optional workspace-root stripping so root-level files,
+/// relative paths, Markdown workspace links, and absolute paths under
+/// `workspace_root` all become clickable preview links.
+pub(crate) fn markdown_reply_with_workspace(
+    text: &str,
+    scope: &str,
+    files: Option<&str>,
+    workspace_connected: bool,
+    workspace_root: Option<&str>,
 ) -> String {
     ensure_code_copy_listener();
     let (origin, href) = page_location();
@@ -92,8 +106,21 @@ pub(crate) fn markdown_reply_scoped(
         href: &href,
         urls: &Browser,
     };
-    let rendered = html::render(text, scope, files, &page);
-    let chipped = file_chips::decorate_with_workspace(&rendered, scope, &page, workspace_connected);
+    let rendered = html::render_with_workspace(
+        text,
+        scope,
+        files,
+        &page,
+        workspace_connected,
+        workspace_root,
+    );
+    let chipped = file_chips::decorate_with_workspace_root(
+        &rendered,
+        scope,
+        &page,
+        workspace_connected,
+        workspace_root,
+    );
     enhance::enhance(&chipped)
 }
 
@@ -110,8 +137,8 @@ fn ensure_code_copy_listener() {
         let Some(doc) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
-        let closure = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(
-            move |event: web_sys::MouseEvent| {
+        let closure =
+            Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |event: web_sys::MouseEvent| {
                 let Some(target) = event
                     .target()
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
@@ -145,8 +172,7 @@ fn ensure_code_copy_listener() {
                         );
                     }
                 });
-            },
-        );
+            });
         if doc
             .add_event_listener_with_callback("click", closure.as_ref().unchecked_ref())
             .is_ok()

@@ -1,9 +1,12 @@
 //! Builds an interleaved turn timeline: collapsible work groups alternating
 //! with inline commentary blocks and the final reply.
 
+mod clean;
 mod time;
 
 use super::{Activity, Turn};
+pub(super) use clean::clean_harness_jargon;
+use clean::clean_step_summary;
 use serde_json::Value;
 pub(super) use time::format_duration_ms;
 use time::{earlier_ts, later_ts, parse_ms};
@@ -170,7 +173,7 @@ fn collect_meta<'a>(values: &'a [Value], use_custom_title: bool) -> Vec<StepMeta
             id,
             bare_name: bare_name(name),
             title,
-            summary: non_empty_str(&value["summary"]).map(str::to_owned),
+            summary: non_empty_str(&value["summary"]).and_then(clean_step_summary),
             state: non_empty_str(&value["state"]),
             started: non_empty_str(&value["started"]).map(str::to_owned),
             finished: non_empty_str(&value["finished"]).map(str::to_owned),
@@ -220,7 +223,12 @@ fn first_turn_start(activity: &Activity) -> Option<String> {
         .started_at
         .clone()
         .filter(|s| !s.is_empty())
-        .or_else(|| activity.work_calls().next().map(|call| call.created.clone()))
+        .or_else(|| {
+            activity
+                .work_calls()
+                .next()
+                .map(|call| call.created.clone())
+        })
 }
 
 fn push_commentary(
@@ -346,9 +354,10 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
     let mut prev_text_finished: Option<String> = None;
     let mut partial_consumed = false;
 
-    let partial = turn.partial.as_ref().filter(|p| {
-        (turn.streaming() || turn.status == "cancelled") && !p.text.is_empty()
-    });
+    let partial = turn
+        .partial
+        .as_ref()
+        .filter(|p| (turn.streaming() || turn.status == "cancelled") && !p.text.is_empty());
 
     for segment in &turn.activity.stream {
         if segment.finished != 0 {
@@ -360,8 +369,8 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
                 continue;
             }
             let (h, t) = take_meta(&mut harness_meta, &mut tool_meta, step_id, &segment.text);
-            let failed = h.as_ref().is_some_and(|m| m.failed)
-                || t.as_ref().is_some_and(|m| m.failed);
+            let failed =
+                h.as_ref().is_some_and(|m| m.failed) || t.as_ref().is_some_and(|m| m.failed);
             let raw_state = if failed {
                 Some("failed")
             } else {
@@ -453,7 +462,11 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
     }
 
     // Append any unconsumed harness/tool steps that were recorded outside stream segments.
-    for meta in harness_meta.into_iter().chain(tool_meta).filter(|m| !m.used) {
+    for meta in harness_meta
+        .into_iter()
+        .chain(tool_meta)
+        .filter(|m| !m.used)
+    {
         let state = if meta.failed {
             Some("failed")
         } else {
@@ -654,22 +667,15 @@ pub(super) fn group_label(turn: &Turn, group: &WorkGroup, is_last: bool, now: f6
         }
     }
     if group.live && turn.live_activity() {
-        if let Some(summary) = group
-            .steps
-            .last()
-            .and_then(|step| step.summary.as_deref())
-        {
+        if let Some(summary) = group.steps.last().and_then(|step| step.summary.as_deref()) {
             return format!("{summary}…");
         }
         let elapsed = parse_ms(group.started.as_deref()).and_then(|s| format_duration_ms(now - s));
         return elapsed.map_or_else(|| "Working…".into(), |d| format!("Working… {d}"));
     }
 
-    let failed_or_stopped = is_last
-        && matches!(
-            turn.status.as_str(),
-            "cancelled" | "failed" | "interrupted"
-        );
+    let failed_or_stopped =
+        is_last && matches!(turn.status.as_str(), "cancelled" | "failed" | "interrupted");
     if !failed_or_stopped && group.steps.len() == 1 {
         if let Some(summary) = group.steps[0].summary.as_deref() {
             let verb = match group.steps[0].state {

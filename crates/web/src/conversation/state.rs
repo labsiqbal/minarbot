@@ -48,11 +48,29 @@ impl Chat {
             Some("computer") => "computer",
             _ => "chats",
         };
-        let workspace_connected = RwSignal::new(false);
+        let workspace_connected = RwSignal::new(
+            config
+                .room
+                .as_ref()
+                .is_some_and(|room| room.project.is_some())
+                || config.agent.is_some()
+                || config.thread.is_some(),
+        );
+        let workspace_root = RwSignal::new(None::<String>);
         let panel_url = format!("{}/panel", config.base);
         leptos::task::spawn_local(async move {
             if let Ok(value) = get::<Value>(&panel_url).await {
-                let _ = workspace_connected.try_set(!value["workspace"].is_null());
+                let root = value["workspaceRoot"]
+                    .as_str()
+                    .or_else(|| value["workspace"]["root"].as_str())
+                    .or_else(|| value["workspace"]["path"].as_str())
+                    .or_else(|| value["workspace"]["directory"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let connected = !value["workspace"].is_null() || root.is_some();
+                let _ = workspace_connected.try_set(connected);
+                let _ = workspace_root.try_set(root);
             }
         });
         Self {
@@ -92,6 +110,7 @@ impl Chat {
             panel_upload: RwSignal::new(false),
             workspace: RwSignal::new(false),
             workspace_connected,
+            workspace_root,
             run: RwSignal::new(String::new()),
             new_thread: RwSignal::new(false),
             guide_connection: RwSignal::new(false),
