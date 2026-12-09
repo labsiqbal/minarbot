@@ -111,33 +111,15 @@ pub(super) fn device_switcher(
     }
 }
 
-/// Borderless `Agents` navigation row right below `.sidebar__search`.
-pub(super) fn agents_nav_item(
+/// Device-scoped `(active, total, needs_you)` counts for the Agents row and folded Workspace header.
+pub(super) fn agent_counts(
     selected_device: RwSignal<DeviceFilter>,
     directory: RwSignal<Option<Result<Directory, String>>>,
     summaries: RwSignal<Vec<Summary>>,
     pending: ReadSignal<Option<Vec<attention::Notice>>>,
     machines: RwSignal<Option<Result<Machines, String>>>,
-    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
-    on_navigate: impl Fn() + Copy + Send + Sync + 'static,
-) -> impl IntoView {
-    let href = move || match selected_device.get() {
-        DeviceFilter::Remote(id)
-            if machines.with(|m| {
-                m.as_ref()
-                    .and_then(|r| r.as_ref().ok())
-                    .is_some_and(|list| list.machines.iter().any(|row| row.id == id))
-            }) =>
-        {
-            format!("/machines/{id}/agents")
-        }
-        _ => "/agents".to_owned(),
-    };
-    let is_selected = move || {
-        let path = route_path();
-        path == "/agents" || (path.starts_with("/machines/") && path.ends_with("/agents"))
-    };
-    let counts = Memo::new(move |_| {
+) -> Memo<(usize, usize, usize)> {
+    Memo::new(move |_| {
         let filter = selected_device.get();
         let paired = machines.with(|m| {
             m.as_ref()
@@ -182,17 +164,14 @@ pub(super) fn agents_nav_item(
         };
         match filter {
             DeviceFilter::Remote(id) => {
-                let total = paired
-                    .iter()
-                    .find(|m| m.id == id)
-                    .map_or(0, |m| {
-                        let visible = m.agents.iter().filter(|a| !a.hidden).count();
-                        if visible > 0 {
-                            visible
-                        } else {
-                            m.agent_count.unwrap_or(0)
-                        }
-                    });
+                let total = paired.iter().find(|m| m.id == id).map_or(0, |m| {
+                    let visible = m.agents.iter().filter(|a| !a.hidden).count();
+                    if visible > 0 {
+                        visible
+                    } else {
+                        m.agent_count.unwrap_or(0)
+                    }
+                });
                 (0usize, total, 0usize)
             }
             DeviceFilter::ThisDevice => local_counts(),
@@ -209,18 +188,69 @@ pub(super) fn agents_nav_item(
                 (active, total, needs_you)
             }
         }
-    });
+    })
+}
+
+/// Compact live indicator shown before the chevron when the bottom `Workspace` group is folded.
+pub(super) fn workspace_folded_meta(
+    automation_open: RwSignal<bool>,
+    counts: Memo<(usize, usize, usize)>,
+) -> impl IntoView {
+    move || {
+        if automation_open.get() {
+            return None;
+        }
+        let (active, _, needs_you) = counts.get();
+        (active > 0 || needs_you > 0).then(|| {
+            view! {
+                <span class="sidebar__automation-folded-meta">
+                    {(active > 0).then(|| view! {
+                        <span class="sidebar__agents-nav-count is-active">{format!("{active} active")}</span>
+                    })}
+                    {(needs_you > 0).then(|| view! {
+                        <span class="k-badge is-warn sidebar__agents-nav-alert">"Needs you"</span>
+                    })}
+                </span>
+            }
+        })
+    }
+}
+
+/// `Agents` navigation row placed first inside the bottom `Workspace` section.
+pub(super) fn agents_nav_item(
+    selected_device: RwSignal<DeviceFilter>,
+    machines: RwSignal<Option<Result<Machines, String>>>,
+    counts: Memo<(usize, usize, usize)>,
+    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
+    on_navigate: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let href = move || match selected_device.get() {
+        DeviceFilter::Remote(id)
+            if machines.with(|m| {
+                m.as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .is_some_and(|list| list.machines.iter().any(|row| row.id == id))
+            }) =>
+        {
+            format!("/machines/{id}/agents")
+        }
+        _ => "/agents".to_owned(),
+    };
+    let is_selected = move || {
+        let path = route_path();
+        path == "/agents" || (path.starts_with("/machines/") && path.ends_with("/agents"))
+    };
     view! {
         <a class="sidebar__agents-nav" class:is-selected=is_selected
             href=href
             aria-current=move || is_selected().then_some("page")
             on:click=move |_| on_navigate()>
             <span class="sidebar__agents-nav-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="7.5" height="7.5" rx="2" />
-                    <rect x="13.5" y="3" width="7.5" height="7.5" rx="2" />
-                    <rect x="3" y="13.5" width="7.5" height="7.5" rx="2" />
-                    <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" />
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
                 </svg>
             </span>
             <span class="sidebar__agents-nav-label">"Agents"</span>

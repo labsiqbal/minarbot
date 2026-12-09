@@ -1,6 +1,9 @@
 use super::{
     phone::PhonePage,
-    sidebar_rows::{agents_nav_item, device_switcher, project_rows, vulpine_brand_crest},
+    sidebar_rows::{
+        agent_counts, agents_nav_item, device_switcher, project_rows, vulpine_brand_crest,
+        workspace_folded_meta,
+    },
     *,
 };
 
@@ -522,6 +525,7 @@ pub(crate) fn WorkspaceShell(
     };
     let (update_capsule, update_dialog, is_nightly) = crate::system::updates::workspace();
     let add_machine_href = move || settings_link("/settings/machines");
+    let agent_counts = agent_counts(selected_device, directory, summaries, pending, machines);
     view! {
         <div class="app bs-root leptos-workspace" class:is-sidebar-collapsed=hidden class:is-welcome=welcome
             data-phone-page=move || phone_page.get().name()>
@@ -595,10 +599,6 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=online on:change=move |event| online.set(event_target_checked(&event)) />"Only online"</label>
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
-                    {agents_nav_item(selected_device, directory, summaries, pending, machines, route_path, move || {
-                        narrow_open.set(false);
-                        phone_projects.set(false);
-                    })}
                     <div class="sidebar__scroll">
                         <details id="workspace-panel-projects" class="sidebar__section" open>
                             <summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
@@ -616,14 +616,22 @@ pub(crate) fn WorkspaceShell(
                         </details>
                     </div>
                 </div></div>
-                <nav class="sidebar__automation" aria-label="Automation" class:is-folded=move || !automation_open.get()>
+                <nav class="sidebar__automation" aria-label="Workspace" class:is-folded=move || !automation_open.get()>
                     <button type="button" class="sidebar__automation-head" aria-controls="sidebar-automation-links"
                         aria-expanded=move || automation_open.get().to_string()
-                        aria-label=move || if automation_open.get() { "Hide automation" } else { "Show automation" }
+                        aria-label=move || if automation_open.get() { "Hide workspace" } else { "Show workspace" }
                         on:click=move |_| toggle_automation()>
-                        "Automation"<crate::connection_ui::Icon name="chevron-down" />
+                        <span class="sidebar__automation-title">"Workspace"</span>
+                        <span class="sidebar__automation-head-end">
+                            {workspace_folded_meta(automation_open, agent_counts)}
+                            <crate::connection_ui::Icon name="chevron-down" />
+                        </span>
                     </button>
                     <div class="sidebar__automation-links" id="sidebar-automation-links" hidden=move || !automation_open.get()>
+                        {agents_nav_item(selected_device, machines, agent_counts, route_path, move || {
+                            narrow_open.set(false);
+                            phone_projects.set(false);
+                        })}
                         {automation_link("/routines", "Routines", icons.routines)}
                         {automation_link("/workflows", "Workflows", icons.workflows)}
                         {automation_link("/calendar", "Automation calendar", icons.calendar)}
