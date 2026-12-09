@@ -15,6 +15,8 @@ mod swarm_graph;
 mod swarm_graph_layout;
 mod swarm_network;
 mod swarm_overview;
+mod swarm_overview_preview;
+mod swarm_rich_text;
 mod swarm_workers;
 
 use super::*;

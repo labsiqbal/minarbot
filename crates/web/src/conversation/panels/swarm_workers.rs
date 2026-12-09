@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::delegations::open_workspace_file;
 use super::swarm_api::{SwarmDetailResponse, SwarmWorker};
 use super::swarm_data::{avatar_hue_class, avatar_initial, file_basename};
+use super::swarm_rich_text::render_rich_message_clamped;
 use crate::conversation::*;
 
 pub(super) fn view(
@@ -12,6 +13,7 @@ pub(super) fn view(
 ) -> impl IntoView {
     let stopping = RwSignal::new(HashSet::<String>::new());
     let stop_error = RwSignal::new(None::<String>);
+    let expanded_briefs = RwSignal::new(HashSet::<String>::new());
     let icons = use_context::<Icons>().unwrap_or_default();
     let file_icon = StoredValue::new(icons.file);
 
@@ -24,7 +26,9 @@ pub(super) fn view(
             set.insert(key.clone());
         });
         stop_error.set(None);
-        let url = chat.api(&format!("/api/swarms/{swarm_id}/workers/{worker_name}/stop"));
+        let url = chat.api(&format!(
+            "/api/swarms/{swarm_id}/workers/{worker_name}/stop"
+        ));
         leptos::task::spawn_local(async move {
             let result = crate::api::post::<Value>(&url, &serde_json::json!({})).await;
             let _ = stopping.try_update(|set| {
@@ -55,6 +59,7 @@ pub(super) fn view(
                 let can_stop = data.supports_stop();
                 let swarm_id = data.swarm.id.clone();
                 let workspace_root = data.swarm.workspace_root.clone();
+                let known_members = data.participant_keys();
                 let coord_name = data.swarm.coordinator_label();
                 let coord_initial = avatar_initial(&coord_name);
                 let coord_hue = avatar_hue_class(&coord_name);
@@ -86,6 +91,8 @@ pub(super) fn view(
                 let all_key = format!("{swarm_id}:all");
                 let stop_all_id = swarm_id.clone();
                 let f_icon = file_icon.get_value();
+                let goal_trimmed = data.swarm.goal.trim().to_owned();
+                let goal_long = goal_trimmed.chars().count() > 260 || goal_trimmed.lines().count() > 4;
 
                 view! {
                     <div class="swarm-workers__bar">
@@ -122,10 +129,38 @@ pub(super) fn view(
                                 </div>
                             </div>
                         </div>
-                        {(!data.swarm.goal.trim().is_empty()).then(|| {
-                            let goal = data.swarm.goal.clone();
-                            let title = goal.clone();
-                            view! { <p class="swarm-agent__task" title=title>{goal}</p> }
+                        {(!goal_trimmed.is_empty()).then(|| {
+                            let clamp_sig = goal_long.then(|| {
+                                Signal::derive(move || !expanded_briefs.with(|s| s.contains("__coordinator__")))
+                            });
+                            view! {
+                                <div class="swarm-worker-card__brief">
+                                    {render_rich_message_clamped(
+                                        Some(chat),
+                                        &goal_trimmed,
+                                        Some(&known_members),
+                                        &workspace_root,
+                                        clamp_sig,
+                                    )}
+                                    {goal_long.then(|| view! {
+                                        <button type="button" class="swarm-board-row__more"
+                                            aria-expanded=move || expanded_briefs.with(|s| s.contains("__coordinator__")).to_string()
+                                            on:click=move |_| {
+                                                expanded_briefs.update(|s| {
+                                                    if !s.remove("__coordinator__") {
+                                                        s.insert("__coordinator__".into());
+                                                    }
+                                                });
+                                            }>
+                                            {move || if expanded_briefs.with(|s| s.contains("__coordinator__")) {
+                                                "Show less"
+                                            } else {
+                                                "Show more"
+                                            }}
+                                        </button>
+                                    })}
+                                </div>
+                            }
                         })}
                         <div class="swarm-agent__foot">
                             <span>{format!("{coord_posts} board {} · {} total events", if coord_posts == 1 { "post" } else { "posts" }, data.events.len())}</span>
@@ -139,7 +174,7 @@ pub(super) fn view(
                         let cards: Vec<(SwarmWorker, Option<String>)> = data
                             .workers
                             .iter()
-                            .take(20)
+                            .take(24)
                             .map(|w| (w.clone(), data.peer_parent_for(w, &inferred_parents)))
                             .collect();
                         view! {
@@ -149,10 +184,12 @@ pub(super) fn view(
                                         chat,
                                         swarm_id.clone(),
                                         workspace_root.clone(),
+                                        known_members.clone(),
                                         can_stop,
                                         worker,
                                         peer_parent,
                                         stopping,
+                                        expanded_briefs,
                                         trigger_stop,
                                         f_icon.clone(),
                                     )
@@ -171,10 +208,12 @@ fn worker_card(
     chat: Chat,
     swarm_id: String,
     workspace_root: String,
+    known_members: HashSet<String>,
     can_stop: bool,
     worker: SwarmWorker,
     peer_parent: Option<String>,
     stopping: RwSignal<HashSet<String>>,
+    expanded_briefs: RwSignal<HashSet<String>>,
     trigger_stop: impl Fn(String, String) + Copy + 'static,
     file_icon: String,
 ) -> impl IntoView {
@@ -194,8 +233,12 @@ fn worker_card(
     let stop_key = format!("{swarm_id}:{}", worker.name);
     let stop_key_label = stop_key.clone();
     let worker_name_for_stop = worker.name.clone();
+    let brief_key = worker.name.clone();
     let files = worker.clean_files(&workspace_root);
-    let seq_meta = format!("read #{} · post #{}", worker.last_read_seq, worker.last_post_seq);
+    let seq_meta = format!(
+        "read #{} · post #{}",
+        worker.last_read_seq, worker.last_post_seq
+    );
 
     view! {
         <article class="swarm-agent swarm-worker-card" class:is-attention=status == super::swarm_api::WorkerStatus::Failed>
@@ -246,8 +289,43 @@ fn worker_card(
             </div>
 
             {worker.brief.filter(|b| !b.trim().is_empty()).map(|brief| {
-                let title = brief.clone();
-                view! { <p class="swarm-agent__task" title=title>{brief}</p> }
+                let is_long = brief.chars().count() > 260 || brief.lines().count() > 4;
+                let key_check = brief_key.clone();
+                let key_aria = brief_key.clone();
+                let key_toggle = brief_key.clone();
+                let key_label = brief_key;
+                let clamp_sig = is_long.then(|| {
+                    Signal::derive(move || !expanded_briefs.with(|s| s.contains(&key_check)))
+                });
+                view! {
+                    <div class="swarm-worker-card__brief">
+                        {render_rich_message_clamped(
+                            Some(chat),
+                            &brief,
+                            Some(&known_members),
+                            &workspace_root,
+                            clamp_sig,
+                        )}
+                        {is_long.then(|| view! {
+                            <button type="button" class="swarm-board-row__more"
+                                aria-expanded=move || expanded_briefs.with(|s| s.contains(&key_aria)).to_string()
+                                on:click=move |_| {
+                                    let k = key_toggle.clone();
+                                    expanded_briefs.update(|s| {
+                                        if !s.remove(&k) {
+                                            s.insert(k);
+                                        }
+                                    });
+                                }>
+                                {move || if expanded_briefs.with(|s| s.contains(&key_label)) {
+                                    "Show less"
+                                } else {
+                                    "Show more"
+                                }}
+                            </button>
+                        })}
+                    </div>
+                }
             })}
 
             {worker.error.filter(|e| !e.trim().is_empty()).map(|err| view! {
