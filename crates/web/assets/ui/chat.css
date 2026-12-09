@@ -452,5 +452,9 @@
 .timeline-step__state[data-state="failed"] { background: var(--color-danger-bg); color: var(--color-danger-text); }
 .timeline-step__state[data-state="warn"] { background: var(--color-warn-bg); color: var(--color-warn-text); }
 .timeline-step__state[data-state="running"] { background: var(--color-brand-soft); color: var(--color-brand); }
+.timeline-step__dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; align-self: center; background: var(--color-border-primary); }
+.timeline-step__dot[data-state="ok"] { background: var(--color-success, #38a169); opacity: 0.75; }
+.timeline-step__dot[data-state="warn"] { background: var(--color-warn-text); }
+.timeline-step__dot[data-state="running"] { background: var(--color-brand); }
 .copy-action-btn.is-copied { color: var(--color-brand); }
 .copy-feedback { font-size: 11px; line-height: 16px; color: var(--color-brand); font-weight: 500; }

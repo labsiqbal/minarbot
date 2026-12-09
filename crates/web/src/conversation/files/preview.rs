@@ -58,11 +58,7 @@ pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
                 .map_or_else(|| name.get_value(), |value| value.name.clone())
         })
     };
-    let download_title = if workspace {
-        "Download original file"
-    } else {
-        "Download original. Preview removes scripts, forms, links and external resources."
-    };
+    let download_title = "Download original file";
     let icons = use_context::<Icons>().unwrap_or_default();
     view! {
         <div class="right-panel__preview-shell"><section class="k-section right-panel__preview-section">
@@ -105,31 +101,59 @@ fn image_preview(path: String, name: String) -> impl IntoView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HtmlViewMode {
+    Preview,
+    Sanitized,
+    Source,
+}
+
 pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
     let data = RwSignal::new(None::<Result<Value, String>>);
     let refresh = RwSignal::new(0_u32);
-    let show_source = RwSignal::new(false);
+    let mode = RwSignal::new(HtmlViewMode::Preview);
     let is_workspace = path.contains("/workspace/file?");
-    let request = url(&path, &[("preview", "html")]);
-    let render = url(&path, &[("preview", "render")]);
+    let html_check = url(&path, &[("preview", "html")]);
+    let interactive_check = url(&path, &[("preview", "interactive_meta")]);
+    let sanitized_render = url(&path, &[("preview", "render")]);
+    let interactive_render = if is_workspace {
+        sanitized_render.clone()
+    } else {
+        url(&path, &[("preview", "interactive")])
+    };
     let source_path = StoredValue::new(path);
     let file_name = StoredValue::new(name.clone());
-    watch(move || request.clone(), refresh, data);
+    watch(
+        move || match mode.get() {
+            HtmlViewMode::Source => String::new(),
+            HtmlViewMode::Preview if !is_workspace => interactive_check.clone(),
+            HtmlViewMode::Preview | HtmlViewMode::Sanitized => html_check.clone(),
+        },
+        refresh,
+        data,
+    );
     let label = format!("Preview {name}");
     view! {
         <div class="k-stack bs-root right-panel__html-host">
             <div class="right-panel__html-toolbar">
                 <div class="right-panel__segmented" role="group" aria-label="HTML view mode">
                     <button type="button" class="k-btn k-btn--sm"
-                        class:k-btn--primary=move || !show_source.get()
-                        class:k-btn--secondary=move || show_source.get()
-                        aria-pressed=move || (!show_source.get()).to_string()
-                        on:click=move |_| show_source.set(false)>"Preview"</button>
+                        class:k-btn--primary=move || mode.get() == HtmlViewMode::Preview
+                        class:k-btn--secondary=move || mode.get() != HtmlViewMode::Preview
+                        aria-pressed=move || (mode.get() == HtmlViewMode::Preview).to_string()
+                        on:click=move |_| mode.set(HtmlViewMode::Preview)>"Preview"</button>
+                    {(!is_workspace).then(|| view! {
+                        <button type="button" class="k-btn k-btn--sm"
+                            class:k-btn--primary=move || mode.get() == HtmlViewMode::Sanitized
+                            class:k-btn--secondary=move || mode.get() != HtmlViewMode::Sanitized
+                            aria-pressed=move || (mode.get() == HtmlViewMode::Sanitized).to_string()
+                            on:click=move |_| mode.set(HtmlViewMode::Sanitized)>"Sanitized"</button>
+                    })}
                     <button type="button" class="k-btn k-btn--sm"
-                        class:k-btn--primary=move || show_source.get()
-                        class:k-btn--secondary=move || !show_source.get()
-                        aria-pressed=move || show_source.get().to_string()
-                        on:click=move |_| show_source.set(true)>"Source"</button>
+                        class:k-btn--primary=move || mode.get() == HtmlViewMode::Source
+                        class:k-btn--secondary=move || mode.get() != HtmlViewMode::Source
+                        aria-pressed=move || (mode.get() == HtmlViewMode::Source).to_string()
+                        on:click=move |_| mode.set(HtmlViewMode::Source)>"Source"</button>
                 </div>
                 <button
                     type="button"
@@ -148,13 +172,14 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                 </button>
             </div>
             <section class="k-stack right-panel__html-stage" aria-label=label>
-                {move || if show_source.get() {
-                    let _ = refresh.get();
-                    text_preview(source_path.get_value(), file_name.get_value(), true).into_any()
-                } else {
-                    match data.get() {
-                        Some(Ok(_)) if is_workspace => {
-                            let render_src = render.clone();
+                {move || match mode.get() {
+                    HtmlViewMode::Source => {
+                        let _ = refresh.get();
+                        text_preview(source_path.get_value(), file_name.get_value(), true).into_any()
+                    }
+                    HtmlViewMode::Preview => match data.get() {
+                        Some(Ok(_)) => {
+                            let render_src = interactive_render.clone();
                             view! {
                                 {move || {
                                     let _ = refresh.get();
@@ -170,10 +195,14 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                                 }}
                             }.into_any()
                         }
+                        Some(Err(message)) => retry(message, refresh).into_any(),
+                        None => view! { <p role="status">"Loading preview..."</p> }.into_any(),
+                    },
+                    HtmlViewMode::Sanitized => match data.get() {
                         Some(Ok(_)) => {
-                            let render_src = render.clone();
+                            let render_src = sanitized_render.clone();
                             view! {
-                                <p class="k-field__hint">"Sanitized preview — scripts, forms, and external assets are stripped. Switch to Source to read raw HTML."</p>
+                                <p class="k-field__hint">"Sanitized preview — scripts, forms, and external assets are stripped. Switch to Preview for interactive sandbox or Source to read raw HTML."</p>
                                 {move || {
                                     let _ = refresh.get();
                                     view! {
@@ -190,7 +219,7 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                         }
                         Some(Err(message)) => retry(message, refresh).into_any(),
                         None => view! { <p role="status">"Loading preview..."</p> }.into_any(),
-                    }
+                    },
                 }}
             </section>
         </div>

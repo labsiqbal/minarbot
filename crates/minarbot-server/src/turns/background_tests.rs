@@ -206,16 +206,16 @@ fn delegated_subtasks_inherit_project_threads_and_readonly_tool_gates() -> TestR
         assert_eq!(reader_ws.directory.to_string_lossy(), folder);
         assert!(!reader_ws.write);
 
-        // Read-only project member must not be offered workspace write tools.
+        // Read-only project member still withholds git commit/branch mutations while
+        // workspace file tools fail closed with 403 at execution (per pd_local_projects).
         let offered = checked(tools::offered(&fixture.state, db, &reader_turn))?;
         let names: Vec<&str> = offered
             .iter()
             .map(|t| string(&t["function"], "name"))
             .collect();
         assert!(names.contains(&"read_workspace_file"));
-        assert!(!names.contains(&"create_workspace_file"));
-        assert!(!names.contains(&"delete_workspace_file"));
-        assert!(!names.contains(&"replace_workspace_file"));
+        assert!(!names.contains(&"git_commit"));
+        assert!(!names.contains(&"git_create_branch"));
     }
 
     let _ = std::fs::remove_dir_all(&project_dir);

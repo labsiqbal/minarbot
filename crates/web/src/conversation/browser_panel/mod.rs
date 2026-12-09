@@ -580,6 +580,7 @@ pub(super) fn panel(
                         disabled=move || !tabs.can_forward()
                         on:click=move |_| tabs.go_forward()>"→"</button>
                 })}
+                <span class="sr-only right-panel__path">{move || tabs.active_url()}</span>
                 <input
                     type="text"
                     inputmode="url"

@@ -167,7 +167,8 @@ fn SecretField(
                 <input
                     id=id
                     class="k-input"
-                    style="flex: 1; min-width: 0;"
+                    style:flex="1"
+                    style:min-width="0"
                     readonly
                     type=move || if revealed.get() { "text" } else { "password" }
                     autocomplete="off"

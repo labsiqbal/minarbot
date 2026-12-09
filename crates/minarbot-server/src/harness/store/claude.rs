@@ -365,6 +365,7 @@ async fn control_request(
 
 /// Resets per-message Claude block tracking when a new assistant message starts.
 fn begin_claude_message(stream: &mut Stream, raw_id: &str) {
+    stream.snapshot.enable_tail_join();
     stream.claude_message = if raw_id.is_empty() {
         stream.claude_message_seq += 1;
         format!("claude-msg-{}", stream.claude_message_seq)

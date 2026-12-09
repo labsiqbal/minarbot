@@ -224,7 +224,7 @@ pub(super) fn Graph(
         <p id=help.clone() class="k-field__hint">{if moved.is_some() {
             "Drag nodes to position them. With a keyboard, focus a node and press Alt and an arrow key. Enter opens settings."
         } else { "Graph version when the run started. Status shows the last attempt for each step. Choose a node to see its details." }}</p>
-        <div class="workflow-graph" style="max-width: 100%; overflow-x: auto;" node_ref=viewport role="region" aria-label="Workflow graph, scroll to see all steps" tabindex="0">
+        <div class="workflow-graph" style:max-width="100%" style:overflow-x="auto" node_ref=viewport role="region" aria-label="Workflow graph, scroll to see all steps" tabindex="0">
             <div class="workflow-graph-content" style:width=move || format!("{}px",size().0) style:height=move || format!("{}px",size().1)>
                 <svg width=move || size().0 height=move || size().1 aria-hidden="true">
                     <defs><marker id=marker markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">

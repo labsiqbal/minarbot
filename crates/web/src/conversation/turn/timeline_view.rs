@@ -141,8 +141,14 @@ pub(super) fn render_timeline_scoped(
                                                                 <span class="timeline-step__summary" title=full>{summary}</span>
                                                             }
                                                         })}
-                                                        {state.map(|state| view! {
-                                                            <span class="timeline-step__state" data-state=state_kind>{state}</span>
+                                                        {state.map(|state| if matches!(state, "Failed" | "Declined" | "Interrupted" | "Stopped") {
+                                                            view! {
+                                                                <span class="timeline-step__state" data-state=state_kind>{format!(" {state}")}</span>
+                                                            }.into_any()
+                                                        } else {
+                                                            view! {
+                                                                <span class="timeline-step__dot" data-state=state_kind title=state aria-hidden="true"></span>
+                                                            }.into_any()
                                                         })}
                                                     </li>
                                                 }

@@ -16,6 +16,8 @@ pub struct Snapshot {
     closed: bool,
     private: bool,
     pruned: bool,
+    join_tail: bool,
+    pass_floor: usize,
 }
 impl Snapshot {
     pub fn new(state: &AppState, call: i64, turn: &str, secrets: Vec<String>) -> Self {
@@ -31,11 +33,19 @@ impl Snapshot {
             closed: false,
             private: false,
             pruned: false,
+            join_tail: false,
+            pass_floor: 0,
         }
     }
     pub fn private(mut self, private: bool) -> Self {
         self.private = private;
         self
+    }
+    pub fn enable_tail_join(&mut self) {
+        self.join_tail = true;
+    }
+    pub fn mark_pass_boundary(&mut self) {
+        self.pass_floor = self.segments.len();
     }
     pub fn current(&self) -> &str {
         self.segments
@@ -221,13 +231,27 @@ impl Snapshot {
         Ok(())
     }
     pub fn finish(mut self) -> Result<String> {
+        if !self.join_tail {
+            let text = self.current().to_owned();
+            if text.trim().is_empty() {
+                return Err(error(502,"Agent engine returned no complete text answer. Check workspace changes before retrying."));
+            }
+            if let Some(last) = self.segments.last_mut() {
+                last["final"] = json!(1);
+                self.dirty.insert(self.segments.len() - 1);
+            }
+            self.flush()?;
+            self.closed = true;
+            return Ok(redact(&text, &self.secrets, false));
+        }
         let first_tail = self
             .segments
             .iter()
             .rposition(|s| s["kind"] != "text")
             .map(|i| i + 1)
-            .unwrap_or(0);
-        let tail: Vec<&str> = self.segments[first_tail..]
+            .unwrap_or(0)
+            .max(self.pass_floor);
+        let mut tail: Vec<&str> = self.segments[first_tail..]
             .iter()
             .map(|s| string(s, "text"))
             .filter(|t| !t.trim().is_empty())
@@ -235,6 +259,7 @@ impl Snapshot {
         if tail.is_empty() {
             return Err(error(502,"Agent engine returned no complete text answer. Check workspace changes before retrying."));
         }
+        tail.dedup_by(|a, b| a.trim() == b.trim());
         let text = if tail.len() == 1 {
             tail[0].to_owned()
         } else {
@@ -434,6 +459,7 @@ mod tests {
     ) -> crate::db::Result<()> {
         let (_scratch, state) = fixture()?;
         let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
+        writer.enable_tail_join();
         writer
             .text("Checking files.", Some("msg_1:text-0"), false)
             .map_err(|e| e.message)?;

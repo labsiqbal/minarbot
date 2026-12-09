@@ -307,8 +307,8 @@ pub(super) fn Editor(
                     <kit::Button label=kit::text("Load latest version") on_click=load />
                 })>"Draft is from an older revision. Load the latest version before saving."</kit::Alert>
             </Show>
-            <form id="workflow-editor" class="k-fieldset" style="min-width: 0;" on:submit=submit>
-                <fieldset class="k-fieldset" style="min-width: 0;" disabled=action_state>
+            <form id="workflow-editor" class="k-fieldset" style:min-width="0" on:submit=submit>
+                <fieldset class="k-fieldset" style:min-width="0" disabled=action_state>
                     <kit::Field id="workflow-name" label="Workflow name"><input id="workflow-name" class="k-input" maxlength="80" required
                         prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></kit::Field>
                     <Show when=move || graph.with(|graph| graph.get("trigger").is_some())>

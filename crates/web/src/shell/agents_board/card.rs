@@ -387,6 +387,10 @@ pub(super) fn render_card(
         .collect();
 
     let name_for_face = agent.name.clone();
+    let identity_label = match &machine_name {
+        Some(machine) if !machine.is_empty() => format!("{} on {machine}", agent.name),
+        _ => agent.name.clone(),
+    };
     let device_badge = show_device_tag.then_some(machine_name).flatten();
 
     view! {
@@ -403,7 +407,7 @@ pub(super) fn render_card(
                 </div>
                 <div class="agent-card__menu">{actions}</div>
             </div>
-            <a class="agent-card__identity" href=chat_href>
+            <a class="agent-card__identity" href=chat_href aria-label=identity_label>
                 <span class="agent-card__mascot">
                     {if let Some(src) = avatar_src {
                         view! { <img class="agent-card__avatar" src=src alt="" /> }.into_any()

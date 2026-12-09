@@ -219,6 +219,7 @@ async fn prompts(
         };
         if pass == 0 {
             if let Some(reason) = reminder(state, turn, profile, phase)? {
+                stream.snapshot.mark_pass_boundary();
                 prompt = reason;
                 continue;
             }
