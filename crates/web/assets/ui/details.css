@@ -1,6 +1,6 @@
-/* ---------- details panel, 360px: the bot's computer leads ---------- */
+/* ---------- details panel, 380px default (resizable): the bot's computer leads ---------- */
 .details {
-  position: relative; display: flex; flex-direction: column; width: 360px; flex-shrink: 0; height: 100%;
+  position: relative; display: flex; flex-direction: column; width: var(--details-width, 380px); max-width: none; flex-shrink: 0; height: 100%;
   background: var(--color-bg-chrome); border-left: 0.5px solid var(--color-border-tertiary);
   animation: slideIn 200ms var(--ease-out);
 }

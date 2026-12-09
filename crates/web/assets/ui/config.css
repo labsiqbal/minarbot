@@ -14,7 +14,7 @@
 .app-settings__heading { padding: 0 10px 8px; font-size: 13px; font-weight: 600; line-height: 18px; color: var(--color-text-tertiary); }
 .app-settings__main { position: relative; flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--color-bg-pane); }
 .app-settings__close { position: absolute; top: 14px; right: 16px; }
-.app-settings__page { display: flex; flex-direction: column; gap: 28px; max-width: 680px; margin: 0 auto; padding: 48px 32px 64px; }
+.app-settings__page { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: var(--settings-content-max, 1080px); margin: 0 auto; padding: 48px 32px 64px; }
 .app-settings__page:focus { outline: none; }
 
 @media (max-width: 760px) {
@@ -44,7 +44,8 @@
 .app-settings__group h2 { margin: 0; padding: 8px 10px 4px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--color-text-tertiary); }
 .app-settings__group .cfg-nav__item { width: 100%; height: 32px; min-height: 32px; margin: 0; padding: 0 10px; text-align: left; }
 .app-settings .app-settings__close { position: absolute; z-index: 1; top: 12px; right: 16px; width: 40px; height: 40px; }
-.app-settings__page { margin: 0; max-width: 864px; padding: 40px 32px 64px; }
+.app-settings__page { width: 100%; margin: 0 auto; max-width: var(--settings-content-max, 1080px); padding: 40px 32px 64px; }
+.app-settings__page .machines-page { max-width: 100%; }
 .app-settings__page--preferences .k-page { gap: 24px; }
 .app-settings__page--preferences .k-page-head { padding-right: 0; }
 .app-settings__page--preferences .k-section { gap: 12px; }
@@ -59,7 +60,6 @@
 .settings-fact { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
 @media (max-width: 1100px) {
   .app-settings__page { padding: 24px 24px 48px; }
-  .app-settings__page--preferences { max-width: 848px; }
 }
 .app-settings__page--preferences .k-switch::after { content: ''; position: absolute; inset: -10px -3px; }
 .app-settings__page--preferences .k-choice { display: flex; flex-wrap: wrap; }
@@ -96,6 +96,8 @@
   .app-settings__page--preferences .k-row:has(.k-choice) { flex-direction: column; align-items: stretch; }
   .app-settings__page--preferences .k-row:has(.k-choice) .k-row__main { flex-basis: auto; }
   .app-settings__page--preferences .k-row:has(.k-choice) .k-row__trailing { margin-left: 0; justify-content: flex-start; }
+  .app-settings__page--preferences .k-row:has(.k-btn) { flex-wrap: wrap; }
+  .app-settings__page--preferences .k-row:has(.k-btn) .k-row__main { flex-basis: 160px; }
 }
 .agent-model-options { display: flex; flex-direction: column; gap: 12px; }
 .agent-model-options h3 { margin: 0; color: var(--color-text-tertiary); font-size: 12px; font-weight: 500; line-height: 16px; text-transform: uppercase; }

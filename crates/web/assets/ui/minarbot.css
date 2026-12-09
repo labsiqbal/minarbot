@@ -122,7 +122,7 @@
 .turn-controls:empty { display: none; }
 .turn-task-controls { display: contents; }
 .turn-task-controls > .k-collapsible { max-width: 100%; }
-.turn-extras { width: 100%; max-width: 760px; font-size: 13px; overflow-wrap: anywhere; }
+.turn-extras { width: 100%; max-width: 100%; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .turn-extras:empty { display: none; }
 .turn-extras > * { max-width: 100%; }
 
@@ -146,8 +146,10 @@
 /* ---------- pages hosting legacy panels ---------- */
 .page-view { min-width: 0; }
 .page-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.page { max-width: 760px; margin: 0 auto; padding: 24px 32px 64px; }
+.page { max-width: var(--settings-content-max, 1080px); margin: 0 auto; padding: 24px 32px 64px; }
 .page.is-wide { max-width: 1120px; }
+:root[data-content-width='wide'] .page.is-wide { max-width: 1320px; }
+:root[data-content-width='full'] .page.is-wide { max-width: 100%; }
 .page .chat-row { height: min(720px, 75vh); margin-top: 16px; border: 0.5px solid var(--color-border-secondary); border-radius: 16px; overflow: hidden; }
 .page .chat { min-width: 0; }
 

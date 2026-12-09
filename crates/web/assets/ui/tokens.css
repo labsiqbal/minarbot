@@ -1,6 +1,10 @@
 /* Design tokens adapted from MIT-licensed code (see NOTICE). Light by default; dark via data-theme. */
 :root {
-  --chat-content-max-width: 736px;
+  --chat-content-max: 880px;
+  --settings-content-max: 1080px;
+  --chat-content-max-width: var(--chat-content-max);
+  --sidebar-width: 260px;
+  --details-width: 380px;
   --color-bg-chrome: #FCFCFC;
   --color-bg-sidebar: #F5F5F5;
   --color-bg-pane: #FFFFFF;
@@ -252,4 +256,22 @@
   --color-border-focus: #7F85F5;
   color-scheme: dark;
   }
+}
+
+/* ---------- content width presets (Settings -> Appearance -> Window width) ---------- */
+:root[data-content-width='compact'] {
+  --chat-content-max: 720px;
+  --settings-content-max: 880px;
+}
+:root[data-content-width='comfortable'] {
+  --chat-content-max: 880px;
+  --settings-content-max: 1080px;
+}
+:root[data-content-width='wide'] {
+  --chat-content-max: 1140px;
+  --settings-content-max: 1320px;
+}
+:root[data-content-width='full'] {
+  --chat-content-max: 100%;
+  --settings-content-max: 100%;
 }
