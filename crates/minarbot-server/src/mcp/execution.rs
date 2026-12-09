@@ -307,10 +307,16 @@ fn content(v: &Value, token: &str) -> Result<(Value, Vec<File>)> {
             resource["uri"].as_str().map(str::to_owned),
         ));
     }
-    Ok((
-        json!({"content":text,"files":[],"structuredContent":connections::redact(&v["structuredContent"],token),"isError":v["isError"]==true,"omitted":omitted}),
-        files,
-    ))
+    let mut out = json!({
+        "content": text,
+        "files": [],
+        "isError": v["isError"] == true,
+        "omitted": omitted,
+    });
+    if v["structuredContent"].is_object() {
+        out["structuredContent"] = connections::redact(&v["structuredContent"], token);
+    }
+    Ok((out, files))
 }
 
 #[cfg(test)]
@@ -371,6 +377,12 @@ mod tests {
             )?;
             assert_eq!(files[0].2, "mcp-1.bin");
         }
+        assert!(result.get("structuredContent").is_none());
+        let (with_obj, _) = content(
+            &json!({"content":[{"type":"text","text":"ok"}],"structuredContent":{"secret":"val"}}),
+            "secret",
+        )?;
+        assert_eq!(with_obj["structuredContent"], json!({"[REDACTED]": "val"}));
         Ok(())
     }
 }

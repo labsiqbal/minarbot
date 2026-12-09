@@ -536,10 +536,10 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
 fn reply(id: &Value, result: Result<Value>) -> Response {
     let value = match result {
         Ok(value) if value["content"].is_array() => value,
-        Ok(value) => {
+        Ok(value) if value.is_object() => {
             json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
         }
-
+        Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}]}),
         Err(e) => {
             json!({"isError":true,"content":[{"type":"text","text":json!({"error":e.message,"status":e.status}).to_string()}]})
         }
