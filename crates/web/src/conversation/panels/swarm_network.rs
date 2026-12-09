@@ -4,12 +4,12 @@ use super::delegations::open_workspace_file;
 use super::swarm::CHEVRON_DOWN_ICON;
 use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse};
 use super::swarm_data::{avatar_initial, file_basename};
-use super::swarm_feed::render_rich_message_for;
 use super::swarm_files::compact_line;
 use super::swarm_gif_canvas::export_network_gif;
 use super::swarm_graph::{
     build_graph_scene, step_delay_ms, EdgeKind, GraphMode, GraphOptions, NodeStepState, PacingMode,
 };
+use super::swarm_rich_text::render_rich_message;
 use crate::conversation::*;
 
 const SKIP_BACK_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>"#;
@@ -673,7 +673,7 @@ pub(super) fn view(
                                     })}
                                     <span class="swarm-net-event__time">{format!("{clock} · {elapsed}")}</span>
                                 </div>
-                                {render_rich_message_for(&clean_text, &known_members)}
+                                {render_rich_message(Some(chat), &clean_text, Some(&known_members), &workspace_root)}
                                 {(!files.is_empty()).then(|| view! {
                                     <div class="swarm-handoff__files" aria-label="Event files">
                                         {files.into_iter().map(move |rel| {

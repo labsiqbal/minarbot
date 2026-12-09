@@ -1,10 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::delegations::open_workspace_file;
 use super::swarm::CHEVRON_DOWN_ICON;
-use super::swarm_api::{format_clock_ms, format_elapsed_ms, SwarmDetailResponse, SwarmEvent};
+use super::swarm_api::{format_clock_ms, SwarmDetailResponse, SwarmEvent};
 use super::swarm_data::{avatar_hue_class, avatar_initial, file_basename};
+use super::swarm_rich_text::{referenced_file_keys, render_rich_message_clamped};
 use crate::conversation::*;
+
+const SEARCH_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.6-3.6"/></svg>"#;
+const FUNNEL_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FeedFilter {
@@ -12,112 +16,6 @@ enum FeedFilter {
     Mentions,
     Broadcasts,
     Done,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum RichToken {
-    Plain(String),
-    Mention(String),
-    Broadcast(String),
-    Tag(String, &'static str),
-}
-
-#[cfg(test)]
-fn tokenize_feed_text(text: &str) -> Vec<RichToken> {
-    tokenize_feed_text_for(text, None)
-}
-
-pub(super) fn tokenize_feed_text_for(
-    text: &str,
-    known_members: Option<&HashSet<String>>,
-) -> Vec<RichToken> {
-    let mut out = Vec::new();
-    let mut plain = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-
-    let flush_plain = |plain: &mut String, out: &mut Vec<RichToken>| {
-        if !plain.is_empty() {
-            out.push(RichToken::Plain(std::mem::take(plain)));
-        }
-    };
-
-    while i < bytes.len() {
-        if bytes[i] == b'@' {
-            let prev_ok = i == 0
-                || (!bytes[i - 1].is_ascii_alphanumeric()
-                    && bytes[i - 1] != b'_'
-                    && bytes[i - 1] != b'-');
-            if prev_ok {
-                let start = i + 1;
-                let mut end = start;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric()
-                        || bytes[end] == b'-'
-                        || bytes[end] == b'_')
-                {
-                    end += 1;
-                }
-                if end > start {
-                    let name = &text[start..end];
-                    let is_all = name.eq_ignore_ascii_case("all");
-                    let is_known = known_members
-                        .is_none_or(|set| set.contains(&name.to_ascii_lowercase()));
-                    if is_all || is_known {
-                        flush_plain(&mut plain, &mut out);
-                        let token = &text[i..end];
-                        if is_all {
-                            out.push(RichToken::Broadcast(token.to_owned()));
-                        } else {
-                            out.push(RichToken::Mention(token.to_owned()));
-                        }
-                        i = end;
-                        continue;
-                    }
-                }
-            }
-        } else if bytes[i] == b'[' {
-            let rest = &text[i..];
-            let matched = [
-                ("[done]", "is-success"),
-                ("[failed]", "is-danger"),
-                ("[stopped]", "is-neutral"),
-                ("[waiting]", "is-warn"),
-            ]
-            .into_iter()
-            .find(|(pat, _)| {
-                rest.len() >= pat.len() && rest[..pat.len()].eq_ignore_ascii_case(pat)
-            });
-            if let Some((pat, tone)) = matched {
-                flush_plain(&mut plain, &mut out);
-                out.push(RichToken::Tag(rest[..pat.len()].to_owned(), tone));
-                i += pat.len();
-                continue;
-            }
-        }
-        let ch = text[i..].chars().next().unwrap_or(' ');
-        plain.push(ch);
-        i += ch.len_utf8();
-    }
-    flush_plain(&mut plain, &mut out);
-    out
-}
-
-pub(super) fn render_rich_message_for(
-    text: &str,
-    known_members: &HashSet<String>,
-) -> impl IntoView {
-    let tokens = tokenize_feed_text_for(text, Some(known_members));
-    view! {
-        <p class="swarm-feed__text">
-            {tokens.into_iter().map(|tok| match tok {
-                RichToken::Plain(s) => view! { <span>{s}</span> }.into_any(),
-                RichToken::Mention(s) => view! { <span class="swarm-mention">{s}</span> }.into_any(),
-                RichToken::Broadcast(s) => view! { <span class="swarm-mention is-all">{s}</span> }.into_any(),
-                RichToken::Tag(s, tone) => view! { <span class=format!("swarm-inline-tag {tone}")>{s}</span> }.into_any(),
-            }).collect_view()}
-        </p>
-    }
 }
 
 pub(super) fn view(
@@ -128,6 +26,8 @@ pub(super) fn view(
     let search = RwSignal::new(String::new());
     let member = RwSignal::new(String::new());
     let filter = RwSignal::new(FeedFilter::All);
+    let filters_open = RwSignal::new(false);
+    let expanded_seqs = RwSignal::new(HashSet::<u64>::new());
     let icons = use_context::<Icons>().unwrap_or_default();
     let file_icon = StoredValue::new(icons.file);
 
@@ -139,20 +39,36 @@ pub(super) fn view(
                 };
                 let events = data.sorted_events();
                 let coord_name = data.swarm.coordinator_label();
+                let coord_running = data.swarm.is_running();
                 let workspace_root = data.swarm.workspace_root.clone();
                 let known_members = data.participant_keys();
-                let first_ts = events.first().map_or(0, |e| e.created_at);
+
                 let mut members: Vec<(String, String)> = vec![
                     ("coordinator".into(), format!("{coord_name} (Lead)")),
                 ];
+                let mut status_dots: HashMap<String, &'static str> = HashMap::new();
+                let coord_dot = if coord_running {
+                    "swarm-status-dot is-working"
+                } else {
+                    "swarm-status-dot is-done"
+                };
+                status_dots.insert("coordinator".into(), coord_dot);
+                status_dots.insert(coord_name.to_ascii_lowercase(), coord_dot);
+
                 for worker in &data.workers {
+                    status_dots.insert(
+                        worker.name.trim().to_ascii_lowercase(),
+                        worker.status_kind().dot_class(),
+                    );
                     if !members.iter().any(|(k, _)| k.eq_ignore_ascii_case(&worker.name)) {
                         members.push((worker.name.clone(), worker.name.clone()));
                     }
                 }
+
                 let q = search.get().trim().to_ascii_lowercase();
                 let sel_member = member.get();
                 let active_filter = filter.get();
+                let has_active_filter = active_filter != FeedFilter::All || !sel_member.is_empty();
                 let total_events = events.len();
 
                 let filtered: Vec<SwarmEvent> = events
@@ -195,16 +111,50 @@ pub(super) fn view(
                 let f_icon = file_icon.get_value();
 
                 view! {
-                    <div class="swarm-feed__toolbar">
-                        <input
-                            type="search"
-                            class="k-input swarm-feed__search"
-                            placeholder="Filter board messages…"
+                    <div class="swarm-board-bar">
+                        <div class="swarm-board-search">
+                            <span class="swarm-icon swarm-board-search__icon" inner_html=SEARCH_ICON></span>
+                            <input
+                                type="search"
+                                class="swarm-board-search__input"
+                                placeholder="Search"
+                                aria-label="Search board messages"
+                                prop:value=move || search.get()
+                                on:input=move |ev| search.set(event_target_value(&ev))
+                            />
+                        </div>
+                        <button type="button" class="swarm-board-filter-btn"
+                            class:is-open=move || filters_open.get()
+                            class:has-filter=has_active_filter
+                            title="Filter board messages"
                             aria-label="Filter board messages"
-                            prop:value=move || search.get()
-                            on:input=move |ev| search.set(event_target_value(&ev))
-                        />
-                        <div class="swarm-select-wrap swarm-feed__select-wrap">
+                            aria-expanded=move || filters_open.get().to_string()
+                            on:click=move |_| filters_open.update(|v| *v = !*v)>
+                            <span class="swarm-icon" inner_html=FUNNEL_ICON></span>
+                            {has_active_filter.then(|| view! {
+                                <span class="swarm-board-filter-btn__dot" aria-hidden="true"></span>
+                            })}
+                        </button>
+                    </div>
+
+                    <div class="swarm-board-filters" hidden=move || !filters_open.get()>
+                        <div class="swarm-feed__pills" role="group" aria-label="Message type filter">
+                            {[
+                                (FeedFilter::All, "All"),
+                                (FeedFilter::Mentions, "@Mentions"),
+                                (FeedFilter::Broadcasts, "@all"),
+                                (FeedFilter::Done, "Done"),
+                            ].into_iter().map(|(kind, label)| view! {
+                                <button type="button" class="swarm-filter-pill"
+                                    class:is-active=move || filter.get() == kind
+                                    aria-pressed=move || (filter.get() == kind).to_string()
+                                    on:click=move |_| filter.set(kind)>
+                                    {label}
+                                </button>
+                            }).collect_view()}
+                            <span class="swarm-feed__count">{format!("{shown} of {total_events}")}</span>
+                        </div>
+                        <div class="swarm-select-wrap swarm-board-filters__member">
                             <select
                                 class="swarm-select__native swarm-feed__select"
                                 aria-label="Filter by member"
@@ -219,28 +169,12 @@ pub(super) fn view(
                             <span class="swarm-select__chev" aria-hidden="true" inner_html=CHEVRON_DOWN_ICON></span>
                         </div>
                     </div>
-                    <div class="swarm-feed__pills" role="group" aria-label="Message type filter">
-                        {[
-                            (FeedFilter::All, "All"),
-                            (FeedFilter::Mentions, "@Mentions"),
-                            (FeedFilter::Broadcasts, "@all"),
-                            (FeedFilter::Done, "Done"),
-                        ].into_iter().map(|(kind, label)| view! {
-                            <button type="button" class="swarm-filter-pill"
-                                class:is-active=move || filter.get() == kind
-                                aria-pressed=move || (filter.get() == kind).to_string()
-                                on:click=move |_| filter.set(kind)>
-                                {label}
-                            </button>
-                        }).collect_view()}
-                        <span class="swarm-feed__count">{format!("{shown} of {total_events}")}</span>
-                    </div>
 
                     {if filtered.is_empty() {
                         view! { <div class="swarm-sub-empty">"No messages match the active filter."</div> }.into_any()
                     } else {
                         view! {
-                            <ol class="swarm-feed__list" aria-label="Swarm communication board">
+                            <ol class="swarm-board-list" aria-label="Swarm communication board">
                                 {filtered.into_iter().map(move |ev| {
                                     let is_coord = ev.sender.eq_ignore_ascii_case("coordinator");
                                     let display_sender = if is_coord {
@@ -248,50 +182,107 @@ pub(super) fn view(
                                     } else {
                                         ev.sender.clone()
                                     };
+                                    let sender_handle = format!("@{}", display_sender.trim_start_matches('@'));
                                     let initial = avatar_initial(&display_sender);
                                     let hue = avatar_hue_class(&ev.sender);
+                                    let dot_cls = status_dots
+                                        .get(&ev.sender.trim().to_ascii_lowercase())
+                                        .copied()
+                                        .unwrap_or("swarm-status-dot is-done");
                                     let seq = ev.seq;
                                     let clock = format_clock_ms(ev.created_at);
-                                    let elapsed = format_elapsed_ms(ev.created_at - first_ts);
-                                    let status_tag = ev.status_tag();
-                                    let (_, is_bc) = ev.mentions_for_participants(&known_members);
+                                    let (mentions, is_bc) = ev.mentions_for_participants(&known_members);
+                                    let targets = format_recipients(&mentions, is_bc);
                                     let clean_text = ev.clean_text();
-                                    let files = ev.clean_files(&workspace_root);
+                                    let is_long = clean_text.chars().count() > 340 || clean_text.lines().count() > 5;
+                                    let clamp_sig = is_long.then(|| {
+                                        Signal::derive(move || !expanded_seqs.with(|set| set.contains(&seq)))
+                                    });
+
+                                    let inline_keys = referenced_file_keys(
+                                        &clean_text,
+                                        Some(&known_members),
+                                        &workspace_root,
+                                    );
+                                    let extra_files: Vec<String> = ev
+                                        .clean_files(&workspace_root)
+                                        .into_iter()
+                                        .filter(|rel| !inline_keys.contains(&rel.to_ascii_lowercase()))
+                                        .collect();
+
                                     let f_icon = f_icon.clone();
                                     let known_ref = known_members.clone();
+                                    let root_ref = workspace_root.clone();
+
                                     view! {
-                                        <li class="swarm-feed__item" class:is-lead=is_coord class:is-broadcast=is_bc>
-                                            <div class="swarm-feed__head">
-                                                <button type="button" class="swarm-seq-pill"
-                                                    title=format!("Inspect #{seq} in Graph")
-                                                    on:click=move |_| on_jump_seq.run(seq)>
-                                                    {format!("#{seq}")}
-                                                </button>
-                                                <span class=format!("swarm-avatar swarm-avatar--sm {hue}") aria-hidden="true">{initial}</span>
-                                                <strong class="swarm-feed__sender">{display_sender}</strong>
-                                                {is_coord.then(|| view! { <span class="swarm-tag">"Lead"</span> })}
-                                                {status_tag.map(|(label, tone)| view! {
-                                                    <span class=format!("k-badge {tone}")>{label}</span>
-                                                })}
-                                                <span class="swarm-feed__time">{format!("{clock} · {elapsed}")}</span>
-                                            </div>
-                                            {render_rich_message_for(&clean_text, &known_ref)}
-                                            {(!files.is_empty()).then(|| view! {
-                                                <div class="swarm-handoff__files" aria-label="Referenced files">
-                                                    {files.into_iter().map(move |rel| {
-                                                        let label = file_basename(&rel);
-                                                        let title = rel.clone();
-                                                        let icon = f_icon.clone();
-                                                        view! {
-                                                            <button type="button" class="swarm-file-chip" title=title
-                                                                on:click=move |_| open_workspace_file(chat, &rel)>
-                                                                <span class="appearance-icon swarm-file-chip__icon" inner_html=icon></span>
-                                                                <span class="swarm-file-chip__name">{label}</span>
-                                                            </button>
-                                                        }
-                                                    }).collect_view()}
+                                        <li class="swarm-board-row">
+                                            <span class=format!("swarm-avatar swarm-board-avatar {hue}") aria-hidden="true">
+                                                {initial}
+                                                <span class=dot_cls></span>
+                                            </span>
+                                            <div class="swarm-board-row__main">
+                                                <div class="swarm-board-row__head">
+                                                    <div class="swarm-board-row__who">
+                                                        <strong class="swarm-board-row__sender">{sender_handle}</strong>
+                                                        {targets.map(|t| view! {
+                                                            <span class="swarm-board-row__arrow" aria-hidden="true">"→"</span>
+                                                            <span class="swarm-board-row__targets">{t}</span>
+                                                        })}
+                                                    </div>
+                                                    <div class="swarm-board-row__meta">
+                                                        <button type="button" class="swarm-board-row__seq"
+                                                            title=format!("Inspect #{seq} in Graph")
+                                                            on:click=move |_| on_jump_seq.run(seq)>
+                                                            {format!("#{seq}")}
+                                                        </button>
+                                                        <span class="swarm-board-row__sep" aria-hidden="true">" · "</span>
+                                                        <span class="swarm-board-row__time">{clock}</span>
+                                                    </div>
                                                 </div>
-                                            })}
+
+                                                <div class="swarm-board-row__body">
+                                                    {render_rich_message_clamped(
+                                                        Some(chat),
+                                                        &clean_text,
+                                                        Some(&known_ref),
+                                                        &root_ref,
+                                                        clamp_sig,
+                                                    )}
+                                                    {is_long.then(|| view! {
+                                                        <button type="button" class="swarm-board-row__more"
+                                                            aria-expanded=move || expanded_seqs.with(|set| set.contains(&seq)).to_string()
+                                                            on:click=move |_| {
+                                                                expanded_seqs.update(|set| {
+                                                                    if !set.remove(&seq) {
+                                                                        set.insert(seq);
+                                                                    }
+                                                                });
+                                                            }>
+                                                            {move || if expanded_seqs.with(|set| set.contains(&seq)) {
+                                                                "Show less"
+                                                            } else {
+                                                                "Show more"
+                                                            }}
+                                                        </button>
+                                                    })}
+                                                    {(!extra_files.is_empty()).then(|| view! {
+                                                        <div class="swarm-handoff__files" aria-label="Delivered files">
+                                                            {extra_files.into_iter().map(move |rel| {
+                                                                let label = file_basename(&rel);
+                                                                let title = rel.clone();
+                                                                let icon = f_icon.clone();
+                                                                view! {
+                                                                    <button type="button" class="swarm-file-chip" title=title
+                                                                        on:click=move |_| open_workspace_file(chat, &rel)>
+                                                                        <span class="appearance-icon swarm-file-chip__icon" inner_html=icon></span>
+                                                                        <span class="swarm-file-chip__name">{label}</span>
+                                                                    </button>
+                                                                }
+                                                            }).collect_view()}
+                                                        </div>
+                                                    })}
+                                                </div>
+                                            </div>
                                         </li>
                                     }
                                 }).collect_view()}
@@ -304,17 +295,13 @@ pub(super) fn view(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokenizes_mentions_broadcasts_and_status_tags() -> Result<(), Box<dyn std::error::Error>> {
-        let tokens = tokenize_feed_text("@coordinator [done] Built tokens.css, cc @all and @page-markup.");
-        assert!(tokens.contains(&RichToken::Mention("@coordinator".into())));
-        assert!(tokens.contains(&RichToken::Tag("[done]".into(), "is-success")));
-        assert!(tokens.contains(&RichToken::Broadcast("@all".into())));
-        assert!(tokens.contains(&RichToken::Mention("@page-markup".into())));
-        Ok(())
+fn format_recipients(mentions: &[String], is_broadcast: bool) -> Option<String> {
+    let mut parts: Vec<String> = mentions
+        .iter()
+        .map(|name| format!("@{}", name.trim_start_matches('@')))
+        .collect();
+    if is_broadcast {
+        parts.push("@all".to_owned());
     }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
