@@ -1,13 +1,28 @@
-use super::delegations::open_workspace_file;
-use super::swarm_data::{
-    avatar_hue_class, avatar_initial, compact_line, file_basename, AgentDirectory, ExchangeItem,
-    ExchangeState, RosterEntry, SwarmSnapshot, SwarmWave, SWARM_ICON,
-};
-use crate::conversation::turn::body_reply_scoped;
+use std::time::Duration;
+
+use super::swarm_api::{SwarmDetailResponse, SwarmListResponse, FALLBACK_SWARM_ID};
+use super::swarm_data::{AgentDirectory, SwarmSnapshot, SWARM_ICON};
+use super::swarm_fallback::synthesize_fallback_detail;
+use super::{swarm_feed, swarm_network, swarm_overview, swarm_workers};
 use crate::conversation::*;
 
 const EXPAND_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>"#;
 const COMPACT_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwarmTab {
+    Overview,
+    Feed,
+    Subagents,
+    Network,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SessionOption {
+    id: String,
+    label: String,
+    running: bool,
+}
 
 pub(super) fn merged_turns(chat: Chat) -> Vec<Turn> {
     let mut turns = chat.turns.with(|rows| rows.clone().unwrap_or_default());
@@ -46,22 +61,19 @@ fn prefill_swarm(chat: Chat) {
     });
 }
 
-fn format_clock(timestamp: Option<&str>) -> Option<String> {
-    let raw = timestamp.filter(|s| !s.is_empty())?;
-    let parsed = js_sys::Date::parse(raw);
-    if !parsed.is_finite() {
-        return None;
-    }
-    let formatted = message_time(raw);
-    (!formatted.is_empty()).then_some(formatted)
-}
-
 pub(super) fn panel(
     chat: Chat,
     directory: RwSignal<Option<Result<AgentDirectory, String>>>,
     wide: RwSignal<bool>,
     narrow: RwSignal<bool>,
+    selected_swarm_id: RwSignal<Option<String>>,
+    swarm_list: RwSignal<Option<Result<SwarmListResponse, String>>>,
+    swarm_refresh: RwSignal<u32>,
 ) -> impl IntoView {
+    let active_tab = RwSignal::new(SwarmTab::Overview);
+    let jump_seq = RwSignal::new(None::<u64>);
+    let detail_res = RwSignal::new(None::<Result<SwarmDetailResponse, String>>);
+
     let snapshot = Memo::new(move |_| {
         let turns = merged_turns(chat);
         let agents = directory.with(|value| {
@@ -75,91 +87,250 @@ pub(super) fn panel(
             SwarmSnapshot::build(&turns, config.agent.as_ref(), &config.name, &agents)
         })
     });
-    let icons = use_context::<Icons>().unwrap_or_default();
-    let file_icon = StoredValue::new(icons.file);
-    let chevron = StoredValue::new(icons.next);
+
+    // Trigger a swarm list refresh whenever turns update so newly spawned swarms show up fast.
+    Effect::new(move |_| {
+        chat.turns.track();
+        swarm_refresh.update(|n| *n = n.wrapping_add(1));
+    });
+
+    let sessions = Memo::new(move |_| {
+        let mut out: Vec<SessionOption> = Vec::new();
+        let backend = swarm_list.with(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map(|list| list.swarms.clone())
+                .unwrap_or_default()
+        });
+        for run in &backend {
+            out.push(SessionOption {
+                id: run.id.clone(),
+                label: run.display_title(),
+                running: run.is_running(),
+            });
+        }
+        let has_backend_delegation = backend.iter().any(|run| run.id.starts_with("delegation-"));
+        let snap = snapshot.get();
+        if snap.has_swarm && !has_backend_delegation {
+            out.push(SessionOption {
+                id: FALLBACK_SWARM_ID.into(),
+                label: "Project Delegation".into(),
+                running: snap.lead_active || snap.summary.working > 0,
+            });
+        }
+        out
+    });
+
+    let resolved_id = Memo::new(move |_| {
+        let opts = sessions.get();
+        let chosen = selected_swarm_id.get();
+        if let Some(id) = chosen.filter(|id| !id.is_empty()) {
+            // Allow an explicitly jumped swarmId even if swarm_list hasn't finished refetching.
+            if id != FALLBACK_SWARM_ID || opts.iter().any(|o| o.id == FALLBACK_SWARM_ID) {
+                return Some(id);
+            }
+        }
+        let active_from_api = swarm_list.with(|res| {
+            res.as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|list| list.active_swarm_id.clone())
+        });
+        if let Some(id) = active_from_api.filter(|id| !id.is_empty()) {
+            return Some(id);
+        }
+        opts.first().map(|o| o.id.clone())
+    });
+
+    files::watch(
+        move || {
+            if !chat.details.get() {
+                return String::new();
+            }
+            match resolved_id.get() {
+                Some(id) if !id.is_empty() && id != FALLBACK_SWARM_ID => {
+                    chat.api(&format!("/api/swarms/{id}"))
+                }
+                _ => String::new(),
+            }
+        },
+        swarm_refresh,
+        detail_res,
+    );
+
+    // Live 1.5s polling while any turn or swarm session is running.
+    if let Ok(timer) = set_interval_with_handle(
+        move || {
+            if document().hidden() || chat.details.try_get_untracked() != Some(true) {
+                return;
+            }
+            let turn_running = chat.turns.with_untracked(|rows| {
+                rows.as_ref()
+                    .is_some_and(|list| list.iter().any(Turn::active))
+            });
+            let swarm_running = sessions
+                .try_with_untracked(|list| list.iter().any(|s| s.running))
+                .unwrap_or(false);
+            let detail_running = detail_res
+                .try_with_untracked(|res| {
+                    res.as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                        .is_some_and(|d| d.swarm.is_running())
+                })
+                .unwrap_or(false);
+            if turn_running || swarm_running || detail_running {
+                let _ = swarm_refresh.try_update(|n| *n = n.wrapping_add(1));
+            }
+        },
+        Duration::from_millis(1500),
+    ) {
+        on_cleanup(move || timer.clear());
+    }
+
+    let effective_detail = Memo::new(move |_| {
+        let id = resolved_id.get();
+        if let Some(ref target) = id {
+            if target != FALLBACK_SWARM_ID {
+                if let Some(Ok(detail)) = detail_res.get() {
+                    if detail.swarm.id == *target || !detail.workers.is_empty() || !detail.events.is_empty() {
+                        return Some(detail);
+                    }
+                }
+            }
+        }
+        let snap = snapshot.get();
+        snap.has_swarm.then(|| synthesize_fallback_detail(&snap))
+    });
+
+    let on_jump_seq = Callback::new(move |seq: u64| {
+        jump_seq.set(Some(seq));
+        active_tab.set(SwarmTab::Network);
+    });
+    let on_open_subagents = Callback::new(move |()| {
+        active_tab.set(SwarmTab::Subagents);
+    });
 
     view! {
-        <section class="swarm-panel bs-root" aria-label="Swarm orchestrator">
+        <section class="swarm-panel bs-root" aria-label="Swarm studio">
             {move || {
-                let data = snapshot.get();
-                if !data.has_swarm {
+                let has_backend = resolved_id
+                    .get()
+                    .as_deref()
+                    .is_some_and(|id| id != FALLBACK_SWARM_ID);
+                let detail = effective_detail.get();
+                let snap = snapshot.get();
+                if detail.is_none() && !snap.has_swarm && !has_backend {
                     return empty_state(chat).into_any();
                 }
-                let (status_label, status_tone) = data.summary.overall_status(data.lead_active);
-                let total = data.summary.total;
-                let segments = data.summary.segment_classes();
-                let progress_label = data.summary.progress_text(data.lead_active);
-                let roster_len = data.roster.len();
-                let handoff_count = total;
-                let goal_text = if data.goal.is_empty() {
-                    "Coordinating delegated agents".to_owned()
-                } else {
-                    data.goal.clone()
-                };
-                let goal_title = goal_text.clone();
-                let is_working = data.summary.working > 0 || data.lead_active;
-                let f_icon = file_icon.get_value();
-                let chev = chevron.get_value();
+
+                let session_list = sessions.get();
+                let current_id = resolved_id.get().unwrap_or_default();
+                let event_count = detail.as_ref().map_or(0, |d| d.events.len());
+                let worker_count = detail.as_ref().map_or(0, |d| d.workers.len());
+                let active_workers = detail.as_ref().map_or(0, |d| {
+                    d.workers.iter().filter(|w| w.status_kind().is_active()).count()
+                });
+                let worker_badge_num = if active_workers > 0 { active_workers } else { worker_count };
+                let worker_badge_tone = if active_workers > 0 { "is-info" } else { "is-neutral" };
+                let show_session_bar = session_list.len() > 1 || !narrow.get();
 
                 view! {
-                    <header class="swarm-goal">
-                        <div class="swarm-goal__top">
-                            <div class="swarm-goal__eyebrow">
-                                <span class="swarm-goal__icon" inner_html=SWARM_ICON></span>
-                                <span>"Swarm Orchestration"</span>
-                                <span class=format!("k-badge {status_tone}")>
-                                    {is_working.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                                    {status_label}
-                                </span>
-                            </div>
+                    {show_session_bar.then(|| view! {
+                        <div class="swarm-studio-bar">
+                            {if session_list.len() > 1 {
+                                view! {
+                                    <select class="k-input swarm-session-select"
+                                        aria-label="Select swarm session"
+                                        prop:value=current_id.clone()
+                                        on:change=move |ev| {
+                                            let val = event_target_value(&ev);
+                                            if !val.is_empty() {
+                                                selected_swarm_id.set(Some(val));
+                                                swarm_refresh.update(|n| *n = n.wrapping_add(1));
+                                            }
+                                        }>
+                                        {session_list.into_iter().map(|opt| {
+                                            let label = if opt.running {
+                                                format!("● {}", opt.label)
+                                            } else {
+                                                opt.label
+                                            };
+                                            view! { <option value=opt.id>{label}</option> }
+                                        }).collect_view()}
+                                    </select>
+                                }.into_any()
+                            } else {
+                                view! { <span class="swarm-studio-bar__label">"Swarm Studio"</span> }.into_any()
+                            }}
                             <button type="button" class="k-btn k-btn--sm k-btn--ghost swarm-goal__wide"
                                 hidden=move || narrow.get()
                                 aria-pressed=move || wide.get().to_string()
-                                title=move || if wide.get() { "Switch to compact sidepanel" } else { "Expand sidepanel to Mission Control wide view" }
+                                title=move || if wide.get() { "Switch to compact sidepanel" } else { "Expand sidepanel to wide Studio view" }
                                 on:click=move |_| wide.update(|value| *value = !*value)>
                                 <span class="appearance-icon" inner_html=move || if wide.get() { COMPACT_ICON } else { EXPAND_ICON }></span>
                                 <span>{move || if wide.get() { "Compact" } else { "Wide view" }}</span>
                             </button>
                         </div>
-                        <p class="swarm-goal__title" title=goal_title>{goal_text}</p>
-                        <div class="swarm-progress">
-                            <div class="swarm-progress__bar" role="progressbar"
-                                aria-label="Swarm task progress"
-                                aria-valuemin="0" aria-valuemax=total.to_string() aria-valuenow=data.summary.done.to_string()>
-                                {segments.into_iter().map(|cls| view! {
-                                    <span class=format!("swarm-progress__seg {cls}")></span>
-                                }).collect_view()}
-                            </div>
-                            <div class="swarm-progress__meta">
-                                <span>{progress_label}</span>
-                                <span>{format!("{roster_len} {}", if roster_len == 1 { "agent" } else { "agents" })}</span>
-                            </div>
-                        </div>
-                    </header>
+                    })}
 
-                    <div class="swarm-layout">
-                        <section class="swarm-roster" aria-label="Agent roster">
-                            <div class="swarm-section-head">
-                                <h3>"Agent roster"</h3>
-                                <span class="k-badge is-neutral">{roster_len.to_string()}</span>
-                            </div>
-                            <div class="swarm-roster__list">
-                                {data.roster.into_iter().map(|entry| roster_card(chat, entry)).collect_view()}
-                            </div>
-                        </section>
+                    <div class="swarm-subtabs" role="tablist" aria-label="Swarm Studio views">
+                        <button type="button" role="tab" class="swarm-subtabs__tab"
+                            class:is-active=move || active_tab.get() == SwarmTab::Overview
+                            aria-selected=move || (active_tab.get() == SwarmTab::Overview).to_string()
+                            on:click=move |_| active_tab.set(SwarmTab::Overview)>
+                            <span>"Overview"</span>
+                        </button>
+                        <button type="button" role="tab" class="swarm-subtabs__tab"
+                            class:is-active=move || active_tab.get() == SwarmTab::Feed
+                            aria-selected=move || (active_tab.get() == SwarmTab::Feed).to_string()
+                            on:click=move |_| active_tab.set(SwarmTab::Feed)>
+                            <span>"Feed"</span>
+                            <span class="k-badge is-neutral swarm-subtabs__badge">{event_count.to_string()}</span>
+                        </button>
+                        <button type="button" role="tab" class="swarm-subtabs__tab"
+                            class:is-active=move || active_tab.get() == SwarmTab::Subagents
+                            aria-selected=move || (active_tab.get() == SwarmTab::Subagents).to_string()
+                            on:click=move |_| active_tab.set(SwarmTab::Subagents)>
+                            <span>"Subagents"</span>
+                            <span class=format!("k-badge swarm-subtabs__badge {worker_badge_tone}")>{worker_badge_num.to_string()}</span>
+                        </button>
+                        <button type="button" role="tab" class="swarm-subtabs__tab"
+                            class:is-active=move || active_tab.get() == SwarmTab::Network
+                            aria-selected=move || (active_tab.get() == SwarmTab::Network).to_string()
+                            on:click=move |_| active_tab.set(SwarmTab::Network)>
+                            <span>"Network"</span>
+                        </button>
+                    </div>
 
-                        <section class="swarm-board" aria-label="Shared activity and handoff board">
-                            <div class="swarm-section-head">
-                                <h3>"Activity & handoffs"</h3>
-                                <span class="k-badge is-neutral">{handoff_count.to_string()}</span>
-                            </div>
-                            <div class="swarm-board__stream">
-                                {data.waves.into_iter().enumerate().map(move |(index, wave)| {
-                                    wave_block(chat, index + 1, wave, f_icon.clone(), chev.clone())
-                                }).collect_view()}
-                            </div>
-                        </section>
+                    <div class="swarm-studio-body">
+                        {move || match active_tab.get() {
+                            SwarmTab::Overview => {
+                                if let Some(d) = effective_detail.get() {
+                                    if !d.is_synthetic() {
+                                        swarm_overview::view_backend_swarm(
+                                            chat,
+                                            d,
+                                            on_jump_seq,
+                                            on_open_subagents,
+                                        )
+                                        .into_any()
+                                    } else {
+                                        swarm_overview::view_project_delegation(chat, snapshot.get())
+                                            .into_any()
+                                    }
+                                } else {
+                                    files::loading("Loading swarm details…").into_any()
+                                }
+                            }
+                            SwarmTab::Feed => {
+                                swarm_feed::view(chat, effective_detail, on_jump_seq).into_any()
+                            }
+                            SwarmTab::Subagents => {
+                                swarm_workers::view(chat, effective_detail, swarm_refresh).into_any()
+                            }
+                            SwarmTab::Network => {
+                                swarm_network::view(chat, effective_detail, jump_seq).into_any()
+                            }
+                        }}
                     </div>
                 }.into_any()
             }}
@@ -171,10 +342,10 @@ fn empty_state(chat: Chat) -> impl IntoView {
     view! {
         <div class="swarm-empty">
             <div class="swarm-empty__icon" inner_html=SWARM_ICON></div>
-            <h3 class="swarm-empty__title">"Swarm Orchestrator"</h3>
+            <h3 class="swarm-empty__title">"Swarm Studio"</h3>
             <p class="swarm-empty__desc">
                 "Start a message with "<code>"/swarm <goal>"</code>
-                " to coordinate specialist agents in parallel waves. Live agent status, approvals, handoffs, and generated files appear here."
+                " to coordinate specialist agents or subagents in parallel. Live status, shared board messages, subagents, and interactive network replay appear here."
             </p>
             <div class="swarm-empty__example">
                 <code>"/swarm Launch a landing page with brief.md and index.html"</code>
@@ -184,213 +355,5 @@ fn empty_state(chat: Chat) -> impl IntoView {
                 "Prefill /swarm in chat"
             </button>
         </div>
-    }
-}
-
-fn roster_card(chat: Chat, entry: RosterEntry) -> impl IntoView {
-    let initial = avatar_initial(&entry.name);
-    let hue = avatar_hue_class(&entry.key);
-    let badge_tone = entry.state.badge_class();
-    let badge_label = entry.state.label();
-    let is_working = entry.state.is_working();
-    let href = entry.href(|path| chat.page(path));
-    let approve_href = entry.needs_you.then(|| href.clone()).flatten();
-    let task_label = if entry.is_lead {
-        if entry.task_count == 0 {
-            "Coordinating".to_owned()
-        } else {
-            format!("{} delegated", entry.task_count)
-        }
-    } else if entry.task_count == 1 {
-        "1 task".to_owned()
-    } else {
-        format!("{} tasks ({} done)", entry.task_count, entry.done_count)
-    };
-    let dot_class = match entry.state {
-        ExchangeState::Working => "swarm-status-dot is-working",
-        ExchangeState::NeedsApproval => "swarm-status-dot is-warn",
-        ExchangeState::Done => "swarm-status-dot is-done",
-        ExchangeState::Failed => "swarm-status-dot is-failed",
-        ExchangeState::Stopped => "swarm-status-dot is-stopped",
-    };
-
-    view! {
-        <article class="swarm-agent" class:is-lead=entry.is_lead class:is-attention=entry.needs_you>
-            <div class="swarm-agent__head">
-                <span class=format!("swarm-avatar {hue}") aria-hidden="true">
-                    {initial}
-                    <span class=dot_class></span>
-                </span>
-                <div class="swarm-agent__identity">
-                    <div class="swarm-agent__name-row">
-                        <strong class="swarm-agent__name">{entry.name}</strong>
-                        {entry.is_lead.then(|| view! { <span class="swarm-tag">"Lead"</span> })}
-                        <span class=format!("k-badge swarm-agent__badge {badge_tone}")>
-                            {is_working.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                            {badge_label}
-                        </span>
-                    </div>
-                    {(entry.role.is_some() || entry.model.is_some()).then(|| view! {
-                        <div class="swarm-agent__sub">
-                            {entry.role.map(|role| view! { <span class="swarm-agent__role">{role}</span> })}
-                            {entry.model.map(|model| view! { <span class="swarm-model-pill">{model}</span> })}
-                        </div>
-                    })}
-                </div>
-            </div>
-            {entry.latest_task.map(|task| {
-                let title = task.clone();
-                view! { <p class="swarm-agent__task" title=title>{task}</p> }
-            })}
-            <div class="swarm-agent__foot">
-                <span class="swarm-agent__count">{task_label}</span>
-                {approve_href.map(|url| view! {
-                    <a class="swarm-approve-cta" href=url>"Approve in chat →"</a>
-                })}
-                {(!entry.needs_you).then_some(href).flatten().map(|url| view! {
-                    <a class="k-link swarm-agent__open" href=url>"Open chat"</a>
-                })}
-            </div>
-        </article>
-    }
-}
-
-fn wave_block(
-    chat: Chat,
-    wave_number: usize,
-    wave: SwarmWave,
-    file_icon: String,
-    chevron: String,
-) -> impl IntoView {
-    let time = format_clock(Some(&wave.created));
-    let goal = compact_line(&wave.goal, 140);
-    let empty_active = wave.items.is_empty() && wave.active;
-    let empty_idle = wave.items.is_empty() && !wave.active;
-    view! {
-        <div class="swarm-wave">
-            <div class="swarm-wave__head">
-                <span class="swarm-wave__tag">{format!("Wave {wave_number}")}</span>
-                <span class="swarm-wave__goal" title=wave.goal>{goal}</span>
-                {time.map(|clock| view! { <span class="swarm-wave__time">{clock}</span> })}
-            </div>
-            {empty_active.then(|| view! {
-                <div class="swarm-handoff swarm-handoff--pending">
-                    <span class="swarm-pulse-dot" aria-hidden="true"></span>
-                    <span>"Lead coordinator is planning tasks and fanning out specialists…"</span>
-                </div>
-            })}
-            {empty_idle.then(|| view! {
-                <div class="swarm-handoff swarm-handoff--pending">
-                    <span>"No specialist handoffs recorded for this wave yet."</span>
-                </div>
-            })}
-            <div class="swarm-wave__items">
-                {wave.items.into_iter().map(move |item| {
-                    handoff_card(chat, item, file_icon.clone(), chevron.clone())
-                }).collect_view()}
-            </div>
-        </div>
-    }
-}
-
-fn handoff_card(
-    chat: Chat,
-    item: ExchangeItem,
-    file_icon: String,
-    chevron: String,
-) -> impl IntoView {
-    let initial = avatar_initial(&item.name);
-    let hue = avatar_hue_class(item.agent_id.as_deref().unwrap_or(&item.name));
-    let badge_tone = item.state.badge_class();
-    let badge_label = item.state.label();
-    let is_working = item.state.is_working();
-    let href = item.href(|path| chat.page(path));
-    let approve_href = item.needs_you.then(|| href.clone()).flatten();
-    let clock = format_clock(item.updated_at.as_deref().or(item.started_at.as_deref()));
-    let reply = item.reply.clone();
-    let error = item.error.clone();
-    let files = item.files.clone();
-    let long_reply = reply.as_deref().is_some_and(|text| {
-        text.chars().count() > 280 && !item.needs_you && item.state != ExchangeState::Failed
-    });
-
-    view! {
-        <article class="swarm-handoff" class:is-attention=item.needs_you class:is-failed=item.state == ExchangeState::Failed>
-            <div class="swarm-handoff__head">
-                <span class=format!("swarm-avatar swarm-avatar--sm {hue}") aria-hidden="true">{initial}</span>
-                <div class="swarm-handoff__who">
-                    <strong class="swarm-handoff__name">{item.name}</strong>
-                    {item.role.map(|role| view! { <span class="swarm-handoff__role">{role}</span> })}
-                </div>
-                <span class=format!("k-badge {badge_tone}")>
-                    {is_working.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
-                    {badge_label}
-                </span>
-                {clock.map(|time| view! { <span class="swarm-handoff__time">{time}</span> })}
-                {href.map(|url| view! { <a class="k-link swarm-handoff__open" href=url>"Open chat"</a> })}
-            </div>
-
-            {item.task.map(|task| view! {
-                <p class="swarm-handoff__task">{task}</p>
-            })}
-
-            {item.needs_you.then(|| view! {
-                <div class="swarm-handoff__alert">
-                    <span>"Waiting for your approval before continuing."</span>
-                    {approve_href.map(|url| view! {
-                        <a class="swarm-approve-cta" href=url>"Approve in chat →"</a>
-                    })}
-                </div>
-            })}
-
-            {(is_working && reply.is_none() && error.is_none()).then(|| view! {
-                <div class="swarm-handoff__working">
-                    <span class="swarm-pulse-dot" aria-hidden="true"></span>
-                    <span>"Working on delegated task…"</span>
-                </div>
-            })}
-
-            {error.map(|message| view! {
-                <div class="swarm-handoff__error" role="alert">{message}</div>
-            })}
-
-            {reply.map(|text| {
-                let connected: Signal<bool> = chat.workspace_connected.into();
-                let root: Signal<Option<String>> = chat.workspace_root.into();
-                if long_reply {
-                    let preview = compact_line(&text, 160);
-                    view! {
-                        <details class="swarm-handoff__details">
-                            <summary class="swarm-handoff__summary">
-                                <span class="appearance-icon swarm-handoff__chev" inner_html=chevron.clone()></span>
-                                <span class="swarm-handoff__preview">{preview}</span>
-                            </summary>
-                            <div class="swarm-handoff__reply">{body_reply_scoped(text, chat.base(), connected, root)}</div>
-                        </details>
-                    }.into_any()
-                } else {
-                    view! {
-                        <div class="swarm-handoff__reply">{body_reply_scoped(text, chat.base(), connected, root)}</div>
-                    }.into_any()
-                }
-            })}
-
-            {(!files.is_empty()).then(|| view! {
-                <div class="swarm-handoff__files" aria-label="Workspace files">
-                    {files.into_iter().map(move |rel| {
-                        let label = file_basename(&rel);
-                        let title = rel.clone();
-                        let icon = file_icon.clone();
-                        view! {
-                            <button type="button" class="swarm-file-chip" title=title
-                                on:click=move |_| open_workspace_file(chat, &rel)>
-                                <span class="appearance-icon swarm-file-chip__icon" inner_html=icon></span>
-                                <span class="swarm-file-chip__name">{label}</span>
-                            </button>
-                        }
-                    }).collect_view()}
-                </div>
-            })}
-        </article>
     }
 }

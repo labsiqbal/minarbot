@@ -1,0 +1,257 @@
+use std::collections::HashSet;
+
+use super::delegations::open_workspace_file;
+use super::swarm_api::{SwarmDetailResponse, SwarmWorker};
+use super::swarm_data::{avatar_hue_class, avatar_initial, file_basename};
+use crate::conversation::*;
+
+pub(super) fn view(
+    chat: Chat,
+    detail: Memo<Option<SwarmDetailResponse>>,
+    refresh: RwSignal<u32>,
+) -> impl IntoView {
+    let stopping = RwSignal::new(HashSet::<String>::new());
+    let stop_error = RwSignal::new(None::<String>);
+    let icons = use_context::<Icons>().unwrap_or_default();
+    let file_icon = StoredValue::new(icons.file);
+
+    let trigger_stop = move |swarm_id: String, worker_name: String| {
+        if swarm_id.is_empty() || worker_name.is_empty() {
+            return;
+        }
+        let key = format!("{swarm_id}:{worker_name}");
+        stopping.update(|set| {
+            set.insert(key.clone());
+        });
+        stop_error.set(None);
+        let url = chat.api(&format!("/api/swarms/{swarm_id}/workers/{worker_name}/stop"));
+        leptos::task::spawn_local(async move {
+            let result = crate::api::post::<Value>(&url, &serde_json::json!({})).await;
+            let _ = stopping.try_update(|set| {
+                set.remove(&key);
+            });
+            match result {
+                Ok(_) => {
+                    let _ = refresh.try_update(|n| *n = n.wrapping_add(1));
+                }
+                Err(message) => {
+                    let _ = stop_error.try_set(Some(message));
+                }
+            }
+        });
+    };
+
+    view! {
+        <div class="swarm-workers">
+            {move || {
+                stop_error.get().map(|err| view! {
+                    <div class="swarm-handoff__error" role="alert">{err}</div>
+                })
+            }}
+            {move || {
+                let Some(data) = detail.get() else {
+                    return view! { <div class="swarm-sub-empty">"No subagents spawned yet."</div> }.into_any();
+                };
+                let synthetic = data.is_synthetic();
+                let swarm_id = data.swarm.id.clone();
+                let coord_name = data.swarm.coordinator_label();
+                let coord_initial = avatar_initial(&coord_name);
+                let coord_hue = avatar_hue_class(&coord_name);
+                let (coord_label, coord_tone) = data.swarm.status_badge();
+                let coord_working = data.swarm.is_running();
+                let coord_posts = data
+                    .events
+                    .iter()
+                    .filter(|e| e.sender.eq_ignore_ascii_case("coordinator"))
+                    .count();
+                let worker_count = data.workers.len();
+                let active_workers = data
+                    .workers
+                    .iter()
+                    .filter(|w| w.status_kind().is_active())
+                    .count();
+                let max_parallel = data.swarm.max_parallel;
+                let summary_line = if max_parallel > 0 {
+                    format!(
+                        "{active_workers} active · {worker_count} {} · max {max_parallel} parallel",
+                        if worker_count == 1 { "subagent" } else { "subagents" }
+                    )
+                } else {
+                    format!(
+                        "{active_workers} active · {worker_count} {}",
+                        if worker_count == 1 { "subagent" } else { "subagents" }
+                    )
+                };
+                let all_key = format!("{swarm_id}:all");
+                let stop_all_id = swarm_id.clone();
+                let f_icon = file_icon.get_value();
+
+                view! {
+                    <div class="swarm-workers__bar">
+                        <span class="swarm-workers__summary">{summary_line}</span>
+                        {(!synthetic && active_workers > 0).then(|| {
+                            let all_key_busy = all_key.clone();
+                            view! {
+                                <button type="button" class="k-btn k-btn--sm k-btn--ghost swarm-stop-btn"
+                                    disabled=move || stopping.with(|set| set.contains(&all_key_busy))
+                                    on:click=move |_| trigger_stop(stop_all_id.clone(), "all".into())>
+                                    {move || if stopping.with(|set| set.contains(&all_key)) { "Stopping…" } else { "Stop all" }}
+                                </button>
+                            }
+                        })}
+                    </div>
+
+                    <article class="swarm-agent is-lead">
+                        <div class="swarm-agent__head">
+                            <span class=format!("swarm-avatar {coord_hue}") aria-hidden="true">
+                                {coord_initial}
+                                <span class=if coord_working { "swarm-status-dot is-working" } else { "swarm-status-dot is-done" }></span>
+                            </span>
+                            <div class="swarm-agent__identity">
+                                <div class="swarm-agent__name-row">
+                                    <strong class="swarm-agent__name">{coord_name}</strong>
+                                    <span class="swarm-tag">"Coordinator"</span>
+                                    <span class=format!("k-badge swarm-agent__badge {coord_tone}")>
+                                        {coord_working.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
+                                        {coord_label}
+                                    </span>
+                                </div>
+                                <div class="swarm-agent__sub">
+                                    <span class="swarm-agent__role">"Orchestrates subagents & shared board"</span>
+                                </div>
+                            </div>
+                        </div>
+                        {(!data.swarm.goal.trim().is_empty()).then(|| {
+                            let goal = data.swarm.goal.clone();
+                            let title = goal.clone();
+                            view! { <p class="swarm-agent__task" title=title>{goal}</p> }
+                        })}
+                        <div class="swarm-agent__foot">
+                            <span>{format!("{coord_posts} board {} · {} total events", if coord_posts == 1 { "post" } else { "posts" }, data.events.len())}</span>
+                        </div>
+                    </article>
+
+                    {if data.workers.is_empty() {
+                        view! { <div class="swarm-sub-empty">"Waiting for coordinator to spawn subagents…"</div> }.into_any()
+                    } else {
+                        view! {
+                            <div class="swarm-workers__grid">
+                                {data.workers.into_iter().take(20).map(move |worker| {
+                                    worker_card(
+                                        chat,
+                                        swarm_id.clone(),
+                                        synthetic,
+                                        worker,
+                                        stopping,
+                                        trigger_stop,
+                                        f_icon.clone(),
+                                    )
+                                }).collect_view()}
+                            </div>
+                        }.into_any()
+                    }}
+                }.into_any()
+            }}
+        </div>
+    }
+}
+
+fn worker_card(
+    chat: Chat,
+    swarm_id: String,
+    synthetic: bool,
+    worker: SwarmWorker,
+    stopping: RwSignal<HashSet<String>>,
+    trigger_stop: impl Fn(String, String) + Copy + 'static,
+    file_icon: String,
+) -> impl IntoView {
+    let status = worker.status_kind();
+    let is_active = status.is_active();
+    let initial = avatar_initial(&worker.name);
+    let hue = avatar_hue_class(&worker.name);
+    let harness = worker.harness_summary();
+    let isolation = worker.isolation_label();
+    let branch_title = worker
+        .branch_name
+        .as_deref()
+        .map(|b| format!("Isolation: {isolation} ({b})"))
+        .unwrap_or_else(|| format!("Isolation: {isolation}"));
+    let read_only = worker.read_only;
+    let stop_key = format!("{swarm_id}:{}", worker.name);
+    let stop_key_label = stop_key.clone();
+    let worker_name_for_stop = worker.name.clone();
+    let files = worker.files.clone();
+    let seq_meta = format!("read #{} · post #{}", worker.last_read_seq, worker.last_post_seq);
+
+    view! {
+        <article class="swarm-agent swarm-worker-card" class:is-attention=status == super::swarm_api::WorkerStatus::Failed>
+            <div class="swarm-agent__head">
+                <span class=format!("swarm-avatar {hue}") aria-hidden="true">
+                    {initial}
+                    <span class=status.dot_class()></span>
+                </span>
+                <div class="swarm-agent__identity">
+                    <div class="swarm-agent__name-row">
+                        <strong class="swarm-agent__name">{worker.name}</strong>
+                        <span class=format!("k-badge swarm-agent__badge {}", status.badge_class())>
+                            {is_active.then(|| view! { <span class="swarm-pulse-dot" aria-hidden="true"></span> })}
+                            {status.label()}
+                        </span>
+                    </div>
+                    <div class="swarm-agent__sub">
+                        {worker.role.filter(|r| !r.trim().is_empty()).map(|role| view! {
+                            <span class="swarm-agent__role">{role}</span>
+                        })}
+                        {harness.map(|pill| {
+                            let title = pill.clone();
+                            view! {
+                                <span class="swarm-model-pill" title=title>{pill}</span>
+                            }
+                        })}
+                        <span class="swarm-meta-pill" title=branch_title>{isolation}</span>
+                        {read_only.then(|| view! {
+                            <span class="swarm-meta-pill is-readonly">"read-only"</span>
+                        })}
+                    </div>
+                </div>
+            </div>
+
+            {worker.brief.filter(|b| !b.trim().is_empty()).map(|brief| {
+                let title = brief.clone();
+                view! { <p class="swarm-agent__task" title=title>{brief}</p> }
+            })}
+
+            {worker.error.filter(|e| !e.trim().is_empty()).map(|err| view! {
+                <div class="swarm-handoff__error" role="alert">{err}</div>
+            })}
+
+            {(!files.is_empty()).then(|| view! {
+                <div class="swarm-handoff__files" aria-label="Touched files">
+                    {files.into_iter().map(move |rel| {
+                        let label = file_basename(&rel);
+                        let title = rel.clone();
+                        let icon = file_icon.clone();
+                        view! {
+                            <button type="button" class="swarm-file-chip" title=title
+                                on:click=move |_| open_workspace_file(chat, &rel)>
+                                <span class="appearance-icon swarm-file-chip__icon" inner_html=icon></span>
+                                <span class="swarm-file-chip__name">{label}</span>
+                            </button>
+                        }
+                    }).collect_view()}
+                </div>
+            })}
+
+            <div class="swarm-agent__foot">
+                <span class="swarm-worker-card__seq">{seq_meta}</span>
+                {(!synthetic && is_active).then(|| view! {
+                    <button type="button" class="k-btn k-btn--sm k-btn--ghost swarm-stop-btn"
+                        disabled=move || stopping.with(|set| set.contains(&stop_key))
+                        on:click=move |_| trigger_stop(swarm_id.clone(), worker_name_for_stop.clone())>
+                        {move || if stopping.with(|set| set.contains(&stop_key_label)) { "Stopping…" } else { "Stop" }}
+                    </button>
+                })}
+            </div>
+        </article>
+    }
+}

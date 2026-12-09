@@ -230,6 +230,23 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 .inline-delegation__chev svg { width: 14px; height: 14px; }
 .inline-delegation__exchange[open] > .inline-delegation__summary > .inline-delegation__chev { transform: rotate(90deg); }
 .inline-delegation__name { font-weight: 500; color: var(--color-text-primary); white-space: nowrap; }
+.inline-delegation__swarm-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: var(--radius-full, 999px);
+  border: .5px solid color-mix(in srgb, var(--color-brand) 35%, var(--color-border-secondary));
+  background: var(--color-brand-soft); color: var(--color-brand-text);
+  font: 550 11px/1.35 var(--font-stack, inherit);
+  cursor: pointer; white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.inline-delegation__swarm-btn:hover {
+  background: color-mix(in srgb, var(--color-brand) 20%, transparent);
+  border-color: var(--color-brand);
+}
+.inline-delegation__swarm-btn:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
+.inline-delegation__swarm-btn.is-running { border-color: var(--color-brand); }
+.inline-delegation__swarm-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.inline-delegation__swarm-icon svg { width: 12px; height: 12px; }
 .inline-delegation__open { margin-inline-start: auto; font-size: 12px; white-space: nowrap; }
 .inline-delegation__body {
   padding: 10px 12px 12px;

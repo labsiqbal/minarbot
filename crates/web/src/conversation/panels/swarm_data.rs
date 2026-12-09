@@ -85,6 +85,11 @@ pub(super) struct ExchangeItem {
     pub started_at: Option<String>,
     pub updated_at: Option<String>,
     pub files: Vec<String>,
+    pub swarm_id: Option<String>,
+    pub swarm_worker_count: usize,
+    pub swarm_active_count: usize,
+    pub swarm_event_count: usize,
+    pub swarm_state: Option<String>,
 }
 
 impl ExchangeItem {
@@ -99,6 +104,32 @@ impl ExchangeItem {
 
     pub(super) fn display_text(&self) -> Option<&str> {
         self.reply.as_deref().or(self.error.as_deref())
+    }
+
+    pub(super) fn has_internal_swarm(&self) -> bool {
+        self.swarm_id.is_some() || self.swarm_worker_count > 0
+    }
+
+    pub(super) fn swarm_badge_label(&self) -> Option<String> {
+        if !self.has_internal_swarm() {
+            return None;
+        }
+        let running = self
+            .swarm_state
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case("running"));
+        if self.swarm_active_count > 0 && running {
+            Some(format!("Swarm · {} working", self.swarm_active_count))
+        } else if self.swarm_worker_count > 0 {
+            let noun = if self.swarm_worker_count == 1 {
+                "subagent"
+            } else {
+                "subagents"
+            };
+            Some(format!("Swarm · {} {noun}", self.swarm_worker_count))
+        } else {
+            Some("Swarm".to_owned())
+        }
     }
 }
 
@@ -183,7 +214,7 @@ impl SwarmSummary {
     }
 
     /// Returns one CSS class per task segment for CSP-safe flex progress bars
-    /// (zero inline `style=` attributes).
+    /// (zero inline style attributes).
     pub(super) fn segment_classes(&self) -> Vec<&'static str> {
         let mut out = Vec::with_capacity(self.total);
         out.extend(std::iter::repeat_n("is-done", self.done));
@@ -559,6 +590,30 @@ pub(super) fn parse_exchange(value: &Value, include_text_mentions: bool) -> Exch
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let files = extract_files_from_exchange(value, include_text_mentions);
+    let swarm_id = value["swarmId"]
+        .as_str()
+        .or_else(|| value["swarm_id"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let swarm_worker_count = value["swarmWorkerCount"]
+        .as_u64()
+        .or_else(|| value["swarm_worker_count"].as_u64())
+        .unwrap_or(0) as usize;
+    let swarm_active_count = value["swarmActiveCount"]
+        .as_u64()
+        .or_else(|| value["swarm_active_count"].as_u64())
+        .unwrap_or(0) as usize;
+    let swarm_event_count = value["swarmEventCount"]
+        .as_u64()
+        .or_else(|| value["swarm_event_count"].as_u64())
+        .unwrap_or(0) as usize;
+    let swarm_state = value["swarmState"]
+        .as_str()
+        .or_else(|| value["swarm_state"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     ExchangeItem {
         id,
         name,
@@ -575,6 +630,11 @@ pub(super) fn parse_exchange(value: &Value, include_text_mentions: bool) -> Exch
         started_at,
         updated_at,
         files,
+        swarm_id,
+        swarm_worker_count,
+        swarm_active_count,
+        swarm_event_count,
+        swarm_state,
     }
 }
 
