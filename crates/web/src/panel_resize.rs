@@ -10,8 +10,9 @@
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// The chat column keeps at least this width beside both panes.
-const MAIN: f64 = 420.0;
+/// The chat column keeps at least this width beside both panes (matching the
+/// sidebar minimum width).
+const MAIN: f64 = 220.0;
 const STEP: f64 = 16.0;
 const BIG_STEP: f64 = 64.0;
 const RESIZING: &str = "is-panel-resizing";
@@ -27,7 +28,7 @@ pub(crate) enum Pane {
 struct Spec {
     min: f64,
     max: f64,
-    /// The stylesheet width: 300 px for the sidebar, 360 px for the panel.
+    /// The stylesheet width: 260 px for the sidebar, 380 px for the panel.
     default: f64,
     key: &'static str,
     property: &'static str,
@@ -48,8 +49,8 @@ impl Pane {
         match self {
             Self::Sidebar => Spec {
                 min: 220.0,
-                max: 480.0,
-                default: 300.0,
+                max: 680.0,
+                default: 260.0,
                 key: "minarbot:sidebar-width",
                 property: "--sidebar-width",
                 label: "Resize sidebar",
@@ -57,8 +58,8 @@ impl Pane {
             },
             Self::Details => Spec {
                 min: 280.0,
-                max: 600.0,
-                default: 360.0,
+                max: 2400.0,
+                default: 380.0,
                 key: "minarbot:details-width",
                 property: "--details-width",
                 label: "Resize details panel",
@@ -73,10 +74,60 @@ impl Pane {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Applied {
     width: f64,
     max: f64,
+}
+
+fn parse_stored_width(pane: Pane, raw: &str) -> Option<f64> {
+    let spec = pane.spec();
+    raw.parse::<f64>()
+        .ok()
+        .filter(|width| width.is_finite() && (spec.min..=spec.max).contains(width))
+}
+
+/// Dynamic maximum width for `pane` inside `viewport`, reserving [`MAIN`] px
+/// for the chat column and `other_taken` px for the opposing visible pane.
+fn max_for_viewport(pane: Pane, viewport: f64, other_taken: f64) -> f64 {
+    let spec = pane.spec();
+    let room = viewport - MAIN;
+    (room - other_taken).min(spec.max).max(spec.min)
+}
+
+/// Compute applied widths and dynamic bounds for both panes. The details panel
+/// gives way before the sidebar when the viewport narrows.
+fn compute_applied(
+    viewport: f64,
+    preferred: [Option<f64>; 2],
+    is_shown: [bool; 2],
+) -> [Applied; 2] {
+    let want = |pane: Pane| preferred[pane.index()].unwrap_or(pane.spec().default);
+    let bound = |pane: Pane, max: f64| Applied {
+        width: want(pane).min(max).max(pane.spec().min).round(),
+        max: max.round(),
+    };
+    // The room a shown pane takes from the other one.
+    let taken = |pane: Pane, applied: Applied| {
+        if is_shown[pane.index()] {
+            applied.width
+        } else {
+            0.0
+        }
+    };
+    let sidebar_alone = bound(
+        Pane::Sidebar,
+        max_for_viewport(Pane::Sidebar, viewport, 0.0),
+    );
+    let details = bound(
+        Pane::Details,
+        max_for_viewport(Pane::Details, viewport, taken(Pane::Sidebar, sidebar_alone)),
+    );
+    let sidebar = bound(
+        Pane::Sidebar,
+        max_for_viewport(Pane::Sidebar, viewport, taken(Pane::Details, details)),
+    );
+    [sidebar, details]
 }
 
 /// Preferred and applied widths of both panes, provided by the shell.
@@ -89,12 +140,8 @@ pub(crate) struct Widths {
 impl Widths {
     /// Read the stored widths and apply them before the shell first paints.
     pub(crate) fn new() -> Self {
-        let read = |pane: Pane| {
-            let spec = pane.spec();
-            stored(spec.key)
-                .and_then(|value| value.parse::<f64>().ok())
-                .filter(|width| width.is_finite() && (spec.min..=spec.max).contains(width))
-        };
+        let read =
+            |pane: Pane| stored(pane.spec().key).and_then(|value| parse_stored_width(pane, &value));
         let widths = Self {
             preferred: StoredValue::new([read(Pane::Sidebar), read(Pane::Details)]),
             applied: RwSignal::new([Applied::default(); 2]),
@@ -106,32 +153,15 @@ impl Widths {
     /// Bound both preferences to the window and to each other, then write
     /// the CSS properties. The panel gives way before the sidebar.
     pub(crate) fn fit(self) {
-        let room = document()
+        let viewport = document()
             .document_element()
-            .map_or(0.0, |root| f64::from(root.client_width()))
-            - MAIN;
+            .map_or(0.0, |root| f64::from(root.client_width()));
         let preferred = self.preferred.get_value();
-        let want = |pane: Pane| preferred[pane.index()].unwrap_or(pane.spec().default);
-        let limit = |pane: Pane, other: f64| {
-            let spec = pane.spec();
-            (room - other).min(spec.max).max(spec.min)
-        };
-        let bound = |pane: Pane, max: f64| Applied {
-            width: want(pane).min(max).max(pane.spec().min).round(),
-            max: max.round(),
-        };
-        // The room a shown pane takes from the other one.
-        let taken = |pane: Pane, applied: Applied| if shown(pane) { applied.width } else { 0.0 };
-        let sidebar_alone = bound(Pane::Sidebar, limit(Pane::Sidebar, 0.0));
-        let details = bound(
-            Pane::Details,
-            limit(Pane::Details, taken(Pane::Sidebar, sidebar_alone)),
+        let applied = compute_applied(
+            viewport,
+            preferred,
+            [shown(Pane::Sidebar), shown(Pane::Details)],
         );
-        let sidebar = bound(
-            Pane::Sidebar,
-            limit(Pane::Sidebar, taken(Pane::Details, details)),
-        );
-        let applied = [sidebar, details];
         if let Some(style) = root_style() {
             for pane in [Pane::Sidebar, Pane::Details] {
                 let property = pane.spec().property;
@@ -172,6 +202,28 @@ impl Widths {
             .update_value(|preferred| preferred[pane.index()] = None);
         self.fit();
         self.save(pane);
+    }
+
+    /// Forget saved widths for both panes so they return to their defaults.
+    pub(crate) fn reset_all(self) {
+        self.preferred.set_value([None, None]);
+        self.fit();
+        self.save(Pane::Sidebar);
+        self.save(Pane::Details);
+    }
+}
+
+/// Clear saved sidebar and details panel widths even when no shell context is mounted.
+pub(crate) fn reset_all_saved() {
+    if let Ok(Some(storage)) = window().local_storage() {
+        for pane in [Pane::Sidebar, Pane::Details] {
+            let _ = storage.remove_item(pane.spec().key);
+        }
+    }
+    if let Some(style) = root_style() {
+        for pane in [Pane::Sidebar, Pane::Details] {
+            let _ = style.remove_property(pane.spec().property);
+        }
     }
 }
 
@@ -287,4 +339,182 @@ pub(crate) fn handle(pane: Pane) -> Option<impl IntoView> {
                 widths.save(pane);
             }></div>
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), String>;
+
+    fn ensure(condition: bool, message: impl Into<String>) -> TestResult {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.into())
+        }
+    }
+
+    #[test]
+    fn minimum_chat_width_matches_sidebar_minimum() -> TestResult {
+        let sidebar = Pane::Sidebar.spec();
+        let details = Pane::Details.spec();
+        ensure(
+            (MAIN - 220.0).abs() < f64::EPSILON,
+            format!("expected MAIN == 220.0, got {MAIN}"),
+        )?;
+        ensure(
+            (MAIN - sidebar.min).abs() < f64::EPSILON,
+            format!("expected MAIN ({MAIN}) == sidebar.min ({})", sidebar.min),
+        )?;
+        ensure(
+            (sidebar.max - 680.0).abs() < f64::EPSILON,
+            format!("expected sidebar.max == 680.0, got {}", sidebar.max),
+        )?;
+        ensure(
+            (sidebar.default - 260.0).abs() < f64::EPSILON,
+            format!("expected sidebar.default == 260.0, got {}", sidebar.default),
+        )?;
+        ensure(
+            (details.min - 280.0).abs() < f64::EPSILON,
+            format!("expected details.min == 280.0, got {}", details.min),
+        )?;
+        ensure(
+            (details.max - 2400.0).abs() < f64::EPSILON,
+            format!("expected details.max == 2400.0, got {}", details.max),
+        )?;
+        ensure(
+            (details.default - 380.0).abs() < f64::EPSILON,
+            format!("expected details.default == 380.0, got {}", details.default),
+        )
+    }
+
+    #[test]
+    fn details_expands_wide_beside_sidebar_and_minimum_chat() -> TestResult {
+        // 1440 px viewport with default 260 px sidebar leaves 1440 - 260 - 220 = 960 px for details.
+        let applied = compute_applied(1440.0, [None, Some(960.0)], [true, true]);
+        let sidebar = applied[Pane::Sidebar.index()];
+        let details = applied[Pane::Details.index()];
+        ensure(
+            (sidebar.width - 260.0).abs() < f64::EPSILON,
+            format!("expected sidebar width 260.0, got {}", sidebar.width),
+        )?;
+        ensure(
+            (details.max - 960.0).abs() < f64::EPSILON,
+            format!("expected details max 960.0, got {}", details.max),
+        )?;
+        ensure(
+            (details.width - 960.0).abs() < f64::EPSILON,
+            format!("expected details width 960.0, got {}", details.width),
+        )?;
+        let chat_remaining = 1440.0 - sidebar.width - details.width;
+        ensure(
+            (chat_remaining - MAIN).abs() < f64::EPSILON,
+            format!("expected remaining chat width {MAIN}, got {chat_remaining}"),
+        )?;
+
+        // Over-dragging details clamps smoothly right when chat hits 220 px.
+        let clamped = compute_applied(1440.0, [None, Some(1400.0)], [true, true]);
+        let clamped_details = clamped[Pane::Details.index()];
+        ensure(
+            (clamped_details.width - 960.0).abs() < f64::EPSILON,
+            format!(
+                "expected clamped details width 960.0, got {}",
+                clamped_details.width
+            ),
+        )
+    }
+
+    #[test]
+    fn details_expands_across_desktop_when_sidebar_hidden_and_caps_at_2400() -> TestResult {
+        let wide = compute_applied(1440.0, [None, Some(1220.0)], [false, true]);
+        let details = wide[Pane::Details.index()];
+        ensure(
+            (details.max - 1220.0).abs() < f64::EPSILON,
+            format!("expected details max 1220.0, got {}", details.max),
+        )?;
+        ensure(
+            (details.width - 1220.0).abs() < f64::EPSILON,
+            format!("expected details width 1220.0, got {}", details.width),
+        )?;
+
+        let ultrawide = compute_applied(3000.0, [None, Some(2400.0)], [false, true]);
+        let ultrawide_details = ultrawide[Pane::Details.index()];
+        ensure(
+            (ultrawide_details.max - 2400.0).abs() < f64::EPSILON,
+            format!(
+                "expected ultrawide details max 2400.0, got {}",
+                ultrawide_details.max
+            ),
+        )?;
+        ensure(
+            (ultrawide_details.width - 2400.0).abs() < f64::EPSILON,
+            format!(
+                "expected ultrawide details width 2400.0, got {}",
+                ultrawide_details.width
+            ),
+        )
+    }
+
+    #[test]
+    fn sidebar_widens_comfortably_and_stops_at_minimum_chat() -> TestResult {
+        let solo = compute_applied(1440.0, [Some(680.0), None], [true, false]);
+        let sidebar = solo[Pane::Sidebar.index()];
+        ensure(
+            (sidebar.max - 680.0).abs() < f64::EPSILON,
+            format!("expected sidebar max 680.0, got {}", sidebar.max),
+        )?;
+        ensure(
+            (sidebar.width - 680.0).abs() < f64::EPSILON,
+            format!("expected sidebar width 680.0, got {}", sidebar.width),
+        )?;
+
+        // On 900 px with 380 px details open, sidebar stops at 900 - 380 - 220 = 300 px.
+        let shared = compute_applied(900.0, [Some(300.0), Some(380.0)], [true, true]);
+        let shared_sidebar = shared[Pane::Sidebar.index()];
+        let shared_details = shared[Pane::Details.index()];
+        ensure(
+            (shared_sidebar.max - 300.0).abs() < f64::EPSILON,
+            format!(
+                "expected shared sidebar max 300.0, got {}",
+                shared_sidebar.max
+            ),
+        )?;
+        ensure(
+            (900.0 - shared_sidebar.width - shared_details.width - MAIN).abs() < f64::EPSILON,
+            "expected shared layout to preserve MAIN chat width",
+        )
+    }
+
+    #[test]
+    fn parse_stored_width_respects_updated_bounds() -> TestResult {
+        ensure(
+            parse_stored_width(Pane::Sidebar, "220") == Some(220.0),
+            "sidebar min should parse",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Sidebar, "680") == Some(680.0),
+            "sidebar max should parse",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Sidebar, "681").is_none(),
+            "sidebar above max should be rejected",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Details, "1400") == Some(1400.0),
+            "wide details width should parse",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Details, "2400") == Some(2400.0),
+            "details max should parse",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Details, "2401").is_none(),
+            "details above max should be rejected",
+        )?;
+        ensure(
+            parse_stored_width(Pane::Details, "NaN").is_none(),
+            "NaN should be rejected",
+        )
+    }
 }
