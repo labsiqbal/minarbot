@@ -2,7 +2,8 @@
 //! open in the result panel when the text names or links them.
 
 use super::{
-    entity::escape,
+    entity::{decode, escape},
+    file_chips::{resolve_workspace_relpath, workspace_file_route},
     link::{markdown_link, result_target, ResultTarget},
     mentions::Mentions,
     Page,
@@ -28,10 +29,18 @@ pub(super) struct Files<'p> {
     mentioned: BTreeSet<String>,
     scope: String,
     page: &'p Page<'p>,
+    workspace_connected: bool,
+    workspace_root: Option<String>,
 }
 
 impl<'p> Files<'p> {
-    pub fn new(files: Option<&str>, scope: &str, page: &'p Page<'p>) -> Self {
+    pub fn new(
+        files: Option<&str>,
+        scope: &str,
+        page: &'p Page<'p>,
+        workspace_connected: bool,
+        workspace_root: Option<&str>,
+    ) -> Self {
         let files = files
             .filter(|raw| !raw.is_empty())
             .map(|raw| serde_json::from_str::<Vec<File>>(raw).unwrap_or_default());
@@ -44,6 +53,11 @@ impl<'p> Files<'p> {
             mentioned: BTreeSet::new(),
             scope: scope.to_owned(),
             page,
+            workspace_connected,
+            workspace_root: workspace_root
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
         }
     }
 
@@ -127,6 +141,8 @@ impl<'p> Files<'p> {
             mentioned,
             scope,
             page,
+            workspace_connected,
+            workspace_root,
             ..
         } = self;
         let file = file.and_then(|file| files.as_deref()?.get(file));
@@ -141,6 +157,20 @@ impl<'p> Files<'p> {
         }
         let scope = file.map_or_else(|| scope.clone(), |file| scope_of(scope, file));
         let Some(target) = markdown_link(href, &scope, page.origin, page.urls) else {
+            if *workspace_connected {
+                let decoded_href = decode(href);
+                if let Some(rel) =
+                    resolve_workspace_relpath(&decoded_href, workspace_root.as_deref())
+                {
+                    if let Some(route) = workspace_file_route(&scope, &rel, page) {
+                        return format!(
+                            "<a href=\"{}\" data-minarbot-result title=\"{}\">{label}</a>",
+                            escape(&route),
+                            escape(&rel),
+                        );
+                    }
+                }
+            }
             return label.to_owned();
         };
         if files.is_none() {

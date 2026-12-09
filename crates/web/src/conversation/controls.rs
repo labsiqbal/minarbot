@@ -1,4 +1,5 @@
 mod dialogs;
+mod slash;
 
 use super::composer_files;
 use super::recording::recording_control;
@@ -73,6 +74,11 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
         }
         if chat.pending.with_untracked(Option::is_none) && !chat.locked() {
             let draft = chat.draft.get_untracked();
+            if draft.trim().eq_ignore_ascii_case("/swarm-ui") {
+                chat.draft(String::new());
+                slash::dispatch_open_swarm();
+                return;
+            }
             let mut parts = draft.trim().splitn(2, char::is_whitespace);
             if let Some(command @ ("/goal" | "/loop")) = parts.next() {
                 let rest = parts.next().unwrap_or_default().trim_start();
@@ -133,6 +139,31 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
         }
         request_animation_frame(move || dialog_open(mode_dialog));
     }
+    let slash_index = RwSignal::new(0usize);
+    let slash_dismissed = RwSignal::new(None::<String>);
+    let slash_commands = Memo::new(move |_| {
+        if chat.locked() || chat.pending.with(Option::is_some) {
+            return Vec::new();
+        }
+        let draft = chat.draft.get();
+        if slash_dismissed.with(|dismissed| dismissed.as_deref() == Some(draft.as_str())) {
+            return Vec::new();
+        }
+        slash::matching_commands(&draft)
+    });
+    let apply_slash = Callback::new(move |cmd: slash::SlashCommand| {
+        slash_dismissed.set(None);
+        slash_index.set(0);
+        if cmd.open_ui_only {
+            chat.draft(String::new());
+            slash::dispatch_open_swarm();
+        } else {
+            chat.draft(format!("{} ", cmd.name));
+        }
+        if let Some(el) = input.get_untracked() {
+            let _ = el.focus();
+        }
+    });
     let mention_index = RwSignal::new(0usize);
     let mention_dismissed = RwSignal::new(None::<String>);
     let mentions = Memo::new(move |_| {
@@ -140,9 +171,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             return Vec::new();
         }
         let draft = chat.draft.get();
-        if mention_dismissed
-            .with(|dismissed| dismissed.as_deref() == Some(draft.as_str()))
-        {
+        if mention_dismissed.with(|dismissed| dismissed.as_deref() == Some(draft.as_str())) {
             return Vec::new();
         }
         let Some(query) = draft
@@ -195,6 +224,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             .with(|pending| pending.as_ref().map(|pending| pending.command.text.clone()))
             .unwrap_or_else(|| chat.draft.get())
     };
+    let swarm_active = Signal::derive(move || slash::is_swarm_mode(&value()));
     Effect::new(move |_| {
         let empty = value().is_empty();
         if let Some(element) = input.get() {
@@ -283,6 +313,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                             event.prevent_default(); composer_files::files(chat, list, uploading, file_names);
                         }
                     }>
+                    {slash::slash_menu(slash_commands, slash_index, apply_slash)}
                     {composer_files::tiles(chat, attachments, file_names)}
                     <div class="composer__left">
                     <label class="sr-only" for="message">{label.clone()}</label>
@@ -290,14 +321,31 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         placeholder=move || if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin))
                             && rows.with(Vec::is_empty) { "Describe your work or ask about Minarbot".into() } else { label.clone() }
                         readonly=move || chat.locked()
-                        aria-controls=move || (!mentions.with(Vec::is_empty)).then_some("composer-mentions")
-                        aria-expanded=move || (!mentions.with(Vec::is_empty)).then_some("true")
+                        aria-controls=move || {
+                            if !slash_commands.with(Vec::is_empty) {
+                                Some("composer-slash-menu")
+                            } else if !mentions.with(Vec::is_empty) {
+                                Some("composer-mentions")
+                            } else {
+                                None
+                            }
+                        }
+                        aria-expanded=move || {
+                            (!slash_commands.with(Vec::is_empty) || !mentions.with(Vec::is_empty))
+                                .then_some("true")
+                        }
                         aria-activedescendant=move || {
+                            let slash_len = slash_commands.with(Vec::len);
+                            if slash_len > 0 {
+                                return Some(format!("slash-opt-{}", slash_index.get().min(slash_len - 1)));
+                            }
                             let len = mentions.with(Vec::len);
                             (len > 0).then(|| format!("mention-opt-{}", mention_index.get().min(len - 1)))
                         }
                         prop:value=value
                         on:input=move |event| {
+                            slash_dismissed.set(None);
+                            slash_index.set(0);
                             mention_dismissed.set(None);
                             mention_index.set(0);
                             chat.draft(event_target_value(&event));
@@ -308,6 +356,40 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                             }
                         }
                         on:keydown=move |event| {
+                            let slash_list = slash_commands.get_untracked();
+                            if !slash_list.is_empty() {
+                                match event.key().as_str() {
+                                    "ArrowDown" => {
+                                        event.prevent_default();
+                                        slash_index.update(|idx| *idx = (*idx + 1) % slash_list.len());
+                                        return;
+                                    }
+                                    "ArrowUp" => {
+                                        event.prevent_default();
+                                        slash_index.update(|idx| *idx = (*idx + slash_list.len() - 1) % slash_list.len());
+                                        return;
+                                    }
+                                    "Tab" => {
+                                        event.prevent_default();
+                                        let idx = slash_index.get_untracked().min(slash_list.len() - 1);
+                                        apply_slash.run(slash_list[idx]);
+                                        return;
+                                    }
+                                    "Enter" if !event.shift_key() && !event.is_composing() && event.key_code() != 229 => {
+                                        event.prevent_default();
+                                        let idx = slash_index.get_untracked().min(slash_list.len() - 1);
+                                        apply_slash.run(slash_list[idx]);
+                                        return;
+                                    }
+                                    "Escape" => {
+                                        event.prevent_default();
+                                        event.stop_propagation();
+                                        slash_dismissed.set(Some(chat.draft.get_untracked()));
+                                        return;
+                                    }
+                                    _ => {}
+                                }
+                            }
                             let list = mentions.get_untracked();
                             if !list.is_empty() {
                                 match event.key().as_str() {
@@ -384,6 +466,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                                 <span class="appearance-icon" inner_html=icons.attach></span>
                             </button>
                         </span>
+                        {slash::swarm_mode_pill(chat, swarm_active, input)}
                         {channel.then(|| rooms::addressed_member(chat))}
                         <div class="composer__right">
                             <span class="composer__retry" hidden=move || chat.busy.get() || chat.pending.with(Option::is_none)>"Retry send"</span>

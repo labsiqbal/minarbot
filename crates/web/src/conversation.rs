@@ -41,7 +41,7 @@ mod work_log;
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
-    markdown::{markdown, markdown_blocks, markdown_reply, markdown_reply_scoped},
+    markdown::{markdown, markdown_blocks, markdown_reply, markdown_reply_with_workspace},
     memory,
 };
 
@@ -330,6 +330,8 @@ struct Turn {
     routing: Option<String>,
     #[serde(default)]
     coordination: Vec<Value>,
+    #[serde(default, rename = "workspaceRoot")]
+    workspace_root: Option<String>,
 }
 
 impl Turn {
@@ -530,6 +532,7 @@ struct Chat {
     panel_upload: RwSignal<bool>,
     workspace: RwSignal<bool>,
     workspace_connected: RwSignal<bool>,
+    workspace_root: RwSignal<Option<String>>,
     run: RwSignal<String>,
     new_thread: RwSignal<bool>,
     guide_connection: RwSignal<bool>,

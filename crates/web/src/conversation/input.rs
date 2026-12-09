@@ -371,7 +371,12 @@ pub(super) fn approval(
     } else if craft {
         "Craft Anything permission".into()
     } else if harness {
-        "Coding harness permission".into()
+        approval["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.to_ascii_lowercase().contains("coding harness"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| "Tool permission".into())
     } else {
         text("tool")
     };
@@ -380,7 +385,7 @@ pub(super) fn approval(
     } else if craft {
         "Craft Anything approval".into()
     } else if harness {
-        "Coding harness approval".into()
+        "Tool approval".into()
     } else {
         format!("Approval for {title}")
     };
@@ -487,7 +492,7 @@ pub(super) fn approval(
             {approval["command"].as_str().map(|command| code("Shell command".into(), command.to_owned()))}
             {if email { code("Email preview".into(), details).into_any() } else { view! {
                 <kit::Disclosure title=if harness { "Request details" } else { "All arguments" }>
-                    {code(if harness { "Harness request arguments".into() } else { format!("Arguments for {title}") }, details)}
+                    {code(if harness { "Tool request arguments".into() } else { format!("Arguments for {title}") }, details)}
                 </kit::Disclosure>
             }.into_any() }}
             {prefix.map(|prefix| view! { <kit::Disclosure title="Always allow scope">
@@ -620,10 +625,7 @@ mod tests {
 
     #[test]
     fn summarizes_resolved_approval_history_counts() {
-        let cards = vec![
-            serde_json::json!({"state": "done", "decision": "allow"});
-            18
-        ];
+        let cards = vec![serde_json::json!({"state": "done", "decision": "allow"}); 18];
         assert_eq!(
             resolved_approvals_summary(&cards, true),
             "18 permissions granted (Allowed once)"

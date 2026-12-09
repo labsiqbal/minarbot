@@ -1,7 +1,11 @@
+mod timeline_view;
+
 use super::*;
+pub(super) use timeline_view::render_timeline;
+use timeline_view::render_timeline_scoped;
 
 pub(super) fn body(text: String, base: String) -> impl IntoView {
-    view! { <div class="markdown" inner_html=markdown(&text, &base, None)></div> }
+    view! { <div class="markdown" inner_html=markdown_reply(&text, &base, None)></div> }
 }
 
 pub(super) fn body_reply(text: String, base: String) -> impl IntoView {
@@ -12,8 +16,14 @@ pub(super) fn body_reply_scoped(
     text: String,
     base: String,
     workspace_connected: Signal<bool>,
+    workspace_root: Signal<Option<String>>,
 ) -> impl IntoView {
-    view! { <div class="markdown" inner_html=move || markdown_reply_scoped(&text, &base, None, workspace_connected.get())></div> }
+    view! {
+        <div class="markdown" inner_html=move || {
+            let root = workspace_root.get();
+            markdown_reply_with_workspace(&text, &base, None, workspace_connected.get(), root.as_deref())
+        }></div>
+    }
 }
 
 /// A readable name for a tool step: a shell command or file edit by its
@@ -204,9 +214,8 @@ fn delegation_links(chat: Chat, turn: &Turn) -> Vec<(String, String, bool)> {
         let settled = entry["settled"].as_i64().unwrap_or(0) != 0;
         let status = entry["status"].as_str().unwrap_or_default();
         let needs_you = entry["needsYou"].as_bool().unwrap_or(false);
-        let active_child = !settled
-            || matches!(status, "queued" | "running" | "waiting")
-            || needs_you;
+        let active_child =
+            !settled || matches!(status, "queued" | "running" | "waiting") || needs_you;
         if !active_child {
             continue;
         }
@@ -316,7 +325,9 @@ pub(super) fn turn_view(
         timeline.with(|blocks| {
             blocks
                 .iter()
-                .filter(|block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final))
+                .filter(
+                    |block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final),
+                )
                 .map(timeline::TimelineBlock::key)
                 .collect::<Vec<_>>()
         })
@@ -446,7 +457,24 @@ pub(super) fn turn_view(
                             </button>
                         </div>
                     </Show>
-                    {render_timeline_scoped(timeline, timeline_keys, row, now, Some((inspect, inspect_icon)), chevron, text_base.clone(), Signal::from(chat.workspace_connected))}
+                    {
+                        let turn_workspace_root = Signal::derive(move || {
+                            chat.workspace_root
+                                .get()
+                                .or_else(|| row.with(|turn| turn.workspace_root.clone()))
+                        });
+                        render_timeline_scoped(
+                            timeline,
+                            timeline_keys,
+                            row,
+                            now,
+                            Some((inspect, inspect_icon)),
+                            chevron,
+                            text_base.clone(),
+                            Signal::from(chat.workspace_connected),
+                            turn_workspace_root,
+                        )
+                    }
                     <div class="message-body" hidden=move || answer.with(String::is_empty) && outputs.with(Vec::is_empty) && row.with(|turn| turn.html.is_empty() && turn.apps.is_empty() && turn.components.is_empty() && turn.error.is_none() && turn.dispatch_label.is_none() && turn.approval_subject().is_none() && turn.events.is_empty() && turn.waiting_for.is_none())>
                         {panels::rich_replies(chat, row)}
                         {move || row.with(|turn| (turn.dispatch_mode.as_deref() == Some("steer") && turn.active())
@@ -460,13 +488,25 @@ pub(super) fn turn_view(
                                 <For each=move || blocks.get() key=|(index, block): &(usize, String)| (*index, block.clone())
                                     children=move |(_, block)| {
                                         let scope = text_base.clone();
-                                        view! { <div class="markdown" inner_html=move || markdown_reply_scoped(&block, &scope, serde_json::to_string(&outputs.get()).ok().as_deref(), chat.workspace_connected.get())></div> }
+                                        view! {
+                                            <div class="markdown" inner_html=move || {
+                                                let root = chat.workspace_root.get().or_else(|| row.with(|turn| turn.workspace_root.clone()));
+                                                markdown_reply_with_workspace(
+                                                    &block,
+                                                    &scope,
+                                                    serde_json::to_string(&outputs.get()).ok().as_deref(),
+                                                    chat.workspace_connected.get(),
+                                                    root.as_deref(),
+                                                )
+                                            }></div>
+                                        }
                                     } />
                             </div>
                             <span class="stream-caret" aria-hidden="true" hidden=move || !streaming.get()></span>
                         </div>
                         {move || row.with(|turn| {
                             if let Some(error) = turn.error.clone().filter(|_| turn.status != "cancelled") {
+                                let error = timeline::clean_harness_jargon(&error);
                                 let show_inspect = has_work_groups.get();
                                 view! {
                                     <div class="message-error-row">
@@ -537,242 +577,4 @@ pub(super) fn turn_view(
             </div>
         </article>
     }.into_any()
-}
-
-struct StepRow {
-    title: String,
-    summary: Option<String>,
-    state: Option<&'static str>,
-    failed: bool,
-    count: usize,
-}
-
-fn coalesce_steps(steps: &[timeline::TimelineStep]) -> Vec<StepRow> {
-    let mut rows: Vec<StepRow> = Vec::with_capacity(steps.len());
-    for step in steps {
-        let is_wait = step.title.eq_ignore_ascii_case("wait task");
-        if is_wait {
-            if let Some(last) = rows.last_mut().filter(|last| {
-                last.title.eq_ignore_ascii_case("wait task")
-                    && last.summary == step.summary
-                    && last.state == step.state
-                    && last.failed == step.failed
-            }) {
-                last.count += 1;
-                continue;
-            }
-        }
-        rows.push(StepRow {
-            title: step.title.clone(),
-            summary: step.summary.clone(),
-            state: step.state,
-            failed: step.failed,
-            count: 1,
-        });
-    }
-    rows
-}
-
-pub(super) fn render_timeline(
-    timeline: Memo<Vec<timeline::TimelineBlock>>,
-    keys: Memo<Vec<String>>,
-    row: RwSignal<Turn>,
-    now: RwSignal<f64>,
-    inspect: Option<(Callback<web_sys::MouseEvent>, StoredValue<String>)>,
-    chevron: StoredValue<String>,
-    scope: String,
-) -> impl IntoView {
-    render_timeline_scoped(
-        timeline,
-        keys,
-        row,
-        now,
-        inspect,
-        chevron,
-        scope,
-        Signal::stored(true),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_timeline_scoped(
-    timeline: Memo<Vec<timeline::TimelineBlock>>,
-    keys: Memo<Vec<String>>,
-    row: RwSignal<Turn>,
-    now: RwSignal<f64>,
-    inspect: Option<(Callback<web_sys::MouseEvent>, StoredValue<String>)>,
-    chevron: StoredValue<String>,
-    scope: String,
-    workspace_connected: Signal<bool>,
-) -> impl IntoView {
-    let first_work_key = move || {
-        timeline.with(|blocks| {
-            blocks
-                .iter()
-                .find_map(|block| matches!(block, timeline::TimelineBlock::Work(_)).then(|| block.key()))
-        })
-    };
-    let last_work_key = move || {
-        timeline.with(|blocks| {
-            blocks
-                .iter()
-                .rev()
-                .find_map(|block| matches!(block, timeline::TimelineBlock::Work(_)).then(|| block.key()))
-        })
-    };
-    view! {
-        <div class="turn-timeline" hidden=move || keys.with(Vec::is_empty)>
-            <For each=move || keys.get() key=|key| key.clone()
-                children=move |key| {
-                    if key.starts_with("work:") {
-                        let work_key = StoredValue::new(key);
-                        let with_group = move |f: &dyn Fn(&timeline::WorkGroup) -> String| {
-                            let wk = work_key.get_value();
-                            timeline.with(|blocks| {
-                                blocks
-                                    .iter()
-                                    .find_map(|block| match block {
-                                        timeline::TimelineBlock::Work(g) if block.key() == wk => {
-                                            Some(f(g))
-                                        }
-                                        _ => None,
-                                    })
-                                    .unwrap_or_default()
-                            })
-                        };
-                        let live_group = move || {
-                            let wk = work_key.get_value();
-                            timeline.with(|blocks| {
-                                blocks.iter().any(|block| {
-                                    matches!(
-                                        block,
-                                        timeline::TimelineBlock::Work(g)
-                                            if block.key() == wk
-                                                && g.live
-                                                && row.with(|turn| turn.status == "running" && turn.live_activity())
-                                    )
-                                })
-                            })
-                        };
-                        let steps_view = move || {
-                            let wk = work_key.get_value();
-                            timeline.with(|blocks| {
-                                blocks.iter().find_map(|block| match block {
-                                    timeline::TimelineBlock::Work(g) if block.key() == wk => Some(
-                                        coalesce_steps(&g.steps)
-                                            .into_iter()
-                                            .map(|step| {
-                                                let heading = if step.count > 1 {
-                                                    format!("{} (×{})", step.title, step.count)
-                                                } else {
-                                                    step.title.clone()
-                                                };
-                                                let summary = step
-                                                    .summary
-                                                    .filter(|s| !s.trim().is_empty() && s.trim() != step.title.trim());
-                                                let state = step.state;
-                                                let state_kind = match state {
-                                                    Some("Failed" | "Declined") => "failed",
-                                                    Some("Waiting" | "Interrupted" | "Stopped") => "warn",
-                                                    Some("Running") => "running",
-                                                    _ => "ok",
-                                                };
-                                                view! {
-                                                    <li class="timeline-step" class:is-failed=step.failed>
-                                                        <span class="timeline-step__title">{heading}</span>
-                                                        {summary.map(|summary| {
-                                                            let full = summary.clone();
-                                                            view! {
-                                                                <span class="timeline-step__summary" title=full>{summary}</span>
-                                                            }
-                                                        })}
-                                                        {state.map(|state| view! {
-                                                            <span class="timeline-step__state" data-state=state_kind>{state}</span>
-                                                        })}
-                                                    </li>
-                                                }
-                                            })
-                                            .collect_view(),
-                                    ),
-                                    _ => None,
-                                })
-                            })
-                        };
-                        view! {
-                            <div class="turn-activity timeline-work-row">
-                                <details class="turn-activity__details timeline-work">
-                                    <summary class="turn-activity__header" role="button">
-                                        <span class="k-collapsible__trigger">
-                                            <span class="activity-label">
-                                                <span class="activity-working" aria-hidden="true" hidden=move || !live_group()></span>
-                                                {move || with_group(&|g| {
-                                                    let is_last = last_work_key().as_deref() == Some(work_key.get_value().as_str());
-                                                    row.with(|turn| timeline::group_label(turn, g, is_last, now.get()))
-                                                })}
-                                            </span>
-                                            <span class="appearance-icon k-collapsible__chev" inner_html=chevron.get_value()></span>
-                                        </span>
-                                    </summary>
-                                    <ol class="activity-list" aria-label="Turn activity">
-                                        {steps_view}
-                                    </ol>
-                                </details>
-                                {inspect.map(|(inspect_cb, inspect_icon)| {
-                                    view! {
-                                        <button type="button" class="link-btn link-btn--small conversation-inspect" aria-label="Inspect run" title="Inspect run"
-                                            hidden=move || {
-                                                let wk = work_key.get_value();
-                                                first_work_key().as_deref() != Some(wk.as_str())
-                                                    && last_work_key().as_deref() != Some(wk.as_str())
-                                            }
-                                            on:click=move |event| inspect_cb.run(event)>
-                                            <span class="appearance-icon" inner_html=inspect_icon.get_value()></span>
-                                        </button>
-                                    }
-                                })}
-                            </div>
-                        }.into_any()
-                    } else {
-                        let comment_key = key.clone();
-                        let scope = scope.clone();
-                        let text = move || {
-                            let connected = workspace_connected.get();
-                            timeline.with(|blocks| {
-                                blocks
-                                    .iter()
-                                    .find_map(|block| match block {
-                                        timeline::TimelineBlock::Commentary(c)
-                                            if block.key() == comment_key =>
-                                        {
-                                            Some(markdown_reply_scoped(&c.text, &scope, None, connected))
-                                        }
-                                        _ => None,
-                                    })
-                                    .unwrap_or_default()
-                            })
-                        };
-                        let caret_key = key.clone();
-                        let streaming = move || {
-                            timeline.with(|blocks| {
-                                blocks.iter().any(|block| {
-                                    matches!(
-                                        block,
-                                        timeline::TimelineBlock::Commentary(c)
-                                            if block.key() == caret_key && c.streaming
-                                    )
-                                })
-                            })
-                        };
-                        view! {
-                            <div class="timeline-commentary">
-                                <div class="legacy stream-markdown">
-                                    <div class="markdown" inner_html=text></div>
-                                </div>
-                                <span class="stream-caret" aria-hidden="true" hidden=move || !streaming()></span>
-                            </div>
-                        }.into_any()
-                    }
-                } />
-        </div>
-    }
 }

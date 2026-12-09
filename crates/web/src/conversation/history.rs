@@ -51,24 +51,25 @@ fn inherited(
     context: ForkContext,
     base: &str,
     workspace_connected: Signal<bool>,
+    workspace_root: Signal<Option<String>>,
     depth: u8,
 ) -> AnyView {
     let earlier = context
         .inherited
         .filter(|_| depth < 8)
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .map(|value| inherited(value, base, workspace_connected, depth + 1));
+        .map(|value| inherited(value, base, workspace_connected, workspace_root, depth + 1));
     view! {
         <section class="fork-history" aria-label="Inherited messages">
             {earlier}
-            {context.summary.map(|text| view! { <div class="message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected)}</div> })}
+            {context.summary.map(|text| view! { <div class="message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected, workspace_root)}</div> })}
             {context.turns.into_iter().map(|turn| view! {
                 <div class="turn-block">
                     <div class="human-message" tabindex="-1" aria-label="Your message">
                         {(!turn.text.trim().is_empty()).then(|| view! { <div class="human-bubble message-plain">{turn.text}</div> })}
                         <div class="turn-meta human-meta"></div>
                     </div>
-                    {turn.reply.filter(|text| !text.is_empty()).map(|text| view! { <div class="agent-message message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected)}</div> })}
+                    {turn.reply.filter(|text| !text.is_empty()).map(|text| view! { <div class="agent-message message-body legacy">{turn::body_reply_scoped(text, base.into(), workspace_connected, workspace_root)}</div> })}
                 </div>
             }).collect_view()}
         </section>
@@ -109,7 +110,7 @@ pub(super) fn fork(chat: Chat) -> impl IntoView {
     .filter(|_| protocol::id(&origin.cutoff_turn))
     .map(|path| format!("{path}?focus={}", origin.cutoff_turn));
     view! {
-        {move || context.get().map(|value| inherited(value, &chat.base(), Signal::from(chat.workspace_connected), 0))}
+        {move || context.get().map(|value| inherited(value, &chat.base(), Signal::from(chat.workspace_connected), Signal::from(chat.workspace_root), 0))}
         <div class="fork-origin" aria-label="Fork origin" title=date(js_sys::Date::parse(&origin.created))>
             <span>"Forked from " {if let Some(href) = href {
                 view! { <a class="link-btn" href=href>{origin.source_name}</a> }.into_any()
