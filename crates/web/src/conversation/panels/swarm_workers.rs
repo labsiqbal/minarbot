@@ -52,7 +52,7 @@ pub(super) fn view(
                 let Some(data) = detail.get() else {
                     return view! { <div class="swarm-sub-empty">"No subagents spawned yet."</div> }.into_any();
                 };
-                let synthetic = data.is_synthetic();
+                let can_stop = data.supports_stop();
                 let swarm_id = data.swarm.id.clone();
                 let coord_name = data.swarm.coordinator_label();
                 let coord_initial = avatar_initial(&coord_name);
@@ -89,7 +89,7 @@ pub(super) fn view(
                 view! {
                     <div class="swarm-workers__bar">
                         <span class="swarm-workers__summary">{summary_line}</span>
-                        {(!synthetic && active_workers > 0).then(|| {
+                        {(can_stop && active_workers > 0).then(|| {
                             let all_key_busy = all_key.clone();
                             view! {
                                 <button type="button" class="k-btn k-btn--sm k-btn--ghost swarm-stop-btn"
@@ -140,7 +140,7 @@ pub(super) fn view(
                                     worker_card(
                                         chat,
                                         swarm_id.clone(),
-                                        synthetic,
+                                        can_stop,
                                         worker,
                                         stopping,
                                         trigger_stop,
@@ -159,7 +159,7 @@ pub(super) fn view(
 fn worker_card(
     chat: Chat,
     swarm_id: String,
-    synthetic: bool,
+    can_stop: bool,
     worker: SwarmWorker,
     stopping: RwSignal<HashSet<String>>,
     trigger_stop: impl Fn(String, String) + Copy + 'static,
@@ -244,7 +244,7 @@ fn worker_card(
 
             <div class="swarm-agent__foot">
                 <span class="swarm-worker-card__seq">{seq_meta}</span>
-                {(!synthetic && is_active).then(|| view! {
+                {(can_stop && is_active).then(|| view! {
                     <button type="button" class="k-btn k-btn--sm k-btn--ghost swarm-stop-btn"
                         disabled=move || stopping.with(|set| set.contains(&stop_key))
                         on:click=move |_| trigger_stop(swarm_id.clone(), worker_name_for_stop.clone())>

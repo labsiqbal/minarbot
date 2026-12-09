@@ -104,6 +104,10 @@ impl SwarmDetailResponse {
         self.swarm.id == FALLBACK_SWARM_ID || self.swarm.id.is_empty()
     }
 
+    pub(super) fn supports_stop(&self) -> bool {
+        !self.is_synthetic() && !self.swarm.id.starts_with("delegation-")
+    }
+
     pub(super) fn sorted_events(&self) -> Vec<SwarmEvent> {
         let mut out = self.events.clone();
         out.sort_by_key(|ev| ev.seq);
@@ -411,7 +415,7 @@ impl SwarmEvent {
             Some(("failed", "is-danger"))
         } else if lower.contains("[stopped]") || kind == "stopped" || kind == "stop" {
             Some(("stopped", "is-neutral"))
-        } else if kind == "spawn" || kind == "brief" {
+        } else if kind == "spawn" || kind == "brief" || kind == "assign" {
             Some(("spawn", "is-info"))
         } else {
             None

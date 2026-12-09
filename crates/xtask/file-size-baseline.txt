@@ -81,7 +81,6 @@
 1149 crates/minarbot-testkit/src/fake/native.rs
 972 crates/minarbot-testkit/src/server.rs
 1209 crates/minarbot-testkit/tests/fakes.rs
-801 crates/web/src/agent_profile/form.rs
 1379 crates/web/src/automation/calendar.rs
 1294 crates/web/src/automation/routines.rs
 978 crates/web/src/connection_ui.rs
