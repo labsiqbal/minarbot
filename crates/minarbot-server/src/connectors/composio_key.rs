@@ -1,5 +1,19 @@
 use super::*;
-use std::time::Duration;
+use axum::{
+    http::{header, HeaderValue, StatusCode},
+    response::IntoResponse,
+};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
+
+const MAX_LOGO_BYTES: usize = 131_072;
+const LOGO_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
+type CachedLogo = Option<(String, Vec<u8>)>;
+static LOGO_CACHE: OnceLock<Mutex<HashMap<String, CachedLogo>>> = OnceLock::new();
 
 fn api_origin(base: &str) -> &str {
     base.strip_suffix("/api/v3.1")
@@ -214,6 +228,148 @@ pub(super) async fn fetch_categories(
     Ok(out)
 }
 
+fn valid_logo_toolkit(toolkit: &str) -> bool {
+    !toolkit.is_empty()
+        && toolkit.len() <= 100
+        && toolkit
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+fn valid_logo_content_type(raw: &str) -> Option<&'static str> {
+    match raw.split(';').next()?.trim().to_ascii_lowercase().as_str() {
+        "image/svg+xml" => Some("image/svg+xml"),
+        "image/png" => Some("image/png"),
+        "image/webp" => Some("image/webp"),
+        "image/jpeg" => Some("image/jpeg"),
+        "image/gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn valid_logo_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let lower = text.to_ascii_lowercase();
+    lower.contains("<svg")
+        && !lower.contains("<script")
+        && !lower.contains("javascript:")
+        && !lower.contains("onload=")
+        && !lower.contains("onerror=")
+}
+
+fn logo_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(5))
+                .user_agent("Minarbot")
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or_else(|| error(502, "Logo client unavailable."))
+}
+
+fn logo_response(content_type: &str, bytes: Vec<u8>) -> Result<axum::response::Response> {
+    let ct = HeaderValue::from_str(content_type)
+        .map_err(|_| error(502, "Invalid logo content type."))?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, ct),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(LOGO_CSP),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+fn cache_logo(toolkit: &str, entry: CachedLogo) {
+    let cache = LOGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.len() >= 512 {
+        guard.clear();
+    }
+    guard.insert(toolkit.to_owned(), entry);
+}
+
+pub(super) async fn logo(state: &AppState, toolkit: &str) -> Result<axum::response::Response> {
+    if !valid_logo_toolkit(toolkit) {
+        return Err(error(400, "Invalid toolkit."));
+    }
+    if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust")
+        || state
+            .config
+            .connectors
+            .composio
+            .as_ref()
+            .and_then(|c| c.base_url.as_ref())
+            .is_some()
+    {
+        return Err(error(404, "Logo unavailable in test mode."));
+    }
+    let cached = {
+        let cache = LOGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = match cache.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.get(toolkit).cloned()
+    };
+    if let Some(entry) = cached {
+        return match entry {
+            Some((ct, bytes)) => logo_response(&ct, bytes),
+            None => Err(error(404, "Logo not found.")),
+        };
+    }
+    let mut response = logo_client()?
+        .get(format!("https://logos.composio.dev/api/{toolkit}"))
+        .send()
+        .await
+        .map_err(|_| error(404, "Logo unavailable."))?;
+    if response.status() != reqwest::StatusCode::OK {
+        cache_logo(toolkit, None);
+        return Err(error(404, "Logo not found."));
+    }
+    let Some(content_type) = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(valid_logo_content_type)
+    else {
+        cache_logo(toolkit, None);
+        return Err(error(404, "Logo not found."));
+    };
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| error(404, "Logo unavailable."))?
+    {
+        if bytes.len() + chunk.len() > MAX_LOGO_BYTES {
+            cache_logo(toolkit, None);
+            return Err(error(404, "Logo not found."));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() || (content_type == "image/svg+xml" && !valid_logo_svg(&bytes)) {
+        cache_logo(toolkit, None);
+        return Err(error(404, "Logo not found."));
+    }
+    cache_logo(toolkit, Some((content_type.to_owned(), bytes.clone())));
+    logo_response(content_type, bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +391,37 @@ mod tests {
             Some("ak_live_test_12345")
         );
         assert!(extract_project_api_key(&json!({"key": "uak_wrong_kind"})).is_none());
+    }
+
+    #[test]
+    fn validates_logo_toolkit_slug_and_svg_safety() {
+        assert!(valid_logo_toolkit("gmail"));
+        assert!(valid_logo_toolkit("google_calendar-2"));
+        assert!(valid_logo_toolkit(&"a".repeat(100)));
+        assert!(!valid_logo_toolkit(""));
+        assert!(!valid_logo_toolkit(&"a".repeat(101)));
+        assert!(!valid_logo_toolkit("Gmail"));
+        assert!(!valid_logo_toolkit("../etc/passwd"));
+        assert!(!valid_logo_toolkit("slack/icon"));
+        assert!(!valid_logo_toolkit("slack?x=1"));
+
+        assert_eq!(
+            valid_logo_content_type("image/svg+xml; charset=utf-8"),
+            Some("image/svg+xml")
+        );
+        assert_eq!(valid_logo_content_type("IMAGE/PNG"), Some("image/png"));
+        assert_eq!(valid_logo_content_type("text/html"), None);
+
+        assert!(valid_logo_svg(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#181717" d="M0 0h24v24H0z"/></svg>"##
+        ));
+        assert!(!valid_logo_svg(b"<div>not an svg</div>"));
+        assert!(!valid_logo_svg(&[0xff, 0xfe, 0xfd]));
+        assert!(!valid_logo_svg(b"<svg><SCRIPT>alert(1)</script></svg>"));
+        assert!(!valid_logo_svg(
+            b"<svg><a href=\"JavaScript:alert(1)\"/></svg>"
+        ));
+        assert!(!valid_logo_svg(b"<svg onload=\"alert(1)\"></svg>"));
+        assert!(!valid_logo_svg(b"<svg><image onerror=\"alert(1)\"/></svg>"));
     }
 }
