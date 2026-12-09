@@ -108,6 +108,7 @@ pub fn Alert(
     #[prop(optional, into)] title: Option<Signal<String>>,
     #[prop(optional)] children: Option<Children>,
     #[prop(optional)] actions: Option<Children>,
+    #[prop(optional)] on_dismiss: Option<Callback<()>>,
 ) -> impl IntoView {
     let icons = icons();
     let icon_svg = match tone {
@@ -115,6 +116,7 @@ pub fn Alert(
         "warn" => icons.warn,
         _ => icons.info,
     };
+    let close_svg = icons.close;
     view! {
         <div class=format!("k-alert is-{tone}") role=if tone == "error" { "alert" } else { "status" }>
             <span class="appearance-icon k-alert__icon" aria-hidden="true" inner_html=icon_svg></span>
@@ -123,12 +125,23 @@ pub fn Alert(
                 {children.map(|content| view! { <div class="k-alert__text">{content()}</div> })}
                 {actions.map(|actions| view! { <div class="k-alert__actions">{actions()}</div> })}
             </div>
+            {on_dismiss.map(|dismiss| view! {
+                <button type="button" class="k-icon-btn k-alert__close" aria-label="Dismiss notification"
+                    on:click=move |_| dismiss.run(())>
+                    <span class="appearance-icon" aria-hidden="true" inner_html=close_svg></span>
+                </button>
+            })}
         </div>
     }
 }
 
 pub fn error(message: RwSignal<String>) -> impl IntoView {
-    view! { <div hidden=move || message.with(String::is_empty)><Alert tone="error">{message}</Alert></div> }
+    let dismiss = Callback::new(move |()| message.set(String::new()));
+    view! {
+        <div hidden=move || message.with(String::is_empty)>
+            <Alert tone="error" on_dismiss=dismiss>{message}</Alert>
+        </div>
+    }
 }
 
 pub fn empty(title: &'static str, svg: String) -> impl IntoView {

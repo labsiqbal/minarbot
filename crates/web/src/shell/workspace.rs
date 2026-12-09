@@ -38,6 +38,40 @@ pub(crate) fn WorkspaceShell(
             crate::router::Router::page_path,
         )
     });
+    let lifecycle_err = lifecycle.error;
+    Effect::new(move |prev: Option<String>| {
+        let current = route_path.get();
+        if prev.as_ref().is_some_and(|p| p != &current) {
+            lifecycle_err.set(String::new());
+        }
+        current
+    });
+    let lifecycle_timer = StoredValue::new_local(None::<leptos::leptos_dom::helpers::TimeoutHandle>);
+    Effect::new(move |_| {
+        let msg = lifecycle_err.get();
+        lifecycle_timer.update_value(|slot| {
+            if let Some(prev) = slot.take() {
+                prev.clear();
+            }
+            if !msg.is_empty() {
+                if let Ok(handle) = set_timeout_with_handle(
+                    move || {
+                        let _ = lifecycle_err.try_maybe_update(|cur| {
+                            if *cur == msg {
+                                cur.clear();
+                                (true, ())
+                            } else {
+                                (false, ())
+                            }
+                        });
+                    },
+                    std::time::Duration::from_secs(6),
+                ) {
+                    *slot = Some(handle);
+                }
+            }
+        });
+    });
     let initial_device = machine_from_path(&route_path.get_untracked())
         .map_or(DeviceFilter::All, DeviceFilter::Remote);
     let selected_device = RwSignal::new(initial_device);
@@ -608,7 +642,12 @@ pub(crate) fn WorkspaceShell(
                                     <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
                                 </button>
                                 {project_commands.recovery()}
-                                {crate::system::kit::error(lifecycle.error)}
+                                <div hidden=move || {
+                                    let p = route_path();
+                                    p == "/agents" || p.ends_with("/agents")
+                                }>
+                                    {crate::system::kit::error(lifecycle.error)}
+                                </div>
                             </nav>
                         </details>
                     </div>
