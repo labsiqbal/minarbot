@@ -1,6 +1,7 @@
 //! Agent-internal parallel subagent swarm engine.
 
 pub(crate) mod api;
+pub(crate) mod peer;
 pub(crate) mod runner;
 pub(crate) mod store;
 pub(crate) mod tools;
@@ -18,12 +19,13 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch, Semaphore};
 
 type Result<T> = std::result::Result<T, Failure>;
+type SemaphoreMap = HashMap<(String, i64), Arc<Semaphore>>;
 
 /// In-memory coordination handles for active swarm runs (semaphores,
 /// worker cancellation channels, and board event notifications).
 #[derive(Clone)]
 pub struct Runtime {
-    semaphores: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    semaphores: Arc<Mutex<SemaphoreMap>>,
     workers: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     notify: broadcast::Sender<String>,
 }
@@ -44,10 +46,16 @@ impl Runtime {
         }
     }
 
-    pub(crate) fn semaphore(&self, swarm_id: &str, max_parallel: usize) -> Arc<Semaphore> {
+    pub(crate) fn semaphore(
+        &self,
+        swarm_id: &str,
+        depth: i64,
+        max_parallel: usize,
+    ) -> Arc<Semaphore> {
         let permits = max_parallel.clamp(1, store::MAX_WORKERS_PER_SWARM);
+        let key = (swarm_id.to_owned(), depth.max(1));
         if let Ok(mut map) = self.semaphores.lock() {
-            map.entry(swarm_id.to_owned())
+            map.entry(key)
                 .or_insert_with(|| Arc::new(Semaphore::new(permits)))
                 .clone()
         } else {
@@ -57,7 +65,7 @@ impl Runtime {
 
     pub(crate) fn remove_semaphore(&self, swarm_id: &str) {
         if let Ok(mut map) = self.semaphores.lock() {
-            map.remove(swarm_id);
+            map.retain(|(sid, _), _| sid != swarm_id);
         }
     }
 
@@ -111,7 +119,7 @@ pub(crate) struct WorkerHarnessOverride {
 /// Initializes the swarm tables and marks any leftover in-flight workers/runs
 /// from a prior server process as stopped.
 pub fn initialize(db: &Connection) -> crate::db::Result<()> {
-    db.execute_batch(include_str!("schema.sql"))?;
+    store::ensure_schema(db)?;
     db.execute(
         "UPDATE swarm_workers SET state='stopped',error=CASE WHEN error='' THEN 'Server stopped while subagent was running.' ELSE error END WHERE state='working'",
         [],
@@ -142,14 +150,19 @@ pub(crate) fn is_worker_turn(db: &Connection, turn_id: &str) -> Result<bool> {
     store::is_worker_turn_in_db(db, turn_id)
 }
 
+pub(crate) fn worker_depth(db: &Connection, turn_id: &str) -> Result<Option<i64>> {
+    store::worker_depth(db, turn_id)
+}
+
 pub(crate) fn is_worker_thread(db: &Connection, thread_id: &str) -> Result<bool> {
     if !table(db, "swarm_workers")? || !table(db, "turns")? {
         return Ok(false);
     }
     crate::data::exists(
         db,
-        "SELECT 1 FROM swarm_workers sw JOIN turns wt ON wt.id=sw.worker_turn WHERE wt.thread=? LIMIT 1",
-        [thread_id],
+        "SELECT 1 FROM swarm_workers sw LEFT JOIN turns wt ON wt.id=sw.worker_turn
+         WHERE (sw.worker_thread!='' AND sw.worker_thread=?) OR wt.thread=? LIMIT 1",
+        [thread_id, thread_id],
     )
 }
 
@@ -172,7 +185,7 @@ pub(crate) fn worker_workspace(db: &Connection, turn: &Value) -> Result<Option<W
         return Ok(None);
     };
     let dir = string(&row, "worktree_path");
-    let dir = if !dir.is_empty() {
+    let dir = if !dir.is_empty() && PathBuf::from(dir).is_dir() {
         dir
     } else {
         string(&row, "workspace_root")
@@ -227,7 +240,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
     if store::has_swarm_tables(db)? {
         if let Some(worker) = one(
             db,
-            "SELECT w.name,w.role,w.read_only,r.title,r.goal
+            "SELECT w.name,w.role,w.read_only,w.spawned_by,w.depth,r.title,r.goal
              FROM swarm_workers w
              JOIN swarm_runs r ON r.id=w.swarm_id
              WHERE w.worker_turn=?",
@@ -235,23 +248,38 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
         )? {
             let name = string(&worker, "name");
             let role = string(&worker, "role");
+            let spawned_by = worker["spawned_by"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(store::COORDINATOR);
+            let depth = worker["depth"].as_i64().unwrap_or(1);
             let ro_note = if worker["read_only"] == 1 {
                 " You are strictly read-only and must not modify workspace files."
             } else {
                 ""
             };
+            let role_part = if role.is_empty() {
+                String::new()
+            } else {
+                format!(" ({role})")
+            };
+            let title = string(&worker, "title");
+            if depth < store::MAX_SWARM_DEPTH {
+                return Ok(Some(format!(
+                    "Swarm subagent instructions:\n\
+                     You are swarm agent `@{name}`{role_part} (spawned by `@{spawned_by}`) working on swarm \"{title}\".{ro_note}\n\
+                     1. Focus on your assigned brief and owned files. Never message or delegate outside this swarm.\n\
+                     2. Use `swarm_read` to see teammates and updates on the shared board, and `swarm_post` (`@peer-name ...`) to message peers directly (mentioning an idle peer wakes them up).\n\
+                     3. If your slice benefits from parallel helpers, you may call `swarm_spawn` (subject to the 20-worker swarm cap) and `swarm_wait` for your helpers to finish.\n\
+                     4. Before finishing, verify your whole scope and call `swarm_post` with `@{spawned_by} [done] <concise summary of changes and workspace-relative file paths>`."
+                )));
+            }
             return Ok(Some(format!(
                 "Swarm subagent instructions:\n\
-                 You are ephemeral subagent `@{name}`{role_part} working on swarm \"{title}\".{ro_note}\n\
-                 1. Focus only on your assigned brief and owned files. Never attempt to spawn subagents or message outside this swarm.\n\
-                 2. Use `swarm_read` if you need updates from teammates on the shared board, and `swarm_post` to coordinate.\n\
-                 3. Before finishing, verify your deliverables and call `swarm_post` with `@coordinator [done] <concise summary of changes and workspace-relative file paths>`.",
-                role_part = if role.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({role})")
-                },
-                title = string(&worker, "title"),
+                 You are swarm agent `@{name}`{role_part} (spawned by `@{spawned_by}`) working on swarm \"{title}\".{ro_note}\n\
+                 1. Focus only on your assigned brief and owned files. You are a depth-2 helper and cannot spawn further subagents or message outside this swarm.\n\
+                 2. Use `swarm_read` if you need updates from teammates on the shared board, and `swarm_post` (`@peer-name ...`) to coordinate.\n\
+                 3. Before finishing, verify your deliverables and call `swarm_post` with `@{spawned_by} [done] <concise summary of changes and workspace-relative file paths>`."
             )));
         }
     }
@@ -304,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn depth_one_rule_strips_spawn_and_delegation_tools_from_workers() -> Result<()> {
+    fn depth_rules_offer_spawn_to_tier_one_and_forbid_at_depth_two() -> Result<()> {
         let db = setup_swarm_db()?;
         let upd = agents::swarm::parse_update(&db, &json!({"swarmEnabled": true}))?;
         agents::swarm::save_update(&db, "kira", &upd)?;
@@ -322,9 +350,11 @@ mod tests {
         )?;
         let swarm_id = string(&run, "id");
         db.execute(
-            "INSERT INTO swarm_workers(id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,isolation,read_only,state,worker_turn,created_at,updated_at)
-             VALUES('w1',?,'design-tokens','CSS','Write tokens.css','claude','claude','haiku','medium','shared',1,'working','worker-turn-1',1700000000000,1700000000000)",
-            [swarm_id],
+            "INSERT INTO swarm_workers(id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,isolation,read_only,spawned_by,depth,worker_thread,wake_count,state,worker_turn,created_at,updated_at)
+             VALUES
+             ('w1',?,'ui-lead','UI Lead','Coordinate UI','claude','claude','haiku','medium','shared',1,'coordinator',1,'thr-1',0,'working','worker-turn-1',1700000000000,1700000000000),
+             ('w2',?,'design-tokens','CSS','Write tokens.css','claude','claude','haiku','medium','shared',1,'ui-lead',2,'thr-2',0,'working','worker-turn-2',1700000000100,1700000000100)",
+            [swarm_id, swarm_id],
         )?;
 
         let mut parent_specs = vec![
@@ -347,34 +377,142 @@ mod tests {
         assert!(parent_names.contains(&"swarm_post"));
         assert!(parent_names.contains(&"swarm_read"));
 
-        let mut worker_specs = vec![
+        // Depth-1 worker receives swarm_spawn, swarm_wait, swarm_post, swarm_read
+        // and still loses swarm_stop and out-of-swarm delegation tools.
+        let mut depth1_specs = vec![
             json!({"function": {"name": "delegate_task"}}),
             json!({"function": {"name": "send_message"}}),
+            json!({"function": {"name": "ask_user"}}),
             json!({"function": {"name": "read_workspace_file"}}),
         ];
         tools::adjust_offered_specs(
             &db,
             &json!({"id": "worker-turn-1", "agent": "kira", "text": "Subagent brief", "profile_setup": 0}),
-            &mut worker_specs,
+            &mut depth1_specs,
         )?;
-        let worker_names: Vec<&str> = worker_specs
+        let depth1_names: Vec<&str> = depth1_specs
             .iter()
             .map(|s| string(&s["function"], "name"))
             .collect();
-        assert!(worker_names.contains(&"swarm_post"));
-        assert!(worker_names.contains(&"swarm_read"));
-        assert!(worker_names.contains(&"read_workspace_file"));
-        assert!(!worker_names.contains(&"swarm_spawn"));
-        assert!(!worker_names.contains(&"swarm_wait"));
-        assert!(!worker_names.contains(&"swarm_stop"));
-        assert!(!worker_names.contains(&"delegate_task"));
-        assert!(!worker_names.contains(&"send_message"));
+        assert!(depth1_names.contains(&"swarm_spawn"));
+        assert!(depth1_names.contains(&"swarm_wait"));
+        assert!(depth1_names.contains(&"swarm_post"));
+        assert!(depth1_names.contains(&"swarm_read"));
+        assert!(depth1_names.contains(&"read_workspace_file"));
+        assert!(!depth1_names.contains(&"swarm_stop"));
+        assert!(!depth1_names.contains(&"delegate_task"));
+        assert!(!depth1_names.contains(&"send_message"));
+        assert!(!depth1_names.contains(&"ask_user"));
+        tools::check_tool_permission(&db, "worker-turn-1", "swarm_spawn")?;
+        tools::check_tool_permission(&db, "worker-turn-1", "swarm_wait")?;
+        let stop_err = tools::check_tool_permission(&db, "worker-turn-1", "swarm_stop")
+            .err()
+            .ok_or_else(Failure::storage)?;
+        assert_eq!(stop_err.status, 403);
+
+        // Depth-2 worker receives ONLY swarm_post and swarm_read; swarm_spawn returns 403.
+        let mut depth2_specs = vec![
+            json!({"function": {"name": "delegate_task"}}),
+            json!({"function": {"name": "send_message"}}),
+            json!({"function": {"name": "swarm_spawn"}}),
+            json!({"function": {"name": "swarm_wait"}}),
+            json!({"function": {"name": "read_workspace_file"}}),
+        ];
+        tools::adjust_offered_specs(
+            &db,
+            &json!({"id": "worker-turn-2", "agent": "kira", "text": "Depth 2 brief", "profile_setup": 0}),
+            &mut depth2_specs,
+        )?;
+        let depth2_names: Vec<&str> = depth2_specs
+            .iter()
+            .map(|s| string(&s["function"], "name"))
+            .collect();
+        assert!(depth2_names.contains(&"swarm_post"));
+        assert!(depth2_names.contains(&"swarm_read"));
+        assert!(depth2_names.contains(&"read_workspace_file"));
+        assert!(!depth2_names.contains(&"swarm_spawn"));
+        assert!(!depth2_names.contains(&"swarm_wait"));
+        assert!(!depth2_names.contains(&"swarm_stop"));
+        assert!(!depth2_names.contains(&"delegate_task"));
+        assert!(!depth2_names.contains(&"send_message"));
+        let spawn_err = tools::check_tool_permission(&db, "worker-turn-2", "swarm_spawn")
+            .err()
+            .ok_or_else(Failure::storage)?;
+        assert_eq!(spawn_err.status, 403);
+        let wait_err = tools::check_tool_permission(&db, "worker-turn-2", "swarm_wait")
+            .err()
+            .ok_or_else(Failure::storage)?;
+        assert_eq!(wait_err.status, 403);
+
+        // Verify turn instructions reflect depth and spawned_by.
+        let d1_inst = turn_instructions(&db, &json!({"id": "worker-turn-1", "agent": "kira"}))?
+            .ok_or_else(Failure::storage)?;
+        assert!(d1_inst.contains("@ui-lead"));
+        assert!(d1_inst.contains("swarm_spawn"));
+        let d2_inst = turn_instructions(&db, &json!({"id": "worker-turn-2", "agent": "kira"}))?
+            .ok_or_else(Failure::storage)?;
+        assert!(d2_inst.contains("@design-tokens"));
+        assert!(d2_inst.contains("@ui-lead"));
+        assert!(d2_inst.contains("depth-2 helper"));
 
         // Verify scope ceiling: read_only worker gets write = false workspace binding.
         let ws = worker_workspace(&db, &json!({"id": "worker-turn-1", "agent": "kira"}))?
             .ok_or_else(Failure::storage)?;
         assert_eq!(ws.directory, PathBuf::from("/tmp/pulse"));
         assert!(!ws.write);
+        Ok(())
+    }
+
+    #[test]
+    fn idempotent_migration_upgrades_legacy_swarm_workers_schema() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL DEFAULT '',model TEXT NOT NULL,instructions TEXT NOT NULL);
+             CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT NOT NULL,thread TEXT,channel TEXT,parent TEXT,text TEXT NOT NULL DEFAULT '',reply TEXT,status TEXT NOT NULL DEFAULT 'done',error TEXT,created TEXT NOT NULL DEFAULT '',started_at TEXT,stopped_at TEXT);
+             CREATE TABLE swarm_runs(
+                id TEXT PRIMARY KEY,parent_turn TEXT NOT NULL,agent TEXT NOT NULL,thread TEXT,channel TEXT,
+                title TEXT NOT NULL,goal TEXT NOT NULL,workspace_root TEXT NOT NULL DEFAULT '',
+                max_parallel INTEGER NOT NULL DEFAULT 6,state TEXT NOT NULL DEFAULT 'done',
+                created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL
+             ) STRICT;
+             CREATE TABLE swarm_workers(
+                id TEXT PRIMARY KEY,swarm_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,role TEXT NOT NULL DEFAULT '',brief TEXT NOT NULL,
+                provider_instance TEXT NOT NULL,runtime TEXT NOT NULL DEFAULT '',model TEXT NOT NULL,
+                effort TEXT NOT NULL DEFAULT '',isolation TEXT NOT NULL DEFAULT 'shared',
+                worktree_path TEXT NOT NULL DEFAULT '',branch_name TEXT NOT NULL DEFAULT '',
+                read_only INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'done',worker_turn TEXT,
+                last_read_seq INTEGER NOT NULL DEFAULT 0,last_post_seq INTEGER NOT NULL DEFAULT 0,
+                files_json TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(swarm_id,name)
+             ) STRICT;
+             CREATE TABLE swarm_events(
+                swarm_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,seq INTEGER NOT NULL,
+                sender TEXT NOT NULL,kind TEXT NOT NULL DEFAULT 'post',text TEXT NOT NULL,
+                mentions_json TEXT NOT NULL DEFAULT '[]',broadcast INTEGER NOT NULL DEFAULT 0,
+                files_json TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL,PRIMARY KEY(swarm_id,seq)
+             ) STRICT;
+             INSERT INTO agents VALUES('kira','Kira','Frontend','claude-sonnet-4-6','Build UI');
+             INSERT INTO turns(id,agent,thread,text,status) VALUES('wt-legacy','kira','legacy-thread-1','Build tokens','done');
+             INSERT INTO swarm_runs VALUES('pulse-1','pt-1','kira',NULL,NULL,'Pulse Mastering Swarm','Build Pulse','/tmp/pulse',6,'done',1700000000000,1700000005000);
+             INSERT INTO swarm_workers VALUES('w-legacy','pulse-1','design-tokens','CSS','Write tokens','claude','claude','haiku','medium','shared','','',0,'done','wt-legacy',0,0,'[\"tokens.css\"]','',1700000000000,1700000005000);",
+        )?;
+
+        // Run initialize twice to verify idempotency on an already-populated DB.
+        initialize(&db).map_err(|_| Failure::storage())?;
+        initialize(&db).map_err(|_| Failure::storage())?;
+
+        let detail = api::read_swarm_detail(&db, "pulse-1")?;
+        assert_eq!(detail["workers"][0]["name"], "design-tokens");
+        assert_eq!(detail["workers"][0]["spawnedBy"], "coordinator");
+        assert_eq!(detail["workers"][0]["depth"], 1);
+        assert_eq!(detail["workers"][0]["wakeCount"], 0);
+        let thread: String = db.query_row(
+            "SELECT worker_thread FROM swarm_workers WHERE id='w-legacy'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(thread, "legacy-thread-1");
         Ok(())
     }
 

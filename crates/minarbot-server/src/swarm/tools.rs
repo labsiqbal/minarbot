@@ -1,12 +1,11 @@
 //! Native and MCP tool definitions and handlers for agent-internal subagent swarms.
 
-use super::{runner, store, worktree};
-use crate::data::{agents, error, exists, iso, one, string, transaction};
+use super::{peer, runner, store, worktree};
+use crate::data::{agents, error, exists, one, string, transaction};
 use crate::web::Failure;
 use crate::AppState;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -20,9 +19,8 @@ pub(crate) const TOOLS: &[&str] = &[
     "swarm_stop",
 ];
 
-pub(crate) const WORKER_FORBIDDEN_TOOLS: &[&str] = &[
-    "swarm_spawn",
-    "swarm_wait",
+/// Tools forbidden for ALL swarm workers (both depth 1 and depth 2).
+pub(crate) const WORKER_BASE_FORBIDDEN_TOOLS: &[&str] = &[
     "swarm_stop",
     "delegate_task",
     "transfer_task",
@@ -41,6 +39,16 @@ pub(crate) fn is_tool(name: &str) -> bool {
     TOOLS.contains(&name)
 }
 
+/// Returns whether tool `name` is forbidden for a swarm worker at `depth`.
+/// Depth-1 workers may use `swarm_spawn` and `swarm_wait` (to delegate depth-2
+/// helpers); depth-2 workers may only use `swarm_post` and `swarm_read`.
+pub(crate) fn is_forbidden_for_worker(depth: i64, name: &str) -> bool {
+    if WORKER_BASE_FORBIDDEN_TOOLS.contains(&name) {
+        return true;
+    }
+    depth >= store::MAX_SWARM_DEPTH && matches!(name, "swarm_spawn" | "swarm_wait")
+}
+
 pub(crate) fn is_swarm_prompt(raw: &str) -> bool {
     let trimmed = raw.trim_start();
     let Some(rest) = trimmed.strip_prefix("/swarm") else {
@@ -54,7 +62,7 @@ fn spec_spawn() -> Value {
         "type": "function",
         "function": {
             "name": "swarm_spawn",
-            "description": "Spawn 1 to 20 parallel ephemeral subagent coding sessions inside this turn to divide complex work with clear non-overlapping file ownership, then monitor them via swarm_wait and verify before replying.",
+            "description": "Spawn 1 to 20 parallel ephemeral subagent coding sessions inside this swarm (max 20 workers total across depths 1 and 2) with clear non-overlapping file ownership, then monitor them via swarm_wait and verify before replying.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -90,7 +98,7 @@ fn spec_post() -> Value {
         "type": "function",
         "function": {
             "name": "swarm_post",
-            "description": "Post a message to the shared swarm board. Use @name to address a member, @coordinator to report to the lead, @all to broadcast, and prefix with [done] when finishing.",
+            "description": "Post a message to the shared swarm board. Use @name to address (and wake if idle) a peer, @coordinator to report to the lead, @all to broadcast, and prefix with [done] when finishing.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -128,7 +136,7 @@ fn spec_wait() -> Value {
         "type": "function",
         "function": {
             "name": "swarm_wait",
-            "description": "Wait asynchronously until new swarm board events arrive after `since` or all active subagents finish, up to `timeout_seconds` (default 60, max 180).",
+            "description": "Wait asynchronously until new swarm board events arrive after `since` or active subagents finish, up to `timeout_seconds` (default 60, max 180).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -159,24 +167,33 @@ fn spec_stop() -> Value {
     })
 }
 
-/// Applies Depth = 1 filtering and appends eligible swarm tools to `specs`.
+fn push_unique(specs: &mut Vec<Value>, tools: Vec<Value>) {
+    for tool in tools {
+        let name = string(&tool["function"], "name").to_owned();
+        if !specs.iter().any(|s| s["function"]["name"] == name) {
+            specs.push(tool);
+        }
+    }
+}
+
+/// Applies depth-aware swarm filtering and appends eligible swarm tools to `specs`.
 pub(crate) fn adjust_offered_specs(
     db: &Connection,
     turn: &Value,
     specs: &mut Vec<Value>,
 ) -> Result<()> {
     let turn_id = string(turn, "id");
-    if store::is_worker_turn_in_db(db, turn_id)? {
+    if let Some(depth) = store::worker_depth(db, turn_id)? {
         specs.retain(|t| {
             let name = string(&t["function"], "name");
-            !WORKER_FORBIDDEN_TOOLS.contains(&name)
+            !is_forbidden_for_worker(depth, name)
         });
-        for tool in [spec_post(), spec_read()] {
-            let name = string(&tool["function"], "name").to_owned();
-            if !specs.iter().any(|s| s["function"]["name"] == name) {
-                specs.push(tool);
-            }
-        }
+        let worker_tools = if depth < store::MAX_SWARM_DEPTH {
+            vec![spec_spawn(), spec_post(), spec_read(), spec_wait()]
+        } else {
+            vec![spec_post(), spec_read()]
+        };
+        push_unique(specs, worker_tools);
         return Ok(());
     }
     let agent = string(turn, "agent");
@@ -185,18 +202,33 @@ pub(crate) fn adjust_offered_specs(
     }
     let enabled = agents::swarm::is_enabled(db, agent)? || is_swarm_prompt(string(turn, "text"));
     if enabled {
-        for tool in [
-            spec_spawn(),
-            spec_post(),
-            spec_read(),
-            spec_wait(),
-            spec_stop(),
-        ] {
-            let name = string(&tool["function"], "name").to_owned();
-            if !specs.iter().any(|s| s["function"]["name"] == name) {
-                specs.push(tool);
-            }
-        }
+        push_unique(
+            specs,
+            vec![
+                spec_spawn(),
+                spec_post(),
+                spec_read(),
+                spec_wait(),
+                spec_stop(),
+            ],
+        );
+    }
+    Ok(())
+}
+
+/// Validates whether a turn is permitted to invoke swarm tool `name`.
+pub(crate) fn check_tool_permission(db: &Connection, turn_id: &str, name: &str) -> Result<()> {
+    let Some(depth) = store::worker_depth(db, turn_id)? else {
+        return Ok(());
+    };
+    if name == "swarm_stop" {
+        return Err(error(403, "Only the swarm coordinator can stop workers."));
+    }
+    if depth >= store::MAX_SWARM_DEPTH && matches!(name, "swarm_spawn" | "swarm_wait") {
+        return Err(error(
+            403,
+            "Nested subagent workers at depth 2 cannot spawn or wait on further subagents (max depth = 2).",
+        ));
     }
     Ok(())
 }
@@ -210,15 +242,9 @@ pub(crate) async fn run(
 ) -> Result<Value> {
     let name = string(&call["function"], "name");
     let turn_id = string(turn, "id");
-    let is_worker = {
+    {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        store::is_worker_turn_in_db(&guard.connection, turn_id)?
-    };
-    if is_worker && matches!(name, "swarm_spawn" | "swarm_wait" | "swarm_stop") {
-        return Err(error(
-            403,
-            "Subagent workers cannot spawn, wait on, or stop swarms (depth limit = 1).",
-        ));
+        check_tool_permission(&guard.connection, turn_id, name)?;
     }
 
     let result = match name {
@@ -237,173 +263,20 @@ pub(crate) async fn run(
     Ok(result)
 }
 
-struct ParsedWorker {
-    name: String,
-    role: String,
-    brief: String,
-    read_only: bool,
-    isolation: String,
-}
-
-fn parse_workers(args: &Value) -> Result<Vec<ParsedWorker>> {
-    let raw_workers = args["workers"]
-        .as_array()
-        .filter(|arr| !arr.is_empty() && arr.len() <= store::MAX_WORKERS_PER_SWARM)
-        .ok_or_else(|| error(400, "Provide between 1 and 20 workers in `workers`."))?;
-    let mut seen = HashSet::new();
-    let mut out = Vec::with_capacity(raw_workers.len());
-    for item in raw_workers {
-        if !item.is_object() {
-            return Err(error(400, "Each worker entry must be a JSON object."));
-        }
-        let name = store::validate_worker_name(string(item, "name"))?;
-        if !seen.insert(name.clone()) {
-            return Err(error(400, format!("Duplicate worker name '{name}'.")));
-        }
-        let role = item
-            .get("role")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("")
-            .chars()
-            .take(80)
-            .collect::<String>();
-        let brief = item
-            .get("brief")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 8000)
-            .ok_or_else(|| error(400, format!("Worker '{name}' requires a non-empty brief.")))?
-            .to_owned();
-        let read_only = item
-            .get("read_only")
-            .or_else(|| item.get("readOnly"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let isolation = match item
-            .get("isolation")
-            .and_then(Value::as_str)
-            .unwrap_or("shared")
-        {
-            "shared" => "shared".to_owned(),
-            "worktree" => "worktree".to_owned(),
-            _ => {
-                return Err(error(
-                    400,
-                    "Worker isolation must be \"shared\" or \"worktree\".",
-                ))
-            }
-        };
-        out.push(ParsedWorker {
-            name,
-            role,
-            brief,
-            read_only,
-            isolation,
-        });
-    }
-    Ok(out)
-}
-
 async fn exec_spawn(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
-    let workers = parse_workers(args)?;
-    let parent_turn = string(turn, "id").to_owned();
-    let agent_id = string(turn, "agent").to_owned();
-    let thread_id = turn["thread"].as_str().map(str::to_owned);
-    let channel_id = turn["channel"].as_str().map(str::to_owned);
-    let default_goal = crate::turns::step_summary::clean_task_text(string(turn, "text"));
-    let goal = args
-        .get("goal")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            if default_goal.is_empty() {
-                "Coordinate parallel subagents".to_owned()
-            } else {
-                default_goal.chars().take(600).collect()
-            }
-        });
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(120).collect::<String>())
-        .unwrap_or_else(|| goal.chars().take(72).collect());
-
-    let (resolved, workspace_root, parent_write, swarm_id, existing_count) = {
+    let workers = peer::parse_workers(args)?;
+    let now = state.config.now();
+    let ctx = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
-        let enabled =
-            agents::swarm::is_enabled(db, &agent_id)? || is_swarm_prompt(string(turn, "text"));
-        if !enabled {
-            return Err(error(403, "Subagent swarm is not enabled for this agent."));
-        }
-        let resolved = agents::swarm::resolve_effective(db, &agent_id)?;
-        if resolved.provider_instance.is_empty() {
-            return Err(error(
-                503,
-                "Choose a provider instance before spawning swarm subagents.",
-            ));
-        }
         let binding = crate::turns::tools::workspace(state, db, turn)?;
         let workspace_root = binding
             .as_ref()
             .map(|b| b.directory.to_string_lossy().into_owned())
             .unwrap_or_default();
         let parent_write = binding.as_ref().is_some_and(|b| b.write);
-        let now = state.config.now();
-        let run = store::get_or_create_run(
-            db,
-            &parent_turn,
-            &agent_id,
-            thread_id.as_deref(),
-            channel_id.as_deref(),
-            &title,
-            &goal,
-            &workspace_root,
-            resolved.max_parallel,
-            now,
-        )?;
-        let swarm_id = string(&run, "id").to_owned();
-        let existing_count: i64 = db.query_row(
-            "SELECT count(*) FROM swarm_workers WHERE swarm_id=?",
-            [swarm_id.as_str()],
-            |r| r.get(0),
-        )?;
-        for w in &workers {
-            if exists(
-                db,
-                "SELECT 1 FROM swarm_workers WHERE swarm_id=? AND name=?",
-                [swarm_id.as_str(), w.name.as_str()],
-            )? {
-                return Err(error(
-                    409,
-                    format!("Worker '{}' already exists in this swarm.", w.name),
-                ));
-            }
-        }
-        (
-            resolved,
-            workspace_root,
-            parent_write,
-            swarm_id,
-            existing_count as usize,
-        )
+        peer::resolve_spawn_context(db, turn, args, &workers, workspace_root, parent_write, now)?
     };
-
-    if existing_count + workers.len() > store::MAX_WORKERS_PER_SWARM {
-        return Err(error(
-            400,
-            format!(
-                "Swarm limit is {} subagents total (currently {}).",
-                store::MAX_WORKERS_PER_SWARM,
-                existing_count
-            ),
-        ));
-    }
 
     // Prepare optional Git worktrees outside the database lock.
     let data_dir = state
@@ -414,139 +287,56 @@ async fn exec_spawn(state: &AppState, turn: &Value, args: &Value) -> Result<Valu
         .unwrap_or_else(std::env::temp_dir);
     let mut prepared = Vec::with_capacity(workers.len());
     for worker in workers {
-        let effective_read_only = !parent_write || worker.read_only;
-        let (iso_mode, worktree_path, branch_name) =
-            if worker.isolation == "worktree" && !workspace_root.is_empty() && !effective_read_only
-            {
-                let dd = data_dir.clone();
-                let sid = swarm_id.clone();
-                let wname = worker.name.clone();
-                let ws = PathBuf::from(&workspace_root);
-                let created =
-                    tokio::task::spawn_blocking(move || worktree::create(&dd, &sid, &wname, &ws))
-                        .await
-                        .ok()
-                        .flatten();
-                match created {
-                    Some((path, branch)) => (
-                        "worktree".to_owned(),
-                        path.to_string_lossy().into_owned(),
-                        branch,
-                    ),
-                    None => ("shared".to_owned(), String::new(), String::new()),
-                }
-            } else {
-                ("shared".to_owned(), String::new(), String::new())
-            };
-        prepared.push((
+        let effective_read_only = !ctx.parent_write || worker.read_only;
+        let (iso_mode, worktree_path, branch_name) = if worker.isolation == "worktree"
+            && !ctx.workspace_root.is_empty()
+            && !effective_read_only
+        {
+            let dd = data_dir.clone();
+            let sid = ctx.swarm_id.clone();
+            let wname = worker.name.clone();
+            let ws = PathBuf::from(&ctx.workspace_root);
+            let created =
+                tokio::task::spawn_blocking(move || worktree::create(&dd, &sid, &wname, &ws))
+                    .await
+                    .ok()
+                    .flatten();
+            match created {
+                Some((path, branch)) => (
+                    "worktree".to_owned(),
+                    path.to_string_lossy().into_owned(),
+                    branch,
+                ),
+                None => ("shared".to_owned(), String::new(), String::new()),
+            }
+        } else {
+            ("shared".to_owned(), String::new(), String::new())
+        };
+        prepared.push(peer::PreparedWorker {
             worker,
-            effective_read_only,
-            iso_mode,
+            read_only: effective_read_only,
+            isolation: iso_mode,
             worktree_path,
             branch_name,
-        ));
+        });
     }
 
     let now = state.config.now();
-    let mut spawn_specs = Vec::with_capacity(prepared.len());
-    let mut created_events = Vec::with_capacity(prepared.len());
-    {
+    let (launches, created_events) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let db = &guard.connection;
-        transaction(db, || {
-            let now_iso = iso(db, now)?;
-            for (worker, effective_read_only, iso_mode, worktree_path, branch_name) in &prepared {
-                let worker_id = uuid::Uuid::new_v4().to_string();
-                let worker_thread = uuid::Uuid::new_v4().to_string();
-                let worker_turn = uuid::Uuid::new_v4().to_string();
-                let thread_title = format!("Swarm · {}", worker.name);
-                db.execute(
-                    "INSERT INTO threads(id,agent,name,archived,deleted) VALUES(?,?,?,1,0)",
-                    params![worker_thread, agent_id, thread_title],
-                )?;
-                let prompt = format!(
-                    "Subagent assignment for @{} (role: {}):\n\n{}\n\n\
-                     When done, verify your changes and call swarm_post with \"@coordinator [done] <concise summary listing workspace-relative files you created or edited>\".",
-                    worker.name,
-                    if worker.role.is_empty() {
-                        "subagent"
-                    } else {
-                        worker.role.as_str()
-                    },
-                    worker.brief
-                );
-                db.execute(
-                    "INSERT INTO turns(id,agent,thread,parent,text,attachments,status,created)
-                     VALUES(?,?,?,?,'', '[]','queued',?)",
-                    params![worker_turn, agent_id, worker_thread, parent_turn, now_iso],
-                )?;
-                db.execute(
-                    "UPDATE turns SET text=? WHERE id=?",
-                    params![prompt, worker_turn],
-                )?;
-                db.execute(
-                    "INSERT INTO swarm_workers(
-                        id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,
-                        isolation,worktree_path,branch_name,read_only,state,worker_turn,
-                        last_read_seq,last_post_seq,files_json,error,created_at,updated_at
-                     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'working',?,0,0,'[]','',?,?)",
-                    params![
-                        worker_id,
-                        swarm_id,
-                        worker.name,
-                        worker.role,
-                        worker.brief,
-                        resolved.provider_instance,
-                        resolved.runtime,
-                        resolved.model,
-                        resolved.effort,
-                        iso_mode,
-                        worktree_path,
-                        branch_name,
-                        i64::from(*effective_read_only),
-                        worker_turn,
-                        now,
-                        now
-                    ],
-                )?;
-                let assign_text = format!("@{} {}", worker.name, worker.brief);
-                let event = store::append_event(
-                    db,
-                    &swarm_id,
-                    store::COORDINATOR,
-                    "assign",
-                    &assign_text,
-                    &[],
-                    now,
-                )?;
-                created_events.push(event);
-                spawn_specs.push((worker.name.clone(), worker_turn, worktree_path.clone()));
-            }
-            Ok(())
-        })?;
-    }
-
-    for (worker_name, worker_turn, worktree_path) in spawn_specs {
-        runner::spawn_worker(
-            state.clone(),
-            swarm_id.clone(),
-            worker_name,
-            worker_turn,
-            resolved.max_parallel,
-            workspace_root.clone(),
-            worktree_path,
-        );
-    }
-    state.turns.swarm.notify(&swarm_id);
+        peer::insert_spawned_workers(&guard.connection, &ctx, &prepared, now)?
+    };
+    peer::launch_workers(state, launches);
+    state.turns.swarm.notify(&ctx.swarm_id);
 
     let workers_json = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        store::list_workers(&guard.connection, &swarm_id)?
+        store::list_workers(&guard.connection, &ctx.swarm_id)?
     };
     Ok(json!({
-        "swarmId": swarm_id,
-        "title": title,
-        "maxParallel": resolved.max_parallel,
+        "swarmId": ctx.swarm_id,
+        "title": ctx.title,
+        "maxParallel": ctx.max_parallel,
         "workers": workers_json,
         "events": created_events
     }))
@@ -587,7 +377,7 @@ fn exec_post(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
     }
     let turn_id = string(turn, "id");
     let now = state.config.now();
-    let (swarm_id, event) = {
+    let (swarm_id, event, wakeups) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
         let (swarm_id, sender) = store::find_swarm_for_turn(db, turn_id)?
@@ -595,12 +385,27 @@ fn exec_post(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
         let event = transaction(db, || {
             store::append_event(db, &swarm_id, &sender, kind, text, &files, now)
         })?;
-        (swarm_id, event)
+        let seq = event["seq"].as_i64().unwrap_or(0);
+        let mentions: Vec<String> = event["mentions"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let wakeups =
+            peer::prepare_mention_wakeups(db, &swarm_id, &sender, kind, text, seq, &mentions, now)?;
+        (swarm_id, event, wakeups)
     };
+    let woken: Vec<String> = wakeups.iter().map(|w| w.worker_name.clone()).collect();
+    peer::launch_workers(state, wakeups);
     state.turns.swarm.notify(&swarm_id);
     Ok(json!({
         "swarmId": swarm_id,
-        "event": event
+        "event": event,
+        "woken": woken
     }))
 }
 
@@ -655,31 +460,29 @@ async fn exec_wait(state: &AppState, turn: &Value, args: &Value) -> Result<Value
         .clamp(1, 180);
     let turn_id = string(turn, "id").to_owned();
 
-    let swarm_id = {
+    let (swarm_id, caller) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let (swarm_id, _) =
-            store::find_swarm_for_turn(&guard.connection, &turn_id)?.ok_or_else(|| {
-                error(
-                    404,
-                    "No active swarm found for this turn. Call swarm_spawn first.",
-                )
-            })?;
-        swarm_id
+        store::find_swarm_for_turn(&guard.connection, &turn_id)?.ok_or_else(|| {
+            error(
+                404,
+                "No active swarm found for this turn. Call swarm_spawn first.",
+            )
+        })?
     };
 
-    // Pause parent turn idle timeout while awaiting subagents.
+    // Pause caller turn idle timeout while awaiting subagents.
     let _clock_wait = crate::harness::config::CardWait::start(state, &turn_id)?;
     let mut updates = state.turns.swarm.subscribe();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_seconds);
 
     loop {
-        let (events, workers, head, active, run_state, parent_running) = {
+        let (events, workers, head, active, run_state, caller_running) = {
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             let db = &guard.connection;
             let events = store::read_events(db, &swarm_id, since, 100)?;
             let workers = store::list_workers(db, &swarm_id)?;
             let head = store::head_seq(db, &swarm_id)?;
-            let active = store::active_worker_count(db, &swarm_id)?;
+            let active = store::active_worker_count_for(db, &swarm_id, &caller)?;
             let run_state = one(
                 db,
                 "SELECT state FROM swarm_runs WHERE id=?",
@@ -687,15 +490,18 @@ async fn exec_wait(state: &AppState, turn: &Value, args: &Value) -> Result<Value
             )?
             .map(|r| string(&r, "state").to_owned())
             .unwrap_or_else(|| "stopped".to_owned());
-            let parent_running = exists(
+            let caller_running = exists(
                 db,
                 "SELECT 1 FROM turns WHERE id=? AND status='running'",
                 [turn_id.as_str()],
             )?;
-            (events, workers, head, active, run_state, parent_running)
+            if let Some(max_seen) = events.last().and_then(|e| e["seq"].as_i64()) {
+                store::mark_read(db, &swarm_id, &caller, max_seen)?;
+            }
+            (events, workers, head, active, run_state, caller_running)
         };
 
-        if !events.is_empty() || active == 0 || !parent_running {
+        if !events.is_empty() || active == 0 || !caller_running {
             return Ok(json!({
                 "swarmId": swarm_id,
                 "state": run_state,

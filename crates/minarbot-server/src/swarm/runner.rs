@@ -12,18 +12,35 @@ type Result<T> = std::result::Result<T, Failure>;
 
 const MAX_AUTO_SUMMARY_CHARS: usize = 1200;
 
+/// Launch parameters for executing a single swarm subagent turn (initial or
+/// peer-wakeup follow-up).
+pub(crate) struct WorkerLaunch {
+    pub(crate) swarm_id: String,
+    pub(crate) worker_name: String,
+    pub(crate) worker_turn: String,
+    pub(crate) depth: i64,
+    pub(crate) max_parallel: usize,
+    pub(crate) workspace_root: String,
+    pub(crate) worktree_path: String,
+    pub(crate) trigger_sender: Option<String>,
+    pub(crate) start_post_seq: i64,
+}
+
 /// Spawns an async task to execute a single swarm subagent worker turn,
-/// bounded by the swarm's `max_parallel` Semaphore.
-pub(crate) fn spawn_worker(
-    state: AppState,
-    swarm_id: String,
-    worker_name: String,
-    worker_turn: String,
-    max_parallel: usize,
-    workspace_root: String,
-    worktree_path: String,
-) {
-    let semaphore = state.turns.swarm.semaphore(&swarm_id, max_parallel);
+/// bounded by the swarm's per-depth `max_parallel` Semaphore.
+pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
+    let WorkerLaunch {
+        swarm_id,
+        worker_name,
+        worker_turn,
+        depth,
+        max_parallel,
+        workspace_root,
+        worktree_path,
+        trigger_sender,
+        start_post_seq,
+    } = launch;
+    let semaphore = state.turns.swarm.semaphore(&swarm_id, depth, max_parallel);
     let mut cancel_rx = state.turns.swarm.register_worker(&worker_turn);
 
     tokio::spawn(async move {
@@ -43,7 +60,7 @@ pub(crate) fn spawn_worker(
             }
         };
 
-        // Ensure the worker wasn't stopped while waiting for a permit.
+        // Ensure the worker wasn't stopped or superseded while waiting for a permit.
         let still_working = {
             state
                 .database
@@ -52,13 +69,13 @@ pub(crate) fn spawn_worker(
                 .and_then(|guard| {
                     one(
                         &guard.connection,
-                        "SELECT state FROM swarm_workers WHERE swarm_id=? AND name=?",
+                        "SELECT state,worker_turn FROM swarm_workers WHERE swarm_id=? AND name=?",
                         [swarm_id.as_str(), worker_name.as_str()],
                     )
                     .ok()
                     .flatten()
                 })
-                .is_some_and(|row| row["state"] == "working")
+                .is_some_and(|row| row["state"] == "working" && row["worker_turn"] == worker_turn)
         };
         if !still_working {
             state.turns.swarm.unregister_worker(&worker_turn);
@@ -84,15 +101,37 @@ pub(crate) fn spawn_worker(
         let ws_opt = (!workspace_root.is_empty()).then_some(workspace_root.as_str());
         if let Ok(guard) = state.database.lock() {
             let db = &guard.connection;
-            let current_state = one(
+            let worker_row = one(
                 db,
-                "SELECT state FROM swarm_workers WHERE swarm_id=? AND name=?",
+                "SELECT state,worker_turn,spawned_by,files_json,last_post_seq
+                 FROM swarm_workers WHERE swarm_id=? AND name=?",
                 [swarm_id.as_str(), worker_name.as_str()],
             )
             .ok()
-            .flatten()
-            .map(|r| string(&r, "state").to_owned())
-            .unwrap_or_default();
+            .flatten();
+            let Some(row) = worker_row else {
+                state.turns.swarm.notify(&swarm_id);
+                cleanup_worktree_async(workspace_root, worktree_path, false);
+                return;
+            };
+            if row["worker_turn"] != worker_turn {
+                state.turns.swarm.notify(&swarm_id);
+                return;
+            }
+            let current_state = string(&row, "state").to_owned();
+            let spawned_by = row["spawned_by"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(store::COORDINATOR)
+                .to_owned();
+            let reply_target = trigger_sender
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&spawned_by)
+                .to_owned();
+            let existing_files: Vec<String> =
+                serde_json::from_str(string(&row, "files_json")).unwrap_or_default();
+            let last_post_seq = row["last_post_seq"].as_i64().unwrap_or(0);
 
             if current_state == "stopped" {
                 let _ = db.execute(
@@ -115,29 +154,34 @@ pub(crate) fn spawn_worker(
                         .flatten()
                         .map(|r| string(&r, "reply").to_owned())
                         .unwrap_or_default();
-                        let files = crate::data::history::swarm::collect_delivery_files(
+                        let new_files = crate::data::history::swarm::collect_delivery_files(
                             db,
                             &worker_turn,
                             &reply,
                             ws_opt,
                         )
                         .unwrap_or_default();
+                        let merged_files = merge_files(existing_files, &new_files);
                         let _ = db.execute(
                             "UPDATE swarm_workers SET state='done',files_json=?,error='',updated_at=? WHERE swarm_id=? AND name=?",
-                            params![json!(files).to_string(), now, swarm_id, worker_name],
+                            params![json!(merged_files).to_string(), now, swarm_id, worker_name],
                         );
-                        if !store::worker_already_posted_done(db, &swarm_id, &worker_name)
-                            .unwrap_or(false)
-                        {
+                        let needs_auto_post = if trigger_sender.is_some() {
+                            last_post_seq <= start_post_seq
+                        } else {
+                            !store::worker_already_posted_done(db, &swarm_id, &worker_name)
+                                .unwrap_or(false)
+                        };
+                        if needs_auto_post {
                             let summary = compact_summary(&reply);
-                            let text = format!("@coordinator [done] {summary}");
+                            let text = format!("@{reply_target} [done] {summary}");
                             let _ = store::append_event(
                                 db,
                                 &swarm_id,
                                 &worker_name,
                                 "done",
                                 &text,
-                                &files,
+                                &new_files,
                                 now,
                             );
                         }
@@ -153,25 +197,32 @@ pub(crate) fn spawn_worker(
                             "UPDATE provider_calls SET status='failed',finished=? WHERE turn=? AND status='pending'",
                             params![now_iso, worker_turn],
                         );
-                        let files = crate::data::history::swarm::collect_delivery_files(
+                        let new_files = crate::data::history::swarm::collect_delivery_files(
                             db,
                             &worker_turn,
                             "",
                             ws_opt,
                         )
                         .unwrap_or_default();
+                        let merged_files = merge_files(existing_files, &new_files);
                         let _ = db.execute(
                             "UPDATE swarm_workers SET state='failed',error=?,files_json=?,updated_at=? WHERE swarm_id=? AND name=?",
-                            params![msg, json!(files).to_string(), now, swarm_id, worker_name],
+                            params![
+                                msg,
+                                json!(merged_files).to_string(),
+                                now,
+                                swarm_id,
+                                worker_name
+                            ],
                         );
-                        let text = format!("@coordinator [failed] {msg}");
+                        let text = format!("@{reply_target} [failed] {msg}");
                         let _ = store::append_event(
                             db,
                             &swarm_id,
                             &worker_name,
                             "failed",
                             &text,
-                            &files,
+                            &new_files,
                             now,
                         );
                     }
@@ -181,6 +232,15 @@ pub(crate) fn spawn_worker(
         state.turns.swarm.notify(&swarm_id);
         cleanup_worktree_async(workspace_root, worktree_path, false);
     });
+}
+
+fn merge_files(mut existing: Vec<String>, added: &[String]) -> Vec<String> {
+    for path in added {
+        if !existing.contains(path) {
+            existing.push(path.clone());
+        }
+    }
+    existing
 }
 
 fn finalize_cancelled(state: &AppState, swarm_id: &str, worker_name: &str, worker_turn: &str) {

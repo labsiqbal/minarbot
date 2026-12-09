@@ -10,6 +10,55 @@ type Result<T> = std::result::Result<T, Failure>;
 
 pub(crate) const COORDINATOR: &str = "coordinator";
 pub(crate) const MAX_WORKERS_PER_SWARM: usize = 20;
+pub(crate) const MAX_SWARM_DEPTH: i64 = 2;
+
+/// Creates the swarm schema if absent and idempotently adds peer-delegation
+/// columns to any pre-existing `swarm_workers` table.
+pub(crate) fn ensure_schema(db: &Connection) -> crate::db::Result<()> {
+    db.execute_batch(include_str!("schema.sql"))?;
+    let mut stmt = db.prepare("PRAGMA table_info(swarm_workers)")?;
+    let existing: HashSet<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (column, ddl) in [
+        (
+            "spawned_by",
+            "ALTER TABLE swarm_workers ADD COLUMN spawned_by TEXT NOT NULL DEFAULT 'coordinator'",
+        ),
+        (
+            "depth",
+            "ALTER TABLE swarm_workers ADD COLUMN depth INTEGER NOT NULL DEFAULT 1",
+        ),
+        (
+            "worker_thread",
+            "ALTER TABLE swarm_workers ADD COLUMN worker_thread TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "wake_count",
+            "ALTER TABLE swarm_workers ADD COLUMN wake_count INTEGER NOT NULL DEFAULT 0",
+        ),
+    ] {
+        if !existing.contains(column) {
+            db.execute(ddl, [])?;
+        }
+    }
+    let has_turns: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if has_turns {
+        db.execute(
+            "UPDATE swarm_workers
+             SET worker_thread=coalesce((SELECT thread FROM turns WHERE turns.id=swarm_workers.worker_turn), '')
+             WHERE worker_thread='' AND worker_turn IS NOT NULL AND worker_turn!=''",
+            [],
+        )?;
+    }
+    Ok(())
+}
 
 /// Validates a worker slug (`[a-z0-9][a-z0-9_-]{0,23}`) and rejects reserved names.
 pub(crate) fn validate_worker_name(raw: &str) -> Result<String> {
@@ -300,6 +349,12 @@ pub(crate) fn list_workers(db: &Connection, swarm_id: &str) -> Result<Vec<Value>
 pub(crate) fn format_worker(row: Value) -> Value {
     let files: Value =
         serde_json::from_str(string(&row, "files_json")).unwrap_or_else(|_| json!([]));
+    let spawned_by = row["spawned_by"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(COORDINATOR);
+    let depth = row["depth"].as_i64().unwrap_or(1);
+    let wake_count = row["wake_count"].as_i64().unwrap_or(0);
     json!({
         "name": row["name"],
         "role": row["role"],
@@ -311,6 +366,9 @@ pub(crate) fn format_worker(row: Value) -> Value {
         "isolation": row["isolation"],
         "branchName": row["branch_name"],
         "readOnly": row["read_only"] == 1,
+        "spawnedBy": spawned_by,
+        "depth": depth,
+        "wakeCount": wake_count,
         "state": row["state"],
         "lastReadSeq": row["last_read_seq"],
         "lastPostSeq": row["last_post_seq"],
@@ -363,8 +421,62 @@ pub(crate) fn active_worker_count(db: &Connection, swarm_id: &str) -> Result<i64
     )?)
 }
 
+/// Counts working workers relevant to `caller` when awaiting board progress:
+/// coordinator waits on all workers; a worker with spawned children waits on
+/// its children; otherwise it waits on sibling/other working peers.
+pub(crate) fn active_worker_count_for(
+    db: &Connection,
+    swarm_id: &str,
+    caller: &str,
+) -> Result<i64> {
+    if caller == COORDINATOR {
+        return active_worker_count(db, swarm_id);
+    }
+    let has_children = exists(
+        db,
+        "SELECT 1 FROM swarm_workers WHERE swarm_id=? AND spawned_by=? LIMIT 1",
+        [swarm_id, caller],
+    )?;
+    if has_children {
+        Ok(db.query_row(
+            "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND spawned_by=? AND state='working'",
+            [swarm_id, caller],
+            |row| row.get(0),
+        )?)
+    } else {
+        Ok(db.query_row(
+            "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND name!=? AND state='working'",
+            [swarm_id, caller],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 pub(crate) fn has_swarm_tables(db: &Connection) -> Result<bool> {
     Ok(table(db, "swarm_runs")? && table(db, "swarm_workers")? && table(db, "swarm_events")?)
+}
+
+pub(crate) fn find_worker_by_turn(db: &Connection, turn_id: &str) -> Result<Option<Value>> {
+    if !table(db, "swarm_workers")? {
+        return Ok(None);
+    }
+    one(
+        db,
+        "SELECT * FROM swarm_workers WHERE worker_turn=?",
+        [turn_id],
+    )
+}
+
+pub(crate) fn worker_depth(db: &Connection, turn_id: &str) -> Result<Option<i64>> {
+    if !table(db, "swarm_workers")? {
+        return Ok(None);
+    }
+    Ok(one(
+        db,
+        "SELECT depth FROM swarm_workers WHERE worker_turn=?",
+        [turn_id],
+    )?
+    .map(|row| row["depth"].as_i64().unwrap_or(1)))
 }
 
 pub(crate) fn is_worker_turn_in_db(db: &Connection, turn_id: &str) -> Result<bool> {

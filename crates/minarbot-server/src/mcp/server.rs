@@ -156,10 +156,11 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         let id = string(&turn, "id");
         let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
-        let swarm_worker = crate::swarm::is_worker_turn(&guard.connection, id)?;
+        let swarm_worker_depth = crate::swarm::worker_depth(&guard.connection, id)?;
         specs.retain(|spec| {
             let name = string(spec, "name");
-            (!swarm_worker || !crate::swarm::tools::WORKER_FORBIDDEN_TOOLS.contains(&name))
+            swarm_worker_depth
+                .is_none_or(|depth| !crate::swarm::tools::is_forbidden_for_worker(depth, name))
                 && (private
                     || !matches!(
                         name,
