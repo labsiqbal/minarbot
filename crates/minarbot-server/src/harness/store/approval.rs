@@ -134,6 +134,14 @@ async fn approve_inner(
         if turn["agent"] == crate::mcp::guide::ID {
             return Ok(false);
         }
+        // Swarm worker threads are hidden from the UI, so no owner can ever see
+        // or approve an interactive card there. Fail closed immediately instead
+        // of blocking forever.
+        if crate::swarm::is_worker_turn(db, turn_id)?
+            || crate::swarm::is_worker_thread(db, string(&turn, "thread"))?
+        {
+            return Ok(false);
+        }
         let profile = agents::read(db, string(&turn, "agent"))?;
         let binding = if kind == "craft" {
             None

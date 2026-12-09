@@ -150,8 +150,8 @@ pub(crate) fn is_worker_turn(db: &Connection, turn_id: &str) -> Result<bool> {
     store::is_worker_turn_in_db(db, turn_id)
 }
 
-pub(crate) fn worker_depth(db: &Connection, turn_id: &str) -> Result<Option<i64>> {
-    store::worker_depth(db, turn_id)
+pub(crate) fn worker_tool_policy(db: &Connection, turn_id: &str) -> Result<Option<(i64, bool)>> {
+    store::worker_tool_policy(db, turn_id)
 }
 
 pub(crate) fn is_worker_thread(db: &Connection, thread_id: &str) -> Result<bool> {
@@ -254,7 +254,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
                 .unwrap_or(store::COORDINATOR);
             let depth = worker["depth"].as_i64().unwrap_or(1);
             let ro_note = if worker["read_only"] == 1 {
-                " You are strictly read-only and must not modify workspace files."
+                " You are strictly read-only: do not modify workspace files or run shell commands; use built-in Read, Glob, Grep, or read_workspace_file / inspect_workspace_file / list_workspace instead."
             } else {
                 ""
             };

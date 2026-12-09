@@ -503,3 +503,64 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn swarm_worker_approval_fails_closed_without_blocking() -> crate::db::Result<()> {
+    use std::sync::Arc;
+
+    let scratch = process::ProbeHome::new()?;
+    let workspace = scratch.0.join("work");
+    std::fs::create_dir(&workspace)?;
+    let config: crate::config::Config =
+        serde_json::from_value(json!({"database":scratch.0.join("state.sqlite")}))?;
+    let database = crate::db::open(&config.database, false, 0)?;
+    crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
+    crate::swarm::initialize(&database.connection)?;
+    database.connection.execute_batch(&format!(
+        "INSERT INTO agents(id,name,model,instructions) VALUES('kira','Kira','','');
+         INSERT INTO threads(id,agent,name) VALUES('worker-thread','kira','Swarm worker');
+         INSERT INTO turns(id,agent,thread,text,status,created) VALUES('worker-turn','kira','worker-thread','','running','');
+         INSERT INTO swarm_runs(id,parent_turn,agent,title,goal,workspace_root,state,created_at,updated_at)
+             VALUES('swarm-1','parent-turn','kira','Audit','','{}','running',1,1);
+         INSERT INTO swarm_workers(id,swarm_id,name,brief,provider_instance,model,worker_turn,worker_thread,read_only,state,created_at,updated_at)
+             VALUES('w-1','swarm-1','qa-lead','Audit','claude','claude-haiku-4-5','worker-turn','worker-thread',1,'working',1,1);",
+        workspace.display()
+    ))?;
+    let state = AppState {
+        computer: Arc::new(crate::computer::Manager::new(&config)?),
+        config: Arc::new(config),
+        database: Arc::new(crate::db::Shared::new(database)),
+        origin: "http://127.0.0.1".into(),
+        auth: None,
+        events: crate::events::Hub::new(),
+        turns: turns::Runtime::default(),
+        trial_pending: Arc::default(),
+    };
+
+    let approved = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        super::approval::approve_sandbox_command(
+            &state,
+            "worker-turn",
+            "ls -la",
+            "Run workspace shell command?",
+            &json!({"command": "ls -la"}),
+        ),
+    )
+    .await
+    .map_err(|_| "approve_sandbox_command blocked on hidden swarm worker turn")?
+    .map_err(|e| e.message)?;
+    assert!(!approved);
+
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let pending: i64 = db.connection.query_row(
+        "SELECT COUNT(*) FROM harness_approvals WHERE turn='worker-turn'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(pending, 0);
+    Ok(())
+}

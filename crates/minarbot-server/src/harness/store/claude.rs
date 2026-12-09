@@ -306,12 +306,21 @@ async fn control_request(
             .or(req.get("input"))
             .cloned()
             .unwrap_or(json!({}));
+        let worker_read_only = !binding.write
+            && state
+                .database
+                .lock()
+                .ok()
+                .and_then(|guard| {
+                    crate::swarm::is_worker_turn(&guard.connection, string(turn, "id")).ok()
+                })
+                .unwrap_or(false);
         let policy = claude_tool(
             name,
             &args,
             workspace,
             binding.write,
-            crate::platform::LINUX_SANDBOX,
+            crate::platform::LINUX_SANDBOX && !worker_read_only,
         );
         let allow = !judging
             && match policy {
@@ -333,6 +342,9 @@ async fn control_request(
         let reason = match policy {
             ClaudeTool::UseWorkspaceShell => CLAUDE_WORKSPACE_SHELL,
             _ if allow => "Allowed by Minarbot.",
+            _ if worker_read_only && name == "Bash" => {
+                "Read-only swarm workers cannot run shell commands; use Read, Glob, or Grep instead."
+            }
             _ => "Not allowed in Minarbot.",
         };
         if req["subtype"] == "can_use_tool" {

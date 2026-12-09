@@ -265,3 +265,74 @@ fn peer_mention_doorbell_wakes_idle_worker_and_enforces_four_wakeup_cap() -> Res
     assert_eq!(final_wake_count, MAX_PEER_WAKEUPS);
     Ok(())
 }
+
+#[test]
+fn read_only_worker_excludes_run_shell_from_offered_specs() -> Result<()> {
+    let db = setup_peer_db()?;
+    let now = 1_700_000_000_000;
+    let coord_turn = json!({"id": "coord-turn", "agent": "kira", "text": "Audit"});
+    let coord_args = json!({
+        "title": "Audit Swarm",
+        "workers": [
+            {"name": "qa-lead", "brief": "Audit workspace", "read_only": true},
+            {"name": "ui-lead", "brief": "Build UI", "read_only": false}
+        ]
+    });
+    let workers = parse_workers(&coord_args)?;
+    let ctx = resolve_spawn_context(
+        &db,
+        &coord_turn,
+        &coord_args,
+        &workers,
+        "/tmp/audit".to_owned(),
+        true,
+        now,
+    )?;
+    let prep: Vec<PreparedWorker> = workers
+        .into_iter()
+        .map(|worker| {
+            let read_only = worker.read_only;
+            PreparedWorker {
+                worker,
+                read_only,
+                isolation: "shared".to_owned(),
+                worktree_path: String::new(),
+                branch_name: String::new(),
+            }
+        })
+        .collect();
+    let (launches, _) = insert_spawned_workers(&db, &ctx, &prep, now)?;
+
+    let qa_turn = json!({"id": launches[0].worker_turn, "agent": "kira", "text": ""});
+    let mut qa_specs = vec![
+        json!({"function": {"name": "run_shell"}}),
+        json!({"function": {"name": "read_workspace_file"}}),
+    ];
+    crate::swarm::tools::adjust_offered_specs(&db, &qa_turn, &mut qa_specs)?;
+    assert!(
+        !qa_specs
+            .iter()
+            .any(|s| s["function"]["name"] == "run_shell"),
+        "read-only swarm worker must not be offered run_shell"
+    );
+    assert!(qa_specs
+        .iter()
+        .any(|s| s["function"]["name"] == "read_workspace_file"));
+    assert!(qa_specs
+        .iter()
+        .any(|s| s["function"]["name"] == "swarm_spawn"));
+
+    let ui_turn = json!({"id": launches[1].worker_turn, "agent": "kira", "text": ""});
+    let mut ui_specs = vec![
+        json!({"function": {"name": "run_shell"}}),
+        json!({"function": {"name": "read_workspace_file"}}),
+    ];
+    crate::swarm::tools::adjust_offered_specs(&db, &ui_turn, &mut ui_specs)?;
+    assert!(
+        ui_specs
+            .iter()
+            .any(|s| s["function"]["name"] == "run_shell"),
+        "writable swarm worker keeps run_shell"
+    );
+    Ok(())
+}

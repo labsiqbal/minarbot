@@ -102,11 +102,19 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     if !crate::platform::LINUX_SANDBOX {
         return Err(error(503, "Shell sandbox is unavailable on this platform."));
     }
-    let binding = {
+    let (binding, worker) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        tools::workspace(state, &guard.connection, turn)?
-            .ok_or_else(|| error(403, "Shell access is not granted for this conversation."))?
+        let binding = tools::workspace(state, &guard.connection, turn)?
+            .ok_or_else(|| error(403, "Shell access is not granted for this conversation."))?;
+        let worker = crate::swarm::is_worker_turn(&guard.connection, string(turn, "id"))?;
+        (binding, worker)
     };
+    if worker && !binding.write {
+        return Err(error(
+            403,
+            "Read-only swarm workers cannot run shell commands; use Read, Glob, or Grep instead.",
+        ));
+    }
     let command = string(&args, "command");
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
     let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));

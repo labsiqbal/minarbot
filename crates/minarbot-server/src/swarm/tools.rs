@@ -183,10 +183,10 @@ pub(crate) fn adjust_offered_specs(
     specs: &mut Vec<Value>,
 ) -> Result<()> {
     let turn_id = string(turn, "id");
-    if let Some(depth) = store::worker_depth(db, turn_id)? {
+    if let Some((depth, read_only)) = store::worker_tool_policy(db, turn_id)? {
         specs.retain(|t| {
             let name = string(&t["function"], "name");
-            !is_forbidden_for_worker(depth, name)
+            !is_forbidden_for_worker(depth, name) && (!read_only || name != "run_shell")
         });
         let worker_tools = if depth < store::MAX_SWARM_DEPTH {
             vec![spec_spawn(), spec_post(), spec_read(), spec_wait()]

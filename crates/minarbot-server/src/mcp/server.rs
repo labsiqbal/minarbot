@@ -156,25 +156,26 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         let id = string(&turn, "id");
         let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
-        let swarm_worker_depth = crate::swarm::worker_depth(&guard.connection, id)?;
+        let swarm_worker = crate::swarm::worker_tool_policy(&guard.connection, id)?;
         specs.retain(|spec| {
             let name = string(spec, "name");
-            swarm_worker_depth
-                .is_none_or(|depth| !crate::swarm::tools::is_forbidden_for_worker(depth, name))
-                && (private
-                    || !matches!(
-                        name,
-                        "list_routines"
-                            | "read_routine"
-                            | "set_routine_flow"
-                            | "read_provider_settings"
-                            | "edit_profile"
-                            | "list_sites"
-                            | "publish_site"
-                            | "delete_site"
-                            | "set_avatar"
-                            | "interrupt_agent"
-                    ))
+            swarm_worker.is_none_or(|(depth, read_only)| {
+                !crate::swarm::tools::is_forbidden_for_worker(depth, name)
+                    && (!read_only || name != "run_shell")
+            }) && (private
+                || !matches!(
+                    name,
+                    "list_routines"
+                        | "read_routine"
+                        | "set_routine_flow"
+                        | "read_provider_settings"
+                        | "edit_profile"
+                        | "list_sites"
+                        | "publish_site"
+                        | "delete_site"
+                        | "set_avatar"
+                        | "interrupt_agent"
+                ))
                 && (messaging
                     || !matches!(name, "list_agents" | "send_message" | "interrupt_agent"))
         });

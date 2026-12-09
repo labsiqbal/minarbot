@@ -479,6 +479,19 @@ pub(crate) fn worker_depth(db: &Connection, turn_id: &str) -> Result<Option<i64>
     .map(|row| row["depth"].as_i64().unwrap_or(1)))
 }
 
+/// Returns `(depth, read_only)` if `turn_id` belongs to a swarm worker.
+pub(crate) fn worker_tool_policy(db: &Connection, turn_id: &str) -> Result<Option<(i64, bool)>> {
+    if !table(db, "swarm_workers")? {
+        return Ok(None);
+    }
+    Ok(one(
+        db,
+        "SELECT depth,read_only FROM swarm_workers WHERE worker_turn=?",
+        [turn_id],
+    )?
+    .map(|row| (row["depth"].as_i64().unwrap_or(1), row["read_only"] == 1)))
+}
+
 pub(crate) fn is_worker_turn_in_db(db: &Connection, turn_id: &str) -> Result<bool> {
     if !table(db, "swarm_workers")? {
         return Ok(false);
