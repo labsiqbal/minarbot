@@ -407,7 +407,7 @@ async fn key(state: &AppState, name: &str, create: bool) -> Result<Vec<u8>> {
                 "Node key is unavailable.",
             ));
         }
-        crate::system_keyring::read(&service, name).map_err(|_| denied())
+        crate::local_keyring::get(state, &service, name).map_err(|_| denied())
     };
     let mut saved = if state.config.computer.test_computer_bridge.is_some() {
         machines::bridge(state, "hub-key-get", json!({"service":service,"name":name}))
@@ -448,7 +448,7 @@ async fn key(state: &AppState, name: &str, create: bool) -> Result<Vec<u8>> {
                 .as_str()
                 .map(str::to_owned);
         } else {
-            crate::system_keyring::write(&service, name, &encoded).map_err(|_| denied())?;
+            crate::local_keyring::set(state, &service, name, &encoded).map_err(|_| denied())?;
             saved = read()?;
         }
         if saved.as_ref() != Some(&encoded) {

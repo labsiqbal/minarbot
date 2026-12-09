@@ -61,7 +61,7 @@ impl Snapshot {
             self.segments.len() - 1
         } else {
             if self.segments.len() >= 512 || id.is_some_and(|id| id.len() > 300) {
-                return Err(error(502, "Coding harness stream has too many segments."));
+                return Err(error(502, "Agent engine stream has too many segments."));
             }
             self.segments.push(json!({"id":id.map(str::to_owned).unwrap_or_else(||format!("text-{}",self.segments.len())),"kind":"text","text":"","state":"","final":0}));
             self.segments.len() - 1
@@ -83,7 +83,7 @@ impl Snapshot {
             + next.len()
             > 2 * 1024 * 1024
         {
-            return Err(error(502, "Coding harness answer exceeded 2 MiB."));
+            return Err(error(502, "Agent engine answer exceeded 2 MiB."));
         }
         self.segments[index]["text"] = json!(next);
         self.dirty.insert(index);
@@ -158,7 +158,7 @@ impl Snapshot {
             index
         } else {
             if self.segments.len() >= 512 {
-                return Err(error(502, "Coding harness stream has too many segments."));
+                return Err(error(502, "Agent engine stream has too many segments."));
             }
             self.segments
                 .push(json!({"id":key,"kind":"tool","text":name,"state":state,"final":0}));
@@ -233,7 +233,7 @@ impl Snapshot {
             .filter(|t| !t.trim().is_empty())
             .collect();
         if tail.is_empty() {
-            return Err(error(502,"Coding harness returned no complete text answer. Check workspace changes before retrying."));
+            return Err(error(502,"Agent engine returned no complete text answer. Check workspace changes before retrying."));
         }
         let text = if tail.len() == 1 {
             tail[0].to_owned()

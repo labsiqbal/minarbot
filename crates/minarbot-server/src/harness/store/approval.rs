@@ -207,7 +207,7 @@ async fn approve_inner(
             {
                 return Err(error(
                     409,
-                    "Harness approval expired because this turn stopped.",
+                    "Tool approval expired because this turn stopped.",
                 ));
             }
         }

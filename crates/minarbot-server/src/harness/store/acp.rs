@@ -82,7 +82,10 @@ pub(super) async fn start(
         )
         .await?;
     } else {
-        return Err(error(502, "Harness has no supervised permission mode."));
+        return Err(error(
+            502,
+            "Agent engine has no supervised permission mode.",
+        ));
     }
     if !native_model.is_empty() {
         rpc(
@@ -225,7 +228,7 @@ async fn request(
                     "file"
                 },
                 input["rawInput"]["command"].as_str(),
-                input["title"].as_str().unwrap_or("Allow harness tool?"),
+                input["title"].as_str().unwrap_or("Allow Antigravity tool?"),
                 input,
                 token,
             )

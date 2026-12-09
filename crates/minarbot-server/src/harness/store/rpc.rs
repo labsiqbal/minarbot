@@ -42,7 +42,7 @@ pub(in crate::harness) async fn response(
     .map_err(|_| {
         error(
             502,
-            format!("Coding harness timed out during {method}. No automatic replay."),
+            format!("Agent engine timed out during {method}. No automatic replay."),
         )
     })?
 }

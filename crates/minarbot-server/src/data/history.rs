@@ -1,6 +1,9 @@
 use super::*;
 use conversations::{clause, owner};
 
+#[path = "history_swarm.rs"]
+mod swarm;
+
 pub async fn search_sessions(
     state: &AppState,
     kind: &str,
@@ -192,9 +195,16 @@ pub fn read(
     } else {
         all(db,&format!("SELECT * FROM(SELECT * FROM turns WHERE {} AND seq<? AND(? IS NULL OR id=?) AND(?='' OR instr(lower(text),lower(?))>0 OR instr(lower(coalesce(reply,'')),lower(?))>0) ORDER BY seq DESC LIMIT 100) ORDER BY seq",clause(kind)),rusqlite::params![id,before,focus,focus,query,query,query])?
     };
+    let workspace_root = panel::context(state, db, kind, id)
+        .ok()
+        .and_then(|ctx| ctx.workspace)
+        .map(|(dir, _)| dir);
     for turn in &mut turns {
         if let Some(object) = turn.as_object_mut() {
             object.remove("profile_setup");
+        }
+        if let Some(root) = &workspace_root {
+            turn["workspaceRoot"] = json!(root);
         }
         if exists(
             db,
@@ -203,14 +213,26 @@ pub fn read(
         )? {
             turn["goalContinuation"] = json!(true);
         }
-        decorate(state, db, turn, kind == "channels")?;
+        decorate(
+            state,
+            db,
+            turn,
+            kind == "channels",
+            workspace_root.as_deref(),
+        )?;
     }
     Ok(json!(turns))
 }
 fn tool_string(v: &Value, key: &str) -> Option<Value> {
     serde_json::from_str(v[key].as_str().unwrap_or("{}")).ok()
 }
-fn decorate(state: &AppState, db: &Connection, turn: &mut Value, channel: bool) -> Result<()> {
+fn decorate(
+    state: &AppState,
+    db: &Connection,
+    turn: &mut Value,
+    channel: bool,
+    workspace_root: Option<&str>,
+) -> Result<()> {
     let id = string(turn, "id").to_owned();
     turn["editing"] = json!(!row(
         db,
@@ -313,7 +335,7 @@ fn decorate(state: &AppState, db: &Connection, turn: &mut Value, channel: bool) 
     if crate::mcp::guide::eligible(turn) {
         turn["guide"] = crate::mcp::guide::actions(db, &id, state.config.now())?;
     }
-    turn["agentMessages"] = json!(message_rows(db, &id)?);
+    turn["agentMessages"] = json!(message_rows_with_workspace(db, &id, workspace_root)?);
     let mut replies = Vec::new();
     for row in rows(
         db,
@@ -335,6 +357,8 @@ fn decorate(state: &AppState, db: &Connection, turn: &mut Value, channel: bool) 
                 .as_array()
                 .is_some_and(|v| v.iter().any(|a| a["id"] == file["id"])))
             .collect::<Vec<_>>());
+        let delivery_id = string(&reply, "id").to_owned();
+        swarm::enrich_exchange(db, &mut reply, &delivery_id, workspace_root)?;
         replies.push(reply);
     }
     turn["receivedAgentReplies"] = json!(replies);
@@ -420,7 +444,16 @@ pub fn generated(db: &Connection, id: &str) -> Result<Value> {
     Ok(json!(rows))
 }
 
+#[cfg(test)]
 fn message_rows(db: &Connection, id: &str) -> Result<Vec<Value>> {
+    message_rows_with_workspace(db, id, None)
+}
+
+fn message_rows_with_workspace(
+    db: &Connection,
+    id: &str,
+    workspace_root: Option<&str>,
+) -> Result<Vec<Value>> {
     let rows=rows(db,"agent_requests","SELECT r.id AS request,r.expects_reply,r.settled,t.id,t.agent,t.thread,coalesce(remote.name,a.name) AS name,remote.machine AS remote_machine,remote.agent AS remote_agent,t.status,CASE WHEN remote.id IS NOT NULL THEN 0 ELSE t.paused END AS paused,substr(t.reply,1,1000) AS reply,length(t.reply) AS reply_length,t.error,dg.id AS task_id,dg.wait AS task_wait,substr(t.text,1,1000) AS task,t.created,substr(t.reply,1,16000) AS detailReply,a.role,t.waiting_for FROM agent_requests r JOIN agent_deliveries d ON d.request=r.id JOIN turns t ON t.id=d.turn JOIN agents a ON a.id=t.agent LEFT JOIN delegation_tasks dg ON dg.delivery=t.id LEFT JOIN remote_agent_calls remote ON remote.delivery=t.id WHERE r.turn=? ORDER BY r.rowid,t.seq",[id])?;
     let mut out = Vec::new();
     for row in rows {
@@ -449,6 +482,7 @@ fn message_rows(db: &Connection, id: &str) -> Result<Vec<Value>> {
                 row["status"].clone()
             };
         }
+        swarm::enrich_exchange(db, &mut result, turn, workspace_root)?;
         out.push(result);
     }
     Ok(out)
@@ -576,7 +610,10 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
     if table(db, "files")? {
         tools.extend(rows(db,"generated_files","SELECT g.call_id AS id,json_extract(g.call,'$.function.name') AS name,'Created '||f.name AS title,coalesce(g.after_action,0) AS after_action,0 AS failed FROM generated_files g JOIN files f ON f.id=g.file WHERE g.turn=? ORDER BY g.seq",[id])?);
     }
-    v["tools"] = json!(crate::turns::step_summary::attach_all(tools));
+    let step_ctx = swarm::step_context(db, id)?;
+    v["tools"] = json!(crate::turns::step_summary::attach_all_with_context(
+        tools, &step_ctx
+    ));
     v["artifacts"] = json!(rows(
         db,
         "verification_artifacts",
@@ -593,7 +630,9 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
             [id],
         )?
     };
-    v["harness"] = json!(crate::turns::step_summary::attach_all(harness));
+    v["harness"] = json!(crate::turns::step_summary::attach_all_with_context(
+        harness, &step_ctx
+    ));
     let mut stream=all(db,"SELECT c.seq,s.ordinal,s.id,s.kind,s.text,s.state,s.final,s.revision,s.started,s.finished FROM provider_stream_segments s JOIN provider_calls c ON c.seq=s.call WHERE c.turn=? AND c.purpose='completion' AND c.phase IN('answer','budget_summary') ORDER BY c.seq,s.ordinal",[id])?;
     if exists(db, "SELECT 1 FROM room_turns WHERE turn=?", [id])? {
         let mut visible = Vec::new();

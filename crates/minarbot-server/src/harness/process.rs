@@ -176,7 +176,7 @@ impl LineReader {
             if self.raw > RAW_LINE_BYTES {
                 return Err(error(
                     502,
-                    "Coding harness sent an output line over 64 MiB. The turn stopped to bound memory.",
+                    "Agent engine sent an output line over 64 MiB. The turn stopped to bound memory.",
                 ));
             }
             if byte == b'\n' {
@@ -188,7 +188,7 @@ impl LineReader {
                 if self.kept.len() > LINE_BYTES {
                     return Err(error(
                         502,
-                        "Coding harness sent an output line with over 8 MiB of data besides long text. The turn stopped to bound memory.",
+                        "Agent engine sent an output line with over 8 MiB of data besides long text. The turn stopped to bound memory.",
                     ));
                 }
             }
@@ -303,7 +303,7 @@ impl Process {
         let mut child = command.spawn().map_err(|_| {
             error(
                 502,
-                "Coding harness could not start. Check its executable on PATH.",
+                "Agent engine could not start. Check its executable on PATH.",
             )
         })?;
         let root = child.id().ok_or_else(Failure::storage)?;
@@ -359,10 +359,7 @@ impl Process {
         let mut bytes = value.to_string().into_bytes();
         // Room for the 4 MiB image budget as base64 plus the 2 MiB prompt.
         if bytes.len() > 8 * 1024 * 1024 {
-            return Err(error(
-                502,
-                "Coding harness input exceeded its buffer limit.",
-            ));
+            return Err(error(502, "Agent engine input exceeded its buffer limit."));
         }
         bytes.push(b'\n');
         self.write_input(&bytes).await
@@ -372,7 +369,7 @@ impl Process {
         let stdin = self.stdin.as_mut().ok_or_else(stopped)?;
         tokio::time::timeout(Duration::from_secs(15), stdin.write_all(bytes))
             .await
-            .map_err(|_| error(502, "Coding harness input timed out."))?
+            .map_err(|_| error(502, "Agent engine input timed out."))?
             .map_err(|_| stopped())
     }
     pub fn close_stdin(&mut self) {
@@ -407,13 +404,13 @@ impl Process {
             let line = self.line.take();
             self.bytes += line.len() + 1;
             if self.bytes > OUTPUT_BYTES {
-                return Err(error(502, "Coding harness output exceeded 16 MiB."));
+                return Err(error(502, "Agent engine output exceeded 16 MiB."));
             }
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
             let value = serde_json::from_slice(&line)
-                .map_err(|_| error(502, "Coding harness sent invalid protocol data."))?;
+                .map_err(|_| error(502, "Agent engine sent invalid protocol data."))?;
             if let Some(clock) = &self.clock {
                 clock.activity();
             }
@@ -464,7 +461,7 @@ impl Drop for Process {
     }
 }
 pub fn stopped() -> Failure {
-    error(502,"Coding harness stopped before completion. Check workspace changes before retrying; this turn was not replayed.")
+    error(502,"Agent engine stopped before completion. Check workspace changes before retrying; this turn was not replayed.")
 }
 pub struct ProbeHome(pub std::path::PathBuf);
 impl ProbeHome {

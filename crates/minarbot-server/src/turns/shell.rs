@@ -15,7 +15,7 @@ pub fn decide(db: &Connection, turn: &str, approval: &str, v: &Value) -> Result<
         || !integer(&v["revision"], 1, 9_007_199_254_740_991)
         || !["allow", "always", "deny"].contains(&string(v, "decision"))
     {
-        return Err(error(400, "Invalid harness approval decision."));
+        return Err(error(400, "Invalid tool approval decision."));
     }
     let request =
         json!({"turn":turn,"approval":approval,"revision":v["revision"],"decision":v["decision"]});

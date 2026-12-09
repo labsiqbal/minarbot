@@ -275,6 +275,13 @@ impl Config {
         self.hub.validate()?;
         crate::automation::options::configure(self)?;
         self.remaining_data.channel = self.channel;
+        if self.remaining_data.data_dir.is_none() {
+            self.remaining_data.data_dir = self
+                .database
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf);
+        }
         self.remaining_data.validate()?;
         self.turns.validate()?;
         self.media.validate()?;

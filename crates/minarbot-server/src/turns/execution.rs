@@ -504,11 +504,35 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
         text.push_str(&context);
     }
     text.push_str(&super::decisions::reply_hint(db, string(t, "id"))?);
+    if let Some(directive) = swarm_directive(string(t, "text")) {
+        text.push_str(&directive);
+    }
     if parts.is_empty() {
         return Ok(json!(text));
     }
     parts.insert(0, json!({"type":"text","text":text}));
     Ok(json!(parts))
+}
+
+fn swarm_directive(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_start();
+    let rest = trimmed.strip_prefix("/swarm")?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let goal = rest.trim();
+    let goal_line = if goal.is_empty() {
+        "Act as the Swarm Coordinator for the user's request.".to_owned()
+    } else {
+        format!("Act as the Swarm Coordinator for this goal: {goal}")
+    };
+    Some(format!(
+        "\n\nSwarm Coordinator instructions from Minarbot:\n\
+         {goal_line}\n\
+         1. Fan out independent specialist subtasks in parallel waves via delegate_task(..., wait: false) with explicit deliverables and non-overlapping file ownership, then synchronize with wait_task.\n\
+         2. If a reviewer or QA teammate is available, run a read-only review pass before concluding.\n\
+         3. Report a concise summary referencing generated workspace files by clean relative paths (for example `brief.md`, `index.html`)."
+    ))
 }
 fn append_screenshot(
     db: &Connection,
@@ -723,6 +747,23 @@ mod tests {
             workspace_conventions(&root.0)?,
             "\n\n<project_conventions>\nProject fixtures only.\n</project_conventions>"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn swarm_directive_frames_swarm_prompts_without_matching_other_commands() -> Result<()> {
+        let with_goal =
+            swarm_directive("/swarm Build the launch landing page").ok_or_else(Failure::storage)?;
+        assert!(with_goal.contains("Swarm Coordinator"));
+        assert!(with_goal.contains("Build the launch landing page"));
+        assert!(with_goal.contains("delegate_task(..., wait: false)"));
+        assert!(with_goal.contains("wait_task"));
+
+        let bare = swarm_directive("  /swarm  ").ok_or_else(Failure::storage)?;
+        assert!(bare.contains("Act as the Swarm Coordinator"));
+
+        assert!(swarm_directive("/swarm-ui").is_none());
+        assert!(swarm_directive("Regular prompt about /swarm").is_none());
         Ok(())
     }
 }

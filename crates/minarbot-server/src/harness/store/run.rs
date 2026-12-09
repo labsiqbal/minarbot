@@ -224,7 +224,7 @@ pub async fn run(
             .await
             .unwrap_or_else(|_| Err(error(502, "Memory engine timed out.")))
     } else if let Some(ms) = state.config.data.timeout {
-        tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Coding harness timed out. Check workspace changes before retrying; this turn was not replayed."))?
+        tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Agent engine timed out. Check workspace changes before retrying; this turn was not replayed."))?
     } else {
         let active = config::ActiveClock::new(state, turn_id)?;
         tokio::select! {
@@ -283,10 +283,7 @@ fn load(
             data::provider_instances::instance_from_db(db, string(&profile, "provider_instance"))?
                 .is_some_and(|row| string(&row, "kind") == data::provider_instances::openai::KIND);
         if !is_openai {
-            return Err(error(
-                403,
-                "Coding harness requires a host workspace folder.",
-            ));
+            return Err(error(403, "Agent engine requires a host workspace folder."));
         }
         let home = process::ProbeHome::new().map_err(|_| Failure::storage())?;
         let dir = home.0.clone();

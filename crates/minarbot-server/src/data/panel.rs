@@ -146,14 +146,18 @@ pub fn files(db: &Connection, kind: &str, id: &str, before: i64, html: bool) -> 
 }
 pub fn read(state: &AppState, db: &Connection, kind: &str, id: &str) -> Result<Value> {
     let scope = context(state, db, kind, id)?;
+    let workspace_root = scope
+        .workspace
+        .as_ref()
+        .map(|(directory, _)| directory.clone());
     let workspace = scope
         .workspace
         .map(|(directory, _)| {
             let name = directory.rsplit('/').next().unwrap_or("");
             if let Some(project) = scope.project {
-                json!({"name":name,"project":project})
+                json!({"name":name,"project":project,"root":directory})
             } else {
-                json!({"name":name})
+                json!({"name":name,"root":directory})
             }
         })
         .unwrap_or(Value::Null);
@@ -168,6 +172,6 @@ pub fn read(state: &AppState, db: &Connection, kind: &str, id: &str) -> Result<V
         Vec::new()
     };
     Ok(
-        json!({"workspace":workspace,"computer":if kind=="channels" {Value::Null} else {json!(scope.agent)},"sites":sites,"previews":files(db,kind,id,9_007_199_254_740_991,true)?}),
+        json!({"workspace":workspace,"workspaceRoot":workspace_root,"computer":if kind=="channels" {Value::Null} else {json!(scope.agent)},"sites":sites,"previews":files(db,kind,id,9_007_199_254_740_991,true)?}),
     )
 }

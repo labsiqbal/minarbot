@@ -13,6 +13,7 @@ mod events;
 mod files;
 mod harness;
 mod hub;
+mod local_keyring;
 mod mcp;
 mod media;
 mod operator_file;
@@ -680,8 +681,7 @@ async fn async_main() -> db::Result<()> {
     };
     if state.auth.is_none() {
         data::provider_instances::configure_test_gateway(&state).map_err(|e| e.message)?;
-    }
-    if state.auth.is_none() {
+
         let db = state
             .database
             .lock()

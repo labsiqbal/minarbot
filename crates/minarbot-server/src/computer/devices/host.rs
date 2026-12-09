@@ -829,7 +829,7 @@ pub async fn run() -> db::Result<()> {
     let keys: Box<dyn keys::Store> = if let Some(path) = fixture_keys {
         Box::new(fixture_keys::FixtureKeys::open(path, &server)?)
     } else {
-        Box::new(keys::System)
+        Box::new(keys::System::for_db(Path::new(&database)))
     };
     let mut host = Host::open(Path::new(&database), &server, development, keys)?;
     if control {

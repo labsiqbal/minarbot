@@ -302,7 +302,7 @@ async fn request(
             string(turn, "id"),
             kind,
             p["command"].as_str(),
-            p["reason"].as_str().unwrap_or("Allow harness tool?"),
+            p["reason"].as_str().unwrap_or("Allow Codex tool?"),
             p,
             token,
         )

@@ -185,7 +185,7 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
     if prompt.len() > 2 * 1024 * 1024 {
         return Err(error(
             502,
-            "Coding harness context exceeds 2 MiB. Start a new conversation.",
+            "Agent engine context exceeds 2 MiB. Start a new conversation.",
         ));
     }
     Ok(prompt)
