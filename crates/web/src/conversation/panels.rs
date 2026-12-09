@@ -3,8 +3,19 @@ mod computer_request;
 mod delegations;
 mod run;
 mod swarm;
+mod swarm_api;
 mod swarm_data;
+mod swarm_fallback;
+mod swarm_feed;
 mod swarm_files;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod swarm_gif;
+mod swarm_gif_canvas;
+mod swarm_graph;
+mod swarm_graph_layout;
+mod swarm_network;
+mod swarm_overview;
+mod swarm_workers;
 
 use super::*;
 
@@ -39,15 +50,31 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     let files_page = RwSignal::new(None::<Result<Vec<files::PanelFile>, String>>);
     let git = RwSignal::new(None::<Result<changes::Status, String>>);
     let agents_directory = RwSignal::new(None::<Result<swarm_data::AgentDirectory, String>>);
+    let swarm_list = RwSignal::new(None::<Result<swarm_api::SwarmListResponse, String>>);
+    let selected_swarm_id = RwSignal::new(None::<String>);
+    let swarm_refresh = RwSignal::new(0_u32);
     let refresh = RwSignal::new(0_u32);
     let swarm_opened = RwSignal::new(chat.tab.get_untracked() == "swarm");
     let swarm_wide = RwSignal::new(false);
 
-    let swarm_listener = window_event_listener_untyped("minarbot:open-swarm", move |_| {
-        swarm_opened.set(true);
-        chat.select_tab("swarm");
-        chat.set_details(true);
-    });
+    let swarm_listener = window_event_listener(
+        leptos::ev::Custom::<web_sys::CustomEvent>::new("minarbot:open-swarm"),
+        move |event| {
+            let detail = event.detail();
+            let id = detail.as_string().or_else(|| {
+                js_sys::Reflect::get(&detail, &"swarmId".into())
+                    .ok()
+                    .and_then(|v| v.as_string())
+            });
+            if let Some(id) = id.filter(|s| !s.trim().is_empty()) {
+                selected_swarm_id.set(Some(id));
+            }
+            swarm_opened.set(true);
+            swarm_refresh.update(|n| *n = n.wrapping_add(1));
+            chat.select_tab("swarm");
+            chat.set_details(true);
+        },
+    );
     on_cleanup(move || swarm_listener.remove());
     Effect::new(move |_| {
         if chat.tab.get() == "swarm" {
@@ -55,12 +82,52 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         }
     });
 
+    files::watch(
+        move || {
+            if chat.details.get() {
+                format!("{}/swarms", chat.base())
+            } else {
+                String::new()
+            }
+        },
+        swarm_refresh,
+        swarm_list,
+    );
+
     let swarm_meta = Memo::new(move |_| {
         let turns = swarm::merged_turns(chat);
         let snap = chat.config.with_value(|config| {
             swarm_data::SwarmSnapshot::build(&turns, config.agent.as_ref(), &config.name, &[])
         });
-        (snap.has_swarm, snap.tab_badge())
+        let backend = swarm_list.with(|value| {
+            value
+                .as_ref()
+                .and_then(|res| res.as_ref().ok())
+                .map(|list| {
+                    let has = !list.swarms.is_empty();
+                    let active: usize = list.swarms.iter().map(|s| s.active_count).sum();
+                    let workers: usize = list.swarms.iter().map(|s| s.worker_count).sum();
+                    let badge = if active > 0 {
+                        Some((active, "is-info"))
+                    } else if workers > 0 {
+                        Some((workers, "is-neutral"))
+                    } else if has {
+                        Some((list.swarms.len(), "is-neutral"))
+                    } else {
+                        None
+                    };
+                    (has, badge)
+                })
+                .unwrap_or((false, None))
+        });
+        let has_swarm = snap.has_swarm || backend.0;
+        let badge = match (backend.1, snap.tab_badge()) {
+            (Some((n, "is-info")), _) => Some((n, "is-info")),
+            (_, Some((n, "is-warn"))) => Some((n, "is-warn")),
+            (Some(b), _) => Some(b),
+            (None, b) => b,
+        };
+        (has_swarm, badge)
     });
 
     let computer = Memo::new(move |_| {
@@ -362,7 +429,16 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                     {move || {
                         if !chat.details.get() || browser_active.get() { return ().into_any() }
                         match current_tab.get() {
-                            "swarm" => swarm::panel(chat, agents_directory, swarm_wide, narrow).into_any(),
+                            "swarm" => swarm::panel(
+                                chat,
+                                agents_directory,
+                                swarm_wide,
+                                narrow,
+                                selected_swarm_id,
+                                swarm_list,
+                                swarm_refresh,
+                            )
+                            .into_any(),
                             "files" => files::panel(chat, context, git, files_page, refresh, remembered_file).into_any(),
                             "diff" => changes::panel(chat, git).into_any(),
                             "preview" => context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())

@@ -6,10 +6,32 @@ use crate::conversation::turn::body_reply_scoped;
 use crate::conversation::*;
 
 pub(super) fn dispatch_open_swarm(chat: Chat) {
+    dispatch_open_swarm_id(chat, None);
+}
+
+pub(super) fn dispatch_open_swarm_id(chat: Chat, swarm_id: Option<&str>) {
     chat.select_tab("swarm");
     chat.set_details(true);
-    if let Ok(event) = web_sys::CustomEvent::new("minarbot:open-swarm") {
-        let _ = window().dispatch_event(&event);
+    let dispatched = swarm_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| {
+            let ctor = js_sys::Reflect::get(&window(), &"CustomEvent".into()).ok()?;
+            let ctor = js_sys::Function::from(ctor);
+            let detail = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&detail, &"swarmId".into(), &id.into());
+            let init = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&init, &"detail".into(), &detail);
+            let args = js_sys::Array::of2(&"minarbot:open-swarm".into(), &init);
+            let constructed = js_sys::Reflect::construct(&ctor, &args).ok()?;
+            let event: web_sys::Event = constructed.dyn_into().ok()?;
+            Some(window().dispatch_event(&event).is_ok())
+        })
+        .unwrap_or(false);
+    if !dispatched {
+        if let Ok(event) = web_sys::CustomEvent::new("minarbot:open-swarm") {
+            let _ = window().dispatch_event(&event);
+        }
     }
 }
 
@@ -95,6 +117,13 @@ pub(super) fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                         let model = item.model.clone();
                         let task = item.task.clone();
                         let files = item.files.clone();
+                        let swarm_id = item.swarm_id.clone();
+                        let swarm_badge = item.swarm_badge_label();
+                        let swarm_running = item
+                            .swarm_state
+                            .as_deref()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("running"))
+                            || item.swarm_active_count > 0;
                         let has_meta = role.is_some() || task.is_some() || model.is_some();
                         let chev = chev.clone();
                         let f_icon = f_icon.clone();
@@ -104,6 +133,22 @@ pub(super) fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                                     <span class="appearance-icon inline-delegation__chev" inner_html=chev></span>
                                     <span class="inline-delegation__name">{item.name}</span>
                                     <span class=format!("k-badge {badge_tone}")>{badge_label}</span>
+                                    {swarm_badge.map(|label| {
+                                        let target_id = swarm_id.clone();
+                                        view! {
+                                            <button type="button" class="inline-delegation__swarm-btn"
+                                                class:is-running=swarm_running
+                                                title="Open subagent swarm in Swarm Studio"
+                                                on:click=move |ev: web_sys::MouseEvent| {
+                                                    ev.prevent_default();
+                                                    ev.stop_propagation();
+                                                    dispatch_open_swarm_id(chat, target_id.as_deref());
+                                                }>
+                                                <span class="inline-delegation__swarm-icon" inner_html=SWARM_ICON></span>
+                                                <span>{label}</span>
+                                            </button>
+                                        }
+                                    })}
                                     {href.map(|href| view! {
                                         <a class="k-link inline-delegation__open" href=href
                                             on:click=move |ev: web_sys::MouseEvent| ev.stop_propagation()>"Open chat"</a>
