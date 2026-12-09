@@ -84,7 +84,17 @@
         "task_status",
         "cancel_task"
       ],
-      "Delegate bounded work only to available teammates. Retain ownership, wait for results, and inspect evidence before reporting completion. Do not repeat completed work or delegate back to the requester."
+      "Delegate bounded work to named teammate agents when the user asks for them or your agent instructions call for specialist collaboration or review. When swarm_spawn is available, default to swarm_spawn for your own parallel subagent swarm work unless your instructions or the user specify teammate delegation. Retain ownership, wait for results, and inspect evidence before reporting completion. Do not repeat completed work or delegate back to the requester."
+    ],
+    [
+      [
+        "swarm_spawn",
+        "swarm_post",
+        "swarm_read",
+        "swarm_wait",
+        "swarm_stop"
+      ],
+      "Use swarm_spawn to divide multi-file or parallel work across your own ephemeral subagent sessions with non-overlapping file ownership, then synchronize with swarm_wait and swarm_read. Default to swarm_spawn rather than delegate_task for swarm requests unless the user or your agent instructions ask to involve named teammate agents."
     ],
     [
       [

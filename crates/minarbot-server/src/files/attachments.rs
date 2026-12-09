@@ -34,7 +34,22 @@ pub fn encode_name(name: &str) -> String {
         })
         .collect()
 }
+pub fn ascii_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .to_owned();
+    if cleaned.is_empty() {
+        "download".to_owned()
+    } else {
+        cleaned
+    }
+}
 pub fn download(name: &str, bytes: Vec<u8>) -> Response {
+    let fallback = ascii_filename(name);
     (
         StatusCode::OK,
         [
@@ -42,7 +57,7 @@ pub fn download(name: &str, bytes: Vec<u8>) -> Response {
             (
                 header::CONTENT_DISPOSITION,
                 format!(
-                    "attachment; filename=\"download\"; filename*=UTF-8''{}",
+                    "attachment; filename=\"{fallback}\"; filename*=UTF-8''{}",
                     encode_name(name)
                 ),
             ),
@@ -246,6 +261,54 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
     }
     response
 }
+const ATTACHMENT_INTERACTIVE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline' data:; script-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts; frame-ancestors 'self'";
+
+pub fn interactive_html(name: &str, bytes: &[u8]) -> Result<String> {
+    let lower = name.to_ascii_lowercase();
+    if !lower.ends_with(".html") && !lower.ends_with(".htm") {
+        return Err(error(
+            415,
+            "Interactive preview requires a UTF-8 HTML file, up to 512 KiB. Download the original file to open it.",
+        ));
+    }
+    if bytes.len() > 512 * 1024 {
+        return Err(error(
+            413,
+            "Interactive HTML preview limit is 512 KiB. Download the original file to open it.",
+        ));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| {
+            error(
+                415,
+                "Interactive preview requires a UTF-8 HTML file, up to 512 KiB. Download the original file to open it.",
+            )
+        })?
+        .trim_start_matches('\u{feff}');
+    if text.contains('\0') {
+        return Err(error(
+            415,
+            "Interactive preview requires a UTF-8 HTML file, up to 512 KiB. Download the original file to open it.",
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+fn render_interactive_html(html: String) -> Response {
+    let mut response = ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        axum::http::HeaderValue::from_static(ATTACHMENT_INTERACTIVE_CSP),
+    );
+    response.headers_mut().insert(
+        "permissions-policy",
+        axum::http::HeaderValue::from_static(
+            "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+        ),
+    );
+    response
+}
+
 pub async fn read(state: &AppState, file: File, q: &[(String, String)]) -> Result<Response> {
     if parameter(q, "metadata") == Some("1") {
         return Ok(json_response(200, file.meta));
@@ -263,6 +326,17 @@ pub async fn read(state: &AppState, file: File, q: &[(String, String)]) -> Resul
                 file.bytes,
             )
                 .into_response())
+        }
+        Some("interactive" | "interactive_meta") => {
+            let html = interactive_html(name, &file.bytes)?;
+            if parameter(q, "preview") == Some("interactive") {
+                Ok(render_interactive_html(html))
+            } else {
+                Ok(json_response(
+                    200,
+                    json!({"id":file.meta["id"],"name":name,"interactive":true}),
+                ))
+            }
         }
         Some("html" | "render") => {
             let html=preview::html(name,&file.bytes).map_err(|_|error(415,"Visual preview requires a UTF-8 HTML file, up to 256 KiB. Download the original file to open it."))?;
@@ -324,5 +398,29 @@ mod tests {
         assert_eq!(image_type(b"RIFF0000WEBPVP8 "), Some("image/webp"));
         assert_eq!(image_type(b"<svg></svg>"), None);
         assert_eq!(image_type(&png[..12]), None);
+    }
+
+    #[test]
+    fn interactive_html_keeps_scripts_styles_and_canvas_under_opaque_sandbox_csp() -> Result<()> {
+        let game = "<!doctype html><html><head><style>body{background:#111}</style></head><body><canvas id=\"c\"></canvas><script>const c=document.getElementById('c');</script></body></html>";
+        let html = interactive_html("Jejak.html", game.as_bytes())?;
+        assert!(html.contains("<style>body{background:#111}</style>"));
+        assert!(html.contains("<canvas id=\"c\"></canvas>"));
+        assert!(html.contains("<script>const c=document.getElementById('c');</script>"));
+        let resp = render_interactive_html(html);
+        let csp = resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(csp.contains("sandbox allow-scripts"));
+        assert!(!csp.contains("allow-same-origin"));
+        assert!(csp.contains("connect-src 'none'"));
+        assert!(interactive_html("notes.txt", b"<p>no</p>").is_err());
+        assert!(interactive_html("bad.html", &[0xff, 0xfe]).is_err());
+        assert_eq!(ascii_filename("Jejak.html"), "Jejak.html");
+        assert_eq!(ascii_filename("日本語.html"), "html");
+        assert_eq!(ascii_filename("..."), "download");
+        Ok(())
     }
 }

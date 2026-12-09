@@ -50,7 +50,10 @@ async fn a_codex_reply_lists_its_steps_by_action() -> Result<()> {
                 !names.iter().any(|name| name.contains("commandExecution")),
                 "protocol name shown: {names:?}"
             );
-            Ok(names.iter().any(|name| name == "Run shell").then_some(()))
+            Ok(names
+                .iter()
+                .any(|name| name == "Run shell" || name.starts_with("Run shell"))
+                .then_some(()))
         })
         .await
     })

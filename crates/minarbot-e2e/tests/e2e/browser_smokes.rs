@@ -522,15 +522,8 @@ async fn new_agent_dialog_closes_and_lists_the_created_agent() -> Result<()> {
         page.click("button", "Create agent").await?;
         page.gone("dialog", "New agent").await?;
         page.find("textbox", "Message Second Agent").await?;
-        let listed = page
-            .evaluate("document.querySelector('nav[aria-label=\"Choose agent\"]')?.innerText ?? ''")
-            .await?;
-        ensure!(
-            listed
-                .as_str()
-                .is_some_and(|text| text.contains("Second Agent")),
-            "sidebar agents: {listed}"
-        );
+        page.goto(&app.url("/agents")).await?;
+        page.find("link", "Second Agent").await?;
         Ok(())
     })
     .await
@@ -1227,11 +1220,13 @@ async fn remote_new_agent_requires_setup_and_an_online_machine() -> Result<()> {
         page.find("dialog", "New agent").await?;
         page.find("combobox", "Machine").await?;
         ensure!(page.evaluate(&machine_value).await? == true, "Settings did not preselect Workshop");
-        page.goto(&local_page).await?;
+        let remote_board = app.url(&format!("/machines/{machine_id}/agents"));
+        page.goto(&remote_board).await?;
         page.click("button", "New agent on Workshop").await?;
         page.find("combobox", "Machine").await?;
         ensure!(page.evaluate(&machine_value).await? == true, "machine group did not preselect Workshop");
         page.click("button", "Cancel").await?;
+        page.goto(&local_page).await?;
         page.click("DisclosureTriangle", "Create new").await?;
         page.click("button", "New agent").await?;
         until("local provider", || async {
@@ -1263,17 +1258,17 @@ async fn remote_new_agent_requires_setup_and_an_online_machine() -> Result<()> {
         capture_themes(page, &artifacts, "remote-new-agent-desktop").await?;
         page.click("button", "Create agent").await?;
         page.gone("dialog", "New agent").await?;
-        page.find("link", "Workshop Helper on Workshop").await?;
-        page.find("button", "New agent on Workshop").await?;
         let peer_agents = remote.get("/api/agents").await?;
         let created = peer_agents["agents"].as_array().ok_or("peer agent roster missing")?
             .iter().find(|agent| agent["name"] == "Workshop Helper").ok_or("agent was not created on Workshop")?;
         let id = created["id"].as_str().ok_or("agent ID missing")?;
         let path = format!("/machines/{machine_id}/agents/{id}");
-        ensure!(
-            page.evaluate("location.pathname").await? == path,
-            "creation did not navigate to the remote agent"
-        );
+        until("creation navigated to the remote agent", || async {
+            Ok((page.evaluate("location.pathname").await? == path).then_some(()))
+        }).await?;
+        page.goto(&remote_board).await?;
+        page.find("link", "Workshop Helper on Workshop").await?;
+        page.find("button", "New agent on Workshop").await?;
         ensure!(
             created["providerInstance"] == "workshop-claude"
                 && created["model"] == CLAUDE_MODELS[1]
@@ -1286,7 +1281,6 @@ async fn remote_new_agent_requires_setup_and_an_online_machine() -> Result<()> {
 
         page.phone(390, 844).await?;
         page.goto(&app.url("/")).await?;
-        page.click("DisclosureTriangle", "Create new").await?;
         page.click("button", "New agent").await?;
         page.select("Machine", machine_id).await?;
         ensure!(page.evaluate(&machine_value).await? == true, "phone form did not select Workshop");

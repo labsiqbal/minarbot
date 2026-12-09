@@ -129,7 +129,7 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
         <span class="chat-action-tooltip">
         <button type="button" class="k-icon-btn copy-action-btn"
             class:is-copied=copied
-            aria-label=move || if copied() { "Copied" } else { label }
+            aria-label=label
             on:click=move |_| {
                 let text = text();
                 leptos::task::spawn_local(async move {

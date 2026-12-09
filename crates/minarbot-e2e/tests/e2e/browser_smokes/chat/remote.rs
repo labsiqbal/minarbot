@@ -136,14 +136,15 @@ async fn a_paired_machines_agents_open_with_the_full_ui() -> Result<()> {
         page.find("textbox", "Message Remote Agent").await?;
 
         // Its profile opens from the direct conversation.
+        page.wait_text("Hello from the other machine.").await?;
         until_value(
-            "chat header pill",
-            || async { page.evaluate("!!document.querySelector('.chat__pill')").await },
+            "chat header pill opened",
+            || async {
+                page.evaluate("(() => { const el = document.querySelector('summary.chat__pill'); if (!el) return false; el.click(); return true; })()").await
+            },
             |ready| *ready == true,
         )
         .await?;
-        page.evaluate("document.querySelector('.chat__pill').click()")
-            .await?;
         let edit = page.query("button", Some("Edit profile"), None).await?;
         page.click_element(edit.first().ok_or("no Edit profile")?.0)
             .await?;
@@ -173,7 +174,7 @@ async fn a_paired_machines_agents_open_with_the_full_ui() -> Result<()> {
                 page.evaluate(
                     "[...document.querySelectorAll('nav[aria-label=\"Choose agent\"] article.agent-card')].some(card => \
                      card.querySelector('.agent-card__name')?.textContent === 'Remote Agent' && \
-                     !!card.querySelector('svg.agent-card__crest') && \
+                     !!card.querySelector('.agent-card__mascot svg') && \
                      !!card.querySelector('button[aria-label=\"Actions for Remote Agent\"]')) && \
                      !document.querySelector('.agents-board__hidden')",
                 )

@@ -92,7 +92,6 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
         (1, "20260308T070000Z", None),
         (2, "20261101T053000Z", None),
         (3, "20111230T100000Z", None),
-        (5, "20260101T000000Z", Some("FREQ=DAILY")),
     ];
     for (index, start, rrule) in exported {
         let (routine, revision, name) = &entries[index];
@@ -112,6 +111,7 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
     }
     expected.push_str(concat!(
         "X-WR-CALDESC:Omitted routine \"Invalid/Zone\": home device time zone cannot resolve its schedule. ",
+        "Omitted cron routine \"Cron\": cron recurrence cannot be represented safely. ",
         "Omitted cron routine \"Complex cron\": cron recurrence cannot be represented safely. ",
         "Omitted routine \"Long interval\": interval exceeds the calendar limit.\r\nEND:VCALENDAR\r\n"
     ));

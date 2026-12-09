@@ -546,9 +546,9 @@ fn swarm_directive(raw: &str) -> Option<String> {
     Some(format!(
         "\n\nSwarm Coordinator instructions from Minarbot:\n\
          {goal_line}\n\
-         1. Fan out independent specialist subtasks in parallel waves via delegate_task(..., wait: false) with explicit deliverables and non-overlapping file ownership, then synchronize with wait_task.\n\
-         2. If a reviewer or QA teammate is available, run a read-only review pass before concluding.\n\
-         3. Report a concise summary referencing generated workspace files by clean relative paths (for example `brief.md`, `index.html`)."
+         1. By default, fan out parallel subtasks across your own ephemeral subagent workers via `swarm_spawn` with clear briefs and non-overlapping file ownership, then coordinate via `swarm_wait`, `swarm_read`, and `swarm_post`.\n\
+         2. Follow your agent custom instructions and the user's request when deciding whether to also involve named teammate agents via `delegate_task` (such as specialist handoffs or peer review); otherwise keep swarm subtasks inside `swarm_spawn`.\n\
+         3. Verify integrated outputs, post a final `[done]` summary on the swarm board, and report clean workspace-relative file paths."
     ))
 }
 fn append_screenshot(
@@ -773,8 +773,8 @@ mod tests {
             swarm_directive("/swarm Build the launch landing page").ok_or_else(Failure::storage)?;
         assert!(with_goal.contains("Swarm Coordinator"));
         assert!(with_goal.contains("Build the launch landing page"));
-        assert!(with_goal.contains("delegate_task(..., wait: false)"));
-        assert!(with_goal.contains("wait_task"));
+        assert!(with_goal.contains("swarm_spawn"));
+        assert!(with_goal.contains("custom instructions"));
 
         let bare = swarm_directive("  /swarm  ").ok_or_else(Failure::storage)?;
         assert!(bare.contains("Act as the Swarm Coordinator"));

@@ -4,6 +4,7 @@ mod channel;
 #[cfg(target_os = "linux")]
 mod clipboard;
 mod connection;
+mod downloads;
 mod local;
 mod settings;
 mod updates;
@@ -200,6 +201,7 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
         .or(settings.window);
     settings.select(&url, managed_local);
     let configured = url.clone();
+    let download_origin = url.clone();
     #[cfg(target_os = "linux")]
     let notification_origin = url.clone();
     let data = app.path().app_data_dir()?.join("webview");
@@ -213,6 +215,9 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     .zoom_hotkeys_enabled(true)
     .initialization_script_for_all_frames(include_str!("top-level.js"))
     .on_navigation(move |target| same_origin(target, &configured))
+    .on_download(move |webview, event| {
+        downloads::handle(webview.app_handle(), event, &download_origin)
+    })
     .on_new_window(|target, _features| {
         open_external(target);
         NewWindowResponse::Deny
