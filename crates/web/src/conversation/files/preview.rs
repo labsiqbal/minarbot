@@ -65,7 +65,7 @@ pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
     };
     let icons = use_context::<Icons>().unwrap_or_default();
     view! {
-        <div><section class="k-section">
+        <div class="right-panel__preview-shell"><section class="k-section right-panel__preview-section">
             <div class="k-section__head">
                 <h2 class="k-section__title"><span class="right-panel__preview-head">
                     <button type="button" class="k-icon-btn" aria-label="Close file" title="Back to files" on:click=move |_| close.run(())>
@@ -94,12 +94,14 @@ fn image_preview(path: String, name: String) -> impl IntoView {
     let failed = RwSignal::new(false);
     let path = url(&path, &[("preview", "image")]);
     view! {
-        {move || {
-            refresh.track();
-            failed.set(false);
-            view! { <img class="right-panel__image" src=path.clone() alt=name.clone() on:error=move |_| failed.set(true) /> }
-        }}
-        {move || failed.get().then(|| retry("Image preview could not load. Download the original file.".into(), refresh))}
+        <div class="right-panel__image-host">
+            {move || {
+                refresh.track();
+                failed.set(false);
+                view! { <img class="right-panel__image" src=path.clone() alt=name.clone() on:error=move |_| failed.set(true) /> }
+            }}
+            {move || failed.get().then(|| retry("Image preview could not load. Download the original file.".into(), refresh))}
+        </div>
     }
 }
 
@@ -115,7 +117,7 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
     watch(move || request.clone(), refresh, data);
     let label = format!("Preview {name}");
     view! {
-        <div class="k-stack bs-root">
+        <div class="k-stack bs-root right-panel__html-host">
             <div class="right-panel__html-toolbar">
                 <div class="right-panel__segmented" role="group" aria-label="HTML view mode">
                     <button type="button" class="k-btn k-btn--sm"
@@ -145,7 +147,7 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                     <span>"Reload"</span>
                 </button>
             </div>
-            <section class="k-stack" aria-label=label>
+            <section class="k-stack right-panel__html-stage" aria-label=label>
                 {move || if show_source.get() {
                     let _ = refresh.get();
                     text_preview(source_path.get_value(), file_name.get_value(), true).into_any()
@@ -258,21 +260,26 @@ fn text_preview(path: String, name: String, force_raw: bool) -> impl IntoView {
         .unwrap_or_default()
         .to_owned();
     view! {
-        {move || match first.get() {
-            Some(Ok(page)) => {
-                let text = continuation.get().unwrap_or(page).text;
-                if markdown { super::super::body(text, scope.clone()).into_any() }
-                else { view! {
-                    {pdf.then(|| view! { <p class="k-field__hint">"Extracted PDF text. Layout, images and scanned pages are not included."</p> })}
-                    <pre class="k-code conversation-preview-code" role="region" tabindex="0" aria-label=format!("Contents of {name}")>{if text.is_empty() { "(Empty file)".into() } else { text }}</pre>
-                }.into_any() }
-            }
-            Some(Err(message)) => retry(message, refresh).into_any(),
-            None => loading("Loading preview...").into_any(),
-        }}
-        <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy on:click=more
-            hidden=move || continuation.get().or_else(|| first.get().and_then(Result::ok)).is_none_or(|page| page.next_offset.is_none())>"Load more text"</button>
+        <div class="right-panel__text-host">
+            {move || match first.get() {
+                Some(Ok(page)) => {
+                    let text = continuation.get().unwrap_or(page).text;
+                    if markdown {
+                        view! { <div class="right-panel__markdown-host">{super::super::body(text, scope.clone())}</div> }.into_any()
+                    } else {
+                        view! {
+                            {pdf.then(|| view! { <p class="k-field__hint">"Extracted PDF text. Layout, images and scanned pages are not included."</p> })}
+                            <pre class="k-code conversation-preview-code" role="region" tabindex="0" aria-label=format!("Contents of {name}")>{if text.is_empty() { "(Empty file)".into() } else { text }}</pre>
+                        }.into_any()
+                    }
+                }
+                Some(Err(message)) => retry(message, refresh).into_any(),
+                None => loading("Loading preview...").into_any(),
+            }}
+            <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
+            <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy on:click=more
+                hidden=move || continuation.get().or_else(|| first.get().and_then(Result::ok)).is_none_or(|page| page.next_offset.is_none())>"Load more text"</button>
+        </div>
     }
 }
 

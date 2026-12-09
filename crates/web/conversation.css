@@ -142,9 +142,6 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .conversation-kit-dialog { margin: 0; padding: 0; color: var(--color-text-primary); font-size: 14px; line-height: 20px; }
 .conversation-kit-dialog::backdrop { background: var(--color-bg-scrim); }
 .conversation-kit-dialog:not([open]) { display: none; }
-.conversation-html-preview { min-height: min(560px, 65vh); }
-.conversation-preview-code { max-height: 600px; }
-.conversation-workspace-code { max-height: 280px; }
 .conversation-workspace-page .k-field__hint { margin: 0; }
 .panel-skeleton { width: 55%; }
 .panel-skeleton.is-small { width: 28%; }
