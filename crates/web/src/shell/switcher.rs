@@ -15,6 +15,23 @@ struct Thread {
     deleted: u8,
     #[serde(default)]
     delivery: bool,
+    #[serde(default, rename = "projectName")]
+    project_name: Option<String>,
+    #[serde(default)]
+    automation: Option<String>,
+}
+
+fn group_rank(group: &str) -> u8 {
+    match group {
+        "Agents" => 0,
+        "Projects" => 1,
+        "Sections" => 2,
+        "Conversations" => 3,
+        "Create" => 4,
+        "Settings" => 5,
+        "Hidden agents" => 6,
+        _ => 7,
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -167,6 +184,12 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
         let path = format!("/agents/{agent}/conversations/{id}");
         Item::link(name, "Conversations", detail, icons.message.clone(), path)
     };
+    let agent_name = |id: &str| {
+        agents()
+            .find(|agent| agent.id == id)
+            .map(|agent| agent.name.clone())
+    };
+    let mut seen_threads = std::collections::HashSet::new();
     if let Some(Ok(projects)) = data.projects.get() {
         for project in projects
             .projects
@@ -193,25 +216,45 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
                     format!("/rooms/{}", section.id),
                 ));
             }
-            for thread in project
-                .threads
-                .into_iter()
-                .filter(|thread| valid_id(&thread.id) && valid_id(&thread.agent))
-            {
-                items.push(thread_link(
-                    &thread.agent,
-                    &thread.id,
-                    thread.name,
-                    project.name.clone(),
-                ));
+            for thread in project.threads.into_iter().filter(|thread| {
+                !thread.archived && valid_id(&thread.id) && valid_id(&thread.agent)
+            }) {
+                if seen_threads.insert(thread.id.clone()) {
+                    let detail = match agent_name(&thread.agent) {
+                        Some(name) => format!("{name} · {}", project.name),
+                        None => project.name.clone(),
+                    };
+                    items.push(thread_link(&thread.agent, &thread.id, thread.name, detail));
+                }
             }
         }
     }
     for thread in threads {
-        let detail = agents()
-            .find(|agent| agent.id == thread.agent)
-            .map_or_else(String::new, |agent| agent.name.clone());
-        items.push(thread_link(&thread.agent, &thread.id, thread.name, detail));
+        if !seen_threads.insert(thread.id.clone()) {
+            continue;
+        }
+        let mut parts = Vec::new();
+        if let Some(name) = agent_name(&thread.agent) {
+            parts.push(name);
+        }
+        if let Some(project) = thread.project_name.filter(|name| !name.is_empty()) {
+            parts.push(project);
+        }
+        if let Some(kind) = thread.automation.as_deref() {
+            parts.push(match kind {
+                "workflow" => "Workflow".into(),
+                "routine" => "Routine".into(),
+                _ => kind.to_owned(),
+            });
+        } else if thread.delivery {
+            parts.push("Subtask".into());
+        }
+        items.push(thread_link(
+            &thread.agent,
+            &thread.id,
+            thread.name,
+            parts.join(" · "),
+        ));
     }
     let base = data.base_path.get();
     for setting in &icons.settings_choices {
@@ -250,6 +293,7 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
 pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl IntoView {
     let lifecycle = use_context::<crate::agent_profile::Lifecycle>();
     let dialog = NodeRef::<leptos::html::Dialog>::new();
+    let prior_focus = StoredValue::new_local(None::<web_sys::HtmlElement>);
     let query = RwSignal::new(String::new());
     let active = RwSignal::new(0_usize);
     let threads = RwSignal::new(Vec::<Thread>::new());
@@ -292,7 +336,6 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
                                 && valid_id(&row.id)
                                 && row.archived == 0
                                 && row.deleted == 0
-                                && !row.delivery
                         }))
                     }),
                     Err(_) => thread_error.set(true),
@@ -313,6 +356,12 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
     Effect::new(move |_| {
         if let Some(dialog) = dialog.get() {
             if opened.get() && !dialog.open() {
+                use wasm_bindgen::JsCast;
+                let previous = document()
+                    .active_element()
+                    .filter(|element| element.tag_name() != "BODY")
+                    .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+                prior_focus.set_value(previous);
                 query.set(String::new());
                 active.set(0);
                 let connected = dialog.is_connected();
@@ -342,7 +391,7 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
             let haystack = format!("{} {} {}", item.title, item.detail, item.group).to_lowercase();
             query.split_whitespace().all(|term| haystack.contains(term))
         });
-        items.sort_by_key(|item| item.group);
+        items.sort_by_key(|item| group_rank(item.group));
         items
     });
     let current = move || {
@@ -351,18 +400,13 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
             .min(matches.with(|items| items.len().saturating_sub(1)))
     };
     let choose = move |item: Item| {
+        prior_focus.set_value(None);
         opened.set(false);
         if let Some(dialog) = dialog.get_untracked() {
             dialog.close();
         }
         match item.destination {
             Destination::Link(path) => {
-                if item.group == "Agents" {
-                    super::save_preference(super::TAB, "agents");
-                }
-                if matches!(item.group, "Projects" | "Sections") {
-                    super::save_preference(super::TAB, "projects");
-                }
                 crate::router::open(&path);
             }
             Destination::NewConversation => super::start_conversation(),
@@ -373,7 +417,6 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
                 }
             }
             Destination::Restore(id, revision) => {
-                super::save_preference(super::TAB, "agents");
                 if restoring.get_untracked() {
                     return;
                 }
@@ -407,12 +450,22 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
         } on:close=move |_| {
             if dialog.get_untracked().is_some_and(|dialog| dialog.open()) { return; }
             opened.set(false);
-            if document().active_element().is_none_or(|element| element.tag_name() == "BODY") {
-                use wasm_bindgen::JsCast;
-                if let Ok(Some(input)) = document().query_selector(".composer__input") {
-                    if let Ok(input) = input.dyn_into::<web_sys::HtmlElement>() { let _ = input.focus(); }
+            let restore = prior_focus
+                .try_update_value(Option::take)
+                .flatten()
+                .filter(|element| element.is_connected());
+            request_animation_frame(move || {
+                if let Some(element) = restore.filter(|element| element.is_connected()) {
+                    let _ = element.focus();
+                    return;
                 }
-            }
+                if document().active_element().is_none_or(|element| element.tag_name() == "BODY") {
+                    use wasm_bindgen::JsCast;
+                    if let Ok(Some(input)) = document().query_selector(".composer__input") {
+                        if let Ok(input) = input.dyn_into::<web_sys::HtmlElement>() { let _ = input.focus(); }
+                    }
+                }
+            });
         }>
             <div class="quick-switcher">
                 <div class="quick-switcher__search">
@@ -460,13 +513,11 @@ pub(super) fn render(opened: RwSignal<bool>, data: Data, icons: Icons) -> impl I
                             let title = item.title.clone();
                             let detail = (!item.detail.is_empty()).then(|| item.detail.clone());
                             view! {
-                                <div>
-                                    {heading.map(|group| view! { <div class="quick-switcher__group">{group}</div> })}
-                                    <div id=format!("workspace-switch-{index}") role="option" aria-selected=move || (current() == index).to_string()
-                                        class="quick-switcher__item" on:pointermove=move |_| active.set(index)
-                                        on:mousedown=move |event| event.prevent_default() on:click=move |_| choose(item.clone())>
-                                        {icon}<span>{title}{detail.map(|detail| view! { <small>{detail}</small> })}</span>
-                                    </div>
+                                {heading.map(|group| view! { <div class="quick-switcher__group" role="presentation">{group}</div> })}
+                                <div id=format!("workspace-switch-{index}") role="option" aria-selected=move || (current() == index).to_string()
+                                    class="quick-switcher__item" on:pointermove=move |_| active.set(index)
+                                    on:mousedown=move |event| event.prevent_default() on:click=move |_| choose(item.clone())>
+                                    {icon}<span>{title}{detail.map(|detail| view! { <small>{detail}</small> })}</span>
                                 </div>
                             }
                         }).collect_view()

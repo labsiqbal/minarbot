@@ -125,12 +125,8 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
             if let Some(fields) = message.as_object_mut() {
                 fields.remove("key");
                 fields.remove("tools");
-                // The harness receives the base instructions natively, except
-                // the Guide, whose native instructions are its own.
-                let leading = fields
-                    .remove("instructions_bytes")
-                    .and_then(|n| n.as_u64())
-                    .filter(|_| ctx.turn["agent"] != crate::mcp::guide::ID);
+                // The harness receives the base (or Guide) instructions natively.
+                let leading = fields.remove("instructions_bytes").and_then(|n| n.as_u64());
                 if let (Some(n), Some(content)) = (leading, fields["content"].as_str()) {
                     if let Some(rest) = content.get(n as usize..) {
                         fields["content"] = json!(rest.trim_start());
@@ -189,7 +185,7 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
     if prompt.len() > 2 * 1024 * 1024 {
         return Err(error(
             502,
-            "Coding harness context exceeds 2 MiB. Start a new conversation.",
+            "Agent engine context exceeds 2 MiB. Start a new conversation.",
         ));
     }
     Ok(prompt)

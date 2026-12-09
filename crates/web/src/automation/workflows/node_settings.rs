@@ -57,6 +57,7 @@ pub(super) fn NodeSettings(
     selected: RwSignal<String>,
     owner: StoredValue<String>,
     channels: ui::Query<Value>,
+    projects: ui::Query<Value>,
     locked: Signal<bool>,
 ) -> impl IntoView {
     let node = StoredValue::new(node);
@@ -71,14 +72,6 @@ pub(super) fn NodeSettings(
     });
     let kind = Memo::new(move |_| value.with(|value| text(&value["kind"]).to_owned()));
     let owner_select = Signal::derive(directory);
-    let agent_hint = move || {
-        value.with(|value| {
-            directory()
-                .into_iter()
-                .find(|(id, _)| value["agent"] == *id)
-                .map(|(_, name)| name)
-        })
-    };
     let field_value = move |field: &'static str| {
         Signal::derive(move || value.with(|value| text(&value[field]).to_owned()))
     };
@@ -165,11 +158,37 @@ pub(super) fn NodeSettings(
     });
     let options_channels = Signal::derive(move || {
         let mut choices = options(&[("", "Choose section")]);
+        let owner_id = owner.get_value();
+        let project_names = projects.data.get();
         if let Some(value) = channels.data.get() {
             choices.extend(
                 rows(&value)
                     .iter()
-                    .map(|row| (text(&row["id"]).to_owned(), text(&row["name"]).to_owned())),
+                    .filter(|row| {
+                        !enabled(&row["archived"])
+                            && rows(&row["members"])
+                                .iter()
+                                .any(|member| member == owner_id.as_str())
+                    })
+                    .map(|row| {
+                        let section = row["section_name"]
+                            .as_str()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| text(&row["name"]));
+                        let project = row["project"].as_str().and_then(|pid| {
+                            project_names.as_ref().and_then(|data| {
+                                rows(&data["projects"])
+                                    .iter()
+                                    .find(|project| project["id"] == pid)
+                                    .and_then(|project| project["name"].as_str())
+                            })
+                        });
+                        let label = match project {
+                            Some(project) => format!("{project} / #{section}"),
+                            None => format!("#{section}"),
+                        };
+                        (text(&row["id"]).to_owned(), label)
+                    }),
             );
         }
         choices
@@ -187,10 +206,7 @@ pub(super) fn NodeSettings(
             }),change_kind,true)}
             <Show when=unsupported><kit::Alert tone="warn">"Choose a supported type or delete this step."</kit::Alert></Show>
             <Show when=move || kind.get()=="agent">
-                {field("Executing agent",view! {
-                    {select_input("Executing agent",field_value("agent"),owner_select,update("agent"),true)}
-                    {move || agent_hint().map(|name| view! { <span class="k-field__hint">{name}</span> })}
-                })}
+                {field("Executing agent", select_input("Executing agent",field_value("agent"),owner_select,update("agent"),true))}
             </Show>
             <Show when=move || kind.get()=="model">{input("model","Model",200,true)}</Show>
             <Show when=move || kind.get()=="parallel"><Branches value history node owner /></Show>

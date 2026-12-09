@@ -7,7 +7,7 @@ pub(crate) mod process;
 mod protocol;
 pub(crate) mod sandbox;
 mod snapshot;
-mod store;
+pub(crate) mod store;
 pub use store::steers;
 
 use crate::{
@@ -350,6 +350,15 @@ pub async fn approve(
     token: &str,
 ) -> Result<bool> {
     store::approve(state, turn, kind, command, description, input, token).await
+}
+pub async fn approve_sandbox_command(
+    state: &AppState,
+    turn: &str,
+    command: &str,
+    description: &str,
+    input: &Value,
+) -> Result<bool> {
+    store::approve_sandbox_command(state, turn, command, description, input).await
 }
 
 #[cfg(test)]

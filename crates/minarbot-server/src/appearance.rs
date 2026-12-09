@@ -150,11 +150,6 @@ pub fn first_run_redirect(
 
 const NIGHTLY_FAVICON: &str = include_str!("../../web/assets/favicon-nightly.svg");
 
-/// Whether this server instance runs on the `nightly` channel.
-pub fn is_nightly_channel() -> bool {
-    std::env::var("MINARBOT_CHANNEL").as_deref() == Ok("nightly")
-}
-
 fn percent_encode(input: &str) -> String {
     use std::fmt::Write;
     let mut encoded = String::with_capacity(input.len());
@@ -187,7 +182,12 @@ fn apply_nightly_branding(mut html: String) -> String {
 
 /// Fills the app document for one route. `title` comes from [`route_title`];
 /// `Set up Minarbot` also tells the client that first run applies.
-pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
+pub fn document(
+    html: &str,
+    title: Option<&str>,
+    query: &str,
+    channel: minarbot_launcher::channel::Channel,
+) -> String {
     let initial = if title == Some(WorkspaceRoute::Welcome.title()) {
         "setup"
     } else {
@@ -216,7 +216,7 @@ pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
         .replace("__SETTINGS_TITLE__", title)
         .replace("__RETURN_TO__", &escape(return_to))
         .replace("__INITIAL__", initial);
-    if is_nightly_channel() {
+    if channel == minarbot_launcher::channel::Channel::Nightly {
         apply_nightly_branding(rendered)
     } else {
         rendered
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn untitled_routes_get_the_conversation_title() {
-        let html = document(HTML, None, "");
+        let html = document(HTML, None, "", minarbot_launcher::channel::Channel::Stable);
         assert!(
             html.contains("<title>Conversation · Minarbot</title>"),
             "{html}"
@@ -271,7 +271,12 @@ mod tests {
 
     #[test]
     fn setup_title_opens_first_run() {
-        let html = document(HTML, Some(WorkspaceRoute::Welcome.title()), "");
+        let html = document(
+            HTML,
+            Some(WorkspaceRoute::Welcome.title()),
+            "",
+            minarbot_launcher::channel::Channel::Stable,
+        );
         assert!(
             html.contains("<title>Set up Minarbot · Minarbot</title>"),
             "{html}"
@@ -284,7 +289,12 @@ mod tests {
         let title = SettingsRoute::from_path("/settings").map(SettingsRoute::title);
         assert_eq!(title, Some("Settings"));
         for from in ["%2Fsettings", "%2Fsettings%2Fgeneral"] {
-            let html = document(HTML, title, &format!("from={from}"));
+            let html = document(
+                HTML,
+                title,
+                &format!("from={from}"),
+                minarbot_launcher::channel::Channel::Stable,
+            );
             assert!(html.contains(r#"data-return-to="/""#), "{html}");
         }
     }
@@ -295,6 +305,7 @@ mod tests {
             HTML,
             SettingsRoute::from_path("/settings/providers").map(SettingsRoute::title),
             "from=%2Fagents%2F00000000-0000-4000-8000-000000000000%3Fx%3D%22",
+            minarbot_launcher::channel::Channel::Stable,
         );
         assert!(
             html.contains("<title>Providers · Minarbot</title>"),
@@ -309,11 +320,13 @@ mod tests {
 
     #[test]
     fn nightly_branding_rewrites_title_and_favicon() {
-        let rendered = apply_nightly_branding(
-            format!(
+        let rendered = document(
+            &format!(
                 r#"<link rel="icon" href="/_leptos/assets/minarbot.0123456789abcdef.svg">{HTML}"#
-            )
-            .replace("__SETTINGS_TITLE__", "Conversation"),
+            ),
+            None,
+            "",
+            minarbot_launcher::channel::Channel::Nightly,
         );
         assert!(rendered.contains("Conversation · Minarbot Nightly</title>"));
         assert!(rendered.contains("href=\"data:image/svg+xml,"));

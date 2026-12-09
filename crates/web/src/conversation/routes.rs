@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Agent {
@@ -51,7 +50,15 @@ pub struct Thread {
     #[serde(default)]
     pub deleted: u8,
     #[serde(default)]
+    pub delivery: bool,
+    #[serde(default)]
     pub project: Option<String>,
+    #[serde(default, rename = "projectName")]
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub automation: Option<String>,
     #[serde(default)]
     pub fork: Option<ForkOrigin>,
 }
@@ -83,9 +90,13 @@ pub struct Channel {
     pub read_position: u64,
 }
 
+mod chats;
 mod load;
 
 use load::{load, load_error, route, Loaded, Route, ThreadCache};
+
+#[derive(Clone, Copy)]
+struct ConversationReload(RwSignal<u64>);
 
 pub fn link(path: &str) -> String {
     path.to_owned()
@@ -201,6 +212,7 @@ pub fn standalone() -> impl IntoView {
         });
     }
     let revision = RwSignal::new(0_u64);
+    provide_context(ConversationReload(revision));
     Effect::new(move |_| {
         let path = nav.0.get();
         revision.track();
@@ -297,318 +309,7 @@ pub fn standalone() -> impl IntoView {
 }
 
 pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
-    let config = chat.config.get_value();
-    if config.channel {
-        let lead = config.room.as_ref().and_then(|room| room.lead.as_deref());
-        return view! {
-            <div class="right-panel__body">
-                <ul class="right-panel__members" aria-label="Section members">
-                    {config.members.into_iter().map(|member| {
-                        let role = if lead == Some(member.id.as_str()) { "Lead" } else { member.role.as_deref().unwrap_or_default() };
-                        let picture = avatar(Some(member.clone()), &member.name, false, 32);
-                        view! { <li>{picture}<div>
-                            <strong><a class="section-member-link" href=link(&format!("/agents/{}", member.id))>{member.name.clone()}</a></strong>
-                            <span>{role.to_owned()}</span>
-                        </div></li> }
-                    }).collect_view()}
-                </ul>
-            </div>
-            {config.room.filter(|room| room.project.is_some()).map(|room| view! { <div class="details__sections details-activity">{routines::section(room.id)}</div> })}
-        }.into_any();
-    }
-    let Some(agent) = config.agent else {
-        return ().into_any();
-    };
-    if use_context::<EmbeddedStep>().is_some() {
-        let name = agent.name.clone();
-        let role = agent
-            .role
-            .clone()
-            .filter(|role| !role.is_empty())
-            .unwrap_or_else(|| "Agent".into());
-        let model = agent.model.clone();
-        return view! {
-            <div class="details__scroll">
-                <div class="details__identity">
-                    {avatar(Some(agent), &name, false, 36)}
-                    <div class="details__identity-text">
-                        <div class="details__name">{name}</div>
-                        <div class="details__who-sub">{role}</div>
-                        <span class="details__model">{model}</span>
-                    </div>
-                </div>
-            </div>
-        }
-        .into_any();
-    }
-    // Routines run on the machine that runs the agent and are managed there.
-    let upcoming = (!agent.builtin && chat.machine().is_none()).then(|| agent.id.clone());
-    let base = chat.page(&format!("/agents/{}", agent.id));
-    let api = StoredValue::new(chat.api(&format!("/api/agents/{}/threads", agent.id)));
-    let threads = RwSignal::new(Vec::<Thread>::new());
-    let error = RwSignal::new(String::new());
-    let show_archived = RwSignal::new(false);
-    let busy = RwSignal::new(false);
-    let current = config.thread.map(|thread| thread.id);
-    let main = current.is_none();
-    let load = move || {
-        let path = api.get_value();
-        leptos::task::spawn_local(async move {
-            match get::<Vec<Thread>>(&path).await {
-                Ok(rows) => {
-                    threads.try_set(rows);
-                }
-                Err(reason) => {
-                    error.try_set(reason.message);
-                }
-            }
-        });
-    };
-    load();
-    let owner = StoredValue::new(agent.id.clone());
-    let key = StoredValue::new(format!("minarbot:thread-command:{}", owner.get_value()));
-    let pending = RwSignal::new(saved(&key.get_value()));
-    let selected = StoredValue::new(current.clone());
-    let thread_cache = use_context::<ThreadCache>();
-    let dialog = NodeRef::<leptos::html::Dialog>::new();
-    let editing = RwSignal::new(None::<(Thread, &'static str)>);
-    let new_name = RwSignal::new(String::new());
-    let open_action = move |thread: Thread, action| {
-        if thread.active && action == "delete" {
-            error.set("Stop unfinished turns before deleting this conversation.".into());
-            return;
-        }
-        new_name.set(thread.name.clone());
-        editing.set(Some((thread, action)));
-        if let Some(dialog) = dialog.get_untracked() {
-            let _ = dialog.show_modal();
-        }
-    };
-    let execute = move |new: Option<Value>| {
-        if busy.get_untracked() {
-            return;
-        }
-        let key = key.get_value();
-        let raw = if let Some(raw) = pending.get_untracked() {
-            if new.is_some() {
-                return;
-            }
-            raw
-        } else {
-            let Some(new) = new else { return };
-            new.to_string()
-        };
-        let Ok(command) = serde_json::from_str::<Value>(&raw) else {
-            error.set("Saved conversation change could not be read.".into());
-            return;
-        };
-        let Some(path) = command["path"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let body = &command["data"];
-        let create = path == api.get_value();
-        let known = threads.with_untracked(|rows| {
-            rows.iter().any(|thread| {
-                path == chat.api(&format!("/api/threads/{}/edit", thread.id))
-                    || path == chat.api(&format!("/api/threads/{}/delete", thread.id))
-            })
-        });
-        if (!create && !known)
-            || !body["id"].as_str().is_some_and(protocol::id)
-            || !save(&key, &raw)
-        {
-            error.set("Check saved conversation change before retrying.".into());
-            return;
-        }
-        busy.set(true);
-        pending.set(Some(raw));
-        error.set(String::new());
-        let body = body.to_string();
-        let agent = owner.get_value();
-        leptos::task::spawn_local(async move {
-            let result = post::<Thread>(&path, &body).await;
-            if busy.is_disposed() {
-                return;
-            }
-            busy.set(false);
-            match result {
-                Ok(thread) => {
-                    if let Some(cache) = thread_cache {
-                        cache.set(None);
-                    }
-                    if remove(&key) {
-                        pending.set(None);
-                    }
-                    if let Some(dialog) = dialog.get_untracked() {
-                        dialog.close();
-                    }
-                    if create || selected.with_value(|id| id.as_ref() == Some(&thread.id)) {
-                        let route = chat.page(&if thread.archived != 0 || thread.deleted != 0 {
-                            format!("/agents/{agent}")
-                        } else {
-                            format!("/agents/{agent}/conversations/{}", thread.id)
-                        });
-                        if create {
-                            crate::router::open(&route);
-                        } else {
-                            let _ = window().location().assign(&route);
-                        }
-                    } else {
-                        load();
-                    }
-                }
-                Err(reason) => {
-                    if reason.definitive && remove(&key) {
-                        pending.set(None);
-                    }
-                    error.set(reason.message);
-                }
-            }
-        });
-    };
-    let create = move || {
-        let Some(id) = uuid() else { return };
-        execute(Some(
-            json!({"path": api.get_value(), "data": {"id": id, "name": "New conversation"}}),
-        ));
-    };
-    Effect::new(move |_| {
-        if chat.new_thread.get() {
-            chat.new_thread.set(false);
-            create();
-        }
-    });
-    let icons = use_context::<Icons>().unwrap_or_default();
-    let role = agent
-        .role
-        .as_deref()
-        .filter(|role| !role.is_empty())
-        .unwrap_or("Agent")
-        .to_owned();
-    let model = agent.model.clone();
-    let name = agent.name.clone();
-    let more = StoredValue::new(icons.more.clone());
-    let chat_icon = StoredValue::new(icons.chats.clone());
-    let main_menu = NodeRef::<leptos::html::Details>::new();
-    let main_menu_trigger = NodeRef::<leptos::html::Summary>::new();
-    view! {
-        <div class="details__scroll">
-        <div class="details__identity">
-            {avatar(Some(agent.clone()), &name, false, 36)}
-            <div class="details__identity-text">
-                <div class="details__name" title=name>{name.clone()}</div>
-                <div class="details__who-sub" title=role>{role.clone()}</div>
-                {model.map(|model| view! { <span class="details__model" title=model>{model.clone()}</span> })}
-            </div>
-        </div>
-        <div class="details__sections">
-        <section aria-label="Agent conversations">
-            <div class="section-label section-label--row">
-                <span>"Conversations"</span>
-                <div class="details-list-actions">
-                    <details class="chat-pilot-menu chat-list-menu">
-                        <summary class="k-icon-btn" aria-label="Conversation filters" title="Filter"><span class="appearance-icon" inner_html=icons.filter></span></summary>
-                        <div class="k-pop k-menu"><label class="k-menu__item"><input type="checkbox" prop:checked=show_archived on:change=move |event| show_archived.set(event_target_checked(&event)) />"Show archived"</label></div>
-                    </details>
-                    <button type="button" class="k-icon-btn" aria-label="New conversation" title="New conversation"
-                        disabled=move || busy.get() || pending.with(Option::is_some) on:click=move |_| create()><span class="appearance-icon" inner_html=icons.attach></span></button>
-                </div>
-            </div>
-            <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-            <div class="k-row-actions" hidden=move || pending.with(Option::is_none)>
-                <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy on:click=move |_| execute(None)>"Retry change"</button>
-            </div>
-            <div class="panel-card">
-            <div class="conversation-row" data-conversation-id="main" class:is-current=main>
-                <a class="panel-row panel-row--link" class:is-current=main aria-current=main.then_some("true") href=link(&base)>
-                    <span class="appearance-icon" inner_html=icons.chats></span><span class="panel-row__title">"Main chat"</span>
-                </a>
-                <details class="chat-pilot-menu chat-list-menu" node_ref=main_menu><summary class="k-icon-btn" aria-label="Actions for Main chat" title="More actions" node_ref=main_menu_trigger>
-                    <span class="appearance-icon" inner_html=more.get_value()></span></summary>
-                    <div class="k-pop k-menu">
-                        {if agent.builtin {
-                            let from = link(&base);
-                            view! { <a class="k-menu__item" href=crate::settings::section_url("/settings/providers", &from)>"AI connection"</a> }.into_any()
-                        } else {
-                            view! { <button class="k-menu__item" type="button" on:click=move |_| {
-                                if let Some(menu) = main_menu.get_untracked() { menu.set_open(false); }
-                                if let Some(trigger) = main_menu_trigger.get_untracked() { let _ = trigger.focus(); }
-                                edit_profile.run(());
-                            }>"Edit profile"</button> }.into_any()
-                        }}
-                    </div>
-                </details>
-            </div>
-            {move || threads.get().into_iter().filter(|thread| thread.archived == 0 || show_archived.get()).map(|thread| {
-                let selected = current.as_deref() == Some(thread.id.as_str());
-                let label = format!("Actions for {}", thread.name);
-                let attention = thread.needs_you;
-                let archived = thread.archived != 0;
-                let name = thread.name.clone();
-                let href = link(&format!("{base}/conversations/{}", thread.id));
-                let rename = thread.clone();
-                let archive = thread.clone();
-                let delete = thread.clone();
-                view! {
-                    <div class="conversation-row" data-conversation-id=thread.id.clone()>
-                        <a class="panel-row panel-row--link" class:is-current=selected aria-current=selected.then_some("true") href=href>
-                            <span class="appearance-icon" inner_html=chat_icon.get_value()></span>
-                            <span class="panel-row__text"><span class="panel-row__title">{name}</span>
-                                {archived.then(|| view! { <span class="panel-row__meta">"Archived"</span> })}
-                            </span>
-                            {(attention != 0).then(|| view! { <span class="needs-you-badge"><span class="k-badge is-warn" aria-label="Needs you">{attention}</span></span> })}
-                        </a>
-                        <details class="chat-pilot-menu chat-list-menu"><summary class="k-icon-btn" aria-label=label title="More actions">
-                            <span class="appearance-icon" inner_html=more.get_value()></span></summary>
-                            <div class="k-pop k-menu">
-                                <button class="k-menu__item" type="button" disabled=move || busy.get() || pending.with(Option::is_some) on:click=move |_| open_action(rename.clone(), "rename")>"Rename"</button>
-                                <button class="k-menu__item" type="button" disabled=move || busy.get() || pending.with(Option::is_some)
-                                    on:click=move |_| open_action(archive.clone(), if archived { "restore" } else { "archive" })>{if archived { "Restore" } else { "Archive" }}</button>
-                                <div class="k-menu__sep" role="separator"></div>
-                                <button class="k-menu__item is-danger" type="button" disabled=move || busy.get() || pending.with(Option::is_some)
-                                    on:click=move |_| open_action(delete.clone(), "delete")>"Delete"</button>
-                            </div>
-                        </details>
-                    </div>
-                }
-            }).collect_view()}
-            </div>
-            <dialog node_ref=dialog class="conversation-dialog" aria-label="Conversation change"
-                on:cancel=move |event: web_sys::Event| { if busy.get_untracked() { event.prevent_default(); } }>
-                <form class="k-stack" on:submit=move |event| {
-                    event.prevent_default();
-                    let Some((thread, action)) = editing.get_untracked() else { return };
-                    let Some(id) = uuid() else { return };
-                    let name = new_name.get_untracked();
-                    let operation = if action == "delete" { "delete" } else { "edit" };
-                    let body = if action == "delete" { json!({"id": id, "revision": thread.revision}) } else {
-                        json!({"id": id, "revision": thread.revision, "name": name.trim(), "archived": action == "archive" || action == "rename" && thread.archived != 0})
-                    };
-                    execute(Some(json!({"path": chat.api(&format!("/api/threads/{}/{operation}", thread.id)), "data": body})));
-                }>
-                    <label class="k-field" hidden=move || editing.with(|entry| entry.as_ref().is_none_or(|(_, action)| *action != "rename"))>
-                        <span>"Conversation name"</span><input class="k-input" maxlength="80" required prop:value=new_name
-                            on:input=move |event| new_name.set(event_target_value(&event)) />
-                    </label>
-                    {move || editing.with(|entry| entry.as_ref().map(|(_, action)| match *action {
-                        "delete" => "Delete this conversation and its history?",
-                        "archive" => "Archive this conversation and stop unfinished work?",
-                        "restore" => "Restore this conversation?",
-                        _ => "Rename conversation",
-                    }))}
-                    <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-                    <div class="k-row-actions">
-                        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy
-                            on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { dialog.close(); } }>"Cancel"</button>
-                        <button type="submit" class="k-btn k-btn--sm k-btn--primary" disabled=busy>"Confirm"</button>
-                    </div>
-                </form>
-            </dialog>
-        </section>
-        </div>
-        </div>
-        {upcoming.map(|agent| view! { <div class="details__sections details-activity">{routines::upcoming(agent)}</div> })}
-    }.into_any()
+    chats::render(chat, edit_profile)
 }
 
 pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {

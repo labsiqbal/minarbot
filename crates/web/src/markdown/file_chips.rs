@@ -27,7 +27,34 @@ fn icon_span(icon: &LangIcon) -> String {
 }
 
 /// Decorates file links and safe inline file mentions with compact language icons.
+#[cfg(test)]
 pub(super) fn decorate(html: &str, scope: &str, page: &Page) -> String {
+    decorate_with_workspace_root(html, scope, page, true, None)
+}
+
+/// Decorates file links and safe inline file mentions with compact language
+/// icons, emitting clickable workspace links only when `workspace_connected` is
+/// true.
+#[cfg(test)]
+pub(super) fn decorate_with_workspace(
+    html: &str,
+    scope: &str,
+    page: &Page,
+    workspace_connected: bool,
+) -> String {
+    decorate_with_workspace_root(html, scope, page, workspace_connected, None)
+}
+
+/// Decorates file links and safe inline file mentions with compact language
+/// icons, resolving workspace-relative paths and paths inside `workspace_root`
+/// to clickable workspace preview links when `workspace_connected` is true.
+pub(super) fn decorate_with_workspace_root(
+    html: &str,
+    scope: &str,
+    page: &Page,
+    workspace_connected: bool,
+    workspace_root: Option<&str>,
+) -> String {
     let mut out = String::with_capacity(html.len() + 256);
     let mut rest = html;
     let mut pre_depth = 0usize;
@@ -62,7 +89,7 @@ pub(super) fn decorate(html: &str, scope: &str, page: &Page) -> String {
         }
 
         if tag_name == "a" {
-            if let Some(decorated) = try_decorate_anchor(tag, &rest[gt + 1..]) {
+            if let Some(decorated) = try_decorate_anchor(tag, &rest[gt + 1..], workspace_root) {
                 out.push_str(&decorated.html);
                 rest = decorated.after;
                 continue;
@@ -79,7 +106,9 @@ pub(super) fn decorate(html: &str, scope: &str, page: &Page) -> String {
             if let Some(close) = rest[gt + 1..].find("</code>") {
                 let inner = &rest[gt + 1..gt + 1 + close];
                 if !inner.contains('<') {
-                    if let Some(chip) = try_chip_from_code(inner, scope, page) {
+                    if let Some(chip) =
+                        try_chip_from_code(inner, scope, page, workspace_connected, workspace_root)
+                    {
                         out.push_str(&chip);
                         rest = &rest[gt + 1 + close + "</code>".len()..];
                         continue;
@@ -100,28 +129,47 @@ struct DecoratedAnchor<'a> {
     after: &'a str,
 }
 
-fn try_decorate_anchor<'a>(open_tag: &str, after_open: &'a str) -> Option<DecoratedAnchor<'a>> {
+fn try_decorate_anchor<'a>(
+    open_tag: &str,
+    after_open: &'a str,
+    workspace_root: Option<&str>,
+) -> Option<DecoratedAnchor<'a>> {
     if !open_tag.contains("data-minarbot-result") || open_tag.contains("target=\"_blank\"") {
         return None;
     }
     let close = after_open.find("</a>")?;
-    let inner = &after_open[..close];
+    let raw_inner = &after_open[..close];
+    let inner = raw_inner
+        .strip_prefix("<code>")
+        .and_then(|s| s.strip_suffix("</code>"))
+        .unwrap_or(raw_inner);
     if inner.contains('<') {
         return None;
     }
     let label = decode(inner);
+    let label_trimmed = label.trim();
     let title = attr_value(open_tag, "title").map(|v| decode(&v));
     let candidate = title
         .as_deref()
         .filter(|t| !t.is_empty() && classify_token(t).is_some())
-        .or_else(|| {
-            let trimmed = label.trim();
-            classify_token(trimmed).map(|_| trimmed)
-        })?;
+        .or_else(|| classify_token(label_trimmed).map(|_| label_trimmed))?;
     let icon = classify_token(candidate)?;
+    let (raw_label_path, label_line) = split_line_suffix(label_trimmed);
+    let display = if (raw_label_path.starts_with('/')
+        || strip_file_scheme(raw_label_path).is_some())
+        && resolve_workspace_relpath(label_trimmed, workspace_root).is_some()
+    {
+        let rel = resolve_workspace_relpath(label_trimmed, workspace_root)?;
+        match label_line {
+            Some(suffix) => escape(&format!("{rel}:{suffix}")),
+            None => escape(&rel),
+        }
+    } else {
+        inner.to_owned()
+    };
     let updated_tag = add_class(open_tag, "file-chip");
     let html = format!(
-        "{updated_tag}{}<span class=\"file-chip__name\">{inner}</span></a>",
+        "{updated_tag}{}<span class=\"file-chip__name\">{display}</span></a>",
         icon_span(&icon)
     );
     Some(DecoratedAnchor {
@@ -130,39 +178,140 @@ fn try_decorate_anchor<'a>(open_tag: &str, after_open: &'a str) -> Option<Decora
     })
 }
 
-fn try_chip_from_code(inner_html: &str, scope: &str, page: &Page) -> Option<String> {
-    let decoded = decode(inner_html);
-    let (token, _line_suffix) = split_line_suffix(&decoded);
-    let icon = classify_token(token)?;
+pub(super) fn workspace_file_route(scope: &str, rel: &str, page: &Page) -> Option<String> {
+    if !is_valid_scope(scope) || !is_safe_workspace_relpath(rel) {
+        return None;
+    }
+    let panel_path = format!(
+        "{scope}/panel/workspace/file?path={}",
+        encode_query_component(rel)
+    );
+    let candidate = ResultTarget {
+        view: "file",
+        path: panel_path,
+        name: rel.to_owned(),
+        agent: None,
+    };
+    serde_json::from_str(&candidate.json())
+        .ok()
+        .and_then(|value| result_target(&value, page.urls))
+        .and_then(|result| page.urls.with_param(page.href, "result", &result.json()))
+}
 
-    if is_safe_workspace_relpath(token) && is_valid_scope(scope) {
-        let panel_path = format!(
-            "{scope}/panel/workspace/file?path={}",
-            encode_query_component(token)
-        );
-        let candidate = ResultTarget {
-            view: "file",
-            path: panel_path,
-            name: token.to_owned(),
-            agent: None,
-        };
-        if let Some(route) = serde_json::from_str(&candidate.json())
-            .ok()
-            .and_then(|value| result_target(&value, page.urls))
-            .and_then(|result| page.urls.with_param(page.href, "result", &result.json()))
-        {
-            return Some(format!(
-                "<a class=\"file-chip\" href=\"{}\" data-minarbot-result title=\"{}\">{}<span class=\"file-chip__name\">{inner_html}</span></a>",
-                escape(&route),
-                escape(token),
-                icon_span(&icon),
-            ));
+pub(super) fn resolve_workspace_relpath(raw: &str, workspace_root: Option<&str>) -> Option<String> {
+    let mut path = raw.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let decoded_file_uri;
+    if let Some(rest) = strip_file_scheme(path) {
+        decoded_file_uri = percent_decode(rest);
+        path = decoded_file_uri.as_str();
+    } else if path.contains("://") {
+        return None;
+    }
+    if let Some((before_hash, _)) = path.split_once('#') {
+        path = before_hash;
+    }
+    let (path, _) = split_line_suffix(path);
+    if path.is_empty() {
+        return None;
+    }
+    let rel = if path.starts_with('/') {
+        let root = workspace_root?.trim().trim_end_matches('/');
+        if root.is_empty() {
+            return None;
+        }
+        path.strip_prefix(root)?.strip_prefix('/')?
+    } else {
+        let mut rel = path;
+        while let Some(stripped) = rel.strip_prefix("./") {
+            rel = stripped;
+        }
+        rel
+    };
+    (is_safe_workspace_relpath(rel) && classify_token(rel).is_some()).then(|| rel.to_owned())
+}
+
+fn strip_file_scheme(value: &str) -> Option<&str> {
+    let prefix = value.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let rest = &value[7..];
+    if rest.starts_with('/') {
+        Some(rest)
+    } else if let Some(after_local) = rest
+        .get(..9)
+        .filter(|host| host.eq_ignore_ascii_case("localhost"))
+        .map(|_| &rest[9..])
+        .filter(|path| path.starts_with('/'))
+    {
+        Some(after_local)
+    } else {
+        None
+    }
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = |at: usize| bytes.get(at).and_then(|d| (*d as char).to_digit(16));
+            if let (Some(hi), Some(lo)) = (hex(index + 1), hex(index + 2)) {
+                out.push((hi * 16 + lo) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn try_chip_from_code(
+    inner_html: &str,
+    scope: &str,
+    page: &Page,
+    workspace_connected: bool,
+    workspace_root: Option<&str>,
+) -> Option<String> {
+    let decoded = decode(inner_html);
+    let trimmed = decoded.trim();
+    let (raw_path, line_suffix) = split_line_suffix(trimmed);
+    let resolved_rel = resolve_workspace_relpath(trimmed, workspace_root);
+    let icon_target = resolved_rel.as_deref().unwrap_or(raw_path);
+    let icon = classify_token(icon_target)?;
+
+    let compact_display = resolved_rel.as_deref().and_then(|rel| {
+        (raw_path.starts_with('/') || strip_file_scheme(raw_path).is_some()).then(|| {
+            match line_suffix {
+                Some(suffix) => escape(&format!("{rel}:{suffix}")),
+                None => escape(rel),
+            }
+        })
+    });
+    let display = compact_display.as_deref().unwrap_or(inner_html);
+
+    if workspace_connected && is_valid_scope(scope) {
+        if let Some(rel) = resolved_rel.as_deref() {
+            if let Some(route) = workspace_file_route(scope, rel, page) {
+                return Some(format!(
+                    "<a class=\"file-chip\" href=\"{}\" data-minarbot-result title=\"{}\">{}<span class=\"file-chip__name\">{display}</span></a>",
+                    escape(&route),
+                    escape(trimmed),
+                    icon_span(&icon),
+                ));
+            }
         }
     }
 
     Some(format!(
-        "<span class=\"file-chip file-chip--inline\" title=\"{}\">{}<span class=\"file-chip__name\">{inner_html}</span></span>",
-        escape(token),
+        "<span class=\"file-chip file-chip--inline\" title=\"{}\">{}<span class=\"file-chip__name\">{display}</span></span>",
+        escape(trimmed),
         icon_span(&icon),
     ))
 }
@@ -182,11 +331,35 @@ fn split_line_suffix(token: &str) -> (&str, Option<&str>) {
     }
 }
 
+fn is_bare_hostname(token: &str) -> bool {
+    if token.contains('/') {
+        return false;
+    }
+    let lower = token.to_ascii_lowercase();
+    lower.starts_with("www.")
+        || matches!(
+            lower.as_str(),
+            "localhost"
+                | "docs.rs"
+                | "rustup.rs"
+                | "sh.rustup.rs"
+                | "bun.sh"
+                | "fly.sh"
+                | "now.sh"
+                | "ohmyz.sh"
+                | "brew.sh"
+                | "astral.sh"
+                | "deno.sh"
+                | "minarbot.local"
+        )
+}
+
 fn classify_token(token: &str) -> Option<LangIcon> {
     if token.is_empty()
         || token.len() > 260
         || token.starts_with('-')
         || token.contains("://")
+        || is_bare_hostname(token)
         || token.chars().any(|c| {
             c.is_whitespace()
                 || c.is_control()
@@ -281,9 +454,13 @@ fn icon_for_name(base: &str) -> LangIcon {
 }
 
 fn is_safe_workspace_relpath(token: &str) -> bool {
-    token.contains('/')
+    !token.is_empty()
         && !token.starts_with('/')
+        && !token.starts_with('-')
         && !token.contains('\\')
+        && !token.contains("://")
+        && !token.contains(':')
+        && !is_bare_hostname(token)
         && !token
             .split('/')
             .any(|seg| seg.is_empty() || seg == "." || seg == "..")
@@ -400,30 +577,47 @@ mod tests {
     }
 
     #[test]
-    fn decorates_bare_file_mentions_and_leaves_commands_plain() {
+    fn decorates_root_file_mentions_as_clickable_and_leaves_hosts_plain(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
         let page = page();
-        let rendered = html::render(
-            "Updated `vnc.rs` and `computer-viewer.css`, then ran `cargo fmt --check` and visited `example.com`.",
+        let rendered = html::render_with_workspace(
+            "Updated `brief.md`, `index.html`, `Cargo.toml`, `vnc.rs`, `computer-viewer.css`, `build.sh`, and `app.py`; ran `cargo fmt --check`; skipped `example.com`, `github.com`, `minarbot.io`, `docs.rs`, `bun.sh`, and `nuc.tailcf7779.ts.net`.",
             scope,
             None,
             &page,
+            true,
+            None,
         );
         let out = decorate(&rendered, scope, &page);
-        assert!(out.contains("file-chip file-chip--inline"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dbrief.md"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dindex.html"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3DCargo.toml"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dvnc.rs"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dbuild.sh"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dapp.py"));
         assert!(out.contains("file-chip__icon--rust"));
         assert!(out.contains("file-chip__icon--css"));
+        assert!(out.contains("file-chip__icon--html"));
+        assert!(out.contains("file-chip__icon--md"));
         assert!(out.contains("<span class=\"file-chip__name\">vnc.rs</span>"));
         assert!(out.contains("<code>cargo fmt --check</code>"));
         assert!(out.contains("<code>example.com</code>"));
+        assert!(out.contains("<code>github.com</code>"));
+        assert!(out.contains("<code>minarbot.io</code>"));
+        assert!(out.contains("<code>docs.rs</code>"));
+        assert!(out.contains("<code>bun.sh</code>"));
+        assert!(out.contains("<code>nuc.tailcf7779.ts.net</code>"));
+        Ok(())
     }
 
     #[test]
-    fn turns_relative_workspace_paths_into_clickable_panel_links() {
+    fn turns_relative_workspace_paths_into_clickable_panel_links(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
         let page = page();
         let rendered = html::render(
-            "Check `crates/web/src/conversation/turn.rs:42` and skip `../secret.rs`.",
+            "Check `crates/web/src/conversation/turn.rs:42` and `src/lib.rs:10-20` and skip `../secret.rs`.",
             scope,
             None,
             &page,
@@ -431,15 +625,54 @@ mod tests {
         let out = decorate(&rendered, scope, &page);
         assert!(out.contains("<a class=\"file-chip\""));
         assert!(out.contains("data-minarbot-result"));
-        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dcrates%252Fweb%252Fsrc%252Fconversation%252Fturn.rs"));
-        assert!(out.contains("<span class=\"file-chip__name\">crates/web/src/conversation/turn.rs:42</span>"));
+        assert!(out.contains(
+            "panel%2Fworkspace%2Ffile%3Fpath%3Dcrates%252Fweb%252Fsrc%252Fconversation%252Fturn.rs"
+        ));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dsrc%252Flib.rs"));
+        assert!(out.contains(
+            "<span class=\"file-chip__name\">crates/web/src/conversation/turn.rs:42</span>"
+        ));
         // Path traversal never becomes a clickable workspace link.
         assert!(!out.contains("secret.rs\" data-minarbot-result"));
         assert!(out.contains("file-chip--inline"));
+        Ok(())
     }
 
     #[test]
-    fn leaves_pre_code_blocks_and_external_links_untouched() {
+    fn resolves_markdown_links_and_workspace_root_absolute_paths(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
+        let page = page();
+        let root = Some("/workspace/demo");
+        let rendered = html::render_with_workspace(
+            "Open [index.html](index.html), [brief.md](./brief.md), [`styles.css`](styles.css), [Landing Page](/workspace/demo/index.html), [File Brief](file:///workspace/demo/brief.md), `/workspace/demo/index.html`, `/workspace/demo/src/app.js:12`, and ignore `/workspace/demo-other/index.html` and `/etc/passwd`.",
+            scope,
+            Some("[]"),
+            &page,
+            true,
+            root,
+        );
+        let out = decorate_with_workspace_root(&rendered, scope, &page, true, root);
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dindex.html"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dbrief.md"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dstyles.css"));
+        assert!(out.contains("panel%2Fworkspace%2Ffile%3Fpath%3Dsrc%252Fapp.js"));
+        assert!(out.contains("<span class=\"file-chip__name\">Landing Page</span>"));
+        assert!(out.contains("<span class=\"file-chip__name\">File Brief</span>"));
+        assert!(out.contains("<span class=\"file-chip__name\">index.html</span>"));
+        assert!(out.contains("title=\"/workspace/demo/index.html\""));
+        assert!(out.contains("<span class=\"file-chip__name\">src/app.js:12</span>"));
+        assert!(out.contains("title=\"/workspace/demo/src/app.js:12\""));
+        // Paths outside workspace_root never become clickable workspace links.
+        assert!(!out.contains("demo-other/index.html\" data-minarbot-result"));
+        assert!(!out.contains("path%3D%2Fworkspace%2Fdemo-other"));
+        assert!(!out.contains("passwd\" data-minarbot-result"));
+        Ok(())
+    }
+
+    #[test]
+    fn leaves_pre_code_blocks_and_external_links_untouched(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
         let page = page();
         let rendered = html::render(
@@ -451,5 +684,28 @@ mod tests {
         let out = decorate(&rendered, scope, &page);
         assert!(!out.contains("file-chip"));
         assert!(out.contains("target=\"_blank\""));
+        Ok(())
+    }
+
+    #[test]
+    fn renders_non_clickable_chip_when_workspace_is_disconnected(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
+        let page = page();
+        let rendered = html::render_with_workspace(
+            "Check `crates/web/src/conversation/turn.rs:42` and `brief.md` and [index.html](index.html).",
+            scope,
+            None,
+            &page,
+            false,
+            Some("/workspace/demo"),
+        );
+        let out = decorate_with_workspace(&rendered, scope, &page, false);
+        assert!(!out.contains("<a class=\"file-chip\""));
+        assert!(!out.contains("data-minarbot-result"));
+        assert!(out.contains("file-chip file-chip--inline"));
+        assert!(out.contains("crates/web/src/conversation/turn.rs:42"));
+        assert!(out.contains("brief.md"));
+        Ok(())
     }
 }

@@ -22,6 +22,93 @@ pub fn migrate(db: &Connection, now: i64) -> Result<()> {
     }
     Ok(())
 }
+fn strip_boilerplate(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut start = 0;
+    while start < lines.len() {
+        let trimmed = lines[start].trim();
+        if trimmed.is_empty() {
+            start += 1;
+            continue;
+        }
+        if is_boilerplate_line(trimmed) {
+            start += 1;
+            continue;
+        }
+        break;
+    }
+    let remainder = lines[start..].join("\n");
+    let candidate = if remainder.trim().is_empty() {
+        text
+    } else {
+        remainder.as_str()
+    };
+    strip_inline_path_prefix(candidate)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(candidate)
+        .to_owned()
+}
+fn is_boilerplate_line(line: &str) -> bool {
+    let cleaned = line.trim_start_matches(['-', '*', '•', '#', '`']).trim();
+    if (cleaned.starts_with('/') || cleaned.starts_with("~/"))
+        && !cleaned.chars().any(char::is_whitespace)
+    {
+        return true;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    for prefix in [
+        "workspace folder:",
+        "working directory:",
+        "working dir:",
+        "project folder:",
+        "project path:",
+        "repo path:",
+        "cwd:",
+    ] {
+        if lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    for prefix in ["workspace:", "folder:", "directory:", "path:"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let value = rest.trim().trim_matches(['`', '"', '\'']);
+            if value.starts_with('/')
+                || value.starts_with("~/")
+                || value.starts_with("./")
+                || value.starts_with("../")
+                || value == "~"
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+fn strip_inline_path_prefix(text: &str) -> Option<&str> {
+    let trimmed = text.trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in [
+        "workspace folder:",
+        "working directory:",
+        "working dir:",
+        "project folder:",
+        "project path:",
+        "cwd:",
+    ] {
+        if lower.starts_with(prefix) {
+            let after_label = trimmed[prefix.len()..].trim_start();
+            if after_label.starts_with('/') || after_label.starts_with("~/") {
+                if let Some(pos) = after_label.find(char::is_whitespace) {
+                    let rest = after_label[pos..].trim_start();
+                    if !rest.is_empty() {
+                        return Some(rest);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
 pub fn name(sender: &str, text: &str, machine: Option<&str>) -> Result<String> {
     let whitespace = regex::Regex::new(r"[\t-\r \u{00a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]+")
         .map_err(|_| Failure::storage())?;
@@ -29,10 +116,11 @@ pub fn name(sender: &str, text: &str, machine: Option<&str>) -> Result<String> {
         Some(machine) => format!("{} on {}: ", prefix(sender, 28), prefix(machine, 24)),
         None => format!("{} asked: ", prefix(sender, 40)),
     };
+    let summary = strip_boilerplate(text);
     Ok(prefix(
         &format!(
             "{title}{}",
-            whitespace.replace_all(text, " ").trim_matches(' ')
+            whitespace.replace_all(&summary, " ").trim_matches(' ')
         ),
         80,
     ))
@@ -77,6 +165,34 @@ mod tests {
         assert_eq!(
             name("Agent", "\u{85}text\u{85}", None)?,
             "Agent asked: \u{85}text\u{85}"
+        );
+        assert_eq!(
+            name(
+                "Nadia",
+                "Workspace folder: /home/iqbal/vela-one\n\nTulis copy lengkap landing page",
+                None
+            )?,
+            "Nadia asked: Tulis copy lengkap landing page"
+        );
+        assert_eq!(
+            name(
+                "Nadia",
+                "/home/iqbal/vela-one\nDirectory: /home/iqbal/vela-one\nReview pricing",
+                None
+            )?,
+            "Nadia asked: Review pricing"
+        );
+        assert_eq!(
+            name(
+                "Nadia",
+                "Workspace folder: /home/iqbal/vela-one Tulis copy lengkap",
+                None
+            )?,
+            "Nadia asked: Tulis copy lengkap"
+        );
+        assert_eq!(
+            name("Nadia", "Workspace folder: /home/iqbal/vela-one", None)?,
+            "Nadia asked: Workspace folder: /home/iqbal/vela-one"
         );
         let db = Connection::open_in_memory()?;
         db.execute_batch(

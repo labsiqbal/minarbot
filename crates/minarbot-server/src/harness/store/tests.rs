@@ -354,3 +354,213 @@ fn codex_context_chunks_preserve_multibyte_text() -> Result<()> {
     assert_eq!(additional_context(""), json!({}));
     Ok(())
 }
+
+#[test]
+fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> crate::db::Result<()> {
+    use std::sync::Arc;
+
+    let scratch = process::ProbeHome::new()?;
+    let config: crate::config::Config =
+        serde_json::from_value(json!({"database":scratch.0.join("state.sqlite")}))?;
+    let database = crate::db::open(&config.database, false, 0)?;
+    crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
+    database.connection.execute_batch(
+        "INSERT INTO agents(id,name,model,instructions) VALUES('agent','Test','','');
+         INSERT INTO turns(id,agent,text,status,created) VALUES('turn','agent','','running','');
+         INSERT INTO provider_calls(seq,turn,agent,model,origin,purpose,status,created)
+             VALUES (1,'turn','agent','','','completion','pending','');
+         CREATE TABLE room_turns (turn TEXT);",
+    )?;
+    let state = AppState {
+        computer: Arc::new(crate::computer::Manager::new(&config)?),
+        config: Arc::new(config),
+        database: Arc::new(crate::db::Shared::new(database)),
+        origin: "http://127.0.0.1".into(),
+        auth: None,
+        events: crate::events::Hub::new(),
+        turns: turns::Runtime::default(),
+        trial_pending: Arc::default(),
+    };
+    let mut stream = super::execute::Stream {
+        session: "sess".into(),
+        seq: 0,
+        snapshot: crate::harness::snapshot::Snapshot::new(&state, 1, "turn", Vec::new()),
+        usage: None,
+        codex_start: None,
+        acp_segment: 0,
+        claude_message: String::new(),
+        claude_message_seq: 0,
+        claude_text_indices: Vec::new(),
+        claude_assistant_text: 0,
+        claude_tools: HashMap::new(),
+        steering: super::steer::Steering::default(),
+    };
+
+    // Message 1: thinking at index 0, text at index 1, tool_use at index 2 (per-block assistant events).
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"message_start","message":{"id":"msg_1"}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_1","content":[{"type":"thinking","thinking":"plan"}]}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Checking "}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"workspace."}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_1","content":[{"type":"text","text":"Checking workspace."}]}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}}]}}),
+    )
+    .map_err(|e| e.message)?;
+
+    // Message 2: main answer after tool, with thinking at index 0 and text at index 1.
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"message_start","message":{"id":"msg_2"}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_2","content":[{"type":"thinking","thinking":"draft"}]}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Main essay explaining TCP vs UDP."}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_2","content":[{"type":"text","text":"Main essay explaining TCP vs UDP."}]}}),
+    )
+    .map_err(|e| e.message)?;
+
+    // Message 3: Stop hook fires -> short verification addendum in a new Claude message.
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"message_start","message":{"id":"msg_3"}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_3","content":[{"type":"thinking","thinking":"verify"}]}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::stream_event(
+        &mut stream,
+        &json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Verified accurate."}}),
+    )
+    .map_err(|e| e.message)?;
+    super::claude::assistant(
+        &mut stream,
+        &json!({"message":{"id":"msg_3","content":[{"type":"text","text":"Verified accurate."}]}}),
+    )
+    .map_err(|e| e.message)?;
+
+    let reply = stream.snapshot.finish().map_err(|e| e.message)?;
+    assert_eq!(
+        reply,
+        "Main essay explaining TCP vs UDP.\n\nVerified accurate."
+    );
+
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let segments = data::all(
+        &db.connection,
+        "SELECT ordinal,kind,text,final FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
+        [],
+    )
+    .map_err(|e| e.message)?;
+    assert_eq!(
+        json!(segments),
+        json!([
+            {"ordinal":0,"kind":"text","text":"Checking workspace.","final":0},
+            {"ordinal":1,"kind":"tool","text":"Read","final":0},
+            {"ordinal":2,"kind":"text","text":"Main essay explaining TCP vs UDP.\n\nVerified accurate.","final":1}
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn swarm_worker_approval_fails_closed_without_blocking() -> crate::db::Result<()> {
+    use std::sync::Arc;
+
+    let scratch = process::ProbeHome::new()?;
+    let workspace = scratch.0.join("work");
+    std::fs::create_dir(&workspace)?;
+    let config: crate::config::Config =
+        serde_json::from_value(json!({"database":scratch.0.join("state.sqlite")}))?;
+    let database = crate::db::open(&config.database, false, 0)?;
+    crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
+    crate::swarm::initialize(&database.connection)?;
+    database.connection.execute_batch(&format!(
+        "INSERT INTO agents(id,name,model,instructions) VALUES('kira','Kira','','');
+         INSERT INTO threads(id,agent,name) VALUES('worker-thread','kira','Swarm worker');
+         INSERT INTO turns(id,agent,thread,text,status,created) VALUES('worker-turn','kira','worker-thread','','running','');
+         INSERT INTO swarm_runs(id,parent_turn,agent,title,goal,workspace_root,state,created_at,updated_at)
+             VALUES('swarm-1','parent-turn','kira','Audit','','{}','running',1,1);
+         INSERT INTO swarm_workers(id,swarm_id,name,brief,provider_instance,model,worker_turn,worker_thread,read_only,state,created_at,updated_at)
+             VALUES('w-1','swarm-1','qa-lead','Audit','claude','claude-haiku-4-5','worker-turn','worker-thread',1,'working',1,1);",
+        workspace.display()
+    ))?;
+    let state = AppState {
+        computer: Arc::new(crate::computer::Manager::new(&config)?),
+        config: Arc::new(config),
+        database: Arc::new(crate::db::Shared::new(database)),
+        origin: "http://127.0.0.1".into(),
+        auth: None,
+        events: crate::events::Hub::new(),
+        turns: turns::Runtime::default(),
+        trial_pending: Arc::default(),
+    };
+
+    let approved = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        super::approval::approve_sandbox_command(
+            &state,
+            "worker-turn",
+            "ls -la",
+            "Run workspace shell command?",
+            &json!({"command": "ls -la"}),
+        ),
+    )
+    .await
+    .map_err(|_| "approve_sandbox_command blocked on hidden swarm worker turn")?
+    .map_err(|e| e.message)?;
+    assert!(!approved);
+
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let pending: i64 = db.connection.query_row(
+        "SELECT COUNT(*) FROM harness_approvals WHERE turn='worker-turn'",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(pending, 0);
+    Ok(())
+}

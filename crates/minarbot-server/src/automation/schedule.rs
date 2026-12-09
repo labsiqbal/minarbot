@@ -54,6 +54,90 @@ fn chosen(db: &Connection) -> Result<Option<String>> {
             .and_then(|row| row["zone"].as_str().map(str::to_owned)),
     )
 }
+const DEPRECATED_ZONES: &[&str] = &[
+    "Africa/Asmera",
+    "Africa/Timbuktu",
+    "America/Atka",
+    "America/Buenos_Aires",
+    "America/Catamarca",
+    "America/Coral_Harbour",
+    "America/Cordoba",
+    "America/Ensenada",
+    "America/Fort_Wayne",
+    "America/Godthab",
+    "America/Indianapolis",
+    "America/Jujuy",
+    "America/Knox_IN",
+    "America/Louisville",
+    "America/Mendoza",
+    "America/Montreal",
+    "America/Porto_Acre",
+    "America/Rosario",
+    "America/Santa_Isabel",
+    "America/Shiprock",
+    "America/Virgin",
+    "Antarctica/South_Pole",
+    "Asia/Ashkhabad",
+    "Asia/Calcutta",
+    "Asia/Chongqing",
+    "Asia/Chungking",
+    "Asia/Dacca",
+    "Asia/Harbin",
+    "Asia/Istanbul",
+    "Asia/Kashgar",
+    "Asia/Katmandu",
+    "Asia/Macao",
+    "Asia/Rangoon",
+    "Asia/Saigon",
+    "Asia/Tel_Aviv",
+    "Asia/Thimbu",
+    "Asia/Ujung_Pandang",
+    "Asia/Ulan_Bator",
+    "Atlantic/Faeroe",
+    "Atlantic/Jan_Mayen",
+    "Australia/ACT",
+    "Australia/Canberra",
+    "Australia/LHI",
+    "Australia/NSW",
+    "Australia/North",
+    "Australia/Queensland",
+    "Australia/South",
+    "Australia/Tasmania",
+    "Australia/Victoria",
+    "Australia/West",
+    "Australia/Yancowinna",
+    "Europe/Kiev",
+    "Europe/Nicosia",
+    "Europe/Tiraspol",
+    "Pacific/Enderbury",
+    "Pacific/Johnston",
+    "Pacific/Ponape",
+    "Pacific/Samoa",
+    "Pacific/Truk",
+    "Pacific/Yap",
+];
+fn canonical_zone(name: &str) -> bool {
+    if name == "UTC" {
+        return true;
+    }
+    if name.starts_with("SystemV/") || DEPRECATED_ZONES.contains(&name) {
+        return false;
+    }
+    name.split_once('/').is_some_and(|(region, _)| {
+        matches!(
+            region,
+            "Africa"
+                | "America"
+                | "Antarctica"
+                | "Asia"
+                | "Atlantic"
+                | "Australia"
+                | "Europe"
+                | "Indian"
+                | "Pacific"
+        )
+    })
+}
 /// Settings > General time zone. Routines that follow it move with it.
 pub fn settings(db: &Connection, v: &Value, get: bool, now: i64) -> Result<Value> {
     if !get {
@@ -78,23 +162,7 @@ pub fn settings(db: &Connection, v: &Value, get: bool, now: i64) -> Result<Value
     let zones = chrono_tz::TZ_VARIANTS
         .iter()
         .map(|zone| zone.name())
-        .filter(|name| {
-            *name == "UTC"
-                || name.split_once('/').is_some_and(|(region, _)| {
-                    matches!(
-                        region,
-                        "Africa"
-                            | "America"
-                            | "Antarctica"
-                            | "Asia"
-                            | "Atlantic"
-                            | "Australia"
-                            | "Europe"
-                            | "Indian"
-                            | "Pacific"
-                    )
-                })
-        })
+        .filter(|name| canonical_zone(name))
         .collect::<Vec<_>>();
     Ok(
         json!({"zone": chosen(db)?, "machine": machine_zone(), "effective": home(db)?, "zones": zones}),
@@ -703,6 +771,20 @@ mod tests {
             [anchor, anchor + 7200000, anchor + 14400000]
         );
         assert!(local(&json!({"kind":"cron","expression":"0 9 * *"}), zone, anchor).is_err());
+        assert!(
+            canonical_zone("Asia/Kolkata")
+                && canonical_zone("Asia/Jakarta")
+                && canonical_zone("UTC")
+        );
+        for old in [
+            "Asia/Calcutta",
+            "Asia/Dacca",
+            "Asia/Katmandu",
+            "Asia/Macao",
+            "SystemV/EST5",
+        ] {
+            assert!(!canonical_zone(old), "{old}");
+        }
         Ok(())
     }
 }

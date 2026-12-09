@@ -1025,6 +1025,7 @@ async fn delegation(state: &AppState, c: &Value, name: &str, a: &Value) -> Resul
         // Registered before the durable row exists, so `messaging::settle`
         // leaves this wait to the call until it returns.
         let _blocking = messaging::BlockingWait::start(string(a, "taskId"));
+        let secs = a["timeoutSeconds"].as_u64().unwrap_or(30).clamp(1, 300);
         let (delivery, wait_id) = {
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             let db = &guard.connection;
@@ -1041,12 +1042,11 @@ async fn delegation(state: &AppState, c: &Value, name: &str, a: &Value) -> Resul
             let wait_id = uuid::Uuid::new_v4().to_string();
             db.execute(
                 "INSERT INTO delegation_waits(id,turn,call_id,call,task,deadline,status,after_output,after_action) VALUES(?,?,?,?,?,?,'waiting',0,0)",
-                params![wait_id, string(&turn, "id"), string(a, "requestId"), json!({"function":{"name":"wait_task"}}).to_string(), string(a, "taskId"), state.config.now() + a["timeoutSeconds"].as_i64().unwrap_or(30) * 1000],
+                params![wait_id, string(&turn, "id"), string(a, "requestId"), json!({"function":{"name":"wait_task"}}).to_string(), string(a, "taskId"), state.config.now() + (secs as i64) * 1000],
             )?;
             (string(&delivery, "delivery").to_owned(), wait_id)
         };
-        let deadline = tokio::time::Instant::now()
-            + std::time::Duration::from_secs(a["timeoutSeconds"].as_u64().unwrap_or(1));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
         loop {
             let status = {
                 let guard = state.database.lock().map_err(|_| Failure::storage())?;

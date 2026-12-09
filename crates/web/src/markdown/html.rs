@@ -18,7 +18,20 @@ const MAX_CELLS: usize = 6_000;
 /// links open as results and attachment names link to their files; files the
 /// text never mentions follow in a last paragraph.
 pub(super) fn render(text: &str, scope: &str, files: Option<&str>, page: &Page) -> String {
-    let mut files = Files::new(files, scope, page);
+    render_with_workspace(text, scope, files, page, false, None)
+}
+
+/// Renders `text` as HTML, optionally resolving relative and workspace-rooted
+/// Markdown links to clickable workspace file results.
+pub(super) fn render_with_workspace(
+    text: &str,
+    scope: &str,
+    files: Option<&str>,
+    page: &Page,
+    workspace_connected: bool,
+    workspace_root: Option<&str>,
+) -> String {
+    let mut files = Files::new(files, scope, page, workspace_connected, workspace_root);
     let (lines, columns) = shape(text);
     if utf16_len(text) > MAX_TEXT || columns * lines > MAX_CELLS {
         return escape(text) + &files.remainder();

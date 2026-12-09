@@ -60,6 +60,9 @@ pub(super) struct Stream {
     pub(super) codex_start: Option<Usage>,
     pub(super) acp_segment: i64,
     pub(super) claude_message: String,
+    pub(super) claude_message_seq: usize,
+    pub(super) claude_text_indices: Vec<i64>,
+    pub(super) claude_assistant_text: usize,
     /// Claude tool calls by ID: the tool name and, for Bash, its command.
     pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
     /// Messages the owner sends into the running turn.
@@ -127,7 +130,10 @@ pub(super) async fn execute(
             .await?
         }
     }
-    if !ctx.judging {
+    let is_swarm_worker = ctx.state.database.lock().ok().is_some_and(|guard| {
+        crate::swarm::is_worker_turn(&guard.connection, string(ctx.turn, "id")).unwrap_or(false)
+    });
+    if !ctx.judging && !is_swarm_worker {
         save_session(
             ctx.state,
             ctx.turn,
@@ -156,6 +162,9 @@ pub(super) async fn execute(
         codex_start: None,
         acp_segment: 0,
         claude_message: String::new(),
+        claude_message_seq: 0,
+        claude_text_indices: Vec::new(),
+        claude_assistant_text: 0,
         claude_tools: HashMap::new(),
         steering: steer::Steering::default(),
     };

@@ -293,6 +293,10 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
                         {
                             Ok(updated) => {
                                 position.try_set(updated.read_position);
+                                if let Ok(event) = web_sys::Event::new("minarbot:projects-changed")
+                                {
+                                    let _ = window().dispatch_event(&event);
+                                }
                             }
                             Err(reason) => {
                                 failed.try_set(true);
@@ -638,24 +642,46 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
 pub(super) fn addressed_member(chat: Chat) -> impl IntoView {
     let options = Signal::derive(move || {
         let mut options = vec![(String::new(), "Everyone".to_owned())];
-        chat.active.with(|active| {
-            options.extend(active.iter().map(|run| {
-                let name = chat.config.with_value(|config| {
-                    config
+        chat.config.with_value(|config| {
+            if config.members.len() >= 2 {
+                options.push(("auto".to_owned(), "Best fit".to_owned()));
+            }
+            chat.active.with(|active| {
+                options.extend(active.iter().map(|run| {
+                    let name = config
                         .members
                         .iter()
                         .find(|member| member.id == run.agent)
-                        .map_or_else(|| run.agent.clone(), |member| member.name.clone())
-                });
-                (run.id.clone(), name)
-            }));
+                        .map_or_else(|| run.agent.clone(), |member| member.name.clone());
+                    (run.id.clone(), name)
+                }));
+                options.extend(
+                    config
+                        .members
+                        .iter()
+                        .filter(|member| {
+                            member.runnable && !active.iter().any(|run| run.agent == member.id)
+                        })
+                        .map(|member| (format!("member:{}", member.id), member.name.clone())),
+                );
+            });
         });
         options
     });
+    let value = Signal::derive(move || {
+        let addressed = chat.addressed.get();
+        options.with(|items| {
+            if items.iter().any(|(id, _)| *id == addressed) {
+                addressed
+            } else {
+                String::new()
+            }
+        })
+    });
     view! {
-        <div hidden=move || chat.active.with(Vec::is_empty)>
+        <div hidden=move || chat.config.with_value(|config| config.members.len() < 2) && chat.active.with(Vec::is_empty)>
             <crate::select::Select name="addressed-members" label="Addressed member" described_by=None small=true
-                value=Signal::derive(move || chat.target().map(|run| run.id).unwrap_or_default())
+                value=value
                 change=Callback::new(move |value| chat.addressed.set(value))
                 disabled=Signal::derive(move || chat.locked()) options=options />
         </div>

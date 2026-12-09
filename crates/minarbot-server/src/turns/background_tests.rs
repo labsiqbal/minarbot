@@ -13,7 +13,7 @@ async fn antigravity_routes_to_the_preassigned_owner_without_a_provider() -> Tes
             "INSERT INTO agents(id,name,model,instructions) VALUES('other','Other','','');
              INSERT INTO channels(id,name,instructions,lead) VALUES('room','Room','','agent');
              INSERT INTO channel_members VALUES('room','agent'),('room','other');
-             UPDATE turns SET channel='room',routing='pending' WHERE id='root';",
+             UPDATE turns SET channel='room',routing='pending',status='queued' WHERE id='root';",
         )?;
         (
             checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("No turn")?,
@@ -87,5 +87,137 @@ async fn antigravity_reflect_returns_evidence_without_a_provider() -> TestResult
     )?;
     assert_eq!(answer["evidence"][0]["text"], "The database is SQLite.");
     assert_eq!(answer["answer"], provider::BACKGROUND_UNAVAILABLE);
+    Ok(())
+}
+
+#[test]
+fn delegated_subtasks_inherit_project_threads_and_readonly_tool_gates() -> TestResult {
+    let fixture = Fixture::open()?;
+    let project_dir = std::env::temp_dir().join(format!("minarbot-proj-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&project_dir)?;
+    let folder = project_dir.canonicalize()?.to_string_lossy().into_owned();
+    let editor_id = uuid::Uuid::new_v4().to_string();
+    let reader_id = uuid::Uuid::new_v4().to_string();
+    let project_id = uuid::Uuid::new_v4().to_string();
+    let parent_thread = uuid::Uuid::new_v4().to_string();
+    let section_channel = uuid::Uuid::new_v4().to_string();
+    let section_turn = uuid::Uuid::new_v4().to_string();
+
+    {
+        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+        let db = &guard.connection;
+        db.execute(
+            "INSERT INTO agents(id,name,model,instructions) VALUES(?,'Editor','model','')",
+            [&editor_id],
+        )?;
+        db.execute(
+            "INSERT INTO agents(id,name,model,instructions) VALUES(?,'Reader','model','')",
+            [&reader_id],
+        )?;
+        db.execute(
+            "INSERT INTO local_projects(id,name,description,channel,created,updated) VALUES(?,'Proj','',?,1,1)",
+            [&project_id, &section_channel],
+        )?;
+        db.execute(
+            "INSERT INTO channels(id,name,instructions,lead,project) VALUES(?,'general','','agent',?)",
+            [&section_channel, &project_id],
+        )?;
+        db.execute(
+            "INSERT INTO local_project_folders(project,directory) VALUES(?,?)",
+            [&project_id, &folder],
+        )?;
+        for (member, write) in [("agent", 1i64), (&editor_id, 1), (&reader_id, 0)] {
+            db.execute(
+                "INSERT INTO local_project_members(project,agent,write) VALUES(?,?,?)",
+                params![&project_id, member, write],
+            )?;
+            db.execute(
+                "INSERT INTO channel_members(channel,agent) VALUES(?,?)",
+                params![&section_channel, member],
+            )?;
+        }
+        db.execute(
+            "INSERT INTO threads(id,agent,name) VALUES(?,'agent','Project conversation')",
+            [&parent_thread],
+        )?;
+        db.execute(
+            "INSERT INTO local_project_threads(thread,project,folder) VALUES(?,?,?)",
+            [&parent_thread, &project_id, &folder],
+        )?;
+        db.execute(
+            "UPDATE turns SET thread=?,status='running' WHERE id='root'",
+            [&parent_thread],
+        )?;
+        db.execute(
+            "INSERT INTO turns(id,agent,channel,text,status,created) VALUES(?,'agent',?,'Section task','running','2026-11-22')",
+            [&section_turn, &section_channel],
+        )?;
+
+        // 1) Delegate from project thread to Can edit member.
+        let parent = checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("root")?;
+        let call = json!({"id":"call-edit","function":{"name":"delegate_task"}});
+        let editor_res = checked(messaging::run(
+            &fixture.state,
+            db,
+            &parent,
+            &call,
+            &json!({"agent": editor_id, "task": "Implement landing page"}),
+        ))?;
+        let editor_delivery = db.query_row(
+            "SELECT delivery FROM delegation_tasks WHERE id=?",
+            [string(&editor_res, "taskId")],
+            |r| r.get::<_, String>(0),
+        )?;
+        let editor_turn = checked(one(
+            db,
+            "SELECT * FROM turns WHERE id=?",
+            [&editor_delivery],
+        ))?
+        .ok_or("editor turn")?;
+        let editor_ws = checked(tools::workspace(&fixture.state, db, &editor_turn))?
+            .ok_or("editor workspace")?;
+        assert_eq!(editor_ws.directory.to_string_lossy(), folder);
+        assert!(editor_ws.write);
+
+        // 2) Delegate from project section channel to Read only member -> inherits default folder + write:false.
+        let sec_parent = checked(one(db, "SELECT * FROM turns WHERE id=?", [&section_turn]))?
+            .ok_or("section turn")?;
+        let call_ro = json!({"id":"call-ro","function":{"name":"delegate_task"}});
+        let reader_res = checked(messaging::run(
+            &fixture.state,
+            db,
+            &sec_parent,
+            &call_ro,
+            &json!({"agent": reader_id, "task": "Review landing page"}),
+        ))?;
+        let reader_delivery = db.query_row(
+            "SELECT delivery FROM delegation_tasks WHERE id=?",
+            [string(&reader_res, "taskId")],
+            |r| r.get::<_, String>(0),
+        )?;
+        let reader_turn = checked(one(
+            db,
+            "SELECT * FROM turns WHERE id=?",
+            [&reader_delivery],
+        ))?
+        .ok_or("reader turn")?;
+        let reader_ws = checked(tools::workspace(&fixture.state, db, &reader_turn))?
+            .ok_or("reader workspace")?;
+        assert_eq!(reader_ws.directory.to_string_lossy(), folder);
+        assert!(!reader_ws.write);
+
+        // Read-only project member must not be offered workspace write tools.
+        let offered = checked(tools::offered(&fixture.state, db, &reader_turn))?;
+        let names: Vec<&str> = offered
+            .iter()
+            .map(|t| string(&t["function"], "name"))
+            .collect();
+        assert!(names.contains(&"read_workspace_file"));
+        assert!(!names.contains(&"create_workspace_file"));
+        assert!(!names.contains(&"delete_workspace_file"));
+        assert!(!names.contains(&"replace_workspace_file"));
+    }
+
+    let _ = std::fs::remove_dir_all(&project_dir);
     Ok(())
 }

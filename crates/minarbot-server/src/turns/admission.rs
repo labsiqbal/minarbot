@@ -527,7 +527,7 @@ pub(crate) fn create(
         room::start(db, id, lead.as_deref())?;
     }
     if let Some(thread) = &thread {
-        db.execute("UPDATE threads SET name=?,revision=revision+1 WHERE id=? AND name='New conversation' AND NOT EXISTS(SELECT 1 FROM turns WHERE thread=? AND id<>?)",params![text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>(),thread,thread,id])?;
+        db.execute("UPDATE threads SET name=?,revision=revision+1 WHERE id=? AND name IN ('New conversation', 'Project conversation') AND NOT EXISTS(SELECT 1 FROM turns WHERE thread=? AND id<>?)",params![text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>(),thread,thread,id])?;
     }
     if mode != "queue" {
         let active = if let Some(t) = target.and_then(Value::as_str) {

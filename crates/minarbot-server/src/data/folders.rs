@@ -167,6 +167,17 @@ fn init_repository(fd: &OwnedFd) {
         }
     }
 }
+fn sort_folders(dirs: &mut [Value]) {
+    dirs.sort_by(|a, b| {
+        let a_name = string(a, "name");
+        let b_name = string(b, "name");
+        a_name
+            .starts_with('.')
+            .cmp(&b_name.starts_with('.'))
+            .then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
+    });
+}
+
 pub fn browse(state: &AppState, path: Option<&str>) -> Result<Value> {
     let path = validate(
         state,
@@ -188,13 +199,27 @@ pub fn browse(state: &AppState, path: Option<&str>) -> Result<Value> {
             }
         }
     }
-    dirs.sort_by(|a, b| {
-        string(a, "name")
-            .to_lowercase()
-            .cmp(&string(b, "name").to_lowercase())
-    });
+    sort_folders(&mut dirs);
     dirs.truncate(200);
     Ok(
         json!({"path":path,"parent":if path==home()?{None}else{path.parent().map(|v|v.to_string_lossy().into_owned())},"folders":dirs}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_hidden_folders_sort_before_dotfiles() {
+        let mut dirs = vec![
+            json!({"name": ".cache"}),
+            json!({"name": "workspace"}),
+            json!({"name": ".agents"}),
+            json!({"name": "Apps"}),
+        ];
+        sort_folders(&mut dirs);
+        let names: Vec<&str> = dirs.iter().map(|d| string(d, "name")).collect();
+        assert_eq!(names, ["Apps", "workspace", ".agents", ".cache"]);
+    }
 }

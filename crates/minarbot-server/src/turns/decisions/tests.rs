@@ -294,6 +294,49 @@ async fn the_reply_format_is_chosen_once_per_turn_and_only_when_sure() -> db::Re
     Ok(())
 }
 
+#[tokio::test]
+async fn hidden_swarm_worker_turns_skip_reply_format_decisions() -> db::Result<()> {
+    let home = ProbeHome::new()?;
+    let fake = Fake::default();
+    let state = app(&home, &fake.start().await?)?;
+    let hint = |turn: &str| -> db::Result<String> {
+        let guard = state.database.lock().map_err(|_| "poisoned")?;
+        checked(reply_hint(&guard.connection, turn))
+    };
+    {
+        let guard = state.database.lock().map_err(|_| "poisoned")?;
+        crate::swarm::initialize(&guard.connection)?;
+        guard.connection.execute_batch(&format!(
+            "INSERT INTO threads(id,agent,name,archived) VALUES
+               ('alpha-thread','{AGENT}','Swarm · alpha',1),
+               ('beta-thread','{AGENT}','Swarm · beta',1);
+             INSERT INTO turns(id,agent,thread,text,status,created) VALUES
+               ('worker-turn','{AGENT}','alpha-thread','Audit module','running',''),
+               ('wake-turn','{AGENT}','beta-thread','Board wake','running','');
+             INSERT INTO swarm_runs(id,parent_turn,agent,thread,title,goal,created_at,updated_at)
+               VALUES('swarm-1','turn','{AGENT}','thread','Swarm','Ship',1,1);
+             INSERT INTO swarm_workers(id,swarm_id,name,brief,provider_instance,model,worker_turn,worker_thread,created_at,updated_at)
+               VALUES
+                 ('w1','swarm-1','alpha','Audit A','p1','m1','worker-turn','',1,1),
+                 ('w2','swarm-1','beta','Audit B','p1','m1',NULL,'beta-thread',1,1);"
+        ))?;
+    }
+    let key = json!({"provider": "openrouter", "value": KEY});
+    checked(save(&state, settings(true, 0, Some(key))).await)?;
+    fake.answer(json!({"format": {"type": "choice", "choice": "visual",
+        "probabilities": {"visual": 0.95}}}));
+    choose_reply(&state, "worker-turn").await;
+    choose_reply(&state, "wake-turn").await;
+    assert!(fake.seen().is_empty());
+    assert_eq!(hint("worker-turn")?, "");
+    assert_eq!(hint("wake-turn")?, "");
+    // Regular user turns still ask the decision model.
+    choose_reply(&state, "turn").await;
+    assert_eq!(fake.seen().len(), 1);
+    assert!(hint("turn")?.contains("reads best as a visual"));
+    Ok(())
+}
+
 #[test]
 fn settings_saved_before_reply_formats_gain_the_ui_switch_turned_on() -> db::Result<()> {
     let db = Connection::open_in_memory()?;
@@ -314,5 +357,99 @@ fn settings_saved_before_reply_formats_gain_the_ui_switch_turned_on() -> db::Res
         [],
     ))?;
     assert_eq!(row, Some(json!({"ui": 1, "routing": 0, "revision": 3})));
+    Ok(())
+}
+
+#[tokio::test]
+async fn queued_project_room_routing_assigns_picked_member_and_defers_git_checkpoint(
+) -> db::Result<()> {
+    let home = ProbeHome::new()?;
+    let fake = Fake::default();
+    let state = app(&home, &fake.start().await?)?;
+    let key = json!({"provider": "openrouter", "value": KEY});
+    checked(save(&state, settings(true, 0, Some(key))).await)?;
+
+    let repo = home.0.join("project-repo");
+    std::fs::create_dir_all(&repo)?;
+    std::fs::write(repo.join("README.md"), "# Launch\n")?;
+    for args in [
+        &["init"][..],
+        &["config", "user.name", "Test"],
+        &["config", "user.email", "test@minarbot.local"],
+        &["add", "README.md"],
+        &["commit", "-m", "Initial"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()?;
+        assert!(status.success(), "git {args:?}");
+    }
+    let folder = repo.canonicalize()?.to_string_lossy().into_owned();
+    let coder = "22222222-3333-4444-8555-666666666666";
+    let turn_id = "11111111-2222-4333-8444-555555555555";
+    {
+        let guard = state.database.lock().map_err(|_| "poisoned")?;
+        guard.connection.execute_batch(&format!(
+            "INSERT INTO agents(id,name,role,model,instructions)
+               VALUES('{coder}','Coder','Code','','Builds the site');
+             INSERT INTO local_projects(id,name,description,channel,created,updated)
+               VALUES('proj','Launch','','room',1,1);
+             INSERT INTO channels(id,name,instructions,lead,project)
+               VALUES('room','Launch','Ship the site.','{AGENT}','proj');
+             INSERT INTO local_project_folders(project,directory)
+               VALUES('proj','{folder}');
+             INSERT INTO local_project_members(project,agent,write)
+               VALUES('proj','{AGENT}',1),('proj','{coder}',1);
+             INSERT INTO channel_members(channel,agent)
+               VALUES('room','{AGENT}'),('room','{coder}');
+             INSERT INTO turns(id,agent,channel,text,status,routing,created)
+               VALUES('{turn_id}','{AGENT}','room','Fix the build','queued','pending','2026-12-09');"
+        ))?;
+    }
+
+    fake.answer(json!({"member": {"type": "choice", "choice": "member_2",
+        "probabilities": {"member_1": 0.08, "member_2": 0.92}}}));
+
+    // Pass 1: pending room routing executes while status is still 'queued',
+    // assigns the picked member, and must not capture a checkpoint ref yet.
+    checked(super::super::execution::run(&state, turn_id).await)?;
+
+    let (assigned, checkpoints_after_route, binding) = {
+        let guard = state.database.lock().map_err(|_| "poisoned")?;
+        let row = checked(one(
+            &guard.connection,
+            "SELECT agent,status,routing,error FROM turns WHERE id=?",
+            [turn_id],
+        ))?
+        .ok_or("missing routed turn")?;
+        let count: i64 = guard.connection.query_row(
+            "SELECT count(*) FROM workspace_checkpoints WHERE turn=?",
+            [turn_id],
+            |r| r.get(0),
+        )?;
+        let full = checked(one(
+            &guard.connection,
+            "SELECT * FROM turns WHERE id=?",
+            [turn_id],
+        ))?
+        .ok_or("missing turn")?;
+        let binding = checked(super::super::tools::workspace(
+            &state,
+            &guard.connection,
+            &full,
+        ))?
+        .ok_or("missing workspace binding")?;
+        (row, count, binding)
+    };
+    assert_eq!(
+        assigned,
+        json!({"agent": coder, "status": "queued", "routing": "assigned", "error": null})
+    );
+    assert_eq!(checkpoints_after_route, 0);
+
+    // Pass 2: once assigned to the chosen member, git::writes::capture succeeds cleanly.
+    let captured = checked(crate::files::git::writes::capture(&state, &binding, turn_id).await)?;
+    assert!(captured.is_some());
     Ok(())
 }

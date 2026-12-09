@@ -6,7 +6,7 @@ use crate::mcp::validate::valid;
 use crate::turns::{harness, messaging};
 use axum::{extract::Request, http::Method, response::Response};
 use serde_json::{json, Value};
-static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(48);
 
 fn tools() -> Value {
     json!([
@@ -156,9 +156,13 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         let id = string(&turn, "id");
         let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
+        let swarm_worker = crate::swarm::worker_tool_policy(&guard.connection, id)?;
         specs.retain(|spec| {
             let name = string(spec, "name");
-            (private
+            swarm_worker.is_none_or(|(depth, read_only)| {
+                !crate::swarm::tools::is_forbidden_for_worker(depth, name)
+                    && (!read_only || name != "run_shell")
+            }) && (private
                 || !matches!(
                     name,
                     "list_routines"

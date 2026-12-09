@@ -42,6 +42,13 @@
 
 /* Narrow chat content wraps instead of imposing its intrinsic width on the layout. */
 .chat, .chat-row > .chat { min-width: 0; }
+@media (min-width: 768px) {
+  .leptos-workspace .chat-row > .chat { min-width: 220px; }
+  .leptos-workspace .page .chat-row > .chat { min-width: 0; }
+}
+.chat > *, .chat .transcript-wrap, .chat .composer-area, .chat .composer { min-width: 0; max-width: 100%; }
+.chat .composer__toolbar { flex-wrap: wrap; }
+.chat .composer__right { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 .chat .transcript__col, .chat .agent-message, .chat .human-message, .chat .md { min-width: 0; overflow-wrap: anywhere; }
 .chat .md pre { max-width: 100%; }
 

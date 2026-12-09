@@ -72,17 +72,50 @@ impl ResultTarget {
     }
 }
 
+pub(super) fn valid_workspace_file_pathname(pathname: &str) -> bool {
+    let parts: Vec<_> = pathname.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        [
+            "",
+            "api",
+            "agents" | "channels" | "threads",
+            scope,
+            "panel",
+            "workspace",
+            "file"
+        ] if protocol::id(scope)
+    ) || matches!(
+        parts.as_slice(),
+        [
+            "",
+            "api",
+            "machines",
+            machine,
+            "forward",
+            "agents" | "channels" | "threads",
+            scope,
+            "panel",
+            "workspace",
+            "file"
+        ] if protocol::id(machine) && protocol::id(scope)
+    )
+}
+
+pub(super) fn valid_workspace_file_relpath(rel: &str) -> bool {
+    !rel.is_empty()
+        && rel.encode_utf16().count() <= 1024
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.bytes().any(|b| b < b' ' || b == 127)
+        && !rel.split('/').any(|seg| seg == "..")
+}
+
 fn valid_workspace_file_path(path: &str) -> bool {
     let Ok(url) = web_sys::Url::new_with_base(path, "https://minarbot.local") else {
         return false;
     };
-    let pathname = url.pathname();
-    let parts: Vec<_> = pathname.split('/').collect();
-    if !matches!(
-        parts.as_slice(),
-        ["", "api", "agents" | "channels" | "threads", scope, "panel", "workspace", "file"]
-            if protocol::id(scope)
-    ) {
+    if !valid_workspace_file_pathname(&url.pathname()) {
         return false;
     }
     let params = url.search_params();
@@ -92,12 +125,7 @@ fn valid_workspace_file_path(path: &str) -> bool {
     let Some(rel) = params.get("path") else {
         return false;
     };
-    !rel.is_empty()
-        && rel.encode_utf16().count() <= 1024
-        && !rel.starts_with('/')
-        && !rel.contains('\\')
-        && !rel.bytes().any(|b| b < b' ' || b == 127)
-        && !rel.split('/').any(|seg| seg == "..")
+    valid_workspace_file_relpath(&rel)
 }
 
 fn parse(params: &web_sys::UrlSearchParams) -> Result<Option<ResultTarget>, ()> {
@@ -145,7 +173,11 @@ fn navigate(chat: Chat, target: Option<ResultTarget>) {
 }
 
 fn sync(chat: Chat, target: Option<ResultTarget>) {
-    if target.is_some() {
+    if let Some(ref target) = target {
+        let tab = target.tab();
+        if chat.tab.get_untracked() != tab {
+            chat.tab.set(tab);
+        }
         if !chat.details.get_untracked() {
             chat.details.set(true);
         }
@@ -158,9 +190,12 @@ fn sync(chat: Chat, target: Option<ResultTarget>) {
     }
 }
 
-pub(super) fn open(chat: Chat, target: ResultTarget) {
+pub(super) fn open(chat: Chat, target: ResultTarget) -> bool {
     if let Some(target) = target.validate() {
         navigate(chat, Some(target));
+        true
+    } else {
+        false
     }
 }
 
@@ -174,7 +209,17 @@ pub(super) fn connect(chat: Chat) {
             sync(chat, target);
         }
     });
-    on_cleanup(move || pop.remove());
+    let open_swarm = window_event_listener_untyped("minarbot:open-swarm", move |_| {
+        chat.select_tab("swarm");
+        chat.set_details(true);
+        if chat.workspace.get_untracked() {
+            chat.workspace.set(false);
+        }
+    });
+    on_cleanup(move || {
+        pop.remove();
+        open_swarm.remove();
+    });
     let mounted = js_sys::Date::now();
     let seen = StoredValue::new(0_u64);
     Effect::new(move |_| {
@@ -251,5 +296,41 @@ pub(super) fn follow(chat: Chat, event: web_sys::MouseEvent) {
                 chat.url_open_seq.update(|n| *n = n.wrapping_add(1));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_file_validation_allows_single_segment_and_nested_paths(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let id = "04f21f64-ff7d-45af-9daf-df89e8644b35";
+        let machine = "f1d20621-cd77-43b8-910d-461a61459709";
+        assert!(valid_workspace_file_pathname(&format!(
+            "/api/agents/{id}/panel/workspace/file"
+        )));
+        assert!(valid_workspace_file_pathname(&format!(
+            "/api/threads/{id}/panel/workspace/file"
+        )));
+        assert!(valid_workspace_file_pathname(&format!(
+            "/api/channels/{id}/panel/workspace/file"
+        )));
+        assert!(valid_workspace_file_pathname(&format!(
+            "/api/machines/{machine}/forward/threads/{id}/panel/workspace/file"
+        )));
+        assert!(!valid_workspace_file_pathname(
+            "/api/agents/not-a-uuid/panel/workspace/file"
+        ));
+        assert!(valid_workspace_file_relpath("brief.md"));
+        assert!(valid_workspace_file_relpath("index.html"));
+        assert!(valid_workspace_file_relpath("src/styles/app.css"));
+        assert!(!valid_workspace_file_relpath(""));
+        assert!(!valid_workspace_file_relpath("/etc/passwd"));
+        assert!(!valid_workspace_file_relpath("../brief.md"));
+        assert!(!valid_workspace_file_relpath("a/../b.md"));
+        assert!(!valid_workspace_file_relpath("dir\\brief.md"));
+        Ok(())
     }
 }

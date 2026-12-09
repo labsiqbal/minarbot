@@ -3,7 +3,13 @@ mod avatar;
 mod form;
 mod journal;
 #[cfg(not(feature = "hub"))]
+mod permission_fields;
+#[cfg(not(feature = "hub"))]
+mod providers;
+#[cfg(not(feature = "hub"))]
 mod resources;
+#[cfg(not(feature = "hub"))]
+mod swarm_fields;
 #[cfg(not(feature = "hub"))]
 mod templates;
 #[cfg(not(feature = "hub"))]
@@ -17,8 +23,21 @@ use crate::{
 };
 use journal::{fields, revision, Journal, Recovery};
 use leptos::{prelude::*, task::spawn_local};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
+
+fn bool_or_int<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(Value::Bool(flag)) => flag,
+        Some(Value::Number(num)) => num.as_i64().is_some_and(|n| n != 0),
+        _ => false,
+    })
+}
+
+fn string_or_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 #[derive(Clone, Deserialize, Default)]
 #[serde(default)]
@@ -40,6 +59,16 @@ pub(crate) struct Profile {
     pub learn_from_conversations: Option<u8>,
     #[serde(alias = "isolationMode")]
     pub isolation_mode: String,
+    #[serde(alias = "swarmEnabled", deserialize_with = "bool_or_int")]
+    pub swarm_enabled: bool,
+    #[serde(alias = "swarmProviderInstance", deserialize_with = "string_or_null")]
+    pub swarm_provider_instance: String,
+    #[serde(alias = "swarmModel", deserialize_with = "string_or_null")]
+    pub swarm_model: String,
+    #[serde(alias = "swarmModelOptions")]
+    pub swarm_model_options: Value,
+    #[serde(alias = "swarmMaxParallel")]
+    pub swarm_max_parallel: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -119,6 +148,7 @@ pub(crate) struct Lifecycle {
     directory: RwSignal<Option<Result<Directory, String>>>,
     pub error: RwSignal<String>,
     pub deleting: RwSignal<String>,
+    drafting: RwSignal<Option<(String, u64)>>,
     /// The paired machine whose agents this manages; none for this machine.
     machine: StoredValue<Option<String>>,
     refresh: Option<crate::shell::RefreshMachines>,
@@ -131,6 +161,7 @@ impl Lifecycle {
             directory,
             error: RwSignal::new(String::new()),
             deleting: RwSignal::new(String::new()),
+            drafting: RwSignal::new(None),
             machine: StoredValue::new(None),
             refresh: None,
         }
@@ -185,6 +216,20 @@ impl Lifecycle {
         self.machine.with_value(|machine| {
             crate::machine_scope::page_on(machine.as_deref(), &format!("/agents/{agent}"))
         })
+    }
+
+    /// Watch a newly created `Draft with AI` agent until `edit_profile`
+    /// bumps its revision so the sidebar and active conversation update.
+    #[cfg(not(feature = "hub"))]
+    fn watch_draft(self, agent: &Value) {
+        if let Some(id) = agent["id"]
+            .as_str()
+            .filter(|id| crate::workspace_route::valid_id(id))
+            .map(str::to_owned)
+        {
+            let revision = agent["revision"].as_u64().unwrap_or(1);
+            self.drafting.set(Some((id, revision)));
+        }
     }
 
     /// Close the dialog, list the new agent in the sidebar, then open it.
@@ -350,6 +395,7 @@ fn machine_form(lifecycle: Lifecycle, machine: String, agent: Option<String>) ->
 
 #[cfg(not(feature = "hub"))]
 pub(crate) fn mount(lifecycle: Lifecycle) -> impl IntoView {
+    providers::watch_draft_updates(lifecycle);
     let target = move || {
         lifecycle.target.get().map(|target| {
             crate::lazy_view::load("agent dialog", move || {
@@ -430,7 +476,20 @@ pub(crate) fn row_actions(
     items.push(MenuItem {
         label: visibility.into(),
         danger: false,
-        action: Callback::new(move |()| change_visibility(lifecycle, id, version, !hidden, busy)),
+        action: Callback::new(move |()| {
+            if hidden {
+                change_visibility(lifecycle, id, version, false, busy);
+            } else {
+                ask(
+                    confirm,
+                    format!("Hide {}?", name.get_value()),
+                    "Running work can finish. The queue is held and new messages are rejected until the agent is restored.",
+                    "Hide agent",
+                    true,
+                    move || change_visibility(lifecycle, id, version, true, busy),
+                );
+            }
+        }),
     });
     if !builtin {
         items.push(MenuItem {

@@ -2,11 +2,26 @@
 
 use crate::turns::diagnostics;
 use serde_json::Value;
+use std::collections::HashMap;
 
 const MAX_SUMMARY_CHARS: usize = 72;
 
+/// Optional lookup tables used to turn agent and delegation task IDs into
+/// human-readable names when rendering work-log step summaries.
+#[derive(Default)]
+pub(crate) struct StepContext {
+    pub(crate) agents: HashMap<String, String>,
+    pub(crate) tasks: HashMap<String, String>,
+}
+
 /// Attaches concise `summary` strings to serialized step rows while stripping raw `arguments`.
-pub(crate) fn attach_all(mut items: Vec<Value>) -> Vec<Value> {
+#[allow(dead_code)]
+pub(crate) fn attach_all(items: Vec<Value>) -> Vec<Value> {
+    attach_all_with_context(items, &StepContext::default())
+}
+
+/// Attaches concise `summary` strings using optional agent/task name lookups.
+pub(crate) fn attach_all_with_context(mut items: Vec<Value>, ctx: &StepContext) -> Vec<Value> {
     for item in &mut items {
         if let Some(obj) = item.as_object_mut() {
             let raw = obj.remove("arguments").and_then(|v| match v {
@@ -14,9 +29,10 @@ pub(crate) fn attach_all(mut items: Vec<Value>) -> Vec<Value> {
                 Value::Null => None,
                 other => Some(other.to_string()),
             });
-            if let Some(summary) = summarize(
+            if let Some(summary) = summarize_with_context(
                 obj.get("name").and_then(Value::as_str).unwrap_or(""),
                 raw.as_deref(),
+                ctx,
             ) {
                 obj.insert("summary".into(), Value::String(summary));
             }
@@ -27,7 +43,16 @@ pub(crate) fn attach_all(mut items: Vec<Value>) -> Vec<Value> {
 
 /// Summarizes a tool invocation for display in the conversation work log.
 /// Returns `None` if the tool has no useful argument summary or if redaction fired.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn summarize(name: &str, arguments: Option<&str>) -> Option<String> {
+    summarize_with_context(name, arguments, &StepContext::default())
+}
+
+pub(crate) fn summarize_with_context(
+    name: &str,
+    arguments: Option<&str>,
+    ctx: &StepContext,
+) -> Option<String> {
     let raw = arguments?.trim();
     if raw.is_empty() {
         return None;
@@ -55,6 +80,13 @@ pub(crate) fn summarize(name: &str, arguments: Option<&str>) -> Option<String> {
         | "inspect_workspace_file"
         | "read_attachment" => summarize_read(&parsed),
         "webSearch" | "WebSearch" | "web_search" => summarize_search(&parsed),
+        "delegate_task" => summarize_delegate(&parsed, ctx),
+        "wait_task" => summarize_wait_task(&parsed, ctx),
+        "swarm_spawn" => summarize_swarm_spawn(&parsed),
+        "swarm_wait" => summarize_swarm_wait(&parsed),
+        "swarm_post" => summarize_swarm_post(&parsed),
+        "swarm_read" => summarize_swarm_read(&parsed),
+        "swarm_stop" => summarize_swarm_stop(&parsed),
         _ => None,
     }?;
     if summary.contains("[REDACTED]") {
@@ -163,6 +195,221 @@ fn summarize_search(args: &Value) -> Option<String> {
         .filter(|text| !text.is_empty())?;
     let bounded = truncate(&query, MAX_SUMMARY_CHARS.saturating_sub(9));
     Some(format!("Search \"{bounded}\""))
+}
+
+fn looks_like_uuid(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() == 36
+        && trimmed.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+fn strip_ci_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
+fn strip_labeled_prefix<'a>(text: &'a str, label: &str) -> Option<&'a str> {
+    let mut rest = strip_ci_prefix(text, label)?;
+    let trimmed = rest.trim_start();
+    if let Some(after_open) = trimmed.strip_prefix('(') {
+        let (_, after_close) = after_open.split_once(')')?;
+        rest = after_close;
+    }
+    rest.trim_start().strip_prefix(':')
+}
+
+fn strip_workspace_boilerplate(line: &str) -> &str {
+    let mut current = line.trim();
+    loop {
+        if let Some(rest) = strip_ci_prefix(current, "delegate:") {
+            current = rest.trim_start();
+            continue;
+        }
+        let mut stripped = false;
+        for label in [
+            "workspace folder",
+            "working directory",
+            "project folder",
+            "workspace root",
+            "workspace",
+        ] {
+            if let Some(rest) = strip_labeled_prefix(current, label) {
+                let rest = rest.trim_start();
+                let after_path = if let Some(quoted) = rest.strip_prefix('`') {
+                    quoted.split_once('`').map(|(_, tail)| tail).unwrap_or("")
+                } else if let Some(quoted) = rest.strip_prefix('"') {
+                    quoted.split_once('"').map(|(_, tail)| tail).unwrap_or("")
+                } else {
+                    match rest.find(char::is_whitespace) {
+                        Some(idx) => &rest[idx..],
+                        None => "",
+                    }
+                };
+                current = after_path
+                    .trim_start_matches(|c: char| {
+                        c.is_whitespace() || matches!(c, '.' | ',' | ';' | ':' | '-' | '—' | '·')
+                    })
+                    .trim_start();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    current
+}
+
+/// Removes boilerplate `"Delegate:"` and `"Workspace folder: <path>"` headers
+/// from delegated task prompts so UI labels show the actual assignment.
+pub(crate) fn clean_task_text(raw: &str) -> String {
+    let mut kept = Vec::new();
+    for line in raw.lines() {
+        let cleaned = strip_workspace_boilerplate(line);
+        if !cleaned.is_empty() {
+            kept.push(cleaned);
+        }
+    }
+    collapse_whitespace(&kept.join(" "))
+}
+
+fn resolve_agent_label(args: &Value, ctx: &StepContext) -> Option<String> {
+    for key in [
+        "agentName",
+        "agent_name",
+        "targetName",
+        "target_name",
+        "name",
+        "agent",
+        "recipient",
+        "target",
+    ] {
+        let Some(raw) = args.get(key).and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        if let Some(mapped) = ctx
+            .agents
+            .get(raw)
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(mapped.to_owned());
+        }
+        if !looks_like_uuid(raw) {
+            return Some(raw.to_owned());
+        }
+    }
+    None
+}
+
+fn summarize_delegate(args: &Value, ctx: &StepContext) -> Option<String> {
+    let agent = resolve_agent_label(args, ctx);
+    let task = args
+        .get("task")
+        .or_else(|| args.get("text"))
+        .or_else(|| args.get("prompt"))
+        .or_else(|| args.get("message"))
+        .and_then(Value::as_str)
+        .map(clean_task_text)
+        .filter(|text| !text.is_empty());
+    match (agent, task) {
+        (Some(name), Some(task)) => Some(format!("{name} · {task}")),
+        (None, Some(task)) => Some(task),
+        (Some(name), None) => Some(format!("Delegate to {name}")),
+        (None, None) => None,
+    }
+}
+
+fn summarize_wait_task(args: &Value, ctx: &StepContext) -> Option<String> {
+    let agent = resolve_agent_label(args, ctx).or_else(|| {
+        args.get("taskId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .and_then(|id| ctx.tasks.get(id))
+            .filter(|name| !name.is_empty())
+            .cloned()
+    });
+    let timeout = args.get("timeoutSeconds").and_then(Value::as_u64);
+    match (agent, timeout) {
+        (Some(name), Some(secs)) => Some(format!("Wait for {name} ({secs}s)")),
+        (Some(name), None) => Some(format!("Wait for {name}")),
+        (None, Some(secs)) => Some(format!("Waiting up to {secs}s")),
+        (None, None) => Some("Waiting for delegated tasks".to_owned()),
+    }
+}
+
+fn summarize_swarm_spawn(args: &Value) -> Option<String> {
+    let workers = args.get("workers").and_then(Value::as_array)?;
+    if workers.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = workers
+        .iter()
+        .filter_map(|w| w.get("name").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let noun = if workers.len() == 1 {
+        "subagent"
+    } else {
+        "subagents"
+    };
+    if names.is_empty() {
+        Some(format!("Spawn {} {noun}", workers.len()))
+    } else {
+        Some(format!(
+            "Spawn {} {noun} ({})",
+            workers.len(),
+            names.join(", ")
+        ))
+    }
+}
+
+fn summarize_swarm_wait(args: &Value) -> Option<String> {
+    let timeout = args
+        .get("timeout_seconds")
+        .or_else(|| args.get("timeoutSeconds"))
+        .and_then(Value::as_u64);
+    match timeout {
+        Some(secs) => Some(format!("Wait for swarm updates ({secs}s)")),
+        None => Some("Wait for swarm updates".to_owned()),
+    }
+}
+
+fn summarize_swarm_post(args: &Value) -> Option<String> {
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .map(collapse_whitespace)
+        .filter(|s| !s.is_empty())?;
+    Some(format!("Post to swarm: {text}"))
+}
+
+fn summarize_swarm_read(args: &Value) -> Option<String> {
+    match args.get("since").and_then(Value::as_u64) {
+        Some(seq) if seq > 0 => Some(format!("Read swarm board after #{seq}")),
+        _ => Some("Read swarm board".to_owned()),
+    }
+}
+
+fn summarize_swarm_stop(args: &Value) -> Option<String> {
+    match args
+        .get("worker")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+    {
+        Some(name) => Some(format!("Stop swarm worker {name}")),
+        None => Some("Stop all swarm workers".to_owned()),
+    }
 }
 
 fn collect_paths(args: &Value) -> Vec<String> {
@@ -335,5 +582,109 @@ mod tests {
         assert_eq!(out.chars().count(), MAX_SUMMARY_CHARS);
         assert!(out.ends_with('…'));
         assert_eq!(summarize("mcp__minarbot__list_agents", Some("{}")), None);
+    }
+
+    #[test]
+    fn summarizes_delegate_and_wait_task() -> std::result::Result<(), String> {
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__delegate_task",
+                Some(r#"{"agent":"Sora","task":"Workspace folder: /home/iqbal/.gemini/antigravity/demo\nWrite product brief in brief.md"}"#)
+            )
+            .as_deref(),
+            Some("Sora · Write product brief in brief.md")
+        );
+        assert_eq!(
+            summarize(
+                "delegate_task",
+                Some(r#"{"agent":"8f3a1b2c-1234-4567-89ab-0123456789ab","task":"Delegate: Workspace folder: /tmp/work. Build hero section"}"#)
+            )
+            .as_deref(),
+            Some("Build hero section")
+        );
+        assert_eq!(
+            clean_task_text(
+                "Workspace folder (exact path): /home/iqbal/demo\nWrite Aurora Studio brief.md"
+            ),
+            "Write Aurora Studio brief.md"
+        );
+
+        let mut ctx = StepContext::default();
+        ctx.agents
+            .insert("8f3a1b2c-1234-4567-89ab-0123456789ab".into(), "Sora".into());
+        ctx.tasks
+            .insert("64dbdd1e-1234-4567-89ab-0123456789ab".into(), "Sora".into());
+        assert_eq!(
+            summarize_with_context(
+                "mcp__minarbot__delegate_task",
+                Some(r#"{"agent":"8f3a1b2c-1234-4567-89ab-0123456789ab","task":"Write brief.md"}"#),
+                &ctx
+            )
+            .as_deref(),
+            Some("Sora · Write brief.md")
+        );
+        assert_eq!(
+            summarize_with_context(
+                "mcp__minarbot__wait_task",
+                Some(r#"{"taskId":"64dbdd1e-1234-4567-89ab-0123456789ab","timeoutSeconds":30}"#),
+                &ctx
+            )
+            .as_deref(),
+            Some("Wait for Sora (30s)")
+        );
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__wait_task",
+                Some(r#"{"taskId":"64dbdd1e-1234-4567-89ab-0123456789ab","timeoutSeconds":30}"#)
+            )
+            .as_deref(),
+            Some("Waiting up to 30s")
+        );
+        assert_eq!(
+            summarize(
+                "wait_task",
+                Some(r#"{"taskId":"64dbdd1e-1234-4567-89ab-0123456789ab"}"#)
+            )
+            .as_deref(),
+            Some("Waiting for delegated tasks")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn summarizes_swarm_tools() -> std::result::Result<(), String> {
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__swarm_spawn",
+                Some(r#"{"workers":[{"name":"design-tokens","brief":"tokens"},{"name":"app-js","brief":"js"}]}"#)
+            )
+            .as_deref(),
+            Some("Spawn 2 subagents (design-tokens, app-js)")
+        );
+        assert_eq!(
+            summarize("swarm_wait", Some(r#"{"since":3,"timeout_seconds":60}"#)).as_deref(),
+            Some("Wait for swarm updates (60s)")
+        );
+        assert_eq!(
+            summarize(
+                "swarm_post",
+                Some(r#"{"text":"@coordinator [done] Built tokens.css"}"#)
+            )
+            .as_deref(),
+            Some("Post to swarm: @coordinator [done] Built tokens.css")
+        );
+        assert_eq!(
+            summarize("swarm_read", Some(r#"{"since":4}"#)).as_deref(),
+            Some("Read swarm board after #4")
+        );
+        assert_eq!(
+            summarize("swarm_stop", Some(r#"{"worker":"design-tokens"}"#)).as_deref(),
+            Some("Stop swarm worker design-tokens")
+        );
+        assert_eq!(
+            summarize("swarm_stop", Some(r#"{"worker":"all"}"#)).as_deref(),
+            Some("Stop all swarm workers")
+        );
+        Ok(())
     }
 }

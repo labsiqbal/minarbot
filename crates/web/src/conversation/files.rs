@@ -1,7 +1,9 @@
+mod preview;
+
 use super::transfer::{copy_panel_file, download_workspace};
 use super::*;
+use preview::{html_preview, inline, is_html};
 use results::{Kind, ResultTarget};
-use serde_json::json;
 
 #[derive(Clone, PartialEq, Deserialize)]
 pub(super) struct Context {
@@ -33,10 +35,10 @@ pub(super) struct PanelFile {
 }
 
 #[derive(Clone, PartialEq)]
-struct Preview {
-    path: String,
-    name: String,
-    transcribe: bool,
+pub(super) struct Preview {
+    pub path: String,
+    pub name: String,
+    pub transcribe: bool,
 }
 
 pub(super) fn url(path: &str, pairs: &[(&str, &str)]) -> String {
@@ -51,11 +53,6 @@ pub(super) fn url(path: &str, pairs: &[(&str, &str)]) -> String {
         "{path}{sep}{}",
         params.to_string().as_string().unwrap_or_default()
     )
-}
-
-fn is_html(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.ends_with(".html") || name.ends_with(".htm")
 }
 
 pub(super) fn empty(title: &'static str) -> impl IntoView {
@@ -142,13 +139,13 @@ pub(super) fn panel(
     git: RwSignal<Option<Result<super::changes::Status, String>>>,
     page: RwSignal<Option<Result<Vec<PanelFile>, String>>>,
     refresh: RwSignal<u32>,
+    remembered: RwSignal<Option<Preview>>,
 ) -> impl IntoView {
     let earlier = RwSignal::new(Vec::<PanelFile>::new());
     let removed = RwSignal::new(Vec::<String>::new());
     let more = RwSignal::new(true);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
-    let selected = RwSignal::new(None::<Preview>);
     let opener = StoredValue::new_local(None::<web_sys::HtmlElement>);
     let copies = RwSignal::new(HashMap::<String, String>::new());
     let icons = use_context::<Icons>().unwrap_or_default();
@@ -158,6 +155,17 @@ pub(super) fn panel(
                 .as_ref()
                 .and_then(|value| value.as_ref().ok())
                 .is_some_and(|value| value.workspace.is_some())
+        })
+    });
+    let workspace_name = Signal::derive(move || {
+        context.with(|value| {
+            value
+                .as_ref()
+                .and_then(|value| value.as_ref().ok())
+                .and_then(|value| value.workspace.as_ref())
+                .and_then(|workspace| workspace["name"].as_str())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
         })
     });
     let has_preview = move || {
@@ -215,14 +223,26 @@ pub(super) fn panel(
                 .active_element()
                 .and_then(|node| node.dyn_into().ok()),
         );
-        if file.transcribe || file.path.contains('?') {
+        if file.transcribe {
             results::clear(chat);
-            selected.set(Some(file));
+            remembered.set(Some(file));
         } else {
-            selected.set(None);
-            results::open(chat, ResultTarget::file(file.path, file.name));
+            let persisted = results::open(
+                chat,
+                ResultTarget::file(file.path.clone(), file.name.clone()),
+            );
+            if !persisted {
+                results::clear(chat);
+            }
+            remembered.set(Some(file));
         }
     });
+    // Re-sync `?result=` when returning to the Files tab with a remembered file.
+    if chat.result.get_untracked().is_none() {
+        if let Some(file) = remembered.get_untracked().filter(|file| !file.transcribe) {
+            let _ = results::open(chat, ResultTarget::file(file.path, file.name));
+        }
+    }
     let active = Memo::new(move |_| {
         chat.result
             .with(|target| {
@@ -235,10 +255,10 @@ pub(super) fn panel(
                         transcribe: false,
                     })
             })
-            .or_else(|| selected.get())
+            .or_else(|| remembered.get())
     });
     let close = Callback::new(move |()| {
-        selected.set(None);
+        remembered.set(None);
         chat.select_tab("files");
         request_animation_frame(move || {
             if let Some(node) = opener
@@ -281,7 +301,7 @@ pub(super) fn panel(
                         on:click=load_more>"Earlier files"</button>
                 </section>
                 <Show when=move || has_workspace.get()>
-                    {workspace(format!("{}/panel/workspace", chat.base()), None, Some(open))}
+                    {workspace(format!("{}/panel/workspace", chat.base()), None, Some(open), Some(workspace_name))}
                 </Show>
             </div>
         </div>
@@ -517,318 +537,6 @@ fn row(
     }
 }
 
-#[derive(Clone, PartialEq, Deserialize)]
-struct Metadata {
-    name: String,
-    image: bool,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct TextPage {
-    text: String,
-    digest: Option<String>,
-    next_offset: Option<u64>,
-}
-
-fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
-    let path = StoredValue::new(file.path.clone());
-    let title = NodeRef::<leptos::html::Span>::new();
-    request_animation_frame(move || {
-        if let Some(title) = title.get_untracked() {
-            let _ = title.focus();
-        }
-    });
-    let metadata = RwSignal::new(None::<Result<Metadata, String>>);
-    let refresh = RwSignal::new(0_u32);
-    let workspace = file.path.contains("/workspace/file?");
-    let extension = file.name.to_ascii_lowercase();
-    let hint = Metadata {
-        name: file.name.clone(),
-        image: [".png", ".jpg", ".jpeg", ".webp"]
-            .iter()
-            .any(|suffix| extension.ends_with(suffix)),
-    };
-    if !workspace && !file.transcribe {
-        watch(
-            move || url(&path.get_value(), &[("metadata", "1")]),
-            refresh,
-            metadata,
-        );
-    }
-    let preview = Memo::new(move |_| metadata.get().unwrap_or_else(|| Ok(hint.clone())));
-    let original = file
-        .path
-        .replace("/workspace/file?", "/workspace/download?");
-    let name = StoredValue::new(file.name);
-    let label = move || {
-        metadata.with(|value| {
-            value
-                .as_ref()
-                .and_then(|value| value.as_ref().ok())
-                .map_or_else(|| name.get_value(), |value| value.name.clone())
-        })
-    };
-    let icons = use_context::<Icons>().unwrap_or_default();
-    view! {
-        <div><section class="k-section">
-            <div class="k-section__head">
-                <h2 class="k-section__title"><span class="right-panel__preview-head">
-                    <button type="button" class="k-icon-btn" aria-label="Close file" title="Back to files" on:click=move |_| close.run(())>
-                        <span class="appearance-icon" inner_html=icons.back></span></button>
-                    <span node_ref=title tabindex="-1" class="right-panel__path">{label}</span>
-                </span></h2>
-                <div class="k-section__actions"><a href=original download=label class="k-icon-btn" aria-label="Download original"
-                    title="Download original. Preview removes scripts, forms, links and external resources."><span class="appearance-icon" inner_html=icons.download></span></a></div>
-            </div>
-            {if file.transcribe {
-                transcribe(path.get_value().replace("/panel/files/", "/files/")).into_any()
-            } else {
-                (move || match preview.get() {
-                    Err(error) => retry(error, refresh).into_any(),
-                    Ok(meta) if meta.image => image_preview(path.get_value(), meta.name).into_any(),
-                    Ok(meta) if is_html(&meta.name) => html_preview(path.get_value(), meta.name).into_any(),
-                    Ok(meta) => text_preview(path.get_value(), meta.name).into_any(),
-                }).into_any()
-            }}
-        </section></div>
-    }
-}
-
-fn image_preview(path: String, name: String) -> impl IntoView {
-    let refresh = RwSignal::new(0_u32);
-    let failed = RwSignal::new(false);
-    let path = url(&path, &[("preview", "image")]);
-    view! {
-        {move || {
-            refresh.track();
-            failed.set(false);
-            view! { <img class="right-panel__image" src=path.clone() alt=name.clone() on:error=move |_| failed.set(true) /> }
-        }}
-        {move || failed.get().then(|| retry("Image preview could not load. Download the original file.".into(), refresh))}
-    }
-}
-
-fn html_preview(path: String, name: String) -> impl IntoView {
-    let data = RwSignal::new(None::<Result<Value, String>>);
-    let refresh = RwSignal::new(0_u32);
-    let request = url(&path, &[("preview", "html")]);
-    let render = url(&path, &[("preview", "render")]);
-    watch(move || request.clone(), refresh, data);
-    let label = format!("Preview {name}");
-    view! { <div class="k-stack bs-root"><section class="k-stack" aria-label=label>
-        {move || match data.get() {
-            Some(Ok(_)) => view! { <iframe title=format!("Visual preview {name}") sandbox="" referrerpolicy="no-referrer"
-                class="right-panel__preview conversation-html-preview" src=render.clone()></iframe> }.into_any(),
-            Some(Err(message)) => retry(message, refresh).into_any(),
-            None => view! { <p role="status">"Loading preview..."</p> }.into_any(),
-        }}
-    </section></div> }
-}
-
-fn text_preview(path: String, name: String) -> impl IntoView {
-    let first = RwSignal::new(None::<Result<TextPage, String>>);
-    let continuation = RwSignal::new(None::<TextPage>);
-    let refresh = RwSignal::new(0_u32);
-    let busy = RwSignal::new(false);
-    let error = RwSignal::new(String::new());
-    let endpoint = StoredValue::new(url(&path, &[("preview", "text")]));
-    watch(move || endpoint.get_value(), refresh, first);
-    Effect::new(move |_| {
-        first.track();
-        continuation.set(None);
-        error.set(String::new());
-    });
-    let more = move |_| {
-        if busy.get_untracked() {
-            return;
-        }
-        let previous = continuation
-            .get_untracked()
-            .or_else(|| first.get_untracked().and_then(Result::ok));
-        let Some(previous) = previous else {
-            return;
-        };
-        let Some((offset, digest)) = previous.next_offset.zip(previous.digest.as_deref()) else {
-            return;
-        };
-        let url = url(
-            &endpoint.get_value(),
-            &[("offset", &offset.to_string()), ("digest", digest)],
-        );
-        let current = first.get_untracked();
-        error.set(String::new());
-        busy.set(true);
-        leptos::task::spawn_local(async move {
-            let response = get::<TextPage>(&url).await;
-            if busy.is_disposed() {
-                return;
-            }
-            if first.get_untracked() == current {
-                match response {
-                    Ok(mut page) => {
-                        page.text.insert_str(0, &previous.text);
-                        continuation.set(Some(page));
-                    }
-                    Err(reason) => error.set(reason.message),
-                }
-            }
-            busy.set(false);
-        });
-    };
-    let markdown = [".md", ".mdown"]
-        .iter()
-        .any(|ext| name.to_ascii_lowercase().ends_with(ext));
-    let pdf = name.to_ascii_lowercase().ends_with(".pdf");
-    let scope = path.split("/files/").next().unwrap_or_default().to_owned();
-    view! {
-        {move || match first.get() {
-            Some(Ok(page)) => {
-                let text = continuation.get().unwrap_or(page).text;
-                if markdown { super::body(text, scope.clone()).into_any() }
-                else { view! {
-                    {pdf.then(|| view! { <p class="k-field__hint">"Extracted PDF text. Layout, images and scanned pages are not included."</p> })}
-                    <pre class="k-code conversation-preview-code" role="region" tabindex="0" aria-label=format!("Contents of {name}")>{if text.is_empty() { "(Empty file)".into() } else { text }}</pre>
-                }.into_any() }
-            }
-            Some(Err(message)) => retry(message, refresh).into_any(),
-            None => loading("Loading preview...").into_any(),
-        }}
-        <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy on:click=more
-            hidden=move || continuation.get().or_else(|| first.get().and_then(Result::ok)).is_none_or(|page| page.next_offset.is_none())>"Load more text"</button>
-    }
-}
-
-fn transcribe(path: String) -> impl IntoView {
-    let open = RwSignal::new(false);
-    view! {
-        <details class="k-collapsible conversation-disclosure" on:toggle=move |event| {
-            if let Some(details) = event.target().and_then(|target| target.dyn_into::<web_sys::HtmlDetailsElement>().ok()) { open.set(details.open()); }
-        }>
-            <summary class="k-collapsible__trigger">"Transcribe"</summary>
-            {move || open.get().then(|| transcription_controls(path.clone()))}
-        </details>
-    }
-}
-
-fn transcription_controls(path: String) -> impl IntoView {
-    let data = RwSignal::new(None::<Result<Value, String>>);
-    let refresh = RwSignal::new(0_u32);
-    let busy = RwSignal::new(false);
-    let consent = RwSignal::new(false);
-    let error = RwSignal::new(String::new());
-    let base = StoredValue::new(path);
-    let endpoint = StoredValue::new(format!("{}?transcription=1", base.get_value()));
-    watch(move || endpoint.get_value(), refresh, data);
-    let command = move |cancel: bool| {
-        if busy.get_untracked() {
-            return;
-        }
-        let Some(Ok(info)) = data.get_untracked() else {
-            return;
-        };
-        let operation = &info["operation"];
-        let state = operation["status"].as_str();
-        let payload = if cancel {
-            let Some(id) = operation["id"]
-                .as_str()
-                .filter(|_| state == Some("pending"))
-            else {
-                return;
-            };
-            json!({"action":"cancel","id":id})
-        } else {
-            if !consent.get_untracked()
-                || !info["format"].is_string()
-                || !operation.is_null() && !matches!(state, Some("uncertain" | "cancelled"))
-            {
-                return;
-            }
-            let Some(provider) = info["provider"]["id"].as_str() else {
-                return;
-            };
-            let Some(id) = uuid() else {
-                return;
-            };
-            let mut payload = json!({"id":id,"provider":provider,"consent":true});
-            if let Some(prior) = operation["id"].as_str() {
-                payload["retryOf"] = json!(prior);
-            }
-            payload
-        };
-        let endpoint = endpoint.get_value();
-        consent.set(false);
-        error.set(String::new());
-        busy.set(true);
-        leptos::task::spawn_local(async move {
-            match post::<Value>(&endpoint, &payload.to_string()).await {
-                Ok(operation) => {
-                    let mut info = info;
-                    info["operation"] = operation;
-                    data.try_set(Some(Ok(info)));
-                }
-                Err(_) => {
-                    data.try_set(None);
-                    error.try_set(if cancel { "Cancellation is unconfirmed. Reload status before trying again." }
-                        else { "Delivery is unconfirmed. Reload status; do not resend until status is known." }.into());
-                }
-            }
-            busy.try_set(false);
-        });
-    };
-    let reload = move |_| {
-        consent.set(false);
-        error.set(String::new());
-        refresh.update(|n| *n = n.wrapping_add(1));
-    };
-    view! { <section class="k-stack bs-root set4-transcription">
-        <div class="set4-transcription__head"><span class="k-field__hint">"File transcription"</span>
-            <button type="button" class="k-btn k-btn--sm k-btn--ghost" disabled=busy on:click=reload>"Reload transcription status"</button></div>
-        <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
-        {move || match data.get() {
-            None if error.with(String::is_empty) => loading("Loading transcription...").into_any(),
-            None => ().into_any(),
-            Some(Err(error)) => retry(error, refresh).into_any(),
-            Some(Ok(value)) => {
-                let operation = &value["operation"];
-                let status = operation["status"].as_str();
-                let waiting = status == Some("pending");
-                let ready = value["provider"]["id"].is_string() && value["format"].is_string() && (operation.is_null() || matches!(status, Some("uncertain" | "cancelled")));
-                let provider = value["provider"]["origin"].as_str().unwrap_or_default();
-                let model = value["provider"]["model"].as_str().unwrap_or_default();
-                let video = matches!(value["format"].as_str(), Some("mp4" | "webm"));
-                let download = operation["result"]["id"].as_str().zip(operation["result"]["name"].as_str()).filter(|(id, _)| protocol::id(id)).and_then(|(id, name)| {
-                    let path = base.get_value();
-                    Some((format!("{}/{id}", path.rsplit_once('/')?.0), name.to_owned()))
-                });
-                let notice = match status {
-                    Some("pending") => Some("Processing. Closing keeps transcription running."),
-                    Some("cancelled") => Some("Cancelled in Minarbot. Provider may still process or bill this request. New attempts may incur another charge."),
-                    Some("uncertain") => Some("The previous result is uncertain. Check the provider before retrying. A new request may incur another charge."),
-                    _ => None,
-                };
-                view! {
-                    {value["provider"].is_null().then(|| view! { <p class="k-field__hint">"Transcription unavailable. No provider configured."</p> })}
-                    {value["format"].is_null().then(|| view! { <p class="k-field__hint">"Unsupported file. WAV, MP3, FLAC, OGG, WebM or M4A/MP4, up to 10 MiB."</p> })}
-                    {video.then(|| view! { <p class="k-field__hint">"Whole file is sent, including any video. Provider must support its format and codec."</p> })}
-                    {notice.map(|notice| view! { <p role="status">{notice}</p> })}
-                    {waiting.then(|| view! { <button class="k-btn k-btn--sm k-btn--secondary" type="button" disabled=busy on:click=move |_| command(true)>"Cancel transcription"</button> })}
-                    {download.map(|(href, name)| view! { <a class="k-link" href=href download=name>"Download transcript"</a> })}
-                    {ready.then(|| view! {
-                        <p class="k-field__hint">{format!("{provider} · {model} · Cost unknown")}</p>
-                        <label class="k-inline"><input type="checkbox" disabled=busy prop:checked=consent on:change=move |event| consent.set(event_target_checked(&event)) />
-                            {format!("Send this file to {provider}{}{}.", if video { " (including any video)" } else { "" },
-                                if operation.is_null() { "" } else { " and accept a possible additional charge" })}
-                        </label>
-                        <button type="button" class="k-btn k-btn--sm k-btn--primary" disabled=move || busy.get() || !consent.get()
-                            on:click=move |_| command(false)>"Transcribe"</button>
-                    })}
-                }.into_any()
-            }
-        }}
-    </section> }
-}
-
 #[derive(Clone, Default, PartialEq)]
 struct Location {
     path: String,
@@ -869,7 +577,7 @@ pub(super) fn workspace_page(chat: Chat, agent: String, name: String) -> impl In
         });
     });
     view! { <main class="chat page-view bs-root"><div class="page-scroll"><div class="page legacy">
-        {workspace(chat.api(&format!("/api/agents/{agent}/workspace")), Some((name, close)), None)}
+        {workspace(chat.api(&format!("/api/agents/{agent}/workspace")), Some((name, close)), None, None)}
     </div></div></main> }
 }
 
@@ -877,6 +585,7 @@ fn workspace(
     base: String,
     full: Option<(String, Callback<()>)>,
     open: Option<Callback<Preview>>,
+    workspace_name: Option<Signal<Option<String>>>,
 ) -> impl IntoView {
     let base = StoredValue::new(base);
     let history = RwSignal::new(vec![Location::default()]);
@@ -943,7 +652,14 @@ fn workspace(
                     on:click=move |_| history.update(|items| { if items.len() > 1 { items.pop(); } })>
                     <span class="workspace-previous-icon" inner_html=entry_icons.with_value(|icons| icons.next.clone())></span>"Previous"</button> })}
                 <button type="button" class="k-btn k-btn--md k-btn--ghost" on:click=move |_| history.set(vec![Location::default()])>
-                    <span class="appearance-icon" inner_html=folder></span>{if full_view { "Root directory" } else { "Workspace" }}
+                    <span class="appearance-icon" inner_html=folder></span>
+                    {move || if full_view {
+                        "Root directory".to_owned()
+                    } else {
+                        workspace_name
+                            .and_then(|name| name.get())
+                            .unwrap_or_else(|| "Workspace".to_owned())
+                    }}
                 </button>
                 {move || if full_view { ().into_any() } else {
                     let path = location.with(|item| item.path.clone());
@@ -999,7 +715,7 @@ fn workspace(
                             }).collect::<Vec<_>>();
                             let next = page.next_after.map(|after| Location { after: Some(after), ..current.clone() });
                             view! {
-                                {if rows.is_empty() { view! { <div class="k-empty"><span class="k-empty__icon" inner_html=icons.folder></span><div class="k-empty__title">"Directory is empty on this page."</div></div> }.into_any() }
+                                {if rows.is_empty() { view! { <div class="k-empty"><span class="k-empty__icon" inner_html=icons.folder></span><div class="k-empty__title">"This folder is empty."</div></div> }.into_any() }
                                 else { view! { <div class="k-card">{rows}</div> }.into_any() }}
                                 {next.map(|next| pager("Next entries", entry_icons, move || history.update(|items| items.push(next.clone()))))}
                             }.into_any()

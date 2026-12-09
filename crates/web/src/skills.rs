@@ -1,13 +1,12 @@
 use crate::{
     api,
     connection_ui::*,
-    settings_recovery::{Command, Journal, Recovery, UUID},
+    settings_recovery::{Command, Journal, Recovery},
     skill_import::{self, Importer},
 };
 use leptos::{prelude::*, task::spawn_local};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 
 const SKILLS: &str = "/api/skills";
 const PACKS: &str = "/api/skill-packs";
@@ -68,70 +67,6 @@ struct Binding {
     pack: Option<String>,
 }
 
-fn u53(value: &Value, min: u64) -> bool {
-    value
-        .as_u64()
-        .is_some_and(|value| (min..(1 << 53)).contains(&value))
-}
-fn text_field(value: &Value, max: usize) -> bool {
-    value
-        .as_str()
-        .is_some_and(|value| !value.trim().is_empty() && value.encode_utf16().count() <= max)
-}
-
-fn valid(command: &Command, pack: bool) -> bool {
-    let kind = if pack { "skill-packs" } else { "skills" };
-    let fields = if command.path.starts_with("/api/agents/") {
-        if !u53(&command.body["version"], 1)
-            || !command.body["enabled"].is_boolean()
-            || command
-                .body
-                .get("remove")
-                .is_some_and(|remove| remove != true || command.body["enabled"] != false)
-        {
-            return false;
-        }
-        &["revision", "version", "enabled", "remove"][..]
-    } else if pack {
-        let mut ids = BTreeSet::new();
-        if !text_field(&command.body["name"], 80)
-            || !command.body["members"].as_array().is_some_and(|members| {
-                (1..=64).contains(&members.len())
-                    && members.iter().all(|member| {
-                        let Some(id) = member["skill"].as_str() else {
-                            return false;
-                        };
-                        ids.insert(id.to_lowercase())
-                            && js_sys::RegExp::new(&format!("^{UUID}$"), "i").test(id)
-                            && u53(&member["version"], 1)
-                            && member.as_object().is_some_and(|member| member.len() == 2)
-                    })
-            })
-        {
-            return false;
-        }
-        &["revision", "name", "members"][..]
-    } else if let Some(files) = command.body.get("files") {
-        if crate::skill_files::parse_files(files).is_err() {
-            return false;
-        }
-        &["revision", "files"][..]
-    } else {
-        if !text_field(&command.body["name"], 80)
-            || !text_field(&command.body["description"], 1024)
-            || !text_field(&command.body["content"], 16000)
-        {
-            return false;
-        }
-        &["revision", "name", "description", "content"][..]
-    };
-    u53(&command.body["revision"], 0)
-        && command.valid(
-            &format!("^/api/({kind}(/{UUID})?|agents/{UUID}/{kind}/{UUID})$"),
-            fields,
-        )
-}
-
 #[derive(Clone, Copy)]
 struct Library {
     pack: bool,
@@ -147,6 +82,7 @@ struct Library {
     binding: Query<Option<Binding>>,
     working: RwSignal<bool>,
     import_busy: RwSignal<bool>,
+    search: RwSignal<String>,
     error: RwSignal<String>,
     confirm: Confirm,
     journal: Journal,
@@ -198,15 +134,16 @@ impl Library {
             version: RwSignal::new("1".into()),
             working: RwSignal::new(false),
             import_busy: RwSignal::new(false),
+            search: RwSignal::new(String::new()),
             error: RwSignal::new(String::new()),
             confirm: Confirm::new(None),
             journal: if pack {
                 Journal::new("minarbot:pack-command", 4 * 1024 * 1024, |command| {
-                    valid(command, true)
+                    skill_import::valid_command(command, true)
                 })
             } else {
                 Journal::new("minarbot:skill-command", 4 * 1024 * 1024, |command| {
-                    valid(command, false)
+                    skill_import::valid_command(command, false)
                 })
             },
         };
@@ -300,7 +237,12 @@ impl Library {
             row.name = parsed["name"].as_str().unwrap_or_default().into();
             row.description = parsed["description"].as_str().unwrap_or_default().into();
             row.content = parsed["content"].as_str().unwrap_or_default().into();
-            row.files = parsed.get("files").cloned();
+            let files = parsed.get("files");
+            row.files = if row.id.is_empty() && skill_import::is_single_skill_md(files) {
+                None
+            } else {
+                files.cloned()
+            };
             self.version.set(row.revision.max(1).to_string());
             self.editor.set(Some(row));
         }));
@@ -334,6 +276,22 @@ impl Library {
         let body = if self.pack {
             json!({ "revision": row.latest, "name": row.name, "members": row.members })
         } else if let Some(files) = row.files {
+            let files = if skill_import::is_single_skill_md(Some(&files)) {
+                match skill_import::rebuild_skill_md_files(
+                    &files,
+                    &row.name,
+                    &row.description,
+                    &row.content,
+                ) {
+                    Ok(rebuilt) => rebuilt,
+                    Err(message) => {
+                        self.error.set(message);
+                        return;
+                    }
+                }
+            } else {
+                files
+            };
             json!({ "revision": row.latest, "files": files })
         } else {
             json!({ "revision": row.latest, "name": row.name, "description": row.description, "content": row.content })
@@ -407,8 +365,6 @@ impl Library {
             [
                 self.error.get(),
                 self.journal.error.get(),
-                self.page.error.get(),
-                self.installed.error.get(),
                 self.binding.error.get(),
             ]
             .into_iter()
@@ -493,12 +449,44 @@ fn asset_list(state: Library) -> impl IntoView {
         state.page.reload.run(());
         request_animation_frame(crate::settings::focus_heading);
     });
+    let filtered = Memo::new(move |_| {
+        let query = state.search.get().trim().to_lowercase();
+        state.page.data.with(|page| {
+            page.as_ref().map_or_else(Vec::new, |page| {
+                page.rows
+                    .iter()
+                    .filter(|row| {
+                        query.is_empty()
+                            || row.name.to_lowercase().contains(&query)
+                            || row.description.to_lowercase().contains(&query)
+                    })
+                    .cloned()
+                    .collect()
+            })
+        })
+    });
+    let has_rows = move || {
+        state
+            .page
+            .data
+            .with(|page| page.as_ref().is_some_and(|page| !page.rows.is_empty()))
+    };
+    let search_placeholder = if state.pack {
+        "Search packs..."
+    } else {
+        "Search skills..."
+    };
     view! {
         <ErrorNotice error=state.page.error.into() retry=reload label="Try again" />
+        <Show when=move || has_rows() || !state.search.with(String::is_empty)>
+            <input type="search" class="k-input" aria-label=search_placeholder placeholder=search_placeholder maxlength="80"
+                prop:value=state.search on:input=move |event| state.search.set(event_target_value(&event)) />
+        </Show>
         <Show when=move || state.page.data.with(Option::is_none) && state.page.error.with(String::is_empty)><Loading label=label /></Show>
         <Show when=move || state.page.data.with(|page| page.as_ref().is_some_and(|page| page.rows.is_empty()))><Empty title=empty icon=icon /></Show>
-        <Show when=move || state.page.data.with(|page| page.as_ref().is_some_and(|page| !page.rows.is_empty()))>
-            <div class="k-card"><For each=move || state.page.data.get().map_or_else(Vec::new, |page| page.rows)
+        <Show when=move || has_rows() && filtered.with(Vec::is_empty)><Empty title=if state.pack { "No matching packs" } else { "No matching skills" } icon=icon /></Show>
+        <Show when=move || !filtered.with(Vec::is_empty)>
+            <div class="k-card"><For each=move || filtered.get()
                 key=|row| (row.id.clone(),row.revision)
                 children=move |row| {
                     let id = StoredValue::new(row.id);
@@ -526,17 +514,27 @@ fn agent_select(state: Library, id: &'static str, label: &'static str) -> impl I
 
 fn installed(state: Library) -> impl IntoView {
     let reload = UiAction::new(move |()| state.installed.reload.run(()));
+    let search = RwSignal::new(String::new());
     view! {
         <Section title="Agent" actions=Box::new(move || view! {
             <Show when=move || !agent_options(false).is_empty()>{agent_select(state, "installed-agent", "Agent")}</Show>
         }.into_any())>
             <Show when=move || state.agent.with(String::is_empty) fallback=move || view! {
                 <ErrorNotice error=state.installed.error.into() retry=reload label="Try again" />
+                <Show when=move || state.installed.data.with(|data| data.as_ref().is_some_and(|data| !data.items.is_empty())) || !search.with(String::is_empty)>
+                    <input type="search" class="k-input" aria-label="Search installed skills" placeholder="Search installed skills..." maxlength="80"
+                        prop:value=search on:input=move |event| search.set(event_target_value(&event)) />
+                </Show>
                 {move || match state.installed.data.get() {
                     None if state.installed.error.with(String::is_empty) => view! { <Loading count=2 label="Loading installed skills..." /> }.into_any(),
                     None => ().into_any(),
                     Some(data) if data.items.is_empty() => view! { <Empty title="No installed skills" icon="book" /> }.into_any(),
-                    Some(data) => view! { <div class="k-card">{data.items.into_iter().map(|row| installation_row(state, row)).collect_view()}</div> }.into_any(),
+                    Some(data) => {
+                        let query = search.get().trim().to_lowercase();
+                        let items: Vec<_> = data.items.into_iter().filter(|row| query.is_empty() || row.name.to_lowercase().contains(&query)).collect();
+                        if items.is_empty() { view! { <Empty title="No matching skills" icon="book" /> }.into_any() }
+                        else { view! { <div class="k-card">{items.into_iter().map(|row| installation_row(state, row)).collect_view()}</div> }.into_any() }
+                    }
                 }}
                 <Pager cursor=state.install_cursor next=Signal::derive(move || state.installed.data.get().and_then(|data| data.next_after))
                     previous_label="Installation previous" next_label="Installation next" refresh=reload disabled=move || state.locked() />
@@ -637,7 +635,7 @@ fn editor(state: Library, asset: Asset) -> impl IntoView {
         "New skill".into()
     };
     let existing = !asset.id.is_empty();
-    let files = asset.files.is_some();
+    let folder_locked = skill_import::is_folder_locked(asset.files.as_ref());
     let revision = asset.revision;
     let latest = asset.latest;
     let id = StoredValue::new(asset.id);
@@ -672,13 +670,13 @@ fn editor(state: Library, asset: Asset) -> impl IntoView {
                 <Recovery journal=state.journal retry=state.retry() confirmation=state.confirm refresh=state.refresh_action() />
                 <fieldset class="k-fieldset" disabled=move || state.locked()>
                     <Field label="Name" name="skill-name">
-                        <input class="k-input" id="skill-name" name="name" required maxlength="80" readonly=files prop:value=text
+                        <input class="k-input" id="skill-name" name="name" required maxlength="80" readonly=folder_locked prop:value=text
                             placeholder=(!state.pack).then_some("For example: meeting-summary")
                             on:input=move |event| state.editor.update(|row| if let Some(row) = row { row.name = event_target_value(&event); }) />
                     </Field>
-                    {if state.pack { pack_members(state).into_any() } else { skill_text(state, files).into_any() }}
+                    {if state.pack { pack_members(state).into_any() } else { skill_text(state, folder_locked).into_any() }}
                 </fieldset>
-                {files.then_some(move || state.editor.with(|row| row.as_ref().and_then(|row| row.files.clone())).map(|files| file_list(state, files)))}
+                {folder_locked.then_some(move || state.editor.with(|row| row.as_ref().and_then(|row| row.files.clone())).map(|files| skill_import::file_list(state.error, files)))}
                 {existing.then(|| view! {
                     <Section title="Version">
                         <div class="k-version">
@@ -742,28 +740,6 @@ fn skill_text(state: Library, files: bool) -> impl IntoView {
             <textarea class="k-input k-textarea skill-instructions" id="skill-content" name="content" required maxlength="16000" rows="10"
                 readonly=files prop:value=content on:input=move |event| state.editor.update(|row| if let Some(row) = row { row.content = event_target_value(&event); })></textarea>
         </Field>
-    }
-}
-
-fn file_list(state: Library, files: Value) -> impl IntoView {
-    let files = StoredValue::new(files);
-    let download = move |zip| {
-        if let Err(message) = files.with_value(|files| skill_import::download(files, zip)) {
-            state.error.set(message);
-        }
-    };
-    view! {
-        <Section title=files.with_value(|files| format!("{} files from folder", files.as_array().map_or(0, Vec::len))) actions=Box::new(move || view! {
-            <Button label="Export JSON" size="sm" variant="ghost" click=UiAction::new(move |()| download(false)) />
-            <Button label="Export ZIP" size="sm" variant="ghost" click=UiAction::new(move |()| download(true)) />
-        }.into_any())>
-            <div class="k-card k-file-list">{files.with_value(|files| files.as_array().into_iter().flatten().map(|file| {
-                let path = file["path"].as_str().unwrap_or_default().to_owned();
-                let content = if file["encoding"] == "base64" { view! { <p class="k-file__note">"Binary asset. Export ZIP to get the original file."</p> }.into_any() }
-                    else { view! { <pre class="k-file__content" tabindex="0" role="region" aria-label=format!("Contents of {path}")>{file["content"].as_str().unwrap_or_default().to_owned()}</pre> }.into_any() };
-                view! { <div class="k-file"><Disclosure title=path>{content}</Disclosure></div> }
-            }).collect_view())}</div>
-        </Section>
     }
 }
 
@@ -875,21 +851,28 @@ fn pack_binding(state: Library, existing: bool, name: String, version: u64) -> i
                 <div class="k-card">
                     {move || {
                         let binding = state.binding.data.get();
+                        let no_agent = state.agent.with(String::is_empty);
                         let active = binding.as_ref().and_then(|row| row.as_ref()).filter(|row| row.removed == 0)
                             .map(|row| (row.version, row.enabled != 0));
                         let disabled = move || state.locked() || state.agent.with(String::is_empty) || state.binding.busy.get() || state.binding.data.with(Option::is_none);
-                        let details = if let Some((version, enabled)) = active {
+                        let details = if no_agent {
+                            "No agents yet".into_any()
+                        } else if let Some((version, enabled)) = active {
                             view! { <Badge>{format!("Installed version {version}")}</Badge>
                                 <Badge>{if enabled { "Active" } else { "Inactive" }}</Badge> }.into_any()
-                        } else if binding.as_ref().is_none_or(Option::is_none) {
-                            view! { <span role="status">"Loading installation..."</span> }.into_any()
-                        } else { "Not installed".into_any() };
+                        } else if binding.is_none() {
+                            view! { <span role="status">"Loading installation…"</span> }.into_any()
+                        } else { "Not installed on any agent yet".into_any() };
                         let enabled = active.is_some_and(|(_, enabled)| enabled);
                         let show = active.is_some();
-                        let mut items = vec![MenuItem { label: format!("Install v{version}"), action: UiAction::new(move |()| state.bind(true, false)), disabled: Signal::derive(disabled), danger: false }];
+                        let install = UiAction::new(move |()| state.bind(true, false));
+                        let mut items = vec![MenuItem { label: format!("Install v{version}"), action: install, disabled: Signal::derive(disabled), danger: false }];
                         if show { items.push(MenuItem::new("Remove entire pack", UiAction::new(move |()| state.bind(false, true))).danger()); }
                         view! {
                             <Row title=name.get_value() meta=Box::new(move || details) trailing=Box::new(move || view! {
+                                {(!show && !no_agent && binding.is_some()).then(|| view! {
+                                    <Button label=format!("Install v{version}") variant="brand" size="sm" disabled=disabled click=install />
+                                })}
                                 {show.then(|| view! { <Switch label="Disable entire pack" checked=enabled disabled=move || disabled() || !enabled
                                     change=Callback::new(move |_| state.bind(false, false)) /> })}
                                 <Menu label="Pack installation actions" disabled=move || state.locked() items=items />

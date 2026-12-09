@@ -1,14 +1,14 @@
-/* ---------- window grid: sidebar 350 · chat · details 360 (screen 01) ---------- */
+/* ---------- window grid: sidebar 260 · chat · details 380 (resizable) ---------- */
 .app { display: flex; height: 100%; width: 100%; background: var(--color-bg-chrome); overflow: hidden; }
 
 .sidebar {
   position: relative; display: flex; flex-direction: column; flex-shrink: 0;
-  width: 350px; height: 100%;
+  width: var(--sidebar-width, 260px); height: 100%;
   background: var(--color-bg-sidebar); border-right: 0.5px solid var(--color-border-tertiary);
   transition: width 0.2s var(--ease-out);
 }
 .sidebar.is-collapsed { width: 88px; }
-.sidebar:not(.is-collapsed) { max-width: max(0px, calc(100% - 360px)); }
+.sidebar:not(.is-collapsed) { max-width: max(0px, calc(100% - 220px)); }
 .panel-resize-handle {
   position: absolute; z-index: 3; top: 0; width: 9px; height: 100%; padding: 0;
   border: 0; background: transparent; cursor: col-resize; touch-action: none;

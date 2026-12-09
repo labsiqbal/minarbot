@@ -178,17 +178,46 @@ fn push_root_entry(args: &mut Vec<String>, entry: &str) {
     }
 }
 
-pub fn wrap_command(
+fn bind_executable(
+    args: &mut Vec<String>,
+    exe: &Path,
+    ro_dirs: &[PathBuf],
+    bound: &mut Vec<PathBuf>,
+) -> Option<()> {
+    let inside_ro = |p: &Path, bound: &[PathBuf]| {
+        p.starts_with("/usr")
+            || ro_dirs.iter().any(|dir| p.starts_with(dir))
+            || bound.iter().any(|existing| existing == p)
+    };
+    let real = fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    if !inside_ro(&real, bound) {
+        let exe_str = real.to_str()?;
+        args.extend(["--ro-bind-try".into(), exe_str.into(), exe_str.into()]);
+        bound.push(real.clone());
+    }
+    // Never bind-mount a symlink over an already read-only directory (e.g.
+    // `~/.local/bin/claude -> ~/.local/share/claude/versions/...`): binding the
+    // canonical target above lets the existing symlink resolve cleanly without
+    // making bwrap fail with `Can't create file`.
+    if exe.is_absolute() && exe != real && !inside_ro(exe, bound) {
+        let orig_str = exe.to_str()?;
+        args.extend(["--ro-bind-try".into(), orig_str.into(), orig_str.into()]);
+        bound.push(exe.to_path_buf());
+    }
+    Some(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_wrap_args(
     executable: &Path,
     inner_args: &[String],
     workspace: &Path,
     writable: bool,
     sandbox_home: &Path,
     env: &HashMap<String, String>,
-) -> Option<(PathBuf, Vec<String>)> {
-    if !bwrap_available() {
-        return None;
-    }
+    host_home: Option<&Path>,
+    current_exe: Option<&Path>,
+) -> Option<Vec<String>> {
     let mut args = vec!["--die-with-parent".to_owned()];
     for root_dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
         push_root_entry(&mut args, root_dir);
@@ -218,8 +247,8 @@ pub fn wrap_command(
         "/tmp".into(),
     ]);
 
-    let host_home = std::env::home_dir().filter(|h| h.is_absolute() && h != Path::new("/"));
-    if let Some(home) = &host_home {
+    let mut ro_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = host_home.filter(|h| h.is_absolute() && *h != Path::new("/")) {
         if home.is_dir() {
             let h = home.to_str()?;
             args.extend(["--tmpfs".into(), h.into()]);
@@ -228,6 +257,7 @@ pub fn wrap_command(
                 if candidate.exists() {
                     if let Some(c) = candidate.to_str() {
                         args.extend(["--ro-bind-try".into(), c.into(), c.into()]);
+                        ro_dirs.push(candidate);
                     }
                 }
             }
@@ -239,18 +269,15 @@ pub fn wrap_command(
             let p = Path::new(dir);
             if p.exists() && p.is_absolute() {
                 args.extend(["--ro-bind-try".into(), dir.clone(), dir.clone()]);
+                ro_dirs.push(p.to_path_buf());
             }
         }
     }
 
-    let real_exe = fs::canonicalize(executable).unwrap_or_else(|_| executable.to_path_buf());
-    if !real_exe.starts_with("/usr") {
-        let exe_str = real_exe.to_str()?;
-        args.extend(["--ro-bind".into(), exe_str.into(), exe_str.into()]);
-    }
-    if executable.is_absolute() && executable != real_exe && !executable.starts_with("/usr") {
-        let orig_str = executable.to_str()?;
-        args.extend(["--ro-bind-try".into(), orig_str.into(), orig_str.into()]);
+    let mut bound = Vec::new();
+    bind_executable(&mut args, executable, &ro_dirs, &mut bound)?;
+    if let Some(server_exe) = current_exe {
+        bind_executable(&mut args, server_exe, &ro_dirs, &mut bound)?;
     }
 
     let sandbox_str = sandbox_home.to_str()?;
@@ -270,6 +297,32 @@ pub fn wrap_command(
     args.push(executable.to_str()?.to_owned());
     args.extend(inner_args.iter().cloned());
 
+    Some(args)
+}
+
+pub fn wrap_command(
+    executable: &Path,
+    inner_args: &[String],
+    workspace: &Path,
+    writable: bool,
+    sandbox_home: &Path,
+    env: &HashMap<String, String>,
+) -> Option<(PathBuf, Vec<String>)> {
+    if !bwrap_available() {
+        return None;
+    }
+    let host_home = std::env::home_dir();
+    let current_exe = std::env::current_exe().ok();
+    let args = build_wrap_args(
+        executable,
+        inner_args,
+        workspace,
+        writable,
+        sandbox_home,
+        env,
+        host_home.as_deref(),
+        current_exe.as_deref(),
+    )?;
     Some((PathBuf::from(BWRAP), args))
 }
 
@@ -309,6 +362,88 @@ mod tests {
         assert!(new_codex.starts_with(&isolated.path));
         assert!(new_codex.join("auth.json").is_file());
         assert!(!new_codex.join("AGENTS.md").exists());
+        let _ = fs::remove_dir_all(&temp);
+        Ok(())
+    }
+
+    #[test]
+    fn wrap_args_skips_symlink_mount_in_ro_bin_and_binds_current_exe(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let temp =
+            std::env::temp_dir().join(format!("minarbot-bwrap-test-{}", uuid::Uuid::new_v4()));
+        let fake_home = temp.join("home");
+        let local_bin = fake_home.join(".local/bin");
+        let version_dir = fake_home.join(".local/share/claude/versions");
+        let server_dir = fake_home.join(".local/share/minarbot/bin");
+        let workspace = temp.join("workspace");
+        let sandbox_home = temp.join("sandbox-home");
+        for dir in [
+            &local_bin,
+            &version_dir,
+            &server_dir,
+            &workspace,
+            &sandbox_home,
+        ] {
+            fs::create_dir_all(dir)?;
+        }
+        let target_cli = version_dir.join("2.1.99");
+        fs::write(&target_cli, "#!/bin/sh\necho sandbox-ok\n")?;
+        fs::set_permissions(&target_cli, fs::Permissions::from_mode(0o755))?;
+        let symlink_cli = local_bin.join("claude");
+        symlink(&target_cli, &symlink_cli)?;
+
+        let fake_server = server_dir.join("minarbot-server");
+        fs::write(&fake_server, "#!/bin/sh\necho mcp-ok\n")?;
+        fs::set_permissions(&fake_server, fs::Permissions::from_mode(0o755))?;
+
+        let args = build_wrap_args(
+            &symlink_cli,
+            &[],
+            &workspace,
+            true,
+            &sandbox_home,
+            &HashMap::new(),
+            Some(&fake_home),
+            Some(&fake_server),
+        )
+        .ok_or("expected wrap args")?;
+
+        let symlink_str = symlink_cli.to_string_lossy().into_owned();
+        let target_str = fs::canonicalize(&target_cli)?
+            .to_string_lossy()
+            .into_owned();
+        let server_str = fs::canonicalize(&fake_server)?
+            .to_string_lossy()
+            .into_owned();
+
+        // Must NOT bind-mount the symlink over the already read-only ~/.local/bin.
+        assert!(
+            !args
+                .windows(3)
+                .any(|w| (w[0] == "--ro-bind" || w[0] == "--ro-bind-try") && w[1] == symlink_str),
+            "unexpected bind over symlink inside ro dir: {args:?}"
+        );
+        // Must bind canonical target CLI and current_exe (minarbot-server).
+        assert!(args
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind-try" && w[1] == target_str && w[2] == target_str));
+        assert!(args
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind-try" && w[1] == server_str && w[2] == server_str));
+
+        // On Linux with bwrap available, verify actual execution succeeds with EXIT=0.
+        if bwrap_available() {
+            let output = Command::new(BWRAP).args(&args).output()?;
+            assert!(
+                output.status.success(),
+                "bwrap failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sandbox-ok");
+        }
+
         let _ = fs::remove_dir_all(&temp);
         Ok(())
     }

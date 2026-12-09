@@ -63,6 +63,7 @@ struct Active {
 pub struct Runtime {
     active: Arc<Mutex<HashMap<String, Active>>>,
     pub(crate) media: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    pub(crate) swarm: crate::swarm::Runtime,
     wake: Arc<Notify>,
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
@@ -73,6 +74,7 @@ impl Runtime {
         Ok(Self {
             active: Default::default(),
             media: Default::default(),
+            swarm: crate::swarm::Runtime::new(),
             wake: Default::default(),
             requested_pass: Default::default(),
             scheduled: Default::default(),
@@ -80,6 +82,7 @@ impl Runtime {
         })
     }
     pub(crate) fn cancel(&self, turn: &str) {
+        self.swarm.cancel_worker(turn);
         if let Ok(active) = self.active.lock() {
             if let Some(cancel) = active.get(turn) {
                 cancel.cancel.send_replace(true);
@@ -161,6 +164,7 @@ pub fn stop(state: &AppState) -> Result<()> {
             cancel.send_replace(true);
         }
     }
+    state.turns.swarm.stop_all();
     if let Ok(active) = state.turns.active.lock() {
         for cancel in active.values() {
             cancel.cancel.send_replace(true);
@@ -317,7 +321,7 @@ fn data_version(db: &Connection) -> Result<i64> {
 fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<String>> {
     let mut reserved = reserved.to_vec();
     let mut selected = Vec::new();
-    let queued = all(db, "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)", [])?;
+    let queued = all(db, "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)", [])?;
     let mut room_heads = HashMap::new();
     for row in queued {
         if reserved.len() >= capacity {
@@ -359,6 +363,7 @@ fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: Stri
     tokio::spawn(async move {
         let result = tokio::select! { result=execution::run(&task_state,&id) => result, _=receiver.changed()=>Err(error(409,"Turn stopped.")) };
         crate::harness::settle_process(&task_state, &id).await;
+        let cancelled = result.is_err();
         if let Err(failure) = result {
             if let Ok(db) = task_state.database.lock() {
                 if failure.message == "Turn stopped."
@@ -388,6 +393,7 @@ fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: Stri
                 let _=db.connection.execute("UPDATE provider_calls SET status=?,finished=? WHERE turn=? AND status='pending'",params![status,iso(&db.connection,task_state.config.now()).ok(),id]);
             }
         }
+        crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);
         if let Ok(mut active) = task_state.turns.active.lock() {
             active.remove(&id);
         }

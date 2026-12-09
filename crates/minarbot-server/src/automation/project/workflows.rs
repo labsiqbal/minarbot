@@ -461,43 +461,43 @@ pub(super) fn run_command(s: &Scope, path: &str, p: &[&str], v: &Value) -> Resul
                 .as_array()
                 .and_then(|a| a.iter().find(|n| n["id"] == run["cursor"]))
                 .ok_or_else(Failure::storage)?;
+            // Advance along the approval node's "yes" or "no" edge when
+            // configured; fail the workflow run only when rejected without a
+            // configured "no" branch.
+            let yes = v["accepted"] == true;
+            let no_target = n
+                .get("no")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let detail = if yes { "approved" } else { "rejected" };
+            let next_target = if yes {
+                Some(string(n, "yes"))
+            } else {
+                no_target
+            };
+            let step_status = if next_target.is_some() {
+                "done"
+            } else {
+                "failed"
+            };
+            let run_status = if next_target.is_some() {
+                "ready"
+            } else {
+                "failed"
+            };
+            let cursor = next_target.unwrap_or_else(|| string(&run, "cursor"));
+            let denial = if next_target.is_some() {
+                None
+            } else {
+                Some("Workflow approval denied.")
+            };
             s.db.execute(
                 "UPDATE workflow_steps SET status=?,detail=? WHERE run=? AND seq=?",
-                params![
-                    if v["accepted"] == true {
-                        "done"
-                    } else {
-                        "failed"
-                    },
-                    if v["accepted"] == true {
-                        "approved"
-                    } else {
-                        "rejected"
-                    },
-                    run_id,
-                    run["steps"].as_i64()
-                ],
+                params![step_status, detail, run_id, run["steps"].as_i64()],
             )?;
             s.db.execute(
                 "UPDATE workflow_runs SET status=?,cursor=?,error=?,revision=revision+1 WHERE id=?",
-                params![
-                    if v["accepted"] == true {
-                        "ready"
-                    } else {
-                        "failed"
-                    },
-                    if v["accepted"] == true {
-                        string(n, "yes")
-                    } else {
-                        string(&run, "cursor")
-                    },
-                    if v["accepted"] == true {
-                        None
-                    } else {
-                        Some("Workflow approval denied.")
-                    },
-                    run_id
-                ],
+                params![run_status, cursor, denial, run_id],
             )?;
         }
         "retry" => {

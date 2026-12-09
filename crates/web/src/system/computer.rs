@@ -29,7 +29,14 @@ impl Status {
     fn label(&self) -> String {
         match self.state {
             State::NoRuntime => "No container runtime".into(),
-            State::ImageMissing => "Image missing".into(),
+            State::ImageMissing => self
+                .runtime
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .map_or_else(
+                    || "Image missing".into(),
+                    |name| format!("{name} image missing"),
+                ),
             State::Downloading if self.runtime.is_none() => "Setting up Computer".into(),
             State::Downloading => "Downloading image".into(),
             State::Ready => self

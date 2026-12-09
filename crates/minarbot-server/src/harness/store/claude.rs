@@ -233,19 +233,7 @@ pub(super) async fn event(
     let workspace = &ctx.binding.directory;
     match string(value, "type") {
         "control_request" => control_request(ctx, process, value).await?,
-        "stream_event" => {
-            let event = &value["event"];
-            if event["type"] == "message_start" {
-                stream.claude_message = string(&event["message"], "id").into();
-            }
-            if event["type"] == "content_block_delta" && event["delta"]["type"] == "text_delta" {
-                let id = (!stream.claude_message.is_empty())
-                    .then(|| format!("{}:{}", stream.claude_message, event["index"]));
-                stream
-                    .snapshot
-                    .text(string(&event["delta"], "text"), id.as_deref(), false)?;
-            }
-        }
+        "stream_event" => stream_event(stream, &value["event"])?,
         "assistant" => assistant(stream, value)?,
         // Claude echoes each message it reads from stdin; steering waits for
         // the command it starts instead.
@@ -318,12 +306,21 @@ async fn control_request(
             .or(req.get("input"))
             .cloned()
             .unwrap_or(json!({}));
+        let worker_read_only = !binding.write
+            && state
+                .database
+                .lock()
+                .ok()
+                .and_then(|guard| {
+                    crate::swarm::is_worker_turn(&guard.connection, string(turn, "id")).ok()
+                })
+                .unwrap_or(false);
         let policy = claude_tool(
             name,
             &args,
             workspace,
             binding.write,
-            crate::platform::LINUX_SANDBOX,
+            crate::platform::LINUX_SANDBOX && !worker_read_only,
         );
         let allow = !judging
             && match policy {
@@ -345,6 +342,9 @@ async fn control_request(
         let reason = match policy {
             ClaudeTool::UseWorkspaceShell => CLAUDE_WORKSPACE_SHELL,
             _ if allow => "Allowed by Minarbot.",
+            _ if worker_read_only && name == "Bash" => {
+                "Read-only swarm workers cannot run shell commands; use Read, Glob, or Grep instead."
+            }
             _ => "Not allowed in Minarbot.",
         };
         if req["subtype"] == "can_use_tool" {
@@ -363,12 +363,89 @@ async fn control_request(
     Ok(())
 }
 
-/// Records the text and tool calls of a complete assistant message.
-fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
+/// Resets per-message Claude block tracking when a new assistant message starts.
+fn begin_claude_message(stream: &mut Stream, raw_id: &str) {
+    stream.claude_message = if raw_id.is_empty() {
+        stream.claude_message_seq += 1;
+        format!("claude-msg-{}", stream.claude_message_seq)
+    } else {
+        raw_id.to_owned()
+    };
+    stream.claude_text_indices.clear();
+    stream.claude_assistant_text = 0;
+}
+
+/// Maps a Claude stream `event["index"]` to the text-block ordinal within the
+/// current message so streamed deltas match per-block `assistant` events even
+/// when non-text blocks (like `thinking`) precede the text block.
+fn stream_text_ordinal(stream: &mut Stream, raw_index: i64) -> usize {
+    if let Some(pos) = stream
+        .claude_text_indices
+        .iter()
+        .position(|&idx| idx == raw_index)
+    {
+        pos
+    } else {
+        stream.claude_text_indices.push(raw_index);
+        stream.claude_text_indices.len() - 1
+    }
+}
+
+/// Handles one Claude `stream_event` payload.
+pub(super) fn stream_event(stream: &mut Stream, event: &Value) -> Result<()> {
+    match string(event, "type") {
+        "message_start" => {
+            begin_claude_message(stream, string(&event["message"], "id"));
+        }
+        "content_block_start" if event["content_block"]["type"] == "text" => {
+            if stream.claude_message.is_empty() {
+                begin_claude_message(stream, "");
+            }
+            if let Some(raw_index) = event["index"].as_i64() {
+                let _ = stream_text_ordinal(stream, raw_index);
+            }
+        }
+        "content_block_delta" if event["delta"]["type"] == "text_delta" => {
+            if stream.claude_message.is_empty() {
+                begin_claude_message(stream, "");
+            }
+            let raw_index = event["index"].as_i64().unwrap_or(0);
+            let ordinal = stream_text_ordinal(stream, raw_index);
+            let id = format!("{}:text-{ordinal}", stream.claude_message);
+            stream
+                .snapshot
+                .text(string(&event["delta"], "text"), Some(&id), false)?;
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+/// Records the text and tool calls of a complete or per-block assistant message.
+pub(super) fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
+    let raw_id = string(&value["message"], "id");
+    if !raw_id.is_empty() && raw_id != stream.claude_message {
+        begin_claude_message(stream, raw_id);
+    } else if stream.claude_message.is_empty() {
+        begin_claude_message(stream, "");
+    }
+    let msg_id = stream.claude_message.clone();
     if let Some(content) = value["message"]["content"].as_array() {
-        for (index, block) in content.iter().enumerate() {
+        let multi = content.len() > 1;
+        let mut local_text = 0usize;
+        for block in content {
             if block["type"] == "text" {
-                let id = format!("{}:{index}", string(&value["message"], "id"));
+                let ordinal = if multi {
+                    let pos = local_text;
+                    local_text += 1;
+                    stream.claude_assistant_text = stream.claude_assistant_text.max(local_text);
+                    pos
+                } else {
+                    let pos = stream.claude_assistant_text;
+                    stream.claude_assistant_text += 1;
+                    pos
+                };
+                let id = format!("{msg_id}:text-{ordinal}");
                 stream
                     .snapshot
                     .text(string(block, "text"), Some(&id), true)?;
@@ -392,7 +469,6 @@ fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
             }
         }
     }
-    stream.claude_message.clear();
     Ok(())
 }
 

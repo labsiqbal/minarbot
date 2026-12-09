@@ -371,7 +371,12 @@ pub(super) fn approval(
     } else if craft {
         "Craft Anything permission".into()
     } else if harness {
-        "Coding harness permission".into()
+        approval["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.to_ascii_lowercase().contains("coding harness"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| "Tool permission".into())
     } else {
         text("tool")
     };
@@ -380,7 +385,7 @@ pub(super) fn approval(
     } else if craft {
         "Craft Anything approval".into()
     } else if harness {
-        "Coding harness approval".into()
+        "Tool approval".into()
     } else {
         format!("Approval for {title}")
     };
@@ -487,7 +492,7 @@ pub(super) fn approval(
             {approval["command"].as_str().map(|command| code("Shell command".into(), command.to_owned()))}
             {if email { code("Email preview".into(), details).into_any() } else { view! {
                 <kit::Disclosure title=if harness { "Request details" } else { "All arguments" }>
-                    {code(if harness { "Harness request arguments".into() } else { format!("Arguments for {title}") }, details)}
+                    {code(if harness { "Tool request arguments".into() } else { format!("Arguments for {title}") }, details)}
                 </kit::Disclosure>
             }.into_any() }}
             {prefix.map(|prefix| view! { <kit::Disclosure title="Always allow scope">
@@ -519,6 +524,90 @@ pub(super) fn approval(
     }
 }
 
+pub(super) fn resolved_approvals_summary(cards: &[Value], harness: bool) -> String {
+    let total = cards.len();
+    let noun = if harness {
+        if total == 1 {
+            "permission"
+        } else {
+            "permissions"
+        }
+    } else if total == 1 {
+        "app approval"
+    } else {
+        "app approvals"
+    };
+    let mut allowed_once = 0usize;
+    let mut always_allowed = 0usize;
+    let mut denied = 0usize;
+    let mut expired = 0usize;
+    let mut revoked = 0usize;
+    for card in cards {
+        match (card["state"].as_str(), card["decision"].as_str()) {
+            (Some("expired"), _) => expired += 1,
+            (_, Some("revoked")) => revoked += 1,
+            (_, Some("deny")) => denied += 1,
+            (_, Some("always")) => always_allowed += 1,
+            _ => allowed_once += 1,
+        }
+    }
+    if allowed_once == total {
+        format!("{total} {noun} granted (Allowed once)")
+    } else if always_allowed == total {
+        format!("{total} {noun} granted (Always allowed)")
+    } else if allowed_once + always_allowed == total {
+        format!("{total} {noun} granted")
+    } else if denied == total {
+        format!("{total} {noun} denied (Not allowed)")
+    } else if expired == total {
+        format!("{total} {noun} expired")
+    } else if revoked == total {
+        format!("{total} {noun} revoked")
+    } else {
+        let mut parts = Vec::new();
+        let granted = allowed_once + always_allowed;
+        if granted > 0 {
+            parts.push(format!("{granted} allowed"));
+        }
+        if denied > 0 {
+            parts.push(format!("{denied} denied"));
+        }
+        if expired > 0 {
+            parts.push(format!("{expired} expired"));
+        }
+        if revoked > 0 {
+            parts.push(format!("{revoked} revoked"));
+        }
+        format!("{total} {noun} resolved ({})", parts.join(", "))
+    }
+}
+
+pub(super) fn resolved_approvals(
+    chat: Chat,
+    row: RwSignal<Turn>,
+    path: String,
+    cards: Vec<Value>,
+    harness: bool,
+) -> impl IntoView {
+    let summary = resolved_approvals_summary(&cards, harness);
+    let icons = use_context::<Icons>().unwrap_or_default();
+    view! {
+        <details class="approval-history-group k-collapsible conversation-disclosure bs-root">
+            <summary class="approval-history-group__summary k-collapsible__trigger" role="button">
+                <span class="approval-history-group__icon appearance-icon" inner_html=icons.shield></span>
+                <span class="approval-history-group__title">{summary}</span>
+                <span class="appearance-icon k-collapsible__chev" inner_html=icons.chevron></span>
+            </summary>
+            <div class="approval-history-group__list k-stack">
+                {cards
+                    .into_iter()
+                    .map(|card| approval(chat, row, path.clone(), card, harness))
+                    .collect_view()}
+            </div>
+        </details>
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +621,22 @@ mod tests {
         assert!(!answer.acknowledge_uncertain);
         assert!(!valid_answer("Two", &["One".into()]));
         Ok(())
+    }
+
+    #[test]
+    fn summarizes_resolved_approval_history_counts() {
+        let cards = vec![serde_json::json!({"state": "done", "decision": "allow"}); 18];
+        assert_eq!(
+            resolved_approvals_summary(&cards, true),
+            "18 permissions granted (Allowed once)"
+        );
+        let mixed = vec![
+            serde_json::json!({"state": "done", "decision": "allow"}),
+            serde_json::json!({"state": "done", "decision": "deny"}),
+        ];
+        assert_eq!(
+            resolved_approvals_summary(&mixed, true),
+            "2 permissions resolved (1 allowed, 1 denied)"
+        );
     }
 }

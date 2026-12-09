@@ -695,6 +695,7 @@ pub(super) async fn respond_secret(s: &AppState, body: &Value) -> Result<()> {
     }
     let _gate = s.computer.control_gate(agent)?.lock_owned().await;
     assert_enabled(s, agent)?;
+    let key = vault::load_key_async(s, true).await?;
     let wait = db(s, |c| {
         let wait = one(
             c,
@@ -710,7 +711,6 @@ pub(super) async fn respond_secret(s: &AppState, body: &Value) -> Result<()> {
             return Err(error(409, "Hand control back before filling this value."));
         }
         assert_recoverable(c, turn)?;
-        let key = vault::key(s, c, true)?;
         super::transaction(c, |c| {
             vault::store_requested(
                 c,

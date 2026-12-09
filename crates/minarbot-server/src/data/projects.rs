@@ -43,9 +43,26 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
     for member in &mut members {
         member["write"] = json!(member["write"] == 1);
     }
+    let mut threads = all(
+        db,
+        "SELECT t.id,t.agent,t.name,t.archived,p.folder,EXISTS(SELECT 1 FROM conversation_attention a WHERE a.thread=t.id) AS needs_you FROM local_project_threads p JOIN threads t ON t.id=p.thread WHERE p.project=? AND t.deleted=0 ORDER BY t.rowid DESC LIMIT 100",
+        [id],
+    )?;
+    if table(db, "swarm_workers")? {
+        let mut visible = Vec::with_capacity(threads.len());
+        for thread in threads {
+            if !crate::swarm::is_worker_thread(db, string(&thread, "id"))? {
+                visible.push(thread);
+            }
+        }
+        threads = visible;
+    }
+    for thread in &mut threads {
+        thread["archived"] = json!(thread["archived"] == 1);
+    }
     let latest=one(db,"SELECT CAST((julianday(max(created))-2440587.5)*86400000 AS INTEGER) AS created FROM turns WHERE channel IN(SELECT channel FROM local_project_sections WHERE project=?) OR thread IN(SELECT thread FROM local_project_threads WHERE project=?)",[id,id])?.and_then(|v|v["created"].as_i64()).unwrap_or(0);
     Ok(
-        json!({"id":id,"name":p["name"],"description":p["description"],"archived":p["archived"]==1,"allowInstallationApps":p["allow_installation_apps"]==1,"codegraphEnabled":true,"revision":p["revision"],"updated":p["updated"].as_i64().unwrap_or(0).max(latest),"folders":all(db,"SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid",[id])?.into_iter().map(|v|v["directory"].clone()).collect::<Vec<_>>(),"members":members,"channel":p["channel"],"sections":sections,"threads":all(db,"SELECT t.id,t.agent,t.name,p.folder,EXISTS(SELECT 1 FROM conversation_attention a WHERE a.thread=t.id) AS needs_you FROM local_project_threads p JOIN threads t ON t.id=p.thread WHERE p.project=? AND t.deleted=0 ORDER BY t.rowid DESC LIMIT 100",[id])?}),
+        json!({"id":id,"name":p["name"],"description":p["description"],"archived":p["archived"]==1,"allowInstallationApps":p["allow_installation_apps"]==1,"codegraphEnabled":true,"revision":p["revision"],"updated":p["updated"].as_i64().unwrap_or(0).max(latest),"folders":all(db,"SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid",[id])?.into_iter().map(|v|v["directory"].clone()).collect::<Vec<_>>(),"members":members,"channel":p["channel"],"sections":sections,"threads":threads}),
     )
 }
 fn fields(v: &Value, keys: &[&str]) -> Result<()> {
@@ -723,5 +740,37 @@ pub fn route(
             .ok_or_else(|| error(404, "Section not found.")),
         ["api", "projects", id, "sections", sid, "edit"] => section(state, db, id, Some(sid), v),
         _ => Err(error(400, "Invalid project parameters.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_read_returns_archived_flag_on_threads() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE local_projects(id TEXT PRIMARY KEY,name TEXT,description TEXT,archived INTEGER DEFAULT 0,deleted INTEGER DEFAULT 0,allow_installation_apps INTEGER DEFAULT 0,revision INTEGER DEFAULT 1,updated INTEGER DEFAULT 0,channel TEXT);
+             CREATE TABLE local_project_sections(project TEXT,channel TEXT,name TEXT,position INTEGER,archived INTEGER,revision INTEGER);
+             CREATE TABLE channels(id TEXT PRIMARY KEY,activity INTEGER DEFAULT 0,read_position INTEGER DEFAULT 0);
+             CREATE TABLE local_project_members(project TEXT,agent TEXT,write INTEGER);
+             CREATE TABLE local_project_folders(project TEXT,directory TEXT);
+             CREATE TABLE local_project_threads(thread TEXT PRIMARY KEY,project TEXT,folder TEXT);
+             CREATE TABLE threads(id TEXT PRIMARY KEY,agent TEXT,name TEXT,archived INTEGER DEFAULT 0,deleted INTEGER DEFAULT 0);
+             CREATE TABLE turns(id TEXT,channel TEXT,thread TEXT,created TEXT);
+             CREATE VIEW conversation_attention AS SELECT id AS thread, id AS channel FROM threads WHERE 0;
+             INSERT INTO local_projects(id,name,description,channel) VALUES('p1','Vela','','c1');
+             INSERT INTO threads VALUES('t-open','a','Open',0,0),('t-arch','a','Archived',1,0);
+             INSERT INTO local_project_threads VALUES('t-open','p1','/tmp/v'),('t-arch','p1','/tmp/v');",
+        )?;
+        let project = read(&db, "p1")?;
+        let threads = project["threads"].as_array().ok_or_else(Failure::storage)?;
+        assert_eq!(threads.len(), 2);
+        assert_eq!(threads[0]["id"], "t-arch");
+        assert_eq!(threads[0]["archived"], true);
+        assert_eq!(threads[1]["id"], "t-open");
+        assert_eq!(threads[1]["archived"], false);
+        Ok(())
     }
 }

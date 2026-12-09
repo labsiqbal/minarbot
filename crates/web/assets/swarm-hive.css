@@ -1,0 +1,316 @@
+/* Swarm Graph: Animated Flow Signals & Living Hive Honeycomb (CSP-safe: zero inline styles) */
+
+/* Active edge glow & travelling signal packet dots in Mentions, Hierarchy & Hive */
+.swarm-svg-edge.is-active path.swarm-svg-edge__glow,
+.swarm-hive-flow__glow {
+  stroke: color-mix(in srgb, var(--color-brand) 25%, transparent);
+  stroke-width: 6.2;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.swarm-svg-flow-halo {
+  fill: color-mix(in srgb, var(--color-brand) 30%, transparent);
+  pointer-events: none;
+}
+
+.swarm-svg-flow-dot {
+  fill: color-mix(in srgb, var(--color-brand) 16%, #ffffff);
+  stroke: var(--color-brand);
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+
+/* Distinct Sender (solid bright) vs @mentioned Recipient (dashed target) capsule borders */
+.swarm-svg-node.is-sender .swarm-svg-node__pill {
+  stroke: color-mix(in srgb, var(--color-brand) 78%, var(--color-text-primary));
+  stroke-width: 1.85;
+  opacity: 1;
+}
+
+.swarm-svg-node.is-mentioned:not(.is-sender) .swarm-svg-node__pill {
+  stroke: color-mix(in srgb, var(--color-text-primary) 68%, var(--color-brand));
+  stroke-width: 1.8;
+  opacity: 1;
+}
+
+.swarm-svg-node.is-mentioned:not(.is-sender) .swarm-svg-node__glow {
+  fill: color-mix(in srgb, var(--color-brand) 11%, transparent);
+  stroke: color-mix(in srgb, var(--color-text-primary) 30%, var(--color-brand));
+}
+
+/* Hive Honeycomb Hexagonal Cells */
+.swarm-svg-arrow.is-waiting {
+  fill: var(--color-warn);
+}
+
+.swarm-hive-hex__bg {
+  fill: color-mix(in srgb, var(--color-bg-elevated) 84%, var(--color-bg-pane));
+  stroke: var(--color-border-secondary);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  transition: stroke 160ms ease, fill 160ms ease;
+}
+
+.swarm-hive-hex__bg.is-center {
+  fill: color-mix(in srgb, var(--color-brand) 6.5%, var(--color-bg-elevated));
+  stroke: color-mix(in srgb, var(--color-brand) 38%, var(--color-border-secondary));
+  stroke-width: 1.45;
+}
+
+.swarm-hive-cell.is-active .swarm-hive-hex__bg {
+  fill: color-mix(in srgb, var(--color-brand) 4.5%, var(--color-bg-elevated));
+  stroke: color-mix(in srgb, var(--color-brand) 48%, var(--color-border-primary));
+}
+
+.swarm-hive-hex__progress {
+  stroke: var(--color-success);
+  stroke-width: 2.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transition: stroke-dasharray 220ms ease;
+}
+
+/* Center Coordinator & Work-Group Cell Typography */
+.swarm-hive-center__eyebrow {
+  fill: var(--color-text-tertiary);
+  font: 600 8.5px/1 var(--font-mono-stack);
+  letter-spacing: 0.09em;
+}
+
+.swarm-hive-center__title {
+  fill: var(--color-text-primary);
+  font: 650 12.5px/1 var(--font-stack, inherit);
+  letter-spacing: -0.01em;
+}
+
+.swarm-hive-center__sub {
+  fill: var(--color-text-secondary);
+  font: 600 10px/1 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-hive-center__sub.is-complete {
+  fill: var(--color-success);
+}
+
+.swarm-hive-cell__title {
+  fill: var(--color-text-primary);
+  font: 600 10.8px/1 var(--font-stack, inherit);
+  letter-spacing: -0.01em;
+}
+
+.swarm-hive-cell__count {
+  fill: var(--color-text-tertiary);
+  font: 600 9.5px/1 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-hive-cell__count.is-complete {
+  fill: var(--color-success);
+}
+
+/* Geometric Agent Orbs Inside Cells */
+.swarm-hive-orb {
+  cursor: pointer;
+}
+
+.swarm-hive-coord__outer {
+  fill: color-mix(in srgb, var(--color-brand) 10%, transparent);
+  stroke: color-mix(in srgb, var(--color-brand) 46%, var(--color-border-primary));
+  stroke-width: 1.3;
+  transition: stroke 150ms ease, stroke-width 150ms ease;
+}
+
+.swarm-hive-orb.is-sender .swarm-hive-coord__outer,
+.swarm-hive-orb.is-selected .swarm-hive-coord__outer {
+  stroke: var(--color-brand);
+  stroke-width: 1.85;
+}
+
+.swarm-hive-orb.is-mentioned:not(.is-sender) .swarm-hive-coord__outer {
+  stroke: color-mix(in srgb, var(--color-text-primary) 70%, var(--color-brand));
+  stroke-width: 1.8;
+}
+
+.swarm-hive-orb__halo {
+  fill: color-mix(in srgb, var(--color-brand) 22%, transparent);
+  animation: swarm-svg-halo 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.swarm-hive-orb.is-done .swarm-hive-orb__halo {
+  fill: color-mix(in srgb, var(--color-success) 18%, transparent);
+}
+
+.swarm-hive-orb.is-waiting .swarm-hive-orb__halo {
+  fill: color-mix(in srgb, var(--color-warn) 18%, transparent);
+}
+
+.swarm-hive-orb__active-ring {
+  fill: none;
+  stroke: var(--color-brand);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.swarm-hive-orb.is-mentioned:not(.is-sender) .swarm-hive-orb__active-ring {
+  stroke: color-mix(in srgb, var(--color-text-primary) 72%, var(--color-brand));
+}
+
+.swarm-hive-orb__badge {
+  fill: var(--color-bg-pane);
+  stroke: var(--color-border-primary);
+  stroke-width: 1.75;
+  transition: stroke 150ms ease, fill 150ms ease;
+}
+
+.swarm-hive-orb:hover .swarm-hive-orb__badge {
+  fill: var(--color-bg-elevated);
+}
+
+.swarm-hive-orb__badge.is-coord {
+  fill: var(--color-brand-soft);
+  stroke: var(--color-brand);
+  stroke-width: 1.7;
+}
+
+.swarm-hive-orb.is-lead:not(.is-coord) .swarm-hive-orb__badge {
+  fill: color-mix(in srgb, var(--color-brand) 8%, var(--color-bg-pane));
+}
+
+.swarm-hive-orb.is-working .swarm-hive-orb__badge {
+  stroke: var(--color-brand);
+}
+
+.swarm-hive-orb.is-done .swarm-hive-orb__badge {
+  stroke: var(--color-success);
+}
+
+.swarm-hive-orb.is-waiting .swarm-hive-orb__badge {
+  stroke: var(--color-warn);
+}
+
+.swarm-hive-orb.is-failed .swarm-hive-orb__badge {
+  stroke: var(--color-danger);
+}
+
+.swarm-hive-orb.is-unspawned .swarm-hive-orb__badge,
+.swarm-hive-orb.is-stopped .swarm-hive-orb__badge {
+  stroke: var(--color-border-secondary);
+  stroke-width: 1.25;
+  opacity: 0.52;
+}
+
+.swarm-hive-orb__mono {
+  fill: var(--color-text-primary);
+  font: 650 8.8px/1 var(--font-mono-stack);
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}
+
+.swarm-hive-orb__mono.is-coord {
+  fill: var(--color-brand-text);
+  font: 700 11.5px/1 var(--font-stack, inherit);
+}
+
+.swarm-hive-orb.is-unspawned .swarm-hive-orb__mono,
+.swarm-hive-orb.is-stopped .swarm-hive-orb__mono {
+  fill: var(--color-text-tertiary);
+  opacity: 0.62;
+}
+
+.swarm-hive-orb__label {
+  fill: var(--color-text-secondary);
+  font: 500 9.4px/1 var(--font-stack, inherit);
+  letter-spacing: -0.01em;
+  pointer-events: none;
+}
+
+.swarm-hive-orb.is-sender .swarm-hive-orb__label,
+.swarm-hive-orb.is-mentioned .swarm-hive-orb__label,
+.swarm-hive-orb.is-selected .swarm-hive-orb__label {
+  fill: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.swarm-hive-orb.is-unspawned .swarm-hive-orb__label {
+  fill: var(--color-text-tertiary);
+  opacity: 0.55;
+}
+
+.swarm-hive-overflow rect {
+  fill: var(--color-bg-pane);
+  stroke: var(--color-border-primary);
+  stroke-width: 1;
+}
+
+.swarm-hive-overflow text {
+  fill: var(--color-text-secondary);
+  font: 600 8.8px/1 var(--font-mono-stack);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Inter-Agent Hive Flow Curves */
+.swarm-hive-flow.is-dimmed {
+  opacity: 0.18;
+}
+
+.swarm-hive-flow__line.is-sent {
+  stroke: var(--color-brand);
+  stroke-width: 2.05;
+}
+
+.swarm-hive-flow__line.is-waiting {
+  stroke: var(--color-warn);
+  stroke-width: 1.5;
+  opacity: 0.88;
+}
+
+/* Hive Legend Swatches & Upgraded Bottom #seq Event Card */
+.swarm-legend-line.is-done {
+  border-top: 2.2px solid var(--color-success);
+}
+
+.swarm-legend-line.is-sent {
+  border-top: 2px solid var(--color-brand);
+}
+
+.swarm-legend-line.is-waiting {
+  border-top: 1.8px dashed var(--color-warn);
+}
+
+.swarm-net-event__targets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.swarm-net-event__arrow {
+  color: var(--color-text-tertiary);
+}
+
+.swarm-net-event__body {
+  max-height: 120px;
+  overflow-y: auto;
+  padding-inline-end: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swarm-svg-flow-halo {
+    display: none;
+  }
+  .swarm-hive-orb__halo {
+    animation: none;
+  }
+  .swarm-hive-hex__bg,
+  .swarm-hive-hex__progress,
+  .swarm-hive-coord__outer,
+  .swarm-hive-orb__badge {
+    transition: none;
+  }
+}

@@ -5,6 +5,7 @@ use minimap_preview::preview_text;
 #[derive(Clone, Default, PartialEq)]
 struct Metrics {
     width: i32,
+    compact: bool,
     current: usize,
     at_end: bool,
     visible: Vec<bool>,
@@ -71,12 +72,14 @@ pub(super) fn minimap(
                 - content.get_bounding_client_rect().width())
                 / 2.0;
             let range = viewport.scroll_height() - viewport.client_height();
+            let width = if gutter >= 64.0 && range > 1 {
+                (gutter as i32 - 12).clamp(8, 40)
+            } else {
+                0
+            };
             let mut next = Metrics {
-                width: if gutter >= 64.0 && range > 1 {
-                    (gutter as i32 - 12).clamp(8, 40)
-                } else {
-                    0
-                },
+                width,
+                compact: width == 0 && range > 1 && bounds.width() >= 480.0,
                 at_end: range - viewport.scroll_top() <= 1,
                 ..Metrics::default()
             };
@@ -171,6 +174,8 @@ pub(super) fn minimap(
         })
     };
     let visible = move || ids.with(Vec::len) >= 2 && metrics.with(|metrics| metrics.width > 0);
+    let compact_visible =
+        move || ids.with(Vec::len) >= 2 && metrics.with(|metrics| metrics.width == 0 && metrics.compact);
     let preview = Memo::new(move |_| {
         let index = active.get()?;
         let id = ids.with(|ids| ids.get(index).cloned())?;
@@ -217,6 +222,8 @@ pub(super) fn minimap(
         })
     });
     let icons = use_context::<Icons>().unwrap_or_default();
+    let compact_up = icons.up.clone();
+    let compact_down = icons.chevron.clone();
     view! {
         <Show when=visible>
             <div class="timeline-minimap" data-persistent-gutter="true" data-testid="timeline-minimap" node_ref=rail>
@@ -282,6 +289,20 @@ pub(super) fn minimap(
                         disabled=move || metrics.with(|value| value.at_end || value.current + 1 >= ids.with(Vec::len))
                         on:click=move |_| select(metrics.with_untracked(|value| value.current + 1))><span class="appearance-icon" inner_html=icons.chevron.clone()></span></button>
                 </div>
+            </div>
+        </Show>
+        <Show when=compact_visible>
+            <div class="timeline-minimap timeline-minimap--compact" data-testid="timeline-minimap" role="group" aria-label="Turn navigation">
+                <button type="button" class="k-icon-btn timeline-minimap__previous" aria-label="Previous turn" title="Previous turn"
+                    disabled=move || metrics.with(|value| value.current == 0)
+                    on:click=move |_| select(metrics.with_untracked(|value| value.current.saturating_sub(1)))>
+                    <span class="appearance-icon" inner_html=compact_up.clone()></span>
+                </button>
+                <button type="button" class="k-icon-btn timeline-minimap__next" aria-label="Next turn" title="Next turn"
+                    disabled=move || metrics.with(|value| value.at_end || value.current + 1 >= ids.with(Vec::len))
+                    on:click=move |_| select(metrics.with_untracked(|value| value.current + 1))>
+                    <span class="appearance-icon" inner_html=compact_down.clone()></span>
+                </button>
             </div>
         </Show>
     }

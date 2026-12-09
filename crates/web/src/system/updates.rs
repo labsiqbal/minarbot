@@ -1,6 +1,8 @@
 #[path = "updates_semver.rs"]
 mod updates_semver;
-use updates_semver::{newer, reconnecting, terminal, valid_id};
+use updates_semver::{
+    label, newer, reconnecting, terminal, valid_id, Download, Release, Source, Version,
+};
 
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 #[cfg(feature = "workspace")]
@@ -16,63 +18,6 @@ use wasm_bindgen::JsValue;
 const RUN_KEY: &str = "minarbot:update-everything";
 const LOCAL_KEY: &str = "minarbot:update";
 const TIMEOUT: f64 = 15.0 * 60_000.0;
-
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-enum Source {
-    #[serde(rename = "GitHub")]
-    Github,
-    #[serde(rename = "Local feed")]
-    Feed,
-}
-
-impl Source {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Github => "GitHub",
-            Self::Feed => "Local feed",
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct Release {
-    id: String,
-    version: String,
-    notes: String,
-    created: String,
-    commit: String,
-    source: Option<Source>,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-struct Version {
-    version: String,
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Download {
-    source: Option<Source>,
-    bytes_transferred: Option<u64>,
-    total_bytes: Option<u64>,
-}
-
-impl Download {
-    fn label(&self) -> String {
-        let percent = self
-            .total_bytes
-            .filter(|total| *total > 0)
-            .map_or(0, |total| {
-                (u128::from(self.bytes_transferred.unwrap_or_default()) * 100 / u128::from(total))
-                    .min(100)
-            });
-        if percent == 0 {
-            "Downloading".into()
-        } else {
-            format!("Downloading {percent}%")
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Deserialize)]
 struct Attempt {
@@ -123,6 +68,35 @@ struct Peer {
 #[derive(Clone, PartialEq, Deserialize)]
 struct Peers {
     machines: Vec<Peer>,
+}
+
+impl Status {
+    fn offers(&self) -> Vec<Release> {
+        let Some(primary) = &self.available else {
+            return Vec::new();
+        };
+        let other = if primary.source == Some(Source::Github) {
+            &self.feed
+        } else {
+            &self.github
+        };
+        std::iter::once(primary)
+            .chain(
+                other
+                    .iter()
+                    .filter(|offer| newer(&offer.version, &self.current.version)),
+            )
+            .cloned()
+            .collect()
+    }
+
+    fn feed(&self) -> Option<&Release> {
+        let local = self.feed.as_ref().or(self.available.as_ref());
+        self.github
+            .as_ref()
+            .filter(|github| local.is_none_or(|local| !newer(&local.version, &github.version)))
+            .or(local)
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -186,52 +160,8 @@ struct FanOut {
     machines: Vec<Receipt>,
 }
 
-fn label(status: &str) -> &str {
-    match status {
-        "waiting" => "Waiting",
-        "submitting" | "accepted" => "Preparing update",
-        "downloading" => "Downloading",
-        "uncertain" => "Checking status",
-        "reconnecting" => "Reconnecting",
-        "backing-up" => "Backing up workspace",
-        "starting" => "Restarting",
-        "verifying" => "Verifying server health",
-        "restoring" => "Restoring workspace snapshot",
-        "done" => "Updated",
-        "rolled-back" => "Rolled back",
-        "failed" => "Update failed",
-        "unconfirmed" => "Update unconfirmed",
-        _ => status,
-    }
-}
-
-impl Status {
-    fn offers(&self) -> Vec<Release> {
-        let Some(primary) = &self.available else {
-            return Vec::new();
-        };
-        let other = if primary.source == Some(Source::Github) {
-            &self.feed
-        } else {
-            &self.github
-        };
-        std::iter::once(primary)
-            .chain(
-                other
-                    .iter()
-                    .filter(|offer| newer(&offer.version, &self.current.version)),
-            )
-            .cloned()
-            .collect()
-    }
-    fn feed(&self) -> Option<&Release> {
-        let local = self.feed.as_ref().or(self.available.as_ref());
-        self.github
-            .as_ref()
-            .filter(|github| local.is_none_or(|local| !newer(&local.version, &github.version)))
-            .or(local)
-    }
-}
+#[derive(Clone, Copy)]
+pub(crate) struct IsNightly(pub Signal<bool>);
 
 impl Target {
     fn settled(&self) -> bool {
@@ -524,13 +454,6 @@ pub(crate) fn panel() -> AnyView {
 }
 
 pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + Copy) {
-    let machines =
-        Query::<machines::Machines>::new(|| machines::PATH.into(), 5000, RwSignal::new(false));
-    let environment = Query::<machines::Environment>::new(
-        || machines::ENVIRONMENT.into(),
-        5000,
-        RwSignal::new(false),
-    );
     let (restored, legacy, storage_error) = match recovery() {
         Ok((run, legacy)) => (run, legacy, String::new()),
         Err(error) => (None, None, error),
@@ -544,39 +467,89 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
     let selected = RwSignal::new(Vec::<String>::new());
     let command_issue = RwSignal::new(String::new());
     let flight = RwSignal::new(false);
+    let attempt_active = RwSignal::new(false);
     let active = move || run.with(|run| run.as_ref().is_some_and(Run::active));
-    let urgent = move || {
-        active()
-            || opened.get()
-            || window()
-                .location()
-                .pathname()
-                .is_ok_and(|path| path.starts_with("/settings/"))
-    };
+    let urgent = move || active() || attempt_active.get();
+    let shell_machines =
+        use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>();
+    let machines_disabled = RwSignal::new(shell_machines.is_some());
+    let machines = Query::<machines::Machines>::paced(
+        || machines::PATH.into(),
+        5000,
+        machines_disabled,
+        move || if urgent() { 5000 } else { 60_000 },
+    );
+    if let Some(shell_machines) = shell_machines {
+        Effect::new(move |_| match shell_machines.get() {
+            Some(Ok(list)) if list.machines.is_empty() => {
+                machines_disabled.set(true);
+                machines.fresh.set(true);
+                machines.error.set(String::new());
+                if machines
+                    .value
+                    .with_untracked(|cur| cur.as_ref().is_none_or(|m| !m.machines.is_empty()))
+                {
+                    machines.value.set(Some(machines::Machines {
+                        machines: Vec::new(),
+                    }));
+                }
+            }
+            Some(Ok(_)) => machines_disabled.set(false),
+            Some(Err(_)) | None => machines_disabled.set(true),
+        });
+    }
+    let env_disabled = RwSignal::new(false);
+    let environment = Query::<machines::Environment>::paced(
+        || machines::ENVIRONMENT.into(),
+        10_000,
+        env_disabled,
+        || 60_000,
+    );
+    Effect::new(move |_| {
+        if environment.value.with(Option::is_some) {
+            env_disabled.set(true);
+        }
+    });
     let state = Query::<Status>::paced(
         || "/api/updates".into(),
         1000,
         RwSignal::new(false),
-        move || if urgent() { 1000 } else { 15000 },
+        move || if urgent() { 1000 } else { 60_000 },
     );
     let peers_disabled = RwSignal::new(true);
     Effect::new(move |_| {
-        peers_disabled.set(
-            !urgent()
-                && run.with(Option::is_none)
-                && machines.value.with(|value| {
-                    value
-                        .as_ref()
-                        .is_none_or(|machines| machines.machines.is_empty())
-                }),
-        )
+        let empty = machines
+            .value
+            .with(|value| value.as_ref().is_none_or(|m| m.machines.is_empty()));
+        peers_disabled.set(empty && run.with(Option::is_none));
     });
     let peers = Query::<Peers>::paced(
         || "/api/updates/machines".into(),
         1000,
         peers_disabled,
-        move || if urgent() { 1000 } else { 5000 },
+        move || if urgent() { 1000 } else { 60_000 },
     );
+    Effect::new(move |_| {
+        let local_busy = state.value.with(|v| {
+            v.as_ref()
+                .and_then(|s| s.last_attempt.as_ref())
+                .is_some_and(|a| !terminal(&a.status))
+        });
+        let peer_busy = peers.value.with(|v| {
+            v.as_ref().is_some_and(|p| {
+                p.machines.iter().any(|peer| {
+                    peer.fan_out_attempt
+                        .as_ref()
+                        .is_some_and(|t| t.state == "transferring")
+                        || peer
+                            .last_attempt
+                            .as_ref()
+                            .is_some_and(|a| !terminal(&a.status))
+                })
+            })
+        });
+        attempt_active.set(local_busy || peer_busy);
+    });
     let is_reconnecting = move || {
         [state.error, machines.error, peers.error, command_issue]
             .iter()
@@ -899,6 +872,9 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
         selection.set(choice);
         opened.set(true);
         state.retry();
+        if !peers_disabled.get_untracked() {
+            peers.retry();
+        }
     };
     #[cfg(feature = "workspace")]
     let chosen = Memo::new(move |_| {
@@ -1106,11 +1082,14 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
                 let running = status.running_turns;
                 let commit = if status.current.id == "development" { "Development".into() } else { status.current.commit.chars().take(8).collect::<String>() };
                 let no_offer = offers.is_empty();
+                let is_nightly_channel = status.channel == "nightly";
+                let channel_label = if is_nightly_channel { "Nightly" } else { "Stable" };
+                let channel_tone = if is_nightly_channel { "brand" } else { "neutral" };
                 view! {
                   {status.github_error.clone().map(|error| view! { <Alert tone="warn">{error}</Alert> })}
                   <Section title="This device"><Card>
                     <Row leading=icons().monitor title=text("Current version") meta=content(move || commit.into_view())
-                      trailing=content(move || view! { {badge("neutral", status.current.version)} }) />
+                      trailing=content(move || view! { {badge(channel_tone, channel_label)} {badge("neutral", status.current.version)} }) />
                     {status.previous.filter(|_| status.launcher_available).map(|previous| view! {
                       <Row title=text("Previous version") trailing=content(move || view! { {badge("neutral", previous.version)} }) />
                     })}
@@ -1134,6 +1113,10 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
                     }).collect_view())}
                     {(status.launcher_available && no_offer).then(|| view! {
                       <Row title=text(if status.github_error.is_some() { "No updates available" } else { "Up to date" }) />
+                    })}
+                    {(!status.launcher_available).then(|| view! {
+                      <Row title=text("In-app updates unavailable")
+                        meta=content(|| "Managed outside minarbot-launcher (preview or source build).".into_view()) />
                     })}
                   </Card></Section>
                   {status.last_attempt.map(|attempt| {
@@ -1266,6 +1249,7 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
             .value
             .with(|v| v.as_ref().is_some_and(|s| s.channel == "nightly"))
     };
+    provide_context(IsNightly(Signal::derive(is_nightly)));
     (capsule_view, dialog, is_nightly)
 }
 
@@ -1313,6 +1297,22 @@ mod tests {
         assert_eq!(restored.rows[0].status, "done");
         assert!(newer("0.16.0", "0.16.0-beta"));
         assert!(!newer("0.16.0-beta2", "0.16.0-beta"));
+        Ok(())
+    }
+
+    #[test]
+    fn unmanaged_local_target_reports_launcher_unavailable() -> Result<(), String> {
+        let status: Status = serde_json::from_value(json!({
+            "channel": "nightly",
+            "current": { "id": "development", "version": "0.28.0", "notes": "", "created": "", "commit": "" },
+            "launcherAvailable": false,
+            "runningTurns": 0
+        }))
+        .map_err(|error| error.to_string())?;
+        let rows = targets(&status, &[], &[], "This device".into());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].skipped.as_deref(), Some("Launcher unavailable"));
+        assert!(status.offers().is_empty());
         Ok(())
     }
 }

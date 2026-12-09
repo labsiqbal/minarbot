@@ -3,6 +3,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -61,6 +62,8 @@ pub struct Options {
     pub test_keyring: Option<HashMap<String, String>>,
     #[serde(skip)]
     pub channel: minarbot_launcher::channel::Channel,
+    #[serde(skip)]
+    pub data_dir: Option<PathBuf>,
     #[serde(skip)]
     stored: Arc<Mutex<HashMap<String, String>>>,
 }
@@ -148,7 +151,20 @@ impl Options {
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
             return Err(unavailable(mail));
         }
-        crate::system_keyring::read(&self.service(name, mail)?, name).map_err(|_| unavailable(mail))
+        self.read_with_system(name, mail, crate::system_keyring::read)
+    }
+    pub(crate) fn read_with_system<F>(
+        &self,
+        name: &str,
+        mail: bool,
+        system_read: F,
+    ) -> Result<Option<String>>
+    where
+        F: FnOnce(&str, &str) -> keyring::Result<Option<String>>,
+    {
+        let service = self.service(name, mail)?;
+        crate::local_keyring::read_with(self.data_dir.as_deref(), &service, name, system_read)
+            .map_err(|_| unavailable(mail))
     }
     pub(crate) fn write(&self, name: &str, value: &str, mail: bool) -> Result<()> {
         if self.test_keyring.is_some() {
@@ -161,8 +177,27 @@ impl Options {
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
             return Err(unavailable(mail));
         }
-        crate::system_keyring::write(&self.service(name, mail)?, name, value)
-            .map_err(|_| unavailable(mail))
+        self.write_with_system(name, value, mail, crate::system_keyring::write)
+    }
+    pub(crate) fn write_with_system<F>(
+        &self,
+        name: &str,
+        value: &str,
+        mail: bool,
+        system_write: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(&str, &str, &str) -> keyring::Result<()>,
+    {
+        let service = self.service(name, mail)?;
+        crate::local_keyring::write_with(
+            self.data_dir.as_deref(),
+            &service,
+            name,
+            value,
+            system_write,
+        )
+        .map_err(|_| unavailable(mail))
     }
     pub(crate) fn key(&self, name: &str, mail: bool) -> Result<Vec<u8>> {
         let encoded = self.read(name, mail)?.ok_or_else(|| unavailable(mail))?;
@@ -255,6 +290,76 @@ mod tests {
             lost_write.err().map(|error| error.code),
             Some("keystore_unavailable")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn headless_local_keyring_fallback_persists_vault_and_sync_keys_across_reloads() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("minarbot-opts-kr-{}", uuid::Uuid::new_v4()));
+        let installation = uuid::Uuid::new_v4().to_string();
+        let vault_key_name = format!("vault-aead/{}", uuid::Uuid::new_v4());
+        let encoded_vault_key = B64.encode([42u8; 32]);
+        let locked_err = || {
+            keyring::Error::PlatformFailure(Box::new(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "headless system keyring unavailable",
+            )))
+        };
+
+        // First Options instance: system keyring fails, writes fall back to local keyring.
+        let first = Options {
+            installation_id: Some(installation.clone()),
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        assert_eq!(
+            first.read_with_system(&vault_key_name, false, |_, _| Err(locked_err()))?,
+            None
+        );
+        first.write_with_system(&vault_key_name, &encoded_vault_key, false, |_, _, _| {
+            Err(locked_err())
+        })?;
+        first.write_with_system("sync-hmac/v1", &B64.encode([7u8; 32]), false, |_, _, _| {
+            Err(locked_err())
+        })?;
+
+        // Fresh Options instance simulating a server restart: reads back from local keyring.
+        let reloaded = Options {
+            installation_id: Some(installation),
+            data_dir: Some(dir.clone()),
+            ..Options::default()
+        };
+        assert_eq!(
+            reloaded
+                .read_with_system(&vault_key_name, false, |_, _| Err(locked_err()))?
+                .as_deref(),
+            Some(encoded_vault_key.as_str())
+        );
+        assert_eq!(
+            reloaded
+                .read_with_system("sync-hmac/v1", false, |_, _| Ok(None))?
+                .as_deref(),
+            Some(B64.encode([7u8; 32]).as_str())
+        );
+
+        // When system keyring later succeeds on write, stale local fallback entry is cleared.
+        reloaded.write_with_system(&vault_key_name, &encoded_vault_key, false, |_, _, _| Ok(()))?;
+        assert_eq!(
+            reloaded.read_with_system(&vault_key_name, false, |_, _| Ok(None))?,
+            None
+        );
+
+        // Without a data_dir, system keyring failure still surfaces keystore_unavailable.
+        let without_dir = Options::default();
+        assert_eq!(
+            without_dir
+                .read_with_system(&vault_key_name, false, |_, _| Err(locked_err()))
+                .err()
+                .map(|error| error.code),
+            Some("keystore_unavailable")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }

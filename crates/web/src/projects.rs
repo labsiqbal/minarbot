@@ -8,10 +8,32 @@ use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod conversations;
 pub(crate) mod management;
 pub(crate) use management::Commands;
 
-#[derive(Clone, Deserialize)]
+fn bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Value::deserialize(deserializer)? {
+        Value::Bool(flag) => Ok(flag),
+        Value::Number(num) => Ok(num.as_i64().unwrap_or(0) != 0),
+        _ => Ok(false),
+    }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub(crate) struct CodegraphIndex {
+    #[serde(default)]
+    pub(crate) state: String,
+    #[serde(default)]
+    pub(crate) files: u64,
+    #[serde(default)]
+    pub(crate) errors: u64,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Project {
     pub(crate) id: String,
@@ -29,15 +51,17 @@ pub(crate) struct Project {
     pub(crate) threads: Vec<Thread>,
     #[serde(default)]
     allow_installation_apps: bool,
+    #[serde(default)]
+    codegraph_index: Option<CodegraphIndex>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 struct Member {
     agent: String,
     write: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 pub(crate) struct Section {
     pub id: String,
     pub name: String,
@@ -48,13 +72,21 @@ pub(crate) struct Section {
     pub activity: u64,
     #[serde(default)]
     pub read_position: u64,
+    #[serde(default, deserialize_with = "bool_or_int")]
+    pub needs_you: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 pub(crate) struct Thread {
     pub(crate) id: String,
     pub(crate) agent: String,
     pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) folder: Option<String>,
+    #[serde(default, deserialize_with = "bool_or_int")]
+    pub(crate) needs_you: bool,
+    #[serde(default, deserialize_with = "bool_or_int")]
+    pub(crate) archived: bool,
 }
 
 fn directory() -> impl Fn() -> Vec<shell::Agent> + Copy {
@@ -81,8 +113,16 @@ struct FolderEntry {
     path: String,
 }
 
-fn folder_browser(path: RwSignal<String>, open: RwSignal<bool>) -> impl IntoView {
+fn folder_browser(on_select: Callback<String>, open: RwSignal<bool>) -> impl IntoView {
     let listing = RwSignal::new(None::<Result<FolderListing, String>>);
+    let container = NodeRef::<leptos::html::Section>::new();
+    request_animation_frame(move || {
+        if let Some(el) = container.get_untracked() {
+            let options = web_sys::ScrollIntoViewOptions::new();
+            options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+            el.scroll_into_view_with_scroll_into_view_options(&options);
+        }
+    });
     let read = move |folder: Option<String>| {
         listing.set(None);
         leptos::task::spawn_local(async move {
@@ -99,14 +139,14 @@ fn folder_browser(path: RwSignal<String>, open: RwSignal<bool>) -> impl IntoView
     };
     read(None);
     view! {
-        <section class="project-browser" aria-label="Choose existing folder">
+        <section class="project-browser" node_ref=container aria-label="Choose existing folder">
             <div class="k-row-actions">
                 <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
                     on:click=move |_| read(listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).and_then(|data| data.parent.clone())))>"Parent folder"</button>
                 <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || listing.with(|value| !matches!(value, Some(Ok(data)) if data.parent.is_some()))
                     on:click=move |_| {
                         if let Some(folder) = listing.with_untracked(|value| value.as_ref().and_then(|value| value.as_ref().ok()).map(|data| data.path.clone())) {
-                            path.set(folder);
+                            on_select.run(folder);
                             open.set(false);
                         }
                     }>"Use this folder"</button>
@@ -310,7 +350,17 @@ fn overview(project: Project) -> impl IntoView {
             return;
         }
         let members = edit_members.get_untracked();
-        let folders = edit_folders.get_untracked();
+        let mut folders = edit_folders.get_untracked();
+        let pending_folder = folder_path.get_untracked();
+        let trimmed = pending_folder.trim();
+        if !trimmed.is_empty()
+            && folders.len() < 32
+            && !folders.iter().any(|existing| existing == trimmed)
+        {
+            folders.push(trimmed.to_owned());
+            edit_folders.set(folders.clone());
+            folder_path.set(String::new());
+        }
         let grant_write = project.with_value(|value| {
             members.iter().any(|member| {
                 member.write
@@ -352,10 +402,19 @@ fn overview(project: Project) -> impl IntoView {
             "sections" if !name.get_untracked().trim().is_empty() => {
                 run("sections", json!({ "name": name.get_untracked() }))
             }
-            "thread" if !member.get_untracked().is_empty() => run(
-                "thread",
-                json!({ "name": "Project conversation", "agent": member.get_untracked(), "folder": folder.get_untracked() }),
-            ),
+            "thread" if !member.get_untracked().is_empty() => {
+                let raw = name.get_untracked();
+                let title = raw.trim();
+                let title = if title.is_empty() {
+                    "New conversation"
+                } else {
+                    title
+                };
+                run(
+                    "thread",
+                    json!({ "name": title, "agent": member.get_untracked(), "folder": folder.get_untracked() }),
+                )
+            }
             _ => {}
         }
     };
@@ -454,16 +513,18 @@ fn overview(project: Project) -> impl IntoView {
                 }.into_any())>
             <form id="project-edit" class="k-stack" on:submit=save>
                 <section class="k-section">
-                    <label class="k-field"><span class="k-field__label">"Project name"</span><input class="k-input" required maxlength="80" prop:value=edit_name readonly=locked on:input=move |event| edit_name.set(event_target_value(&event)) /></label>
-                    <label class="k-field"><span class="k-field__label">"Description"</span><textarea class="k-input k-textarea" maxlength="2000" prop:value=edit_description readonly=locked on:input=move |event| edit_description.set(event_target_value(&event)) /></label>
+                    <label class="k-field" for="edit-project-name"><span class="k-field__label">"Project name"</span><input id="edit-project-name" name="name" class="k-input" required maxlength="80" prop:value=edit_name readonly=locked on:input=move |event| edit_name.set(event_target_value(&event)) /></label>
+                    <label class="k-field" for="edit-project-description"><span class="k-field__label">"Description"</span><textarea id="edit-project-description" name="description" class="k-input k-textarea" maxlength="2000" prop:value=edit_description readonly=locked on:input=move |event| edit_description.set(event_target_value(&event)) /></label>
                 </section>
                 <section class="k-section">
                     <div class="k-section__head"><h2 class="k-section__title">"Members"</h2></div>
                     <Show when=move || !edit_members.with(Vec::is_empty)>
                         <div class="k-card">{move || edit_members.get().into_iter().map(|member| {
+                            let agent_id = member.agent.clone();
                             let agent = StoredValue::new(member.agent);
                             let profile = agents().into_iter().find(|row| agent.with_value(|id| id == &row.id));
                             let name = profile.as_ref().map_or_else(|| "Agent".to_owned(), |row| row.name.clone());
+                            let select_id = format!("edit-project-access-{agent_id}");
                             view! {
                                 <div class="k-row">
                                     <div class="k-row__main">
@@ -472,14 +533,14 @@ fn overview(project: Project) -> impl IntoView {
                                     </div>
                                     <div class="k-row__trailing">
                                         <span class="connection-select">
-                                            <select class="k-input k-select" aria-label=format!("Access for {name}") disabled=locked
+                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}") disabled=locked
                                                 on:change=move |event| edit_members.update(|members| {
                                                     if let Some(member) = members.iter_mut().find(|entry| agent.with_value(|id| id == &entry.agent)) {
                                                         member.write = event_target_value(&event) == "write";
                                                     }
                                                 })>
                                                 <option selected=!member.write value="read">"Read only"</option>
-                                                <option selected=member.write value="write">"Read and write"</option>
+                                                <option selected=member.write value="write">"Can edit"</option>
                                             </select>
                                             <span class="k-select__chev"><ui::Icon name="chevron-down" /></span>
                                         </span>
@@ -494,7 +555,7 @@ fn overview(project: Project) -> impl IntoView {
                         <Select name="edit-project-member" label="Add project member" value=Signal::stored(String::new()) options=addable disabled=Signal::derive(locked)
                             change=Callback::new(move |agent: String| if !agent.is_empty() { edit_members.update(|members| members.push(Member { agent, write: true })); }) />
                     </Show>
-                    <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Read and write: can modify files."</p>
+                    <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."</p>
                 </section>
                 <section class="k-section">
                     <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2></div>
@@ -511,15 +572,32 @@ fn overview(project: Project) -> impl IntoView {
                             }
                         }).collect_view()}</div>
                     </Show>
-                    <label class="k-field"><span class="k-field__label">"Add existing folder"</span>
-                        <input class="k-input" placeholder="/home/you/work/project" prop:value=folder_path readonly=locked on:input=move |event| folder_path.set(event_target_value(&event)) /></label>
+                    <label class="k-field" for="edit-project-folder-path"><span class="k-field__label">"Add existing folder"</span>
+                        <input id="edit-project-folder-path" name="folder_path" class="k-input" placeholder="/home/you/work/project" prop:value=folder_path readonly=locked on:input=move |event| folder_path.set(event_target_value(&event)) /></label>
                     <div class="k-row-actions">
-                        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || locked() || folder_path.with(String::is_empty) || edit_folders.with(|folders| folders.len() >= 32)
-                            on:click=move |_| { let path = folder_path.get_untracked(); edit_folders.update(|folders| { if !folders.contains(&path) { folders.push(path); } }); folder_path.set(String::new()); }><ui::Icon name="plus" />"Add folder"</button>
+                        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=move || locked() || folder_path.with(|path| path.trim().is_empty()) || edit_folders.with(|folders| folders.len() >= 32)
+                            on:click=move |_| {
+                                let path = folder_path.get_untracked();
+                                let trimmed = path.trim().to_owned();
+                                if !trimmed.is_empty() {
+                                    edit_folders.update(|folders| { if !folders.contains(&trimmed) && folders.len() < 32 { folders.push(trimmed); } });
+                                }
+                                folder_path.set(String::new());
+                            }><ui::Icon name="plus" />"Add folder"</button>
                         <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| browsing.set(true)>"Browse folders"</button>
                     </div>
                     <Show when=move || browsing.get()>
-                        {folder_browser(folder_path, browsing)}
+                        {folder_browser(Callback::new(move |picked: String| {
+                            let trimmed = picked.trim().to_owned();
+                            if !trimmed.is_empty() {
+                                edit_folders.update(|folders| {
+                                    if !folders.contains(&trimmed) && folders.len() < 32 {
+                                        folders.push(trimmed);
+                                    }
+                                });
+                            }
+                            folder_path.set(String::new());
+                        }), browsing)}
                     </Show>
                 </section>
             </form>
@@ -542,8 +620,25 @@ fn overview(project: Project) -> impl IntoView {
             </section>
             <section class="k-section">
                 <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2>
-                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| edit(true)>
-                        <crate::connection_ui::Icon name="plus" />"Add folder"</button></div>
+                    <div class="k-section__actions">
+                        {project.with_value(|project| project.codegraph_index.as_ref().map(|idx| {
+                            let (tone, label) = if idx.errors > 0 {
+                                ("is-danger", format!("CodeGraph: {} errors", idx.errors))
+                            } else if idx.state == "ready" {
+                                let unit = if idx.files == 1 { "file" } else { "files" };
+                                ("is-success", format!("CodeGraph: Ready ({} {unit})", idx.files))
+                            } else if idx.state == "indexing" || idx.state == "running" {
+                                ("is-warn", "CodeGraph: Indexing…".to_owned())
+                            } else {
+                                ("is-neutral", format!("CodeGraph: {}", if idx.state.is_empty() { "Idle" } else { &idx.state }))
+                            };
+                            let tip = format!("CodeGraph index state: {}, {} files indexed, {} errors", idx.state, idx.files, idx.errors);
+                            view! { <span class=format!("k-badge {tone}") title=tip>{label}</span> }
+                        }))}
+                        <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| edit(true)>
+                            <crate::connection_ui::Icon name="plus" />"Add folder"</button>
+                    </div>
+                </div>
                 {project.with_value(|project| if project.folders.is_empty() {
                     view! { <p class="k-field__hint">"No folders"</p> }.into_any()
                 } else {
@@ -565,34 +660,24 @@ fn overview(project: Project) -> impl IntoView {
                         <span class="k-row__title">{section.name.clone()}</span>
                         {section.archived.then(|| view! { <span class="k-row__meta">"Archived"</span> })}
                     </span><span class="k-row__chev" inner_html=chevron.get_value()></span></a>
-                    {section.archived.then(|| view! {
-                        <div class="project-section__actions">{management::section_menu(commands, project.clone(), section.clone())}</div>
-                    })}
+                    <div class="project-section__actions">{management::section_menu(commands, project.clone(), section.clone())}</div>
                     </div>
                 }).collect_view())}</div>
             </section>
-            <section class="k-section">
-                <div class="k-section__head"><h2 class="k-section__title">"Conversations"</h2>
-                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| {
-                        if project.with_value(|project| project.members.is_empty()) {
-                            edit(false);
-                        } else { show("thread"); }
-                    }><crate::connection_ui::Icon name="plus" />"New conversation"</button></div>
-                {project.with_value(|row| (row.folders.len() > 1).then(|| view! {
-                    <Select name="project-conversation-folder" label="Conversation folder" value=folder.into()
-                        options=Signal::stored(row.folders.iter().map(|path| (path.clone(), path.clone())).collect())
-                        change=Callback::new(move |path| folder.set(path)) />
-                }))}
-                {move || project.with_value(|project| if project.threads.is_empty() {
-                    view! { <p class="k-field__hint">"No conversations"</p> }.into_any()
-                } else {
-                    view! { <div class="k-card">{project.threads.iter().map(|thread| view! {
-                        <div class="k-row"><a class="k-row__main" href=format!("/agents/{}/conversations/{}", thread.agent, thread.id)><span class="k-row__text">
-                            <span class="k-row__title">{thread.name.clone()}</span><span class="k-row__meta">{member_name(&thread.agent)}</span>
-                        </span></a></div>
-                    }).collect_view()}</div> }.into_any()
-                })}
-            </section>
+            {conversations::section(
+                project,
+                commands,
+                folder,
+                locked,
+                member_name,
+                Callback::new(move |()| {
+                    if project.with_value(|project| project.members.is_empty()) {
+                        edit(false);
+                    } else {
+                        show("thread");
+                    }
+                }),
+            )}
             <Show when=move || tab.get() == "overview" && !folder.with(String::is_empty)>
                 {move || crate::project_integrations::git::panel(StoredValue::new(project.with_value(|row| row.id.clone())), folder.get())}
             </Show>
@@ -601,15 +686,17 @@ fn overview(project: Project) -> impl IntoView {
                 <div class="k-dialog__head"><h2 id="project-dialog-title" class="k-dialog__title">{label}</h2></div>
                 <form class="k-dialog__body k-stack" id="project-action" on:submit=submit_form>
                     <Show when=move || !error.with(String::is_empty)><ui::Alert>{error}</ui::Alert></Show>
-                    <label class="k-field" hidden=move || action.get() != "sections"><span class="k-field__label">"Section name"</span>
-                        <input class="k-input" required=move || action.get() == "sections" maxlength="80" prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
-                    <label class="k-field" hidden=move || action.get() != "thread"><span class="k-field__label">"Agent"</span>
-                        <span class="connection-select"><select class="k-input k-select" required=move || action.get() == "thread" prop:value=member on:change=move |event| member.set(event_target_value(&event))>
+                    <label class="k-field" for="project-section-name" hidden=move || action.get() != "sections"><span class="k-field__label">"Section name"</span>
+                        <input id="project-section-name" name="section_name" class="k-input" required=move || action.get() == "sections" maxlength="80" prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
+                    <label class="k-field" for="project-thread-title" hidden=move || action.get() != "thread"><span class="k-field__label">"Title" <span class="k-field__optional">"(optional)"</span></span>
+                        <input id="project-thread-title" name="thread_title" class="k-input" maxlength="80" placeholder="Auto-titled from first message" prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>
+                    <label class="k-field" for="project-thread-agent" hidden=move || action.get() != "thread"><span class="k-field__label">"Agent"</span>
+                        <span class="connection-select"><select id="project-thread-agent" name="agent" class="k-input k-select" required=move || action.get() == "thread" prop:value=member on:change=move |event| member.set(event_target_value(&event))>
                             <option value="">"Choose agent"</option>
                             {move || project.with_value(|project| project.members.iter().map(|agent| view! { <option value=agent.agent.clone()>{member_name(&agent.agent)}</option> }).collect_view())}
                         </select><span class="k-select__chev"><ui::Icon name="chevron-down" /></span></span></label>
-                    <label class="k-field" hidden=move || action.get() != "thread" || project.with_value(|project| project.folders.len() < 2)>
-                        <span class="k-field__label">"Conversation folder"</span><span class="connection-select"><select class="k-input k-select" prop:value=folder on:change=move |event| folder.set(event_target_value(&event))>
+                    <label class="k-field" for="project-thread-folder" hidden=move || action.get() != "thread" || project.with_value(|project| project.folders.len() < 2)>
+                        <span class="k-field__label">"Conversation folder"</span><span class="connection-select"><select id="project-thread-folder" name="folder" class="k-input k-select" prop:value=folder on:change=move |event| folder.set(event_target_value(&event))>
                             {project.with_value(|project| project.folders.iter().map(|path| view! { <option value=path.clone()>{path.clone()}</option> }).collect_view())}
                         </select><span class="k-select__chev"><ui::Icon name="chevron-down" /></span></span>
                     </label>

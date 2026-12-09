@@ -857,7 +857,7 @@ async fn phone_layout_pages_sheets_and_back() -> Result<()> {
 }
 
 /// On a wide screen both panes resize by pointer and keyboard, stay inside
-/// their bounds and beside a 420 px chat, keep their widths across in-app
+/// their bounds and beside a 220 px chat, keep their widths across in-app
 /// routes and a reload, and a double-click restores the default. Phones
 /// show no handles.
 #[tokio::test]
@@ -878,37 +878,37 @@ async fn sidebar_and_details_panel_resize_and_keep_their_widths() -> Result<()> 
         page.find("textbox", "Message Smoke Agent").await?;
         let sidebar = page.find("separator", "Resize sidebar").await?;
         let details = page.find("separator", "Resize details panel").await?;
-        widths(page, [300, 360], "default").await?;
+        widths(page, [260, 380], "default").await?;
         ensure!(
-            separator(page, sidebar).await? == json!(["220", "480", "300"]),
+            separator(page, sidebar).await? == json!(["220", "680", "260"]),
             "sidebar separator values: {}",
             separator(page, sidebar).await?
         );
 
         page.drag(sidebar, 80.0).await?;
-        widths(page, [380, 360], "sidebar dragged").await?;
+        widths(page, [340, 380], "sidebar dragged").await?;
         page.drag(details, -100.0).await?;
-        widths(page, [380, 460], "panel dragged").await?;
+        widths(page, [340, 480], "panel dragged").await?;
         page.expect_clean("drag")?;
 
-        // 1280 px minus the 460 px panel and the 420 px chat leaves 400.
+        // 1280 px minus the 480 px panel and the 220 px chat leaves 580.
         page.on(sidebar, "function() { this.focus(); }").await?;
         page.key("ArrowLeft").await?;
-        widths(page, [364, 460], "ArrowLeft").await?;
+        widths(page, [324, 480], "ArrowLeft").await?;
         page.key("Shift+ArrowLeft").await?;
-        widths(page, [300, 460], "Shift+ArrowLeft").await?;
+        widths(page, [260, 480], "Shift+ArrowLeft").await?;
         page.key("Home").await?;
-        widths(page, [220, 460], "Home").await?;
+        widths(page, [220, 480], "Home").await?;
         page.key("End").await?;
-        widths(page, [400, 460], "End").await?;
+        widths(page, [580, 480], "End").await?;
         page.key("ArrowLeft").await?;
         page.on(details, "function() { this.focus(); }").await?;
         page.key("ArrowLeft").await?;
-        widths(page, [384, 476], "panel ArrowLeft").await?;
+        widths(page, [564, 496], "panel ArrowLeft").await?;
         page.key("End").await?;
-        widths(page, [384, 476], "panel End beside the sidebar").await?;
+        widths(page, [564, 496], "panel End beside the sidebar").await?;
         page.key("ArrowRight").await?;
-        widths(page, [384, 460], "panel ArrowRight").await?;
+        widths(page, [564, 480], "panel ArrowRight").await?;
 
         mark_document(page).await?;
         page.click("button", "Routines").await?;
@@ -916,31 +916,31 @@ async fn sidebar_and_details_panel_resize_and_keep_their_widths() -> Result<()> 
         until_value(
             "sidebar width on Routines",
             || async { pane_width(page, ".leptos-workspace > .sidebar").await },
-            |width| width == &json!(384),
+            |width| width == &json!(564),
         )
         .await?;
         page.evaluate("history.back()").await?;
         page.find("textbox", "Message Smoke Agent").await?;
-        widths(page, [384, 460], "back in the chat").await?;
+        widths(page, [564, 480], "back in the chat").await?;
         same_document(page, "resize routes").await?;
 
         page.reload().await?;
         page.find("textbox", "Message Smoke Agent").await?;
-        widths(page, [384, 460], "after reload").await?;
+        widths(page, [564, 480], "after reload").await?;
         let sidebar = page.find("separator", "Resize sidebar").await?;
         ensure!(
-            separator(page, sidebar).await? == json!(["220", "400", "384"]),
+            separator(page, sidebar).await? == json!(["220", "580", "564"]),
             "restored sidebar separator values: {}",
             separator(page, sidebar).await?
         );
 
         page.double_click(sidebar).await?;
-        widths(page, [300, 460], "sidebar double-click").await?;
+        widths(page, [260, 480], "sidebar double-click").await?;
         page.double_click(page.find("separator", "Resize details panel").await?)
             .await?;
         page.reload().await?;
         page.find("textbox", "Message Smoke Agent").await?;
-        widths(page, [300, 360], "defaults after reload").await?;
+        widths(page, [260, 380], "defaults after reload").await?;
         page.expect_clean("resize journey")?;
         Ok(())
     })

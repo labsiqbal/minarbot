@@ -26,16 +26,31 @@ pub(super) trait Store: Send + Sync {
     fn write(&self, service: &str, name: &str, secret: &str) -> Result<()>;
     fn remove(&self, service: &str, name: &str) -> Result<()>;
 }
-pub(super) struct System;
+pub(super) struct System {
+    data_dir: Option<std::path::PathBuf>,
+}
+impl System {
+    pub(super) fn for_db(database: &std::path::Path) -> Self {
+        Self {
+            data_dir: database
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf),
+        }
+    }
+}
 impl Store for System {
     fn read(&self, service: &str, name: &str) -> Result<Option<String>> {
-        crate::system_keyring::read(service, name).map_err(|_| unavailable())
+        crate::local_keyring::read_or_fallback(self.data_dir.as_deref(), service, name)
+            .map_err(|_| unavailable())
     }
     fn write(&self, service: &str, name: &str, secret: &str) -> Result<()> {
-        crate::system_keyring::write(service, name, secret).map_err(|_| unavailable())
+        crate::local_keyring::write_or_fallback(self.data_dir.as_deref(), service, name, secret)
+            .map_err(|_| unavailable())
     }
     fn remove(&self, service: &str, name: &str) -> Result<()> {
-        crate::system_keyring::remove(service, name).map_err(|_| unavailable())
+        crate::local_keyring::remove_or_fallback(self.data_dir.as_deref(), service, name)
+            .map_err(|_| unavailable())
     }
 }
 pub(super) enum Private {

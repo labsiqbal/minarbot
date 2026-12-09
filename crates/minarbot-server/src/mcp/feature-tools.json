@@ -1427,7 +1427,7 @@
   },
   {
     "name": "create_workflow",
-    "description": "Create a workflow definition owned by an agent. Workflows stay manual (unscheduled) until scheduled in Minarbot and can be edited in the visual Workflow Editor. Session callers default agent to themselves.",
+    "description": "Create a workflow definition owned by an agent. Workflows stay manual (unscheduled) until scheduled in Minarbot and can be edited in the visual Workflow Editor. Session callers default agent to themselves and may only create self-owned agent steps (including inside parallel branches).",
     "scope": "workflows:write",
     "inputSchema": {
       "type": "object",
@@ -1897,7 +1897,7 @@
   },
   {
     "name": "wait_task",
-    "description": "Wait up to 30 seconds for a delegated task.",
+    "description": "Wait up to 300 seconds for a delegated task (defaults to 30 seconds).",
     "scope": "orchestration",
     "inputSchema": {
       "type": "object",
@@ -1915,7 +1915,7 @@
         "timeoutSeconds": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 30
+          "maximum": 300
         }
       },
       "required": [

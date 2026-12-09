@@ -1,4 +1,8 @@
-use crate::{connection_ui::*, skill_files};
+use crate::{
+    connection_ui::*,
+    settings_recovery::{Command, UUID},
+    skill_files,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use leptos::{html, prelude::*, task::spawn_local};
 use serde_json::{json, Value};
@@ -263,6 +267,146 @@ async fn import(files: Vec<File>) -> Result<Value, String> {
         return Err("Folder name must match the name in SKILL.md.".into());
     }
     Ok(parsed)
+}
+
+fn u53(value: &Value, min: u64) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|value| (min..(1 << 53)).contains(&value))
+}
+
+fn text_field(value: &Value, max: usize) -> bool {
+    value
+        .as_str()
+        .is_some_and(|value| !value.trim().is_empty() && value.encode_utf16().count() <= max)
+}
+
+pub fn valid_command(command: &Command, pack: bool) -> bool {
+    let kind = if pack { "skill-packs" } else { "skills" };
+    let fields = if command.path.starts_with("/api/agents/") {
+        if !u53(&command.body["version"], 1)
+            || !command.body["enabled"].is_boolean()
+            || command
+                .body
+                .get("remove")
+                .is_some_and(|remove| remove != true || command.body["enabled"] != false)
+        {
+            return false;
+        }
+        &["revision", "version", "enabled", "remove"][..]
+    } else if pack {
+        let mut ids = BTreeSet::new();
+        if !text_field(&command.body["name"], 80)
+            || !command.body["members"].as_array().is_some_and(|members| {
+                (1..=64).contains(&members.len())
+                    && members.iter().all(|member| {
+                        let Some(id) = member["skill"].as_str() else {
+                            return false;
+                        };
+                        ids.insert(id.to_lowercase())
+                            && js_sys::RegExp::new(&format!("^{UUID}$"), "i").test(id)
+                            && u53(&member["version"], 1)
+                            && member.as_object().is_some_and(|member| member.len() == 2)
+                    })
+            })
+        {
+            return false;
+        }
+        &["revision", "name", "members"][..]
+    } else if let Some(files) = command.body.get("files") {
+        if skill_files::parse_files(files).is_err() {
+            return false;
+        }
+        &["revision", "files"][..]
+    } else {
+        if !text_field(&command.body["name"], 80)
+            || !text_field(&command.body["description"], 1024)
+            || !text_field(&command.body["content"], 16000)
+        {
+            return false;
+        }
+        &["revision", "name", "description", "content"][..]
+    };
+    u53(&command.body["revision"], 0)
+        && command.valid(
+            &format!("^/api/({kind}(/{UUID})?|agents/{UUID}/{kind}/{UUID})$"),
+            fields,
+        )
+}
+
+pub fn is_single_skill_md(files: Option<&Value>) -> bool {
+    files.and_then(Value::as_array).is_some_and(|rows| {
+        rows.len() == 1
+            && rows[0]["path"].as_str() == Some("SKILL.md")
+            && rows[0].get("encoding").is_none()
+    })
+}
+
+pub fn is_folder_locked(files: Option<&Value>) -> bool {
+    files.is_some() && !is_single_skill_md(files)
+}
+
+pub fn rebuild_skill_md_files(
+    existing: &Value,
+    name: &str,
+    description: &str,
+    content: &str,
+) -> Result<Value, String> {
+    let mut meta = serde_json::Map::new();
+    if let Some(raw) = existing
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["path"] == "SKILL.md"))
+        .and_then(|row| row["content"].as_str())
+    {
+        let stripped = raw.trim_start_matches('\u{feff}');
+        if let Some(rest) = stripped
+            .strip_prefix("---\r\n")
+            .or_else(|| stripped.strip_prefix("---\n"))
+        {
+            if let Some((yaml, _)) = rest
+                .split_once("\n---")
+                .or_else(|| rest.split_once("\r\n---"))
+            {
+                if let Ok(Value::Object(existing_meta)) = serde_yaml::from_str::<Value>(yaml) {
+                    for key in ["license", "compatibility", "metadata"] {
+                        if let Some(value) = existing_meta.get(key) {
+                            meta.insert(key.into(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    meta.insert("name".into(), json!(name.trim()));
+    meta.insert("description".into(), json!(description.trim()));
+    let yaml = serde_yaml::to_string(&Value::Object(meta))
+        .map_err(|_| "Skill metadata could not be serialized.".to_owned())?;
+    let markdown = format!("---\n{yaml}---\n{}\n", content.trim());
+    let files = json!([{ "path": "SKILL.md", "content": markdown }]);
+    skill_files::parse_files(&files)?;
+    Ok(files)
+}
+
+pub fn file_list(error: RwSignal<String>, files: Value) -> impl IntoView {
+    let files = StoredValue::new(files);
+    let download = move |zip| {
+        if let Err(message) = files.with_value(|files| download(files, zip)) {
+            error.set(message);
+        }
+    };
+    view! {
+        <Section title=files.with_value(|files| format!("{} files from folder", files.as_array().map_or(0, Vec::len))) actions=Box::new(move || view! {
+            <Button label="Export JSON" size="sm" variant="ghost" click=UiAction::new(move |()| download(false)) />
+            <Button label="Export ZIP" size="sm" variant="ghost" click=UiAction::new(move |()| download(true)) />
+        }.into_any())>
+            <div class="k-card k-file-list">{files.with_value(|files| files.as_array().into_iter().flatten().map(|file| {
+                let path = file["path"].as_str().unwrap_or_default().to_owned();
+                let content = if file["encoding"] == "base64" { view! { <p class="k-file__note">"Binary asset. Export ZIP to get the original file."</p> }.into_any() }
+                    else { view! { <pre class="k-file__content" tabindex="0" role="region" aria-label=format!("Contents of {path}")>{file["content"].as_str().unwrap_or_default().to_owned()}</pre> }.into_any() };
+                view! { <div class="k-file"><Disclosure title=path>{content}</Disclosure></div> }
+            }).collect_view())}</div>
+        </Section>
+    }
 }
 
 #[component]

@@ -148,9 +148,14 @@ fn memory_panel(
             }
         });
     }
+    let back_label = if dialog_open.is_some() {
+        "Profile"
+    } else {
+        "Chat"
+    };
     Ok(view! {
         <div class="k-page bs-root">
-            <crate::connection_ui::BackLink label="Chat" click=Callback::new(move |()| close()) />
+            <crate::connection_ui::BackLink label=back_label click=Callback::new(move |()| close()) />
             <header class="k-page-head">
                 <div class="k-page-head__text">
                     <h1 node_ref=heading tabindex="-1">"Minarbot Memory"</h1>

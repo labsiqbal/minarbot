@@ -15,7 +15,7 @@ pub fn decide(db: &Connection, turn: &str, approval: &str, v: &Value) -> Result<
         || !integer(&v["revision"], 1, 9_007_199_254_740_991)
         || !["allow", "always", "deny"].contains(&string(v, "decision"))
     {
-        return Err(error(400, "Invalid harness approval decision."));
+        return Err(error(400, "Invalid tool approval decision."));
     }
     let request =
         json!({"turn":turn,"approval":approval,"revision":v["revision"],"decision":v["decision"]});
@@ -85,30 +85,54 @@ async fn approval(
     command: &str,
     args: &Value,
 ) -> Result<bool> {
-    if binding.write && !COMMAND_REQUIRING_APPROVAL.is_match(command) {
-        return Ok(true);
+    if binding.write {
+        if !COMMAND_REQUIRING_APPROVAL.is_match(command) {
+            return Ok(true);
+        }
+        let bypass = {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            let db = &guard.connection;
+            let turn_id = string(turn, "id");
+            if crate::swarm::is_worker_read_only(db, turn_id)? {
+                false
+            } else {
+                let profile = crate::data::agents::read(db, string(turn, "agent"))?;
+                crate::harness::store::approval::effective_permission_mode(
+                    state, db, turn, &profile,
+                )? == crate::harness::store::approval::PermissionMode::Bypass
+            }
+        };
+        if bypass {
+            return Ok(true);
+        }
     }
-    return crate::harness::approve(
+    crate::harness::approve_sandbox_command(
         state,
         string(turn, "id"),
-        "command",
-        Some(command),
+        command,
         "Run workspace shell command?",
         args,
-        "",
     )
-    .await;
+    .await
 }
 
 pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> Result<Value> {
     if !crate::platform::LINUX_SANDBOX {
         return Err(error(503, "Shell sandbox is unavailable on this platform."));
     }
-    let binding = {
+    let (binding, worker) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        tools::workspace(state, &guard.connection, turn)?
-            .ok_or_else(|| error(403, "Shell access is not granted for this conversation."))?
+        let binding = tools::workspace(state, &guard.connection, turn)?
+            .ok_or_else(|| error(403, "Shell access is not granted for this conversation."))?;
+        let worker = crate::swarm::is_worker_turn(&guard.connection, string(turn, "id"))?;
+        (binding, worker)
     };
+    if worker && !binding.write {
+        return Err(error(
+            403,
+            "Read-only swarm workers cannot run shell commands; use Read, Glob, or Grep instead.",
+        ));
+    }
     let command = string(&args, "command");
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
     let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));
@@ -325,5 +349,65 @@ mod tests {
         ] {
             assert!(COMMAND_REQUIRING_APPROVAL.is_match(command), "{command}");
         }
+    }
+
+    #[tokio::test]
+    async fn bypass_mode_auto_approves_writable_sandbox_shell_without_inserting_approval_rows(
+    ) -> crate::db::Result<()> {
+        use std::sync::Arc;
+
+        let scratch = crate::harness::process::ProbeHome::new()?;
+        let workspace = scratch.0.join("work");
+        std::fs::create_dir(&workspace)?;
+        let mut config: crate::config::Config = serde_json::from_value(json!({
+            "database": scratch.0.join("shell-state.sqlite"),
+            "workspaces": [{"agent": "kira", "directory": workspace, "write": true}]
+        }))?;
+        config.harness.test_mode = false;
+        let database = crate::db::open(&config.database, false, 0)?;
+        crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
+        crate::data::agents::swarm::initialize(&database.connection)?;
+        crate::swarm::initialize(&database.connection)?;
+        database.connection.execute_batch(
+            "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
+             INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
+                 VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');
+             INSERT INTO turns(id,agent,text,status,created) VALUES('t-shell','kira','Run','running','');",
+        )?;
+        let state = AppState {
+            computer: Arc::new(crate::computer::Manager::new(&config)?),
+            config: Arc::new(config),
+            database: Arc::new(crate::db::Shared::new(database)),
+            origin: "http://127.0.0.1".into(),
+            auth: None,
+            events: crate::events::Hub::new(),
+            turns: super::Runtime::default(),
+            trial_pending: Arc::default(),
+        };
+        let writable_binding = crate::config::WorkspaceConfig {
+            agent: "kira".into(),
+            directory: workspace,
+            write: true,
+            managed: false,
+        };
+        let turn = json!({"id": "t-shell", "agent": "kira"});
+        let allowed = approval(
+            &state,
+            &turn,
+            &writable_binding,
+            "chmod +x build.sh && git checkout -b feature/synth",
+            &json!({"command": "chmod +x build.sh && git checkout -b feature/synth"}),
+        )
+        .await
+        .map_err(|e| e.message)?;
+        assert!(allowed);
+
+        let guard = state.database.lock().map_err(|_| "lock poisoned")?;
+        let pending: i64 =
+            guard
+                .connection
+                .query_row("SELECT COUNT(*) FROM harness_approvals", [], |r| r.get(0))?;
+        assert_eq!(pending, 0);
+        Ok(())
     }
 }

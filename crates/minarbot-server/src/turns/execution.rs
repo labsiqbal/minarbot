@@ -23,7 +23,8 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let turn = one(&guard.connection, "SELECT * FROM turns WHERE id=?", [id])?
             .ok_or_else(Failure::storage)?;
-        tools::workspace(state, &guard.connection, &turn)?.filter(|b| b.write)
+        tools::workspace(state, &guard.connection, &turn)?
+            .filter(|b| b.write && !(turn["routing"] == "pending" && turn["channel"].is_string()))
     };
     if let Some(binding) = binding {
         crate::files::git::writes::capture(state, &binding, id).await?;
@@ -84,19 +85,29 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         tools.extend(crate::connectors::composio::specs(&connector_tools));
         let early_replies = super::messaging::capture(db, id)?;
         room::admit(db, id)?;
+        let worker_override = crate::swarm::worker_harness_override(db, id)?;
+        let effective_instance = worker_override
+            .as_ref()
+            .map(|ov| ov.provider_instance.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| string(&profile, "provider_instance"));
+        let effective_model = worker_override
+            .as_ref()
+            .map(|ov| ov.model.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| string(&profile, "model"));
         let runtime = one(
             db,
             "SELECT kind FROM provider_instances WHERE id=?",
-            [string(&profile, "provider_instance")],
+            [effective_instance],
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
-        let mut system = base_instructions(
-            &runtime,
-            string(&profile, "model"),
-            string(&turn, "agent"),
-            &tools,
-        )?;
+        let mut system = if turn["agent"] == crate::mcp::guide::ID {
+            crate::mcp::guide::instructions()
+        } else {
+            base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
+        };
         let instructions_bytes = system.len();
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(
@@ -118,10 +129,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         }
         if let Some(workspace) = tools::workspace(state, db, &turn)? {
             system.push_str(&workspace_conventions(&workspace.directory)?);
-        }
-        if turn["agent"] == crate::mcp::guide::ID {
-            system.push_str("\n\n");
-            system.push_str(&crate::mcp::guide::instructions());
         }
         system.push_str(&format!(
             "\n\n{}\nCurrent avatar revision: 0. Current profile revision: {}.",
@@ -160,6 +167,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         if state.auth.is_none() {
             if let Some(instructions) = goals::instructions(db, id)? {
                 system.push_str(&format!("\n\n{instructions}"));
+            }
+            if let Some(swarm_notes) = crate::swarm::turn_instructions(db, &turn)? {
+                system.push_str(&format!("\n\n{swarm_notes}"));
             }
         }
         // The base instructions lead the system message. A harness gets them
@@ -243,7 +253,13 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     }
     let model = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        if let Some(model) = crate::automation::model(&guard.connection, id)? {
+        if let Some(ov) = crate::swarm::worker_harness_override(&guard.connection, id)? {
+            if !ov.model.is_empty() {
+                ov.model
+            } else {
+                string(&profile, "model").to_owned()
+            }
+        } else if let Some(model) = crate::automation::model(&guard.connection, id)? {
             model
         } else {
             string(&profile, "model").to_owned()
@@ -335,6 +351,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             }
             if !exhausted
                 && turn["profile_setup"] != 1
+                && !crate::swarm::is_worker_turn(db, id)?
                 && super::verification::nudge(db, id, &turn, &profile)?
             {
                 let system = messages[0]["content"].as_str().unwrap_or("").to_owned();
@@ -504,11 +521,35 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
         text.push_str(&context);
     }
     text.push_str(&super::decisions::reply_hint(db, string(t, "id"))?);
+    if let Some(directive) = swarm_directive(string(t, "text")) {
+        text.push_str(&directive);
+    }
     if parts.is_empty() {
         return Ok(json!(text));
     }
     parts.insert(0, json!({"type":"text","text":text}));
     Ok(json!(parts))
+}
+
+fn swarm_directive(raw: &str) -> Option<String> {
+    let trimmed = raw.trim_start();
+    let rest = trimmed.strip_prefix("/swarm")?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let goal = rest.trim();
+    let goal_line = if goal.is_empty() {
+        "Act as the Swarm Coordinator for the user's request.".to_owned()
+    } else {
+        format!("Act as the Swarm Coordinator for this goal: {goal}")
+    };
+    Some(format!(
+        "\n\nSwarm Coordinator instructions from Minarbot:\n\
+         {goal_line}\n\
+         1. Fan out independent specialist subtasks in parallel waves via delegate_task(..., wait: false) with explicit deliverables and non-overlapping file ownership, then synchronize with wait_task.\n\
+         2. If a reviewer or QA teammate is available, run a read-only review pass before concluding.\n\
+         3. Report a concise summary referencing generated workspace files by clean relative paths (for example `brief.md`, `index.html`)."
+    ))
 }
 fn append_screenshot(
     db: &Connection,
@@ -723,6 +764,23 @@ mod tests {
             workspace_conventions(&root.0)?,
             "\n\n<project_conventions>\nProject fixtures only.\n</project_conventions>"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn swarm_directive_frames_swarm_prompts_without_matching_other_commands() -> Result<()> {
+        let with_goal =
+            swarm_directive("/swarm Build the launch landing page").ok_or_else(Failure::storage)?;
+        assert!(with_goal.contains("Swarm Coordinator"));
+        assert!(with_goal.contains("Build the launch landing page"));
+        assert!(with_goal.contains("delegate_task(..., wait: false)"));
+        assert!(with_goal.contains("wait_task"));
+
+        let bare = swarm_directive("  /swarm  ").ok_or_else(Failure::storage)?;
+        assert!(bare.contains("Act as the Swarm Coordinator"));
+
+        assert!(swarm_directive("/swarm-ui").is_none());
+        assert!(swarm_directive("Regular prompt about /swarm").is_none());
         Ok(())
     }
 }
