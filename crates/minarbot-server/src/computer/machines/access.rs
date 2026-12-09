@@ -42,9 +42,10 @@ pub(super) const ACCESS_OFF: &str =
 #[derive(Clone)]
 pub(crate) struct Forwarded;
 
-/// Whether a request may be forwarded: the agents, their conversations,
-/// files and approvals, and what the agent form reads. Settings, Vault,
-/// machines, updates and Computer stay with the machine's own owner.
+/// Whether a request may be forwarded: the agents, projects, rooms, swarms,
+/// conversations, files and approvals, and what their forms read. Settings,
+/// Vault, machines, invitations, updates and Computer stay with the machine's
+/// own owner.
 pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
     if path.contains("..") || path.contains("//") || path.contains(['%', '\\']) {
         return false;
@@ -53,6 +54,7 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
         ["api", "agents"] => true,
+        ["api", "agents", "board"] => read,
         ["api", "agents", id, rest @ ..] if !id.is_empty() => match rest {
             [] => read,
             ["folder"] => read,
@@ -84,17 +86,54 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
             | "workflows"
             | "connected-apps"
             | "connected-app-policies"
+            | "mcp"
+            | "swarms"
+            | "html-replies"
+            | "mcp-apps", ..] => true,
+            _ => false,
+        },
+        ["api", "project-folders"] => read,
+        ["api", "projects"] => true,
+        ["api", "projects", id, rest @ ..] if !id.is_empty() => match rest {
+            [] => read,
+            ["invitations", ..] => false,
+            ["edit"
+            | "archive"
+            | "restore"
+            | "delete"
+            | "thread"
+            | "sections"
+            | "agents"
+            | "members"
+            | "environment"
+            | "git"
+            | "routines"
+            | "workflows"
+            | "workflow-runs"
+            | "workflow-notifications"
+            | "connected-apps"
             | "mcp", ..] => true,
             _ => false,
         },
+        ["api", "channels"] => true,
+        ["api", "channels", id, rest @ ..] if !id.is_empty() => match rest {
+            [] => read,
+            ["turns" | "edit" | "read" | "discussions" | "goal" | "loop" | "dispatch"
+            | "compaction" | "queue" | "files" | "sites" | "workspace" | "git" | "panel"
+            | "memory" | "history" | "routines" | "swarms" | "html-replies" | "mcp-apps", ..] => {
+                true
+            }
+            _ => false,
+        },
+        ["api", "swarms"] => read,
+        ["api", "swarms", id, ..] => !id.is_empty(),
         ["api", "threads", id, ..] | ["api", "turns", id, ..] | ["api", "turn-waits", id, ..] => {
             !id.is_empty()
         }
         ["api", "provider-instances"]
         | ["api", "provider-instances", _, "models"]
-        | ["api", "projects"]
-        | ["api", "projects", _]
-        | ["api", "environment"] => read,
+        | ["api", "environment"]
+        | ["api", "routines"] => read,
         _ => false,
     }
 }
@@ -407,20 +446,87 @@ mod tests {
             "/api/agents/a1/turns",
             "/api/agents/a1/turns/stream",
             "/api/agents/a1/files/f1",
+            "/api/agents/a1/swarms",
+            "/api/agents/a1/html-replies/r1",
+            "/api/agents/a1/mcp-apps/app1/call",
             "/api/threads/t1/harness-approvals/h1",
             "/api/turns/u1/inspect",
             "/api/turn-waits/w1",
+            "/api/projects",
+            "/api/projects/p1/edit",
+            "/api/projects/p1/archive",
+            "/api/projects/p1/restore",
+            "/api/projects/p1/delete",
+            "/api/projects/p1/thread",
+            "/api/projects/p1/sections",
+            "/api/projects/p1/sections/s1/edit",
+            "/api/projects/p1/agents/a1",
+            "/api/projects/p1/members/m1",
+            "/api/projects/p1/environment/settings",
+            "/api/projects/p1/git/diff",
+            "/api/projects/p1/routines/r1/run",
+            "/api/projects/p1/workflows/w1/run",
+            "/api/projects/p1/workflow-runs/wr1",
+            "/api/projects/p1/workflow-notifications",
+            "/api/projects/p1/connected-apps",
+            "/api/projects/p1/mcp/m1",
+            "/api/channels",
+            "/api/channels/c1/turns",
+            "/api/channels/c1/turns/stream",
+            "/api/channels/c1/turns/t1/cancel",
+            "/api/channels/c1/edit",
+            "/api/channels/c1/read",
+            "/api/channels/c1/discussions/r1/stop",
+            "/api/channels/c1/goal/stop",
+            "/api/channels/c1/loop",
+            "/api/channels/c1/dispatch",
+            "/api/channels/c1/compaction",
+            "/api/channels/c1/queue",
+            "/api/channels/c1/files/f1",
+            "/api/channels/c1/panel/workspace/file",
+            "/api/channels/c1/memory/knowledge",
+            "/api/channels/c1/history/search",
+            "/api/channels/c1/swarms",
+            "/api/channels/c1/html-replies/r1",
+            "/api/channels/c1/mcp-apps/app1",
+            "/api/swarms/sw1/workers/w1/stop",
         ] {
             assert!(forwardable(&post, path), "{path}");
         }
-        assert!(forwardable(&get, "/api/provider-instances/p1/models"));
-        assert!(forwardable(&get, "/api/environment"));
-        assert!(forwardable(&get, "/api/agents/a1/goal"));
+        for path in [
+            "/api/agents/board",
+            "/api/project-folders",
+            "/api/projects",
+            "/api/projects/p1",
+            "/api/channels",
+            "/api/channels/c1",
+            "/api/channels/c1/panel",
+            "/api/channels/c1/swarms",
+            "/api/swarms",
+            "/api/swarms/sw1",
+            "/api/provider-instances/p1/models",
+            "/api/environment",
+            "/api/routines",
+            "/api/agents/a1/goal",
+            "/api/agents/a1/loop",
+            "/api/agents/a1/folder",
+        ] {
+            assert!(forwardable(&get, path), "{path}");
+        }
         assert!(forwardable(&post, "/api/agents/a1/goal/stop"));
-        assert!(forwardable(&get, "/api/agents/a1/loop"));
-        assert!(forwardable(&get, "/api/agents/a1/folder"));
         assert!(forwardable(&post, "/api/agents/a1/folder/reset"));
         for (method, path) in [
+            (&post, "/api/agents/board"),
+            (&post, "/api/project-folders"),
+            (&post, "/api/projects/p1"),
+            (&get, "/api/projects/p1/invitations"),
+            (&post, "/api/projects/p1/invitations"),
+            (&get, "/api/invitations/i1/accept"),
+            (&post, "/api/channels/c1"),
+            (&get, "/api/channels/c1/unknown"),
+            (&post, "/api/swarms"),
+            (&get, "/api/swarms/"),
+            (&post, "/api/routines"),
             (&post, "/api/provider-instances"),
             (&post, "/api/environment"),
             (&get, "/api/agents/a1/computer"),
