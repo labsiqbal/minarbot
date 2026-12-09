@@ -169,7 +169,12 @@ fn token_values(palette: &Palette, mode: Mode) -> Result<Vec<(&'static str, Stri
     let link = readable(if dark { "#8AB4F8" } else { "#185ABC" }, &surfaces, 4.5)?;
     let focus = readable(&p.ring, &surfaces, 3.0)?;
     let danger = readable(&p.destructive, &surfaces, 4.5)?;
-    let warn = readable(if dark { "#F0B84B" } else { "#8A5A00" }, &surfaces, 4.5)?;
+    let warn = readable(if dark { "#FACC15" } else { "#8A6200" }, &surfaces, 4.5)?;
+    let on_warn = if contrast("#141211", &warn)? >= 4.5 {
+        "#141211".to_owned()
+    } else {
+        readable(&p.primary_foreground, std::slice::from_ref(&warn), 4.5)?
+    };
     let success = readable(if dark { "#55D68A" } else { "#087443" }, &surfaces, 4.5)?;
     let overlay = |alpha: &str| format!("{}{alpha}", p.foreground);
     // Translucent neutral overlays for hover, selection and fills; opaque accent tints read as heavy blocks.
@@ -234,10 +239,7 @@ fn token_values(palette: &Palette, mode: Mode) -> Result<Vec<(&'static str, Stri
                 4.5,
             )?,
         ),
-        (
-            "--color-on-warn",
-            readable(&p.primary_foreground, std::slice::from_ref(&warn), 4.5)?,
-        ),
+        ("--color-on-warn", on_warn),
         ("--color-danger", danger.clone()),
         ("--color-danger-hover", danger.clone()),
         ("--color-danger-text", danger.clone()),
@@ -250,6 +252,22 @@ fn token_values(palette: &Palette, mode: Mode) -> Result<Vec<(&'static str, Stri
         ("--color-success-bg", mix(&p.background, &success, 0.1)?),
         ("--color-code-bg", p.muted.clone()),
         ("--color-code-fg", text),
+        (
+            "--color-ambient-glow",
+            format!("{}{}", p.primary, if dark { "1F" } else { "12" }),
+        ),
+        (
+            "--color-ambient-soft",
+            format!("{}{}", p.primary, if dark { "12" } else { "0A" }),
+        ),
+        (
+            "--color-specular-rim",
+            if dark {
+                "#FFFFFF12".to_owned()
+            } else {
+                "#FFFFFF99".to_owned()
+            },
+        ),
     ])
 }
 
@@ -294,7 +312,7 @@ mod tests {
     #[test]
     fn theme_styles_match_the_previous_build_byte_for_byte() -> Result<()> {
         // SHA-256 of the generated `themes.css`; update it only for an intended change.
-        let expected = "671c88aad6c4c987b17df914c81f2624bac0c9d4acf4f1cc03b21ad6a4d78b6a";
+        let expected = "ec1b57761acae4c80ce0b675e5792a0c5db2c377dc25496dfe8c2ea5f73c836e";
         let styles = theme_styles()?;
         let digest = format!("{:x}", Sha256::digest(styles.as_bytes()));
         if digest != expected {
