@@ -41,6 +41,7 @@ impl Chat {
             .and_then(|storage| storage.get_item(&key("right-panel")).ok().flatten())
             .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
         let tab = match stored_tab.as_deref() {
+            Some("swarm") => "swarm",
             Some("files") => "files",
             Some("diff") => "diff",
             Some("preview") => "preview",

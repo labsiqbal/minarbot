@@ -3,6 +3,7 @@ use super::swarm_data::{
     avatar_hue_class, avatar_initial, compact_line, file_basename, AgentDirectory, ExchangeItem,
     ExchangeState, RosterEntry, SwarmSnapshot, SwarmWave, SWARM_ICON,
 };
+use crate::conversation::turn::body_reply_scoped;
 use crate::conversation::*;
 
 const EXPAND_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>"#;
@@ -358,6 +359,8 @@ fn handoff_card(
             })}
 
             {reply.map(|text| {
+                let connected: Signal<bool> = chat.workspace_connected.into();
+                let root: Signal<Option<String>> = chat.workspace_root.into();
                 if long_reply {
                     let preview = compact_line(&text, 160);
                     view! {
@@ -366,12 +369,12 @@ fn handoff_card(
                                 <span class="appearance-icon swarm-handoff__chev" inner_html=chevron.clone()></span>
                                 <span class="swarm-handoff__preview">{preview}</span>
                             </summary>
-                            <div class="swarm-handoff__reply">{body(text, chat.base())}</div>
+                            <div class="swarm-handoff__reply">{body_reply_scoped(text, chat.base(), connected, root)}</div>
                         </details>
                     }.into_any()
                 } else {
                     view! {
-                        <div class="swarm-handoff__reply">{body(text, chat.base())}</div>
+                        <div class="swarm-handoff__reply">{body_reply_scoped(text, chat.base(), connected, root)}</div>
                     }.into_any()
                 }
             })}

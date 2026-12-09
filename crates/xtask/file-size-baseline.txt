@@ -86,7 +86,6 @@
 1294 crates/web/src/automation/routines.rs
 978 crates/web/src/connection_ui.rs
 829 crates/web/src/conversation/files.rs
-1195 crates/web/src/conversation/panels.rs
 847 crates/web/src/hub.rs
 886 crates/web/src/skills.rs
 890 crates/web/src/system/machines.rs

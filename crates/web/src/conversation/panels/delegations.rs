@@ -2,6 +2,7 @@ use super::swarm_data::{
     file_basename, is_swarm_prompt, parse_exchange, turn_exchanges, ExchangeItem, SwarmSummary,
     SWARM_ICON,
 };
+use crate::conversation::turn::body_reply_scoped;
 use crate::conversation::*;
 
 pub(super) fn dispatch_open_swarm(chat: Chat) {
@@ -119,7 +120,13 @@ pub(super) fn exchanges(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                                         </div>
                                     })}
                                     {if !text.is_empty() {
-                                        body(text, chat.base()).into_any()
+                                        body_reply_scoped(
+                                            text,
+                                            chat.base(),
+                                            chat.workspace_connected.into(),
+                                            chat.workspace_root.into(),
+                                        )
+                                        .into_any()
                                     } else if needs_you {
                                         view! { <p class="k-field__hint">"Waiting for your approval in this delegated conversation."</p> }.into_any()
                                     } else if working {
