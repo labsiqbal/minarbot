@@ -174,15 +174,16 @@ fn routine_summary(routine: Option<&Value>) -> Option<String> {
 
 fn format_place(place: &str) -> String {
     let trimmed = place.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("direct") {
+    if trimmed.is_empty() {
         return "Direct".to_owned();
     }
     if trimmed.starts_with('#')
-        || trimmed.eq_ignore_ascii_case("direct chat")
-        || trimmed.eq_ignore_ascii_case("main chat")
-        || trimmed.eq_ignore_ascii_case("routine")
-        || trimmed.eq_ignore_ascii_case("workflow")
+        || trimmed.contains(char::is_whitespace)
         || trimmed.contains('/')
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "direct" | "routine" | "workflow"
+        )
     {
         trimmed.to_owned()
     } else {
@@ -479,7 +480,14 @@ mod tests {
         assert_eq!(format_place("general"), "#general");
         assert_eq!(format_place("Direct"), "Direct");
         assert_eq!(format_place("Routine"), "Routine");
+        assert_eq!(format_place("In direct chat"), "In direct chat");
+        assert_eq!(format_place("Waiting in chat"), "Waiting in chat");
+        assert_eq!(
+            format_place("Finished in direct chat"),
+            "Finished in direct chat"
+        );
         assert_eq!(format_activity_place("Direct"), "Direct chat");
+        assert_eq!(format_activity_place("In direct chat"), "In direct chat");
         assert_eq!(format_place("Direct chat"), "Direct chat");
         Ok(())
     }
