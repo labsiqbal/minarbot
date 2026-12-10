@@ -23,9 +23,17 @@ too. On shared hosts, run everything through the slot script:
 ```
 
 CI runs the tests with [cargo-nextest](https://nexte.st) (`.config/nextest.toml`,
-profile `ci`), one process per test. The e2e binary, most of the test time,
-runs in four parallel jobs with two tests at a time each; the main job runs
-everything else and the browser smokes. `cargo test` works the same locally.
+profile `ci`), one process per test. On `main` pushes, every job runs in full:
+`linux` (formatting, Clippy, file-size check, Leptos client build, workspace
+unit/doc tests, `browser_smokes::`, and `install-smoke`), four parallel `e2e`
+shards (two tests at a time each), `tauri-desktop`, and `tauri-mobile`. On pull
+requests, `changes` filters checks to the touched areas (docs-only PRs skip
+builds, `crates/web/` PRs run Leptos + `xtask` asset checks + `browser_smokes::`,
+and `desktop/` / `mobile/` run only their Tauri jobs), while `concurrency`
+cancels superseded PR runs. In `profile.ci`, process-spawning suites
+(`minarbot-launcher` and `e2e`) retry up to twice with a 2 s fixed backoff to
+absorb shared-runner jitter while keeping deterministic unit tests at zero
+retries. `cargo test` works the same locally.
 To repeat one CI shard:
 
 ```sh

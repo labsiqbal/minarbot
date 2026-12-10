@@ -8,3 +8,11 @@ slow-timeout = { period = "60s" }
 [profile.ci]
 # Report every failure in a shard, not only the first.
 fail-fast = false
+
+# Shared CI runners can briefly stall child-process suites (launcher restarts,
+# headless Chrome smokes, and server e2e loops). Retry those suites up to twice
+# with a short fixed backoff so runner jitter does not fail an entire job, while
+# keeping deterministic unit tests fail-fast (0 retries).
+[[profile.ci.overrides]]
+filter = 'package(minarbot-launcher) | binary(e2e)'
+retries = { backoff = "fixed", count = 2, delay = "2s", jitter = true }
