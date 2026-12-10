@@ -252,16 +252,35 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
             "Conversation panel requires the local owner in Minarbot.",
         ));
     }
+    let kind = parts[1];
+    let id = parts[2];
+    let section = parts.get(4).copied();
+    let operation = parts.get(5).copied();
+    if section == Some("workspace") && operation == Some("open-browser") {
+        if req.method() != Method::POST {
+            return Err(error(405, "Use POST to open a workspace page in Browser."));
+        }
+        mutation(state, &req)?;
+        if !valid_id(id) {
+            return Err(error(404, "Conversation not found."));
+        }
+        let scope = scope(state, kind, id)?;
+        let binding = scope
+            .workspace
+            .as_ref()
+            .ok_or_else(|| error(403, "This conversation has no connected workspace."))?;
+        let data = body(req, 16 * 1024).await?;
+        let rel = text(&data, "path");
+        let opened = live_preview::open(&binding.directory, rel).await?;
+        check_scope(state, &scope)?;
+        return Ok(json_response(200, opened));
+    }
     if req.method() != Method::GET {
         return Err(error(405, "Use GET for panel reads."));
     }
     if !valid_id(parts[2]) {
         return Err(error(404, "Conversation not found."));
     }
-    let kind = parts[1];
-    let id = parts[2];
-    let section = parts.get(4).copied();
-    let operation = parts.get(5).copied();
     let scope = scope(state, kind, id)?;
     let q = query(&req);
     let allowed = match section {
