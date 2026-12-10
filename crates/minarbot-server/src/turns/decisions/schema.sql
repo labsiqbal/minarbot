@@ -14,3 +14,14 @@ CREATE TABLE IF NOT EXISTS reply_formats(
     turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
     choice TEXT NOT NULL CHECK(choice IN('','text','visual','interactive'))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS vulp_routes(
+    turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,
+    intent TEXT NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    project_name TEXT NOT NULL DEFAULT '',
+    section TEXT NOT NULL DEFAULT '',
+    agent TEXT NOT NULL DEFAULT '',
+    agent_name TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 0.0,
+    summary TEXT NOT NULL DEFAULT ''
+) STRICT;

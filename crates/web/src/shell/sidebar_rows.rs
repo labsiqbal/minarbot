@@ -216,6 +216,99 @@ pub(super) fn workspace_folded_meta(
     }
 }
 
+/// Pinned built-in Master Agent (`Vulp`) shown above Projects in the sidebar.
+pub(super) fn vulp_nav_item(
+    selected_device: RwSignal<DeviceFilter>,
+    directory: RwSignal<Option<Result<Directory, String>>>,
+    summaries: RwSignal<Vec<Summary>>,
+    pending: ReadSignal<Option<Vec<attention::Notice>>>,
+    lifecycle: crate::agent_profile::Lifecycle,
+    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
+    on_navigate: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    move || {
+        if matches!(selected_device.get(), DeviceFilter::Remote(_)) {
+            return None;
+        }
+        let guide = directory.with(|res| {
+            res.as_ref()
+                .and_then(|res| res.as_ref().ok())
+                .and_then(|dir| dir.guide.clone())
+        })?;
+        if guide.hidden {
+            return None;
+        }
+        let id = guide.id.clone();
+        let id_selected = id.clone();
+        let id_status = id.clone();
+        let href = format!("/agents/{id}");
+        let name = guide.name.clone();
+        let role = if guide.role.trim().is_empty() {
+            "Chief of Staff".to_owned()
+        } else {
+            guide.role.clone()
+        };
+        let avatar_view = if guide.avatar_revision > 0 {
+            let src = format!("/api/agents/{id}/avatar/image?v={}", guide.avatar_revision);
+            view! { <img class="sidebar__vulp-img" src=src alt="" /> }.into_any()
+        } else {
+            crate::mascot::face(&name)
+        };
+        let is_selected = Signal::derive(move || {
+            let path = route_path();
+            let base = format!("/agents/{id_status}");
+            path == base
+                || path
+                    .strip_prefix(&base)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let status_dot = move || {
+            let sum = summaries.get();
+            let row = sum.iter().find(|s| s.agent == id_selected);
+            let running = row.is_some_and(|s| matches!(s.status.as_str(), "running" | "queued"));
+            let needs_you = pending.get().map_or_else(
+                || row.is_some_and(|s| s.needs_you > 0),
+                |list| list.iter().any(|n| n.agent == id_selected),
+            );
+            if needs_you {
+                Some("is-warn")
+            } else if running {
+                Some("is-active")
+            } else {
+                None
+            }
+        };
+        let actions = crate::agent_profile::row_actions(
+            lifecycle,
+            id,
+            name.clone(),
+            guide.hidden,
+            guide.visibility_revision,
+            true,
+        );
+        Some(view! {
+            <div class="sidebar__vulp">
+                <div class="sidebar__vulp-row" class:is-selected=is_selected>
+                    <a class="sidebar__vulp-link"
+                        href=href
+                        aria-current=move || is_selected.get().then_some("page")
+                        on:click=move |_| on_navigate()>
+                        <span class="sidebar__vulp-avatar" aria-hidden="true">{avatar_view}</span>
+                        <span class="sidebar__vulp-text">
+                            <span class="sidebar__vulp-name">{name}</span>
+                            <span class="sidebar__vulp-role">{role}</span>
+                        </span>
+                        {move || status_dot().map(|cls| view! {
+                            <span class=format!("sidebar__vulp-dot {cls}") aria-hidden="true"></span>
+                        })}
+                    </a>
+                    {actions}
+                </div>
+            </div>
+        })
+    }
+}
+
 /// `Agents` navigation row placed first inside the bottom `Workspace` section.
 pub(super) fn agents_nav_item(
     selected_device: RwSignal<DeviceFilter>,
@@ -322,12 +415,18 @@ fn render_project_item(
             && (name_matches || section.name.to_lowercase().contains(query))
             && (!needs_you_only || channel_needs_you(section))
     };
+    let matching_thread = |thread: &&crate::projects::Thread| {
+        !thread.archived
+            && (name_matches || thread.name.to_lowercase().contains(query))
+            && (!needs_you_only || thread_needs_you(thread))
+    };
     let has_sections = project.sections.iter().any(|section| matching(&section));
+    let has_threads = project.threads.iter().any(|thread| matching_thread(&thread));
     let has_thread_attention = project.threads.iter().any(&thread_needs_you);
     if needs_you_only && !has_sections && !has_thread_attention {
         return None;
     }
-    if !name_matches && !has_sections {
+    if !name_matches && !has_sections && !has_threads {
         return None;
     }
     let sections = project
@@ -347,6 +446,43 @@ fn render_project_item(
                         {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Unread"></span> })}
                     </a>
                     {management::section_menu_on(project_commands, machine_id.clone(), project.clone(), section.clone())}
+                </div>
+            }
+        })
+        .collect_view();
+    let threads = project
+        .threads
+        .iter()
+        .filter(matching_thread)
+        .map(|thread| {
+            let path = page_on(
+                scope,
+                &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
+            );
+            let current = route_path() == path;
+            let unread = thread_needs_you(thread);
+            let title = if thread.name.trim().is_empty() {
+                "Project conversation".to_owned()
+            } else {
+                thread.name.clone()
+            };
+            let label = format!(
+                "{title} in {}{}",
+                project.name,
+                if unread { " - Needs you" } else { "" }
+            );
+            view! {
+                <div class="project-navigation__section" class:is-selected=current>
+                    <a class="project-navigation__room" class:is-selected=current href=path aria-current=current.then_some("page")
+                        aria-label=label>
+                        <span class="appearance-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </svg>
+                        </span>
+                        <span>{title}</span>
+                        {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Needs you"></span> })}
+                    </a>
                 </div>
             }
         })
@@ -387,8 +523,9 @@ fn render_project_item(
                     {management::project_menu_on(project_commands, machine_id, project)}
                 </div>
                 <div class="project-navigation__sections" hidden=move || !open()>
-                    {(!has_sections).then(|| view! { <p class="machine-group__note">"No active sections."</p> })}
+                    {(!has_sections && !has_threads).then(|| view! { <p class="machine-group__note">"No active sections."</p> })}
                     {sections}
+                    {threads}
                 </div>
             </div>
         }

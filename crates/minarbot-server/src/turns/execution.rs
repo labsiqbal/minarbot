@@ -73,6 +73,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         vec![]
     };
     super::decisions::choose_reply(state, id).await;
+    super::decisions::route_vulp(state, id).await;
     let compacted = super::compaction::run(state, id).await?;
     let (turn, profile, mut messages) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -116,12 +117,17 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
-        let mut system = if turn["agent"] == crate::mcp::guide::ID {
+        let vulp_direct =
+            turn["agent"] == crate::mcp::guide::ID && crate::mcp::guide::eligible(&turn);
+        let mut system = if vulp_direct {
             crate::mcp::guide::instructions()
         } else {
             base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
         };
         let instructions_bytes = system.len();
+        if vulp_direct {
+            system.push_str(&super::decisions::vulp_route_hint(db, id)?);
+        }
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(
                 db,
@@ -143,11 +149,26 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         if let Some(workspace) = tools::workspace(state, db, &turn)? {
             system.push_str(&workspace_conventions(&workspace.directory)?);
         }
-        system.push_str(&format!(
-            "\n\n{}\nCurrent avatar revision: 0. Current profile revision: {}.",
-            string(&profile, "instructions"),
-            profile["revision"]
-        ));
+        let custom_instructions = string(&profile, "instructions").trim();
+        if vulp_direct {
+            if !custom_instructions.is_empty()
+                && custom_instructions != crate::mcp::guide::LEGACY_PROFILE
+            {
+                system.push_str(&format!(
+                    "\n\nOwner custom instructions (prioritize these preferences alongside core Minarbot operations):\n{custom_instructions}"
+                ));
+            }
+            system.push_str(&format!(
+                "\nCurrent avatar revision: 0. Current profile revision: {}.",
+                profile["revision"]
+            ));
+        } else {
+            system.push_str(&format!(
+                "\n\n{}\nCurrent avatar revision: 0. Current profile revision: {}.",
+                string(&profile, "instructions"),
+                profile["revision"]
+            ));
+        }
         if let Some(delivery) = one(db, "SELECT a.name,r.expects_reply FROM agent_deliveries d JOIN agent_requests r ON r.id=d.request JOIN turns t ON t.id=r.turn JOIN agents a ON a.id=t.agent WHERE d.turn=?", [id])? {
             system.push_str(&format!("\nMessage from teammate {}. {}", delivery["name"], if delivery["expects_reply"] == 1 {
                 "Complete the task; your final answer is returned automatically to the requester. Never send an acknowledgment or send work back to the requester."

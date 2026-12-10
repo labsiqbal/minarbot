@@ -374,37 +374,33 @@ pub fn create(
 pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Value> {
     let mut guide_edit;
     let v = if id == crate::mcp::guide::ID {
-        if !closed(
-            v,
-            &[
-                "id",
-                "revision",
-                "model",
-                "providerInstance",
-                "modelOptions",
-                "confirmRuntime",
-                "runtime",
-                "providerAccount",
-                "backupProviderInstance",
-                "backupModel",
-                "backupModelOptions",
-            ],
-        ) {
-            return Err(error(
-                400,
-                "Change the guide's AI connection from its conversation.",
-            ));
-        }
+        let current = read(db, id)?;
         guide_edit = v.clone();
-        guide_edit["name"] = json!(crate::mcp::guide::NAME);
-        guide_edit["instructions"] = json!(crate::mcp::guide::PROFILE);
+        if guide_edit
+            .get("name")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            guide_edit["name"] = current["name"].clone();
+        }
+        if guide_edit.get("instructions").is_none() || guide_edit["instructions"].is_null() {
+            guide_edit["instructions"] = current["instructions"].clone();
+        }
         &guide_edit
     } else {
         v
     };
     let name = field(v, "name", 80)?;
     let model = field(v, "model", 160)?;
-    let instructions = field(v, "instructions", 8000)?;
+    let instructions = if id == crate::mcp::guide::ID
+        && v.get("instructions")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().is_empty() && s.encode_utf16().count() <= 8000)
+    {
+        String::new()
+    } else {
+        field(v, "instructions", 8000)?
+    };
     let role = v.get("role").map(|v| role(Some(v))).transpose()?;
     let provider_instance = provider_instance(v)?
         .map(str::to_owned)

@@ -38,6 +38,7 @@ mod pd_rust_desktop_http;
 mod pd_shared_data_http;
 mod pd_sidebar;
 mod pd_skill_tools;
+mod pd_vulp_core;
 mod pd_webhooks;
 mod pd_workflow_parallel;
 mod pd_workspace_shell;

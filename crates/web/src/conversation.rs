@@ -261,12 +261,16 @@ struct Reply {
     height: Option<u32>,
 }
 
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 struct Turn {
     id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     agent: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_empty")]
     created: String,
     seq: u64,
     text: String,
@@ -544,4 +548,18 @@ struct Chat {
 struct DispatchPoll {
     busy: RwSignal<bool>,
     retry: RwSignal<(f64, u32)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Turn;
+
+    #[test]
+    fn turn_deserializes_null_agent_from_deleted_sender() -> Result<(), serde_json::Error> {
+        let raw = r#"{"id":"turn-1","seq":2,"agent":null,"text":"Hi","status":"done","created":null}"#;
+        let turn: Turn = serde_json::from_str(raw)?;
+        assert_eq!(turn.agent, "");
+        assert_eq!(turn.created, "");
+        Ok(())
+    }
 }

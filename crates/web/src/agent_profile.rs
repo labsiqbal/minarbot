@@ -466,17 +466,10 @@ pub(crate) fn row_actions(
     }
     let busy = RwSignal::new(String::new());
     let mut items = vec![MenuItem {
-        label: if builtin { "AI connection" } else { "Edit" }.into(),
+        label: "Edit".into(),
         danger: false,
         action: Callback::new(move |()| {
-            if builtin {
-                crate::router::open(&crate::settings::section_url(
-                    "/settings/providers",
-                    &lifecycle.link(&id.get_value()),
-                ));
-            } else {
-                lifecycle.edit(lifecycle.machine(), id.get_value());
-            }
+            lifecycle.edit(lifecycle.machine(), id.get_value());
         }),
     }];
     if inbox {

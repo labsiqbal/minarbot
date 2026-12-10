@@ -47,7 +47,9 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         };
         if turn["agent"] == super::guide::ID {
             return if super::guide::eligible(&turn) {
-                super::guide::declarations()
+                let mut guide_specs = super::guide::declarations()?;
+                super::vulp_handoff::append_mcp_interactive_tools(state, &turn, &mut guide_specs)?;
+                Ok(guide_specs)
             } else {
                 Ok(Vec::new())
             };
@@ -330,7 +332,8 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
             args["turn"] = caller["turn"].clone();
         }
     }
-    if caller["kind"] == "session" && caller["agent"] == super::guide::ID {
+    if caller["kind"] == "session" && caller["agent"] == super::guide::ID && decl["native"] != true
+    {
         let turn = {
             let guard = state.database.lock().map_err(|_| Failure::storage())?;
             one(

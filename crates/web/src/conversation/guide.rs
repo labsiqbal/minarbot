@@ -5,9 +5,63 @@ use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct Handoff {
+    id: String,
+    kind: String,
+    project: Option<String>,
+    project_name: String,
+    section: Option<String>,
+    section_name: String,
+    thread: Option<String>,
+    agent: String,
+    agent_name: String,
+    target_turn: String,
+    target_status: String,
+    summary: String,
+    url: String,
+}
+
+impl Default for Handoff {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: String::new(),
+            project: None,
+            project_name: String::new(),
+            section: None,
+            section_name: String::new(),
+            thread: None,
+            agent: String::new(),
+            agent_name: String::new(),
+            target_turn: String::new(),
+            target_status: String::new(),
+            summary: String::new(),
+            url: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+struct VulpRoute {
+    intent: String,
+    project: String,
+    project_name: String,
+    section: String,
+    agent: String,
+    agent_name: String,
+    summary: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Actions {
     changes: Vec<Change>,
     screens: Vec<String>,
+    #[serde(default)]
+    handoffs: Vec<Handoff>,
+    #[serde(default)]
+    route: Option<VulpRoute>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -374,7 +428,68 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
 
 impl Actions {
     pub(super) fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.screens.is_empty()
+        self.changes.is_empty()
+            && self.screens.is_empty()
+            && self.handoffs.is_empty()
+            && self
+                .route
+                .as_ref()
+                .is_none_or(|route| route.summary.is_empty())
+    }
+}
+
+fn handoff_card(handoff: Handoff) -> impl IntoView {
+    let kind_label = match handoff.kind.as_str() {
+        "project_section" => "Project section",
+        "project_thread" => "Project thread",
+        _ => "Agent thread",
+    };
+    let status_label = match handoff.target_status.as_str() {
+        "running" => "Working",
+        "waiting" => "Needs you",
+        "done" => "Done",
+        "failed" => "Failed",
+        "cancelled" => "Cancelled",
+        _ => "Queued",
+    };
+    let warn = matches!(handoff.target_status.as_str(), "waiting" | "failed");
+    let target_title = match (
+        handoff.project_name.is_empty(),
+        handoff.section_name.is_empty(),
+        handoff.agent_name.is_empty(),
+    ) {
+        (false, false, false) => format!(
+            "{} / #{} → {}",
+            handoff.project_name, handoff.section_name, handoff.agent_name
+        ),
+        (false, false, true) => format!("{} / #{}", handoff.project_name, handoff.section_name),
+        (false, true, false) => format!("{} · {}", handoff.project_name, handoff.agent_name),
+        (_, _, false) => handoff.agent_name.clone(),
+        _ => kind_label.to_owned(),
+    };
+    let open_label = if handoff.project.is_some() {
+        "Open in Project →"
+    } else {
+        "Open thread →"
+    };
+    view! {
+        <article class="k-card vulp-handoff">
+            <header class="vulp-handoff__head">
+                <div class="vulp-handoff__title">
+                    <span class="k-badge is-neutral">{kind_label}</span>
+                    <strong>{target_title}</strong>
+                </div>
+                <span class="k-badge" class:is-warn=warn class:is-neutral=!warn>{status_label}</span>
+            </header>
+            {(!handoff.summary.is_empty()).then(|| view! {
+                <p class="vulp-handoff__summary">{handoff.summary}</p>
+            })}
+            {(!handoff.url.is_empty()).then(|| view! {
+                <footer class="vulp-handoff__foot">
+                    <a class="k-link" href=handoff.url>{open_label}</a>
+                </footer>
+            })}
+        </article>
     }
 }
 
@@ -387,6 +502,22 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    let handoffs = Memo::new(move |_| {
+        row.with(|turn| {
+            turn.guide
+                .as_ref()
+                .map(|guide| guide.handoffs.clone())
+                .unwrap_or_default()
+        })
+    });
+    let route = Memo::new(move |_| {
+        row.with(|turn| {
+            turn.guide
+                .as_ref()
+                .and_then(|guide| guide.route.clone())
+                .filter(|route| !route.summary.is_empty())
+        })
+    });
     let screens = Memo::new(move |_| {
         row.with(|turn| {
             turn.guide
@@ -396,6 +527,16 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
         })
     });
     view! {
+        {move || route.get().map(|route| view! {
+            <div class="vulp-route-note" role="status">
+                <span class="vulp-route-note__dot" aria-hidden="true"></span>
+                <span class="vulp-route-note__tag">"Routed"</span>
+                <span class="vulp-route-note__sep" aria-hidden="true">"·"</span>
+                <span class="vulp-route-note__summary">{route.summary}</span>
+            </div>
+        })}
+        <For each=move || handoffs.get() key=|handoff| handoff.id.clone()
+            children=handoff_card />
         <For each=move || changes.get().into_iter().filter(|change| protocol::id(&change.id)) key=|change| change.id.clone()
             children=move |change| proposal(chat, row, change) />
         <div class="k-row-actions guide-screen-links" hidden=move || screens.with(Vec::is_empty)>
