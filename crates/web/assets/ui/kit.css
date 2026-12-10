@@ -203,9 +203,9 @@ button.k-row__main:disabled { cursor: default; }
   box-shadow: var(--shadow-modal), 0 24px 64px -16px var(--color-shadow-deep); animation: k-dialog-in 180ms var(--ease-out); outline: none;
 }
 @keyframes k-dialog-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 6px)) scale(0.985); } to { opacity: 1; transform: translate(-50%, -50%); } }
-.k-dialog--sm { max-width: 420px; }
-.k-dialog--md { max-width: 520px; }
-.k-dialog--lg { max-width: 680px; }
+.k-dialog.k-dialog--sm { max-width: 420px; }
+.k-dialog.k-dialog--md { max-width: 520px; }
+.k-dialog.k-dialog--lg { max-width: 680px; }
 .k-dialog__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px var(--surface-inset) 6px; }
 .k-dialog__title { margin: 0; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.15px; color: var(--color-ink); }
 .k-dialog__desc { margin: 4px 0 0; font-size: 13px; line-height: 19px; color: var(--color-text-tertiary); }

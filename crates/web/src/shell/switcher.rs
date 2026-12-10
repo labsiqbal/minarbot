@@ -151,7 +151,7 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
             "Agents",
             "",
             String::new(),
-            format!("/agents/{}", agent.id),
+            crate::workspace_route::agent_path(&agent.id, Some(&agent.name)),
         );
         item.avatar = Some((agent.avatar_revision > 0).then(|| {
             format!(

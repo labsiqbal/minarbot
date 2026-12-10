@@ -256,10 +256,24 @@ pub fn standalone() -> impl IntoView {
                 }
                 Ok(Loaded::Conversation(value)) => {
                     let value = *value;
-                    if path.split('?').next() == Some("/") {
-                        if let Some(agent) = &value.agent {
+                    let pathname = path.split('?').next().unwrap_or_default();
+                    if let Some(agent) = &value.agent {
+                        let canonical = if value.machine.is_none() && agent.builtin {
+                            let base = crate::workspace_route::vulp_handle(&agent.name);
+                            match &value.thread {
+                                Some(thread) => format!("{base}/conversations/{}", thread.id),
+                                None => base,
+                            }
+                        } else {
+                            format!("/agents/{}", agent.id)
+                        };
+                        let should_replace = pathname == "/"
+                            || (value.machine.is_none()
+                                && agent.builtin
+                                && pathname != canonical);
+                        if should_replace {
                             let search = window().location().search().unwrap_or_default();
-                            let url = format!("/agents/{}{search}", agent.id);
+                            let url = format!("{canonical}{search}");
                             if let Some(router) = router {
                                 router.replace(&url);
                                 nav.0.set(url);

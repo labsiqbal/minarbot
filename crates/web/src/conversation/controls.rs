@@ -298,7 +298,17 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                 <p class="composer__note" hidden=move || is_hidden || !chat.config.with_value(|c| c.archived)>"Archived"</p>
                 <p class="composer__note composer__note--blocked" hidden=move || is_hidden || chat.config.with_value(|c| c.archived) || chat.can_send()>
                     {if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin)) {
-                        view! { <button class="k-btn k-btn--sm k-btn--secondary" type="button" on:click=move |_| chat.guide_connection.set(true)>"Choose AI connection"</button> }.into_any()
+                        let target = StoredValue::new(
+                            chat.config
+                                .with_value(|config| config.agent.as_ref().map(|a| a.id.clone()).unwrap_or_default()),
+                        );
+                        view! { <button class="k-btn k-btn--sm k-btn--secondary" type="button" on:click=move |_| {
+                            if let Some(lifecycle) = lifecycle {
+                                lifecycle.edit(chat.machine(), target.get_value());
+                            } else {
+                                chat.guide_connection.set(true);
+                            }
+                        }>"Choose AI connection"</button> }.into_any()
                     } else { view! { <a class="k-link" href="/settings/providers">"Connect a provider"</a> }.into_any() }}
                 </p>
                 {goal_chip(chat)}

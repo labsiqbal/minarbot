@@ -281,8 +281,6 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     let thread_settings = NodeRef::<leptos::html::Dialog>::new();
     let settings_label = if thread.is_some() {
         "Conversation settings"
-    } else if agent.as_ref().is_some_and(|agent| agent.builtin) {
-        "AI connection"
     } else {
         "Edit profile"
     };
@@ -406,15 +404,10 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                         }).collect_view()}
                     </div>
                     <div class="right-panel__actions">
-                        {agent.as_ref().filter(|_| !embedded).map(|agent| if agent.builtin {
-                            let from = routes::link(&format!("/agents/{}", agent.id));
-                            view! { <a class="k-icon-btn" aria-label=settings_label title=settings_label href=crate::settings::section_url("/settings/providers", &from)>
+                        {agent.as_ref().filter(|_| !embedded).map(|_| view! {
+                            <button type="button" class="k-icon-btn" aria-label=settings_label title=settings_label on:click=move |_| { if thread_open { controls::dialog_open(thread_settings); } else { profile.run(()); } }>
                                 <span class="appearance-icon" inner_html=settings_icon.clone()></span>
-                            </a> }.into_any()
-                        } else {
-                            view! { <button type="button" class="k-icon-btn" aria-label=settings_label title=settings_label on:click=move |_| { if thread_open { controls::dialog_open(thread_settings); } else { profile.run(()); } }>
-                                <span class="appearance-icon" inner_html=settings_icon.clone()></span>
-                            </button> }.into_any()
+                            </button>
                         })}
                         <button type="button" class="k-icon-btn" aria-label="Close details" title="Close details" on:click=move |_| chat.set_details(false)>
                             <span class="appearance-icon" inner_html=icons.close></span>

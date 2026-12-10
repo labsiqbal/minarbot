@@ -49,6 +49,14 @@ impl RouteKind {
         }
         let parts = path.strip_prefix('/')?.split('/').collect::<Vec<_>>();
         Some(match parts.as_slice() {
+            ["vulp"] => Self::Conversation,
+            ["vulp", "conversations", thread] if valid_id(thread) => Self::Conversation,
+            [handle] if crate::workspace_route::valid_handle(handle) => Self::Conversation,
+            [handle, "conversations", thread]
+                if crate::workspace_route::valid_handle(handle) && valid_id(thread) =>
+            {
+                Self::Conversation
+            }
             ["agents", agent] if valid_id(agent) => Self::Conversation,
             ["agents", agent, "conversations", thread] if valid_id(agent) && valid_id(thread) => {
                 Self::Conversation

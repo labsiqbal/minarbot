@@ -220,8 +220,14 @@ impl Lifecycle {
     }
 
     pub fn link(self, agent: &str) -> String {
+        let name = self.get(agent).map(|item| item.name);
         self.machine.with_value(|machine| {
-            crate::machine_scope::page_on(machine.as_deref(), &format!("/agents/{agent}"))
+            let path = if machine.is_none() {
+                crate::workspace_route::agent_path(agent, name.as_deref())
+            } else {
+                format!("/agents/{agent}")
+            };
+            crate::machine_scope::page_on(machine.as_deref(), &path)
         })
     }
 
@@ -265,11 +271,21 @@ impl Lifecycle {
 
     fn current(self, id: &str) -> bool {
         let path = window().location().pathname().unwrap_or_default();
-        let base = self.link(id);
-        path == base
-            || path
-                .strip_prefix(&base)
-                .is_some_and(|suffix| suffix.starts_with('/'))
+        if self.machine.with_value(Option::is_none)
+            && id.eq_ignore_ascii_case(crate::workspace_route::VULP_AGENT_ID)
+            && crate::workspace_route::is_vulp_path(&path)
+        {
+            return true;
+        }
+        let legacy = self.machine.with_value(|machine| {
+            crate::machine_scope::page_on(machine.as_deref(), &format!("/agents/{id}"))
+        });
+        [self.link(id), legacy].into_iter().any(|base| {
+            path == base
+                || path
+                    .strip_prefix(&base)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        })
     }
 
     pub fn get(self, id: &str) -> Option<Agent> {

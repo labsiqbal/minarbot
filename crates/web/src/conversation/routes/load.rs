@@ -15,6 +15,30 @@ pub(super) fn route(path: &str) -> Option<Route> {
     let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
     match parts.as_slice() {
         [""] => Some(Route::Default),
+        ["vulp"] => Some(Route::Agent(
+            None,
+            crate::workspace_route::VULP_AGENT_ID.to_owned(),
+            None,
+        )),
+        ["vulp", "conversations", thread] if protocol::id(thread) => Some(Route::Agent(
+            None,
+            crate::workspace_route::VULP_AGENT_ID.to_owned(),
+            Some(thread.to_ascii_lowercase()),
+        )),
+        [handle] if crate::workspace_route::valid_handle(handle) => Some(Route::Agent(
+            None,
+            crate::workspace_route::VULP_AGENT_ID.to_owned(),
+            None,
+        )),
+        [handle, "conversations", thread]
+            if crate::workspace_route::valid_handle(handle) && protocol::id(thread) =>
+        {
+            Some(Route::Agent(
+                None,
+                crate::workspace_route::VULP_AGENT_ID.to_owned(),
+                Some(thread.to_ascii_lowercase()),
+            ))
+        }
         ["agents", agent] if protocol::id(agent) => {
             Some(Route::Agent(None, agent.to_ascii_lowercase(), None))
         }
