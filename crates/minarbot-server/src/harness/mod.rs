@@ -65,12 +65,11 @@ pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
-fn standard_cli_dirs() -> Vec<PathBuf> {
+fn home_cli_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(std::env::home_dir)
         .filter(|p| p.is_absolute())
     {
         for rel in [
@@ -87,35 +86,7 @@ fn standard_cli_dirs() -> Vec<PathBuf> {
             }
         }
     }
-    for sys in ["/usr/local/bin", "/opt/homebrew/bin"] {
-        let dir = PathBuf::from(sys);
-        if dir.is_dir() && !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
     dirs
-}
-fn merge_hydrated_path(shell_path: Option<&str>, inherited: &str) -> String {
-    let mut entries: Vec<String> = Vec::new();
-    for entry in shell_path
-        .into_iter()
-        .flat_map(|s| s.split(':'))
-        .chain(inherited.split(':'))
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        if !entries.iter().any(|existing| existing == entry) {
-            entries.push(entry.to_owned());
-        }
-    }
-    for dir in standard_cli_dirs() {
-        if let Some(dir_str) = dir.to_str().filter(|v| !v.is_empty()) {
-            if !entries.iter().any(|existing| existing == dir_str) {
-                entries.push(dir_str.to_owned());
-            }
-        }
-    }
-    entries.join(":")
 }
 pub async fn hydrate(config: &mut config::Config) {
     let inherited = std::env::var("PATH").unwrap_or_default();
@@ -123,9 +94,6 @@ pub async fn hydrate(config: &mut config::Config) {
     if config.test_mode {
         return;
     }
-    config
-        .environment
-        .insert("PATH".into(), merge_hydrated_path(None, &inherited));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let shells = [
         std::env::var("SHELL").unwrap_or_default(),
@@ -156,9 +124,18 @@ pub async fn hydrate(config: &mut config::Config) {
                 .map(|(v, _)| v.trim())
                 .filter(|v| !v.is_empty() && !v.contains('\0'))
             {
-                config
-                    .environment
-                    .insert("PATH".into(), merge_hydrated_path(Some(value), &inherited));
+                let mut entries = Vec::new();
+                for entry in value
+                    .split(':')
+                    .chain(inherited.split(':'))
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    if !entries.contains(&entry) {
+                        entries.push(entry);
+                    }
+                }
+                config.environment.insert("PATH".into(), entries.join(":"));
                 return;
             }
         }
@@ -194,7 +171,7 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
     };
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path(state)).collect();
     if !state.config.harness.test_mode {
-        for extra in standard_cli_dirs() {
+        for extra in home_cli_dirs() {
             if !dirs.contains(&extra) {
                 dirs.push(extra);
             }
