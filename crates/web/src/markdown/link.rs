@@ -223,8 +223,7 @@ pub(super) fn result_target(value: &Value, urls: &dyn Urls) -> Option<ResultTarg
             let scopes = ["agents", "channels", "threads"]
                 .iter()
                 .any(|scope| segments(path, &["", "api", scope, "{id}", "panel", "files", "{id}"]));
-            (scopes || valid_workspace_preview(path))
-                .then(|| target("file", path.to_owned(), None))
+            (scopes || valid_workspace_preview(path)).then(|| target("file", path.to_owned(), None))
         }
         Some(view @ ("url" | "computer")) => {
             let url = urls.parse(path, None)?;
@@ -346,4 +345,60 @@ fn site_id(id: &str) -> bool {
         && !id.bytes().any(|byte| byte.is_ascii_uppercase())
         && bytes[14] == b'4'
         && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+}
+
+fn is_ipv4_loopback(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let (Some(a), Some(b), Some(c), Some(d), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    a.parse::<u8>() == Ok(127)
+        && b.parse::<u8>().is_ok()
+        && c.parse::<u8>().is_ok()
+        && d.parse::<u8>().is_ok()
+}
+
+/// Whether `href` parses as a credential-free `http:` or `https:` URL pointing
+/// at a loopback address (`localhost`, `*.localhost`, `0.0.0.0`, `::1`, or
+/// `127.0.0.0/8`).
+pub(super) fn is_loopback_http_url(href: &str, urls: &dyn Urls) -> bool {
+    let Some(url) = urls.parse(href, None) else {
+        return false;
+    };
+    if !matches!(url.protocol.as_str(), "http:" | "https:")
+        || !url.username.is_empty()
+        || !url.password.is_empty()
+    {
+        return false;
+    }
+    let Some((_, host_port)) = url.origin.split_once("://") else {
+        return false;
+    };
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return false;
+        };
+        &rest[..end]
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                host
+            }
+            _ => host_port,
+        }
+    };
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost"
+        || lower
+            .strip_suffix(".localhost")
+            .is_some_and(|sub| !sub.is_empty())
+        || lower == "0.0.0.0"
+        || lower == "::1"
+        || is_ipv4_loopback(&lower)
 }

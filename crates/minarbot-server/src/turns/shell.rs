@@ -1,4 +1,5 @@
 use super::*;
+use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 use std::{os::fd::AsRawFd, process::Stdio};
 use tokio::{
@@ -78,6 +79,185 @@ pub fn decide(db: &Connection, turn: &str, approval: &str, v: &Value) -> Result<
     data::save_receipt(db, "harness_decisions", string(v, "id"), &request, &result)?;
     Ok(result)
 }
+pub(super) fn bypass_permission(state: &AppState, turn: &Value) -> Result<bool> {
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    let turn_id = string(turn, "id");
+    if crate::swarm::is_worker_read_only(db, turn_id)? {
+        return Ok(false);
+    }
+    let profile = crate::data::agents::read(db, string(turn, "agent"))?;
+    Ok(
+        crate::harness::store::approval::effective_permission_mode(state, db, turn, &profile)?
+            == crate::harness::store::approval::PermissionMode::Bypass,
+    )
+}
+
+pub(super) async fn approve_dev_server(
+    state: &AppState,
+    turn: &Value,
+    command: &str,
+    args: &Value,
+) -> Result<bool> {
+    if bypass_permission(state, turn)? {
+        return Ok(true);
+    }
+    crate::harness::approve_sandbox_command(
+        state,
+        string(turn, "id"),
+        command,
+        "Start workspace dev server?",
+        args,
+    )
+    .await
+}
+
+pub(super) fn read_workspace(
+    state: &AppState,
+    db: &Connection,
+    turn: &Value,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
+    let binding = tools::workspace(state, db, turn)?.ok_or_else(|| {
+        error(
+            403,
+            "Workspace access is not granted for this conversation.",
+        )
+    })?;
+    let params = args
+        .as_object()
+        .ok_or_else(Failure::storage)?
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string()),
+            )
+        })
+        .collect::<Vec<_>>();
+    if name == "inspect_workspace_file" {
+        if !closed(args, &["path"]) {
+            return Err(error(400, "Invalid workspace arguments."));
+        }
+        let path = field(args, "path", 2048)?;
+        let (_, bytes) = crate::files::workspace::download(&binding.directory, &path)?;
+        Ok(json!({
+            "path": path,
+            "size": bytes.len(),
+            "digest": format!("{:x}", Sha256::digest(bytes))
+        }))
+    } else {
+        crate::files::workspace::read(&binding.directory, name == "list_workspace", &params)
+    }
+}
+
+pub(super) fn validate_workspace_cwd(
+    binding: &crate::config::WorkspaceConfig,
+    cwd: &str,
+    bad_msg: &'static str,
+    deny_msg: &'static str,
+) -> Result<(std::path::PathBuf, std::os::fd::OwnedFd)> {
+    if cwd.encode_utf16().count() > 2048
+        || cwd.starts_with('/')
+        || cwd.chars().any(|c| c.is_control() || c == '\\')
+        || cwd.split('/').any(|p| p == "..")
+    {
+        return Err(error(400, bad_msg));
+    }
+    let actual = binding
+        .directory
+        .join(cwd)
+        .canonicalize()
+        .map_err(|_| error(403, deny_msg))?;
+    let root = binding
+        .directory
+        .canonicalize()
+        .map_err(|_| error(403, deny_msg))?;
+    if !actual.starts_with(&root) {
+        return Err(error(403, deny_msg));
+    }
+    let pinned = crate::files::workspace::open_directory(&binding.directory)
+        .map_err(|_| error(403, deny_msg))?;
+    let _cwd =
+        crate::files::workspace::open_directory(&actual).map_err(|_| error(403, deny_msg))?;
+    Ok((actual, pinned.into()))
+}
+
+pub(super) fn spawn_dev_command(
+    state: &AppState,
+    command: &str,
+    cwd: &std::path::Path,
+    port: Option<u16>,
+) -> Result<tokio::process::Child> {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", command])
+        .current_dir(cwd)
+        .env_clear()
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let hydrated = crate::harness::path(state);
+    cmd.env(
+        "PATH",
+        if hydrated.is_empty() {
+            "/usr/local/bin:/usr/bin:/bin"
+        } else {
+            &hydrated
+        },
+    );
+    for key in ["HOME", "LANG", "LC_ALL"] {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
+    let tmp = std::env::var_os("TMPDIR").unwrap_or_else(|| "/tmp".into());
+    cmd.env("TMPDIR", tmp)
+        .env("TERM", "dumb")
+        .env("BROWSER", "none")
+        .env("HOST", "127.0.0.1");
+    if let Some(p) = port {
+        cmd.env("PORT", p.to_string());
+    }
+    cmd.spawn()
+        .map_err(|_| error(502, "Failed to launch workspace dev server."))
+}
+
+pub(super) fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    mut pipe: R,
+    buf: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    cap: usize,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
+            if let Ok(mut g) = buf.lock() {
+                let drop_n = (g.len() + n).saturating_sub(cap).min(g.len());
+                g.drain(..drop_n);
+                g.extend(&chunk[..n]);
+            }
+        }
+    })
+}
+
+pub(super) fn tail_logs(
+    buf: &std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    max_lines: usize,
+) -> String {
+    let bytes: Vec<u8> = buf
+        .lock()
+        .map(|g| g.iter().copied().collect())
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(max_lines)..].join("\n")
+}
+
 async fn approval(
     state: &AppState,
     turn: &Value,
@@ -85,26 +265,10 @@ async fn approval(
     command: &str,
     args: &Value,
 ) -> Result<bool> {
-    if binding.write {
-        if !COMMAND_REQUIRING_APPROVAL.is_match(command) {
-            return Ok(true);
-        }
-        let bypass = {
-            let guard = state.database.lock().map_err(|_| Failure::storage())?;
-            let db = &guard.connection;
-            let turn_id = string(turn, "id");
-            if crate::swarm::is_worker_read_only(db, turn_id)? {
-                false
-            } else {
-                let profile = crate::data::agents::read(db, string(turn, "agent"))?;
-                crate::harness::store::approval::effective_permission_mode(
-                    state, db, turn, &profile,
-                )? == crate::harness::store::approval::PermissionMode::Bypass
-            }
-        };
-        if bypass {
-            return Ok(true);
-        }
+    if binding.write
+        && (!COMMAND_REQUIRING_APPROVAL.is_match(command) || bypass_permission(state, turn)?)
+    {
+        return Ok(true);
     }
     crate::harness::approve_sandbox_command(
         state,
@@ -142,29 +306,16 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         || command.encode_utf16().count() > 16000
         || args.get("check").is_some_and(|v| !v.is_boolean())
         || args.get("cwd").is_some_and(|v| !v.is_string())
-        || cwd.encode_utf16().count() > 2048
-        || cwd.starts_with('/')
-        || cwd.chars().any(|c| c.is_control() || c == '\\')
-        || cwd.split('/').any(|p| p == "..")
         || !integer(&timeout, 100, 60000)
     {
         return Err(error(400, "Invalid shell command or workspace cwd."));
     }
-    let path = binding.directory.join(cwd);
-    let actual = path
-        .canonicalize()
-        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
-    let root = binding
-        .directory
-        .canonicalize()
-        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
-    if !actual.starts_with(&root) {
-        return Err(error(403, "Shell cwd must stay inside the workspace."));
-    }
-    let pinned = crate::files::workspace::open_directory(&binding.directory)
-        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
-    let _cwd = crate::files::workspace::open_directory(&actual)
-        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
+    let (_, pinned) = validate_workspace_cwd(
+        &binding,
+        cwd,
+        "Invalid shell command or workspace cwd.",
+        "Shell cwd must stay inside the workspace.",
+    )?;
     let uncertain = json!({"uncertain":true,"error":"Shell result unconfirmed. Inspect workspace effects before continuing; never replay automatically."});
     {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -319,6 +470,41 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         result["verification"] = receipt;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+pub(super) fn dev_test_state(
+    ws: std::path::PathBuf,
+) -> crate::db::Result<(AppState, crate::harness::process::ProbeHome)> {
+    let scratch = crate::harness::process::ProbeHome::new()?;
+    std::fs::create_dir_all(&ws)?;
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "database": scratch.0.join("dev-server.sqlite"),
+        "workspaces": [{"agent": "kira", "directory": ws, "write": true}]
+    }))?;
+    cfg.harness.test_mode = false;
+    let db = crate::db::open(&cfg.database, false, 0)?;
+    crate::files::init(&db.connection)?;
+    crate::data::initialize(&db)?;
+    crate::turns::initialize(&db.connection).map_err(|e| e.message)?;
+    crate::harness::initialize(&db.connection).map_err(|e| e.message)?;
+    db.connection.execute_batch(
+        "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
+         INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
+             VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');
+         INSERT INTO turns(id,agent,text,status,created) VALUES('t-dev','kira','Serve','running','');",
+    )?;
+    let state = AppState {
+        computer: std::sync::Arc::new(crate::computer::Manager::new(&cfg)?),
+        config: std::sync::Arc::new(cfg),
+        database: std::sync::Arc::new(crate::db::Shared::new(db)),
+        origin: "http://127.0.0.1:49151".into(),
+        auth: None,
+        events: crate::events::Hub::new(),
+        turns: super::Runtime::default(),
+        trial_pending: std::sync::Arc::default(),
+    };
+    Ok((state, scratch))
 }
 
 #[cfg(test)]

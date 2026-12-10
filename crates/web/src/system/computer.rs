@@ -7,12 +7,66 @@ const PATH: &str = "/api/settings/computer";
 
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ComputerApp {
+    id: String,
+    name: String,
+    description: String,
+    installed: bool,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Status {
     state: State,
     runtime: Option<String>,
     missing_programs: Vec<String>,
     can_setup: bool,
     message: Option<String>,
+    #[serde(default)]
+    applications: Vec<ComputerApp>,
+}
+
+fn app_icon(id: &str) -> &'static str {
+    match id {
+        "browser" => {
+            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18Z"/></svg>"#
+        }
+        "terminal" => {
+            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M12.5 14.5h4"/></svg>"#
+        }
+        "artcraft" => {
+            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 0 0-9 9c0 4.97 4.03 9 9 9h1.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1-2-2 2 2 0 0 1 2-2h3a6 6 0 0 0 6-6c0-1.66-4.03-3-9-3Z"/><circle cx="7.5" cy="10.5" r="1" fill="currentColor"/><circle cx="10.5" cy="7.5" r="1" fill="currentColor"/><circle cx="15" cy="7.5" r="1" fill="currentColor"/></svg>"#
+        }
+        _ => {
+            r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10Z"/></svg>"#
+        }
+    }
+}
+
+fn app_row(app: ComputerApp) -> impl IntoView {
+    let leading = app_icon(&app.id).to_owned();
+    let title = app.name;
+    let description = app.description;
+    let detail = app.detail.filter(|line| !line.trim().is_empty());
+    let installed = app.installed;
+    view! {
+      <Row
+        title=text(title)
+        leading=leading
+        meta=content(move || view! {
+          <span>{description}</span>
+          {detail.map(|line| view! {
+            <span aria-hidden="true">"·"</span>
+            <span>{line}</span>
+          })}
+        })
+        trailing=content(move || view! {
+          <span class="k-field__hint">{if installed { "Installed" } else { "Not installed" }}</span>
+        })
+      />
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -118,11 +172,65 @@ pub fn panel() -> impl IntoView {
                   </Show>
                 }) />
             </Card>
+            <Show when=move || status.value.with(|value| value.as_ref().is_some_and(|status| !status.applications.is_empty()))>
+              <Section title="Applications">
+                <Card>
+                  <For
+                    each=move || status.value.with(|value| value.as_ref().map(|status| status.applications.clone()).unwrap_or_default())
+                    key=|app| (app.id.clone(), app.installed, app.detail.clone())
+                    children=app_row
+                  />
+                </Card>
+              </Section>
+            </Show>
           </Show>
           <Show when=move || !status_error().is_empty()>
             <Alert tone="error">{status_error}</Alert>
           </Show>
         </div>
       </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_deserializes_with_and_without_applications() -> Result<(), serde_json::Error> {
+        let legacy: Status = serde_json::from_value(json!({
+            "state": "ready",
+            "runtime": null,
+            "missingPrograms": [],
+            "canSetup": false,
+            "message": null,
+        }))?;
+        assert!(legacy.applications.is_empty());
+
+        let full: Status = serde_json::from_value(json!({
+            "state": "ready",
+            "runtime": "Podman",
+            "missingPrograms": [],
+            "canSetup": false,
+            "message": null,
+            "applications": [
+                {
+                    "id": "artcraft",
+                    "name": "ArtCraft",
+                    "description": "AI image and video studio and Craft App Suite",
+                    "installed": true,
+                    "detail": "16 Craft suite apps installed (PhotoCraft, VectorCraft, FilmCraft, FigCraft, +12 more)"
+                }
+            ]
+        }))?;
+        assert_eq!(full.applications.len(), 1);
+        assert_eq!(full.applications[0].id, "artcraft");
+        assert_eq!(full.applications[0].name, "ArtCraft");
+        assert!(full.applications[0].installed);
+        assert!(app_icon("artcraft").contains("<svg"));
+        assert!(app_icon("browser").contains("<svg"));
+        assert!(app_icon("terminal").contains("<svg"));
+        assert!(app_icon("files").contains("<svg"));
+        Ok(())
     }
 }

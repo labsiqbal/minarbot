@@ -1,3 +1,5 @@
+mod pending_stack;
+
 use super::*;
 use controls::dialog_open;
 use routes::Channel;
@@ -36,8 +38,10 @@ pub(super) fn settings(room: Channel, dialog: NodeRef<leptos::html::Dialog>) -> 
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let key = StoredValue::new(format!("minarbot:channel-command:{}", room.id));
-    let endpoint =
-        StoredValue::new(crate::machine_scope::api(&format!("/api/channels/{}/edit", room.id)));
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/channels/{}/edit",
+        room.id
+    )));
     let agents_endpoint = StoredValue::new(crate::machine_scope::api("/api/agents"));
     let raw = saved(&key.get_value());
     let command = raw
@@ -375,7 +379,7 @@ pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> impl Into
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct DiscussionRow {
     id: String,
     agent: String,
@@ -441,9 +445,41 @@ pub(super) fn discussion(chat: Chat, root: RwSignal<Turn>) -> impl IntoView {
             });
             rows
         });
+    let graduated = Memo::new(move |_| {
+        rows.with(|items| {
+            chat.turns.with(|turns| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        item.request || {
+                            let turn = turns.iter().flatten().find(|turn| turn.id == item.id);
+                            !pending_stack::is_pending_in_stack(item, turn)
+                        }
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let pending = Memo::new(move |_| {
+        rows.with(|items| {
+            chat.turns.with(|turns| {
+                items
+                    .iter()
+                    .filter(|item| {
+                        !item.request && {
+                            let turn = turns.iter().flatten().find(|turn| turn.id == item.id);
+                            pending_stack::is_pending_in_stack(item, turn)
+                        }
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
     view! {
         <div class="room-conversation" aria-label="Section conversation">
-            <For each=move || rows.get() key=|row| (row.request, row.id.clone())
+            <For each=move || graduated.get() key=|row| (row.request, row.id.clone())
                 children=move |item| {
                     if item.request {
                         let member = chat.config.with_value(|config| config.members.iter().find(|member| member.id == item.agent).cloned());
@@ -457,6 +493,7 @@ pub(super) fn discussion(chat: Chat, root: RwSignal<Turn>) -> impl IntoView {
                         member_reply(chat, item, rows).into_any()
                     }
                 } />
+            {pending_stack::view(chat, pending)}
             {move || messages.with(|value| value.as_ref().and_then(|room| room["note"].as_str()).map(str::to_owned)).map(|note| view! {
                 <p class="room-system-note" role="status">{note}</p>
             })}
@@ -521,7 +558,9 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
         timeline.with(|blocks| {
             blocks
                 .iter()
-                .filter(|block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final))
+                .filter(
+                    |block| !matches!(block, timeline::TimelineBlock::Commentary(c) if c.is_final),
+                )
                 .map(timeline::TimelineBlock::key)
                 .collect::<Vec<_>>()
         })
@@ -533,7 +572,9 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
                     .iter()
                     .rev()
                     .find_map(|block| match block {
-                        timeline::TimelineBlock::Commentary(c) if c.is_final => Some(c.text.clone()),
+                        timeline::TimelineBlock::Commentary(c) if c.is_final => {
+                            Some(c.text.clone())
+                        }
                         _ => None,
                     })
                     .unwrap_or_default()
@@ -541,7 +582,19 @@ fn member_reply(chat: Chat, item: DiscussionRow, rows: Memo<Vec<DiscussionRow>>)
         } else {
             answer
                 .get()
-                .or_else(|| row.with(|turn| turn.partial.as_ref().map(|partial| partial.text.clone())))
+                .or_else(|| {
+                    row.with(|turn| turn.partial.as_ref().map(|partial| partial.text.clone()))
+                })
+                .or_else(|| {
+                    timeline.with(|blocks| {
+                        blocks.iter().rev().find_map(|block| match block {
+                            timeline::TimelineBlock::Commentary(c) if c.is_final => {
+                                Some(c.text.clone())
+                            }
+                            _ => None,
+                        })
+                    })
+                })
                 .unwrap_or_default()
         }
     });

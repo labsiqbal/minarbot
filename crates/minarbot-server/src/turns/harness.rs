@@ -99,6 +99,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
     if crate::automation::model(db, string(turn, "id"))?.is_some() {
         return Ok(Vec::new());
     }
+    let writable = tools::workspace(state, db, turn)?.is_some_and(|b| b.write) && cfg!(unix);
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
     specs.retain(|t| {
@@ -125,6 +126,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
             "read_skill_file",
         ]
         .contains(&string(&t["function"], "name"))
+            || (writable && string(&t["function"], "name") == "dev_server")
             || (turn["channel"].is_null() && string(&t["function"], "name") == "edit_profile")
             || (crate::files::rich_html::available(state, turn)
                 && matches!(

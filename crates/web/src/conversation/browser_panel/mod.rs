@@ -7,16 +7,78 @@ use super::{
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
+fn is_ipv4_loopback(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let (Some(a), Some(b), Some(c), Some(d), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    a.parse::<u8>() == Ok(127)
+        && b.parse::<u8>().is_ok()
+        && c.parse::<u8>().is_ok()
+        && d.parse::<u8>().is_ok()
+}
+
+fn default_scheme_for_host_prefix(trimmed: &str) -> &'static str {
+    let authority = trimmed.split(['/', '?', '#']).next().unwrap_or(trimmed);
+    let host = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(end) => {
+                let rest = &authority[end + 1..];
+                if rest.is_empty()
+                    || rest.strip_prefix(':').is_some_and(|port| {
+                        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                    })
+                {
+                    &authority[..=end]
+                } else {
+                    authority
+                }
+            }
+            None => authority,
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                host
+            }
+            _ => authority,
+        }
+    };
+    let lower = host.to_ascii_lowercase();
+    let is_loopback = lower == "localhost"
+        || lower
+            .strip_suffix(".localhost")
+            .is_some_and(|sub| !sub.is_empty())
+        || lower == "0.0.0.0"
+        || lower == "[::1]"
+        || is_ipv4_loopback(&lower);
+    if is_loopback {
+        "http://"
+    } else {
+        "https://"
+    }
+}
+
+fn with_default_scheme(trimmed: &str) -> String {
+    if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("{}{trimmed}", default_scheme_for_host_prefix(trimmed))
+    }
+}
+
 fn normalize_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let candidate = if trimmed.contains("://") {
-        trimmed.to_owned()
-    } else {
-        format!("https://{trimmed}")
-    };
+    let candidate = with_default_scheme(trimmed);
     let url = web_sys::Url::new(&candidate).ok()?;
     if !matches!(url.protocol().as_str(), "http:" | "https:")
         || !url.username().is_empty()
@@ -175,7 +237,9 @@ impl BrowserTabs {
             .result
             .get_untracked()
             .filter(|target| target.view == results::Kind::Url);
-        let initial_url = initial.as_ref().map_or_else(String::new, |t| t.path.clone());
+        let initial_url = initial
+            .as_ref()
+            .map_or_else(String::new, |t| t.path.clone());
         let last_seq = StoredValue::new(chat.url_open_seq.get_untracked());
 
         let state = Self {
@@ -354,7 +418,9 @@ impl BrowserTabs {
             .tabs
             .with_untracked(|tabs| tabs.len() == 1 && tabs[0].url.is_empty());
         if single_blank {
-            let (key, cdp_id) = self.tabs.with_untracked(|tabs| (tabs[0].key, tabs[0].cdp_id.clone()));
+            let (key, cdp_id) = self
+                .tabs
+                .with_untracked(|tabs| (tabs[0].key, tabs[0].cdp_id.clone()));
             self.tabs.update(|tabs| {
                 if let Some(first) = tabs.first_mut() {
                     first.url = url.clone();
@@ -676,5 +742,46 @@ pub(super) fn result_preview(
                 }}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_hosts_default_to_http_and_external_hosts_default_to_https() {
+        assert_eq!(
+            with_default_scheme("localhost:3000"),
+            "http://localhost:3000"
+        );
+        assert_eq!(
+            with_default_scheme("localhost:3000/api/health"),
+            "http://localhost:3000/api/health"
+        );
+        assert_eq!(
+            with_default_scheme("LOCALHOST:5173?tab=1"),
+            "http://LOCALHOST:5173?tab=1"
+        );
+        assert_eq!(
+            with_default_scheme("app.localhost:5173"),
+            "http://app.localhost:5173"
+        );
+        assert_eq!(
+            with_default_scheme("127.0.0.1:8000"),
+            "http://127.0.0.1:8000"
+        );
+        assert_eq!(with_default_scheme("[::1]:8080"), "http://[::1]:8080");
+        assert_eq!(with_default_scheme("0.0.0.0:4000"), "http://0.0.0.0:4000");
+
+        assert_eq!(with_default_scheme("example.com"), "https://example.com");
+        assert_eq!(
+            with_default_scheme("127.example.com"),
+            "https://127.example.com"
+        );
+        assert_eq!(
+            with_default_scheme("https://localhost:3000"),
+            "https://localhost:3000"
+        );
     }
 }

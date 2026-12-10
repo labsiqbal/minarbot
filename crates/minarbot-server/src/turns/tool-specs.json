@@ -1198,6 +1198,64 @@
   {
     "type": "function",
     "function": {
+      "name": "dev_server",
+      "description": "Manage persistent background dev servers (Next.js, Vite, Python HTTP/FastAPI/Streamlit, etc.) in the bound writable workspace so web apps stay running across turns for live preview in Minarbot's Browser panel.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "status",
+              "logs",
+              "stop"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 48,
+            "description": "Server handle (lowercase letters, digits, hyphens, underscores; defaults to 'dev' or 'port-<port>')."
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 8000,
+            "description": "Command to launch for action='start', e.g. 'npm run dev -- --port 3000' or 'python3 -m http.server 8000 --bind 127.0.0.1'."
+          },
+          "cwd": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "Optional workspace-relative subdirectory."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535,
+            "description": "Optional localhost TCP port to wait for and expose as http://localhost:<port>."
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000,
+            "description": "Milliseconds to wait for port readiness on start (default 8000)."
+          },
+          "tailLines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 400,
+            "description": "Maximum log lines to return (default 80)."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "delete_workspace_file",
       "description": "Recoverably remove one regular file from your explicitly write-enabled workspace. Supply the SHA-256 digest from read_workspace_file. Requires write grant. Moves the file into a private sibling recovery directory without erasing bytes. If concurrent replacement is detected after moving, inspect the recovery path; do not retry automatically. Directory and link targets are rejected before moving. Concurrent replacement can move a directory or link into recovery; it is preserved and reported uncertain, never recursively erased. Completed moves survive cancellation.",
       "parameters": {

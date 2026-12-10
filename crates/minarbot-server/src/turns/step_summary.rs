@@ -87,6 +87,7 @@ pub(crate) fn summarize_with_context(
         "swarm_post" => summarize_swarm_post(&parsed),
         "swarm_read" => summarize_swarm_read(&parsed),
         "swarm_stop" => summarize_swarm_stop(&parsed),
+        "dev_server" => summarize_dev_server(&parsed),
         _ => None,
     }?;
     if summary.contains("[REDACTED]") {
@@ -412,6 +413,34 @@ fn summarize_swarm_stop(args: &Value) -> Option<String> {
     }
 }
 
+fn summarize_dev_server(args: &Value) -> Option<String> {
+    let action = args.get("action").and_then(Value::as_str).map(str::trim)?;
+    let port = args
+        .get("port")
+        .and_then(Value::as_u64)
+        .filter(|p| (1..=65535).contains(p));
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "dev");
+    let suffix = match (port, name) {
+        (Some(p), _) => format!(" (:{p})"),
+        (None, Some(n)) if !n.eq_ignore_ascii_case("all") => format!(" ({n})"),
+        _ => String::new(),
+    };
+    match action {
+        "start" => Some(format!("Start dev server{suffix}")),
+        "stop" if name.is_some_and(|n| n.eq_ignore_ascii_case("all")) => {
+            Some("Stop all dev servers".to_owned())
+        }
+        "stop" => Some(format!("Stop dev server{suffix}")),
+        "status" => Some(format!("Check dev server{suffix}")),
+        "logs" => Some(format!("Read dev server logs{suffix}")),
+        _ => None,
+    }
+}
+
 fn collect_paths(args: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(items) = args.as_array() {
@@ -686,5 +715,33 @@ mod tests {
             Some("Stop all swarm workers")
         );
         Ok(())
+    }
+
+    #[test]
+    fn summarizes_dev_server_actions() {
+        assert_eq!(
+            summarize(
+                "mcp__minarbot__dev_server",
+                Some(r#"{"action":"start","command":"npm run dev","port":3000}"#)
+            )
+            .as_deref(),
+            Some("Start dev server (:3000)")
+        );
+        assert_eq!(
+            summarize("dev_server", Some(r#"{"action":"status"}"#)).as_deref(),
+            Some("Check dev server")
+        );
+        assert_eq!(
+            summarize("dev_server", Some(r#"{"action":"logs","name":"web"}"#)).as_deref(),
+            Some("Read dev server logs (web)")
+        );
+        assert_eq!(
+            summarize("dev_server", Some(r#"{"action":"stop","port":8000}"#)).as_deref(),
+            Some("Stop dev server (:8000)")
+        );
+        assert_eq!(
+            summarize("dev_server", Some(r#"{"action":"stop","name":"all"}"#)).as_deref(),
+            Some("Stop all dev servers")
+        );
     }
 }

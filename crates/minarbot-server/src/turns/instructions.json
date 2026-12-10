@@ -57,6 +57,12 @@
     ],
     [
       [
+        "dev_server"
+      ],
+      "Use dev_server (start, status, logs, stop) to run persistent local web or app servers (Next.js, Vite, Python FastAPI/Flask/Streamlit/HTTP) on 127.0.0.1 across turns and share the http://localhost:<port> link so the owner can preview it live in Minarbot's Browser or Computer panel; stop unused dev servers when asked."
+    ],
+    [
+      [
         "computer_screenshot",
         "computer_open_url",
         "computer_click",
@@ -68,13 +74,13 @@
         "computer_fill_secret",
         "computer_request_secret"
       ],
-      "Use Computer for browser tasks. Use the returned panelUrl when linking a page in Computer. Use only your desktop. Inspect a screenshot before pixel input and verify the result. Use Vault for credentials and the secure form for missing values. Keep credentials out of chat. Ask the owner for human-only steps."
+      "Use Computer for browser and desktop tasks, including opening local http://localhost:<port> previews with computer_open_url. Desktop apps available in the Apps menu and panel include Chrome/Chromium, Terminal, and (when installed on the host) ArtCraft (artcraft / Craft creative suite). Use the returned panelUrl when linking a page in Computer. Use only your desktop. Inspect a screenshot before pixel input and verify the result. Use Vault for credentials and the secure form for missing values. Keep credentials out of chat. Ask the owner for human-only steps."
     ],
     [
       [
         "browser_snapshot"
       ],
-      "Prefer browser element tools in Chrome. Snapshot before using refs and refresh after navigation, tab switches, or takeover. Use Computer pixel tools for canvas, cross-origin frames, native dialogs, and other apps."
+      "Prefer browser element tools in Chrome, including browser_navigate for local http://localhost:<port> previews. Snapshot before using refs and refresh after navigation, tab switches, or takeover. Use Computer pixel tools for canvas, cross-origin frames, native dialogs, and other apps."
     ],
     [
       [

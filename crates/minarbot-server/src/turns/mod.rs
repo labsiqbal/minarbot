@@ -8,6 +8,7 @@ mod background_tests;
 mod compaction;
 mod coordination;
 pub(crate) mod decisions;
+pub(crate) mod dev_server;
 pub(crate) mod diagnostics;
 mod dispatch;
 pub(crate) mod execution;
@@ -64,6 +65,7 @@ pub struct Runtime {
     active: Arc<Mutex<HashMap<String, Active>>>,
     pub(crate) media: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) swarm: crate::swarm::Runtime,
+    pub dev_servers: dev_server::DevServers,
     wake: Arc<Notify>,
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
@@ -75,6 +77,7 @@ impl Runtime {
             active: Default::default(),
             media: Default::default(),
             swarm: crate::swarm::Runtime::new(),
+            dev_servers: Default::default(),
             wake: Default::default(),
             requested_pass: Default::default(),
             scheduled: Default::default(),
@@ -165,6 +168,7 @@ pub fn stop(state: &AppState) -> Result<()> {
         }
     }
     state.turns.swarm.stop_all();
+    state.turns.dev_servers.stop_all();
     if let Ok(active) = state.turns.active.lock() {
         for cancel in active.values() {
             cancel.cancel.send_replace(true);
@@ -212,11 +216,12 @@ pub fn start(state: AppState) -> Result<tokio::task::JoinHandle<()>> {
     }))
 }
 fn maintain(state: &AppState) -> Result<()> {
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let db = &guard.connection;
     if pending(state) {
+        state.turns.dev_servers.stop_all();
         return Ok(());
     }
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
     queue::expire(db)?;
     refresh_routing(db)?;
     waits::expire(db, state.config.now())?;
@@ -239,6 +244,7 @@ fn capacity(state: &AppState) -> usize {
 fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
     maintain(state)?;
     if pending(state) {
+        state.turns.dev_servers.stop_all();
         return Ok(());
     }
     let roots = room::settlements(reader)?;
