@@ -35,6 +35,17 @@ struct Matrix {
 fn answer(mode: &str, request: &minarbot_testkit::model::ModelRequest) -> Answer {
     if let Some(status) = mode
         .strip_prefix("http-")
+        .and_then(|rest| rest.strip_suffix("-ok"))
+        .and_then(|code| code.parse().ok())
+    {
+        return if request.model() == "backup" {
+            Answer::text("Backup answer")
+        } else {
+            Answer::Status(status, json!({"error": {"message": KEY}}))
+        };
+    }
+    if let Some(status) = mode
+        .strip_prefix("http-")
         .and_then(|code| code.parse().ok())
     {
         return Answer::Status(status, json!({"error": {"message": KEY}}));
@@ -375,7 +386,7 @@ async fn missing_named_account_cannot_use_configured_default() -> Result<()> {
     m.scan()
 }
 
-async fn turn_failure(scenario: &str) -> Result<()> {
+async fn turn_failure(scenario: &str, expect_models: &[&str]) -> Result<()> {
     let m = Matrix::start(false).await?;
     m.set(scenario)?;
     let before = m.model.calls();
@@ -402,82 +413,110 @@ async fn turn_failure(scenario: &str) -> Result<()> {
         .iter()
         .map(|request| request.model().to_owned())
         .collect();
-    ensure!(models == ["primary"], "{scenario} requests: {models:?}");
+    ensure!(models == expect_models, "{scenario} requests: {models:?}");
     m.request(Method::POST, &m.path, Some(command), 202).await?;
-    ensure!(m.model.calls() == before + 1, "{scenario} replayed");
+    ensure!(
+        m.model.calls() == before + expect_models.len(),
+        "{scenario} replayed"
+    );
+    m.scan()
+}
+
+async fn turn_fallback_succeeds(scenario: &str) -> Result<()> {
+    let m = Matrix::start(false).await?;
+    m.set(scenario)?;
+    let before = m.model.calls();
+    let command = json!({"id": new_id(), "text": scenario});
+    let row = m.turn(&command).await?;
+    ensure!(row["status"] == "done", "{scenario}: {row}");
+    ensure!(row["reply"] == "Backup answer", "{scenario} reply: {row}");
+    ensure!(
+        row["answer_model"] == "backup" && row["activity"]["fallback_model"] == "backup",
+        "{scenario} fallback metadata: {row}"
+    );
+    let models: Vec<String> = m.model.requests()[before..]
+        .iter()
+        .map(|request| request.model().to_owned())
+        .collect();
+    ensure!(
+        models == ["primary", "backup"],
+        "{scenario} requests: {models:?}"
+    );
+    m.request(Method::POST, &m.path, Some(command), 202).await?;
+    ensure!(m.model.calls() == before + 2, "{scenario} replayed");
     m.scan()
 }
 
 #[tokio::test]
 async fn turn_http_401_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-401").await
+    turn_failure("http-401", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_http_403_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-403").await
+    turn_failure("http-403", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_http_404_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-404").await
+    turn_failure("http-404", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_http_408_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-408").await
+    turn_failure("http-408", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_timeout_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("timeout").await
+    turn_failure("timeout", &["primary"]).await
 }
 
 #[tokio::test]
 async fn turn_http_500_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-500").await
+    turn_failure("http-500", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_http_502_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("http-502").await
+    turn_failure("http-502", &["primary", "backup"]).await
 }
 
 #[tokio::test]
 async fn turn_text_secret_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("text-secret").await
+    turn_failure("text-secret", &["primary"]).await
 }
 
 #[tokio::test]
 async fn turn_malformed_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("malformed").await
+    turn_failure("malformed", &["primary"]).await
 }
 
 #[tokio::test]
 async fn turn_tools_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("tools").await
+    turn_failure("tools", &["primary"]).await
 }
 
 #[tokio::test]
 async fn turn_other_400_does_not_fall_back_or_replay() -> Result<()> {
-    turn_failure("other-400").await
+    turn_failure("other-400", &["primary"]).await
 }
 
-/// Backup-model fallback was removed with #87: a 429 or 503 fails the turn
-/// after one request on the bound model.
+/// Configured backup models fall back once on pre-effect retryable errors
+/// (429 / 503) and stay bounded to at most two requests.
 #[tokio::test]
 async fn turn_429_falls_back_once_on_same_account() -> Result<()> {
-    turn_failure("http-429").await
+    turn_fallback_succeeds("http-429-ok").await
 }
 
 #[tokio::test]
 async fn turn_503_falls_back_once_on_same_account() -> Result<()> {
-    turn_failure("http-503").await
+    turn_fallback_succeeds("http-503-ok").await
 }
 
 #[tokio::test]
 async fn fallback_failure_ends_after_two_requests() -> Result<()> {
-    turn_failure("http-503").await
+    turn_failure("http-503", &["primary", "backup"]).await
 }
 
 #[tokio::test]

@@ -68,10 +68,14 @@ pub(crate) fn phone_tabs() -> impl IntoView {
     };
     let automation: fn(&RouteKind) -> bool = |kind| matches!(kind, RouteKind::Automation);
     let settings_page: fn(&RouteKind) -> bool = |kind| matches!(kind, RouteKind::Settings(_));
+    let close_projects = move |_| {
+        if let Some(sig) = phone_projects {
+            sig.set(false);
+        }
+    };
     view! {
         <nav class="phone-tabs" aria-label="Main">
-            <a class="phone-tabs__tab" href=agents_href aria-current=move || current(agents)
-                on:click=move |_| { if let Some(sig) = phone_projects { sig.set(false); } }>
+            <a class="phone-tabs__tab" href=agents_href aria-current=move || current(agents) on:click=close_projects>
                 {tab("Agents", icons.message)}
             </a>
             <button type="button" class="phone-tabs__tab"
@@ -89,12 +93,10 @@ pub(crate) fn phone_tabs() -> impl IntoView {
                 }>
                 {tab("Projects", icons.folder)}
             </button>
-            <a class="phone-tabs__tab" href="/routines" aria-current=move || current(automation)
-                on:click=move |_| { if let Some(sig) = phone_projects { sig.set(false); } }>
+            <a class="phone-tabs__tab" href="/routines" aria-current=move || current(automation) on:click=close_projects>
                 {tab("Automations", icons.routines)}
             </a>
-            <a class="phone-tabs__tab" href=settings_href aria-current=move || current(settings_page)
-                on:click=move |_| { if let Some(sig) = phone_projects { sig.set(false); } }>
+            <a class="phone-tabs__tab" href=settings_href aria-current=move || current(settings_page) on:click=close_projects>
                 {tab("Settings", icons.settings)}
             </a>
         </nav>

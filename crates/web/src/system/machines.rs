@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod discovered;
 mod policies;
 
 pub(super) const PATH: &str = "/api/machines";
@@ -29,7 +30,7 @@ pub(super) struct Agent {
 pub(super) struct Machine {
     pub id: String,
     pub name: String,
-    origin: String,
+    pub(super) origin: String,
     route: Option<String>,
     pub status: String,
     pub version: String,
@@ -150,6 +151,7 @@ pub fn panel() -> impl IntoView {
         })
     };
     let origin = RwSignal::new(String::new());
+    let ssh_address = RwSignal::new(String::new());
     let code_input = RwSignal::new(String::new());
     let pair_command = RwSignal::new(None::<Value>);
     let draft_name = RwSignal::new(None::<String>);
@@ -191,6 +193,8 @@ pub fn panel() -> impl IntoView {
         pairing.set(None);
         install.set(None);
         copied.set(false);
+        origin.set(String::new());
+        ssh_address.set(String::new());
         code_input.set(String::new());
         pair_command.set(None);
         message.set(String::new());
@@ -427,6 +431,9 @@ pub fn panel() -> impl IntoView {
           })>{page_error}</Alert>
         </Show>
         <span class="sr-only" role="status">{notice}</span>
+        <discovered::Section busy can_manage_routes machines=query.value
+          on_pair=Callback::new(move |value| { origin.set(value); pair_command.set(None); open(DialogKind::Pair); })
+          on_ssh=Callback::new(move |value| { ssh_address.set(value); open(DialogKind::Ssh); }) />
         <Section title="Paired machines">
           {move || match query.value.get() {
             None => skeleton(3, "Loading machines...").into_any(),
@@ -561,7 +568,7 @@ pub fn panel() -> impl IntoView {
           </div>
         </Dialog>
         <Show when=move || active.get() == Some(DialogKind::Ssh)>
-          <SshDialog busy on_close=close on_done=ssh_done />
+          <SshDialog busy initial_address=ssh_address on_close=close on_done=ssh_done />
         </Show>
         <Dialog id="machines-install" title=text("Install Minarbot") open=is_open(DialogKind::Install) on_close=close locked=busy
           footer=content(move || view! {
@@ -597,10 +604,11 @@ const TAILSCALE: &str = "/api/machines/tailscale";
 #[component]
 fn SshDialog(
     busy: RwSignal<bool>,
+    initial_address: RwSignal<String>,
     on_close: impl Fn() + Copy + Send + 'static,
     on_done: impl Fn(Option<String>) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let address = RwSignal::new(String::new());
+    let address = RwSignal::new(initial_address.get_untracked());
     let job = RwSignal::new(None::<String>);
     let fingerprint = RwSignal::new(None::<String>);
     let progress = RwSignal::new(String::new());
@@ -689,11 +697,9 @@ fn SshDialog(
               autocomplete="off" spellcheck="false" autocapitalize="none" autofocus prop:value=address
               readonly=move || busy.get() || fingerprint.with(Option::is_some) on:input=move |event| address.set(event_target_value(&event)) />
           </Field>
-          <div aria-live="polite">
-            {move || fingerprint.get().map(|value| view! {
-              <Alert tone="warn"><div>"Verify the SSH host fingerprint"</div><code class="machines-origin">{value}</code></Alert>
-            })}
-          </div>
+          <div aria-live="polite">{move || fingerprint.get().map(|value| view! {
+            <Alert tone="warn"><div>"Verify the SSH host fingerprint"</div><code class="machines-origin">{value}</code></Alert>
+          })}</div>
           <span role="status">{progress}</span>
           {error(message)}
         </form>
@@ -803,14 +809,12 @@ fn HostMetrics() -> impl IntoView {
         })
     };
     let row = move |label, path| {
-        view! {
-            <Row title=text(label) trailing=content(move || view! { {move || bytes(read(path))} }) />
-        }
+        view! { <Row title=text(label) trailing=content(move || view! { {move || bytes(read(path))} }) /> }
     };
     let percent = |value: Value| {
         value
             .as_f64()
-            .map_or_else(|| "Unavailable".into(), |value| format!("{value}%"))
+            .map_or_else(|| "Unavailable".into(), |v| format!("{v}%"))
     };
     view! {
       <Section title="System resources" actions=content(move || view! {
@@ -829,27 +833,22 @@ fn HostMetrics() -> impl IntoView {
           <Disclosure title="CPU" open=true><Card>
             <Row title=text("Host CPU") trailing=content(move || view! { {move || if read("/cpu/intervalMs").is_null() && read("/cpu/cores").as_u64().unwrap_or_default() > 0 { "Waiting for two readings".into() } else { percent(read("/cpu/percent")) }} }) />
             <Row title=text("Logical cores") trailing=content(move || view! { {move || read("/cpu/cores").as_u64()} }) />
-            <Row title=text("Minarbot process CPU") trailing=content(move || view! { {move || if read("/cpu/intervalMs").is_null() { "Waiting for two readings".into() } else { percent(read("/process/cpuPercent")) }} }) />
-          </Card></Disclosure>
-          <Disclosure title="Memory"><Card>
-            <Row title=text("Available host memory") trailing=content(move || view! { {move || format!("{} of {}", bytes(read("/memory/available")), bytes(read("/memory/total")))} }) />
+            <Row title=text("Minarbot process CPU") trailing=content(move || view! { {move || if read("/cpu/intervalMs").is_null() { "Waiting for two readings".into() } else { percent(read("/process/cpuPercent")) }} }) /></Card></Disclosure>
+          <Disclosure title="Memory"><Card><Row title=text("Available host memory") trailing=content(move || view! { {move || format!("{} of {}", bytes(read("/memory/available")), bytes(read("/memory/total")))} }) />
             {row("Minarbot process memory", "/process/rss")}
             <Row title=text("OS process memory limit") trailing=content(move || view! { {move || { let value = read("/process/memoryLimit"); if value.is_null() { "Unlimited or unknown".into() } else { bytes(value) } }} }) />
-            {row("Memory available to the process", "/process/availableMemory")}
-          </Card></Disclosure>
-          <Disclosure title="Storage"><Card>
-            {move || if read("/filesystem").is_null() {
-                view! { <Row title=text("Filesystem size") trailing=content(|| view! { "Unavailable" }) /> }.into_any()
-            } else { view! {
-                {row("Available", "/filesystem/available")}
-                <Row title=text("Used") trailing=content(move || view! { {move || format!("{} · {}", bytes(read("/filesystem/used")), percent(read("/filesystem/percent")))} }) />
-                <Row title=text("Capacity") trailing=content(move || view! { {move || match read("/filesystem/pressure").as_str() {
-                    Some("normal") => badge("success", "Normal"),
-                    Some("critical") => badge("warn", "Critically low"),
-                    _ => badge("warn", "Almost full"),
-                }} }) />
-            }.into_any()}}
-          </Card></Disclosure>
+            {row("Memory available to the process", "/process/availableMemory")}</Card></Disclosure>
+          <Disclosure title="Storage"><Card>{move || if read("/filesystem").is_null() {
+              view! { <Row title=text("Filesystem size") trailing=content(|| view! { "Unavailable" }) /> }.into_any()
+          } else { view! {
+              {row("Available", "/filesystem/available")}
+              <Row title=text("Used") trailing=content(move || view! { {move || format!("{} · {}", bytes(read("/filesystem/used")), percent(read("/filesystem/percent")))} }) />
+              <Row title=text("Capacity") trailing=content(move || view! { {move || match read("/filesystem/pressure").as_str() {
+                  Some("normal") => badge("success", "Normal"),
+                  Some("critical") => badge("warn", "Critically low"),
+                  _ => badge("warn", "Almost full"),
+              }} }) />
+          }.into_any()}}</Card></Disclosure>
           <Disclosure title="Database"><Card>
             {row("SQLite database pages", "/storage/databaseBytes")}
             {row("Reusable internal space", "/storage/reusableBytes")}

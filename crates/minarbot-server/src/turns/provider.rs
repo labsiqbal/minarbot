@@ -1,7 +1,157 @@
 use super::*;
+use crate::harness::FallbackOverride;
 
 pub(super) const BACKGROUND_UNAVAILABLE: &str =
     "Antigravity agents need a Codex or Claude Code provider for this check.";
+
+fn is_retryable_failure(err: &Failure) -> bool {
+    if !matches!(
+        err.status,
+        401 | 403 | 404 | 408 | 429 | 500 | 502 | 503 | 504
+    ) {
+        return false;
+    }
+    if matches!(err.code, "spend_limit" | "hub_meter_denied") {
+        return false;
+    }
+    let msg = err.message.to_ascii_lowercase();
+    ![
+        "timed out",
+        "timeout",
+        "malformed",
+        "invalid json",
+        "error decoding",
+        "stream interrupted",
+        "stream failed",
+        "incomplete",
+        "no complete text",
+        "stopped before completion",
+        "exceeded",
+        "private completion attempted",
+        "goal judge attempted",
+        "requires a host workspace",
+        "cancelled",
+        "stopped",
+        "paused",
+        "uncertain",
+        "error sending request",
+        "connection closed",
+        "returned 400",
+        "http 400",
+    ]
+    .iter()
+    .any(|needle| msg.contains(needle))
+}
+
+fn has_turn_side_effects(db: &Connection, turn: &str) -> Result<bool> {
+    for (tbl, col) in [
+        ("flow_tool_calls", "turn"),
+        ("generated_files", "turn"),
+        ("harness_steps", "turn"),
+        ("composio_calls", "turn"),
+        ("harness_approvals", "turn"),
+        ("agent_requests", "turn"),
+        ("turn_waits", "turn"),
+        ("workspace_git_operations", "turn"),
+        ("delegation_tasks", "creator_turn"),
+        ("coordination", "turn"),
+        ("questions", "turn"),
+    ] {
+        if data::table(db, tbl)?
+            && exists(
+                db,
+                &format!("SELECT 1 FROM {tbl} WHERE {col}=? LIMIT 1"),
+                [turn],
+            )?
+        {
+            return Ok(true);
+        }
+    }
+    if data::table(db, "provider_streams")?
+        && data::table(db, "provider_calls")?
+        && exists(
+            db,
+            "SELECT 1 FROM provider_streams ps JOIN provider_calls pc ON pc.seq=ps.call WHERE pc.turn=? AND ps.text<>'' LIMIT 1",
+            [turn],
+        )?
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn active_fallback_override(state: &AppState, turn: &str) -> Result<Option<FallbackOverride>> {
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    let Some((provider_instance, model)) = data::agents::fallback::active_turn(db, turn)? else {
+        return Ok(None);
+    };
+    let Some(turn_row) = one(db, "SELECT agent FROM turns WHERE id=?", [turn])? else {
+        return Ok(None);
+    };
+    let cfg = data::agents::fallback::get(db, string(&turn_row, "agent"))?;
+    Ok(Some(FallbackOverride {
+        provider_instance,
+        model,
+        model_options: cfg.model_options,
+    }))
+}
+
+fn can_fallback_and_load(
+    state: &AppState,
+    turn: &str,
+    model: &str,
+    primary_err: &Failure,
+) -> Result<Option<FallbackOverride>> {
+    if !is_retryable_failure(primary_err) {
+        return Ok(None);
+    }
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    if crate::swarm::is_worker_turn(db, turn)? {
+        return Ok(None);
+    }
+    if crate::automation::model(db, turn)?.is_some() {
+        return Ok(None);
+    }
+    let Some(turn_row) = one(db, "SELECT * FROM turns WHERE id=?", [turn])? else {
+        return Ok(None);
+    };
+    if turn_row["status"] != "running" || turn_row["paused"] != 0 {
+        return Ok(None);
+    }
+    if data::agents::fallback::active_turn(db, turn)?.is_some() {
+        return Ok(None);
+    }
+    if has_turn_side_effects(db, turn)? {
+        return Ok(None);
+    }
+    let agent_id = string(&turn_row, "agent");
+    let profile = data::agents::read(db, agent_id)?;
+    let cfg = data::agents::fallback::get(db, agent_id)?;
+    let primary_instance = string(&profile, "provider_instance");
+    if cfg.provider_instance.is_empty() && cfg.model.is_empty() {
+        return Ok(None);
+    }
+    let backup_instance = if cfg.provider_instance.is_empty() {
+        primary_instance.to_owned()
+    } else {
+        cfg.provider_instance
+    };
+    if backup_instance.is_empty() {
+        return Ok(None);
+    }
+    if (backup_instance.as_str(), cfg.model.as_str()) == (primary_instance, model) {
+        return Ok(None);
+    }
+    super::dispatch::forget_session(db, &turn_row)?;
+    data::agents::fallback::record_turn(db, turn, &backup_instance, &cfg.model)?;
+    Ok(Some(FallbackOverride {
+        provider_instance: backup_instance,
+        model: cfg.model,
+        model_options: cfg.model_options,
+    }))
+}
 
 /// Run every model request through its configured provider-instance CLI and
 /// return the answer text. The harness runs tools itself, inside the call.
@@ -13,9 +163,42 @@ pub async fn call(
     phase: &str,
 ) -> Result<String> {
     let messages = with_awareness(state, turn, messages)?;
-    crate::harness::run(state, turn, model, &messages, phase, false)
+    if let Some(ov) = active_fallback_override(state, turn)? {
+        let ov_model = ov.model.clone();
+        return crate::harness::run_with_override(
+            state,
+            turn,
+            &ov_model,
+            &messages,
+            phase,
+            false,
+            Some(ov),
+        )
         .await?
-        .ok_or_else(Failure::storage)
+        .ok_or_else(Failure::storage);
+    }
+    match crate::harness::run(state, turn, model, &messages, phase, false).await {
+        Ok(Some(text)) => Ok(text),
+        Ok(None) => Err(Failure::storage()),
+        Err(primary_err) if phase == "answer" => {
+            let Some(ov) = can_fallback_and_load(state, turn, model, &primary_err)? else {
+                return Err(primary_err);
+            };
+            let ov_model = ov.model.clone();
+            crate::harness::run_with_override(
+                state,
+                turn,
+                &ov_model,
+                &messages,
+                phase,
+                false,
+                Some(ov),
+            )
+            .await?
+            .ok_or_else(Failure::storage)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Minarbot's background work uses a throwaway session with tools disabled.

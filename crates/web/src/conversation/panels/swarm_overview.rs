@@ -26,7 +26,7 @@ pub(super) fn view_backend_swarm(
     on_jump_seq: Callback<u64>,
     on_open_subagents: Callback<()>,
 ) -> impl IntoView {
-    let (status_label, status_tone) = detail.swarm.status_badge();
+    let (status_label, status_tone) = detail.effective_status_badge();
     let is_working = detail.swarm.is_running();
     let max_parallel = detail.swarm.max_parallel;
     let title_text = detail.swarm.display_title();
@@ -39,12 +39,23 @@ pub(super) fn view_backend_swarm(
     let workspace_root = detail.swarm.workspace_root.clone();
     let known_members = detail.participant_keys();
     let worker_total = detail.workers.len();
-    let done_count = detail
-        .workers
-        .iter()
-        .filter(|w| w.status_kind() == WorkerStatus::Done)
-        .count();
-    let all_done = !is_working && worker_total > 0 && done_count == worker_total;
+    let (done_count, _working_count, blocked_count, failed_count, stopped_count) =
+        detail.worker_status_counts();
+    let issue_suffix = if failed_count > 0 {
+        format!(" tasks done · {failed_count} failed")
+    } else if blocked_count > 0 {
+        format!(" tasks done · {blocked_count} blocked")
+    } else if stopped_count > 0 {
+        format!(" tasks done · {stopped_count} stopped")
+    } else {
+        " tasks done".to_owned()
+    };
+    let all_done = !is_working
+        && worker_total > 0
+        && done_count == worker_total
+        && failed_count == 0
+        && blocked_count == 0
+        && stopped_count == 0;
     let progress_tooltip = detail.progress_text();
     let progress_segments = detail.segment_classes();
     let harness_badges = detail.harness_badges();
@@ -115,7 +126,7 @@ pub(super) fn view_backend_swarm(
                     }}
                     <span class="swarm-ov-tasks__label">
                         <strong>{format!("{done_count} of {worker_total}")}</strong>
-                        " tasks done"
+                        {issue_suffix}
                     </span>
                     <span class="swarm-icon swarm-ov-tasks__chev" inner_html=CHEVRON_DOWN_ICON></span>
                 </summary>
@@ -140,12 +151,14 @@ pub(super) fn view_backend_swarm(
                                 let glyph_cls = match status {
                                     WorkerStatus::Done => "swarm-ov-tasks__glyph is-done",
                                     WorkerStatus::Working | WorkerStatus::Waiting => "swarm-ov-tasks__glyph is-working",
+                                    WorkerStatus::Blocked => "swarm-ov-tasks__glyph is-warn",
                                     WorkerStatus::Failed => "swarm-ov-tasks__glyph is-failed",
                                     WorkerStatus::Stopped => "swarm-ov-tasks__glyph is-stopped",
                                 };
                                 let glyph_text = match status {
                                     WorkerStatus::Done => "✓",
                                     WorkerStatus::Working | WorkerStatus::Waiting => "•",
+                                    WorkerStatus::Blocked => "!",
                                     WorkerStatus::Failed => "✕",
                                     WorkerStatus::Stopped => "–",
                                 };

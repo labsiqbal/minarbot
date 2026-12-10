@@ -74,7 +74,7 @@ pub fn run_server(binary: &Path, parent: &str) -> Result<()> {
         return Err("Launcher stopped before server start.".into());
     }
     let mut command = std::process::Command::new(binary);
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     command.env("MINARBOT_LAUNCHER_PID", parent);
     Err(command.exec().into())
 }

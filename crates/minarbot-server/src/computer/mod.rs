@@ -103,6 +103,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/host-metrics", any(entry))
         .route("/api/remote-agents/messages", any(entry))
         .route("/api/machines", any(entry))
+        .route("/api/machines/discover", any(entry))
         .route("/api/machines/ssh", any(entry))
         .route("/api/machines/ssh/{id}", any(entry))
         .route("/api/machines/tailscale", any(entry))

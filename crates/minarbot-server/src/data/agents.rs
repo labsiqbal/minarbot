@@ -1,3 +1,4 @@
+pub(crate) mod fallback;
 #[path = "agent_isolation.rs"]
 pub(crate) mod isolation;
 #[path = "agent_swarm.rs"]
@@ -7,6 +8,12 @@ use axum::response::IntoResponse;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, OptionalExtension};
 use std::path::PathBuf;
+
+pub(crate) fn initialize(db: &Connection) -> crate::db::Result<()> {
+    swarm::initialize(db)?;
+    fallback::initialize(db)?;
+    Ok(())
+}
 
 /// Reads an agent profile including provider, isolation, and subagent swarm
 /// configuration (`swarmEnabled`, `swarmProviderInstance`, `swarmModel`,
@@ -29,8 +36,8 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
     .unwrap_or(Value::Null);
     agent["isolationMode"] = json!(isolation::get(db, id)?);
     swarm::attach(db, &mut agent)?;
+    fallback::attach(db, &mut agent)?;
     agent["provider_account"] = json!("");
-    agent["backup_model"] = json!("");
     Ok(agent)
 }
 
@@ -39,7 +46,6 @@ pub(crate) fn public_profile(mut value: Value) -> Value {
         for key in [
             "runtime",
             "provider_account",
-            "backup_model",
             "provider_instance",
             "model_options",
         ] {
@@ -130,6 +136,7 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
         a["hidden"] = json!(hidden(db, &id)?);
         a["isolationMode"] = json!(isolation::get(db, &id)?);
         swarm::attach(db, a)?;
+        fallback::attach(db, a)?;
         a["providerInstance"] = a["provider_instance"].clone();
         a["modelOptions"] =
             serde_json::from_str(string(a, "model_options")).unwrap_or_else(|_| json!({}));
@@ -167,39 +174,27 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
     }))
 }
 pub(super) fn role(v: Option<&Value>) -> Result<String> {
+    let invalid = || {
+        error(
+            400,
+            "Role must be a single line of up to 60 characters without control characters.",
+        )
+    };
     let s = match v {
         None => "",
         Some(Value::String(s)) => s,
-        _ => {
-            return Err(error(
-                400,
-                "Role must be a single line of up to 60 characters without control characters.",
-            ))
-        }
+        _ => return Err(invalid()),
     };
     if s.trim().encode_utf16().count() > 60
         || s.chars()
             .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
     {
-        return Err(error(
-            400,
-            "Role must be a single line of up to 60 characters without control characters.",
-        ));
+        return Err(invalid());
     }
     Ok(s.trim().into())
 }
 fn provider_instance(v: &Value) -> Result<Option<&str>> {
     swarm::parse_provider_instance(v, "providerInstance", false, "Invalid provider instance.")
-}
-fn model_options(v: &Value) -> Result<Option<String>> {
-    v.get("modelOptions")
-        .map(|value| {
-            if !value.is_object() || value.to_string().len() > 64 * 1024 {
-                return Err(error(400, "Model options must be a JSON object."));
-            }
-            Ok(value.to_string())
-        })
-        .transpose()
 }
 fn provider_instance_kind(db: &Connection, id: &str) -> Result<Option<(String, bool)>> {
     Ok(one(
@@ -238,14 +233,6 @@ fn test_runtime_instance(state: &AppState, db: &Connection, v: &Value) -> Result
         params![id, runtime, crate::harness::label(runtime)],
     )?;
     Ok(Some(id.to_owned()))
-}
-/// Resolves the default provider instance when creating or importing an agent
-/// without an explicit `providerInstance`, preferring an enabled and
-/// authenticated provider instance before falling back to installed binaries
-/// on `PATH` and finally the first enabled instance in the database.
-fn default_provider_instance(state: &AppState, db: &Connection) -> Result<Option<String>> {
-    // Delegate to provider_instances so local auth metadata is checked.
-    super::provider_instances::default_instance(state, db)
 }
 fn bounds(v: &Value) -> Result<()> {
     if v.get("threadLimit").is_some_and(|v| !integer(v, 1, 32)) {
@@ -291,11 +278,13 @@ pub fn create(
     let provider_instance = match (provider_instance(v)?, &previous) {
         (Some(instance), _) => Some(instance.to_owned()),
         (None, Some(request)) => request["providerInstance"].as_str().map(str::to_owned),
-        (None, None) => default_provider_instance(state, db)?,
+        (None, None) => super::provider_instances::default_instance(state, db)?,
     };
-    let model_options = model_options(v)?;
+    let model_options =
+        swarm::parse_model_options(v, "modelOptions", "Model options must be a JSON object.")?;
     let isolation_mode = isolation::parse(v.get("isolationMode"))?;
     let swarm_cfg = swarm::parse_update(db, v)?;
+    let fallback_cfg = fallback::parse_update(db, v)?;
     bounds(v)?;
     let mut request = json!({"name":name,"model":model,"instructions":instructions});
     if setup {
@@ -322,6 +311,7 @@ pub fn create(
         request["isolationMode"] = json!(mode);
     }
     swarm::copy_request_fields(v, &mut request);
+    fallback::copy_request_fields(v, &mut request);
     if let Some(old) = previous {
         if old != request {
             return Err(error(409, "ID was already used for a different agent."));
@@ -354,6 +344,8 @@ pub fn create(
         isolation::save(db, id, mode)?;
     }
     swarm::save_update(db, id, &swarm_cfg)?;
+    let primary = provider_instance.as_deref().unwrap_or("");
+    fallback::save_update(db, id, &fallback_cfg, primary)?;
     crate::connectors::mailbox::register(db, id, &name)?;
     if setup {
         let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear working instructions. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{instructions}",json!(name));
@@ -393,7 +385,9 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
                 "confirmRuntime",
                 "runtime",
                 "providerAccount",
+                "backupProviderInstance",
                 "backupModel",
+                "backupModelOptions",
             ],
         ) {
             return Err(error(
@@ -415,9 +409,11 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     let provider_instance = provider_instance(v)?
         .map(str::to_owned)
         .or(test_runtime_instance(state, db, v)?);
-    let model_options = model_options(v)?;
+    let model_options =
+        swarm::parse_model_options(v, "modelOptions", "Model options must be a JSON object.")?;
     let isolation_mode = isolation::parse(v.get("isolationMode"))?;
     let swarm_cfg = swarm::parse_update(db, v)?;
+    let fallback_cfg = fallback::parse_update(db, v)?;
     let instance_kind = provider_instance
         .as_deref()
         .map(|id| provider_instance_kind(db, id))
@@ -427,13 +423,13 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         return Err(error(400, "Provider instance not found."));
     }
     bounds(v)?;
-    if v.get("webAccess").is_some_and(|value| !value.is_boolean()) {
-        return Err(error(400, "Web access must be a boolean."));
-    }
-    if v.get("libraryDocsAccess")
-        .is_some_and(|value| !value.is_boolean())
-    {
-        return Err(error(400, "Library docs access must be a boolean."));
+    for (key, label) in [
+        ("webAccess", "Web access"),
+        ("libraryDocsAccess", "Library docs access"),
+    ] {
+        if v.get(key).is_some_and(|value| !value.is_boolean()) {
+            return Err(error(400, format!("{label} must be a boolean.")));
+        }
     }
     let learn = v
         .get("learnFromConversations")
@@ -484,6 +480,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         }
     }
     swarm::copy_request_fields(v, &mut request);
+    fallback::copy_request_fields(v, &mut request);
     if let Some(old) = receipt(
         db,
         "agent_edits",
@@ -532,6 +529,10 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         isolation::save(db, id, mode)?;
     }
     swarm::save_update(db, id, &swarm_cfg)?;
+    let primary_instance = provider_instance
+        .as_deref()
+        .unwrap_or_else(|| string(&current, "providerInstance"));
+    fallback::save_update(db, id, &fallback_cfg, primary_instance)?;
     let binding_changed = instance_changed;
     let memory_model = memory_model.or(binding_changed.then_some(""));
     db.execute("UPDATE agents SET name=?,role=coalesce(?,role),model=?,instructions=?,thread_limit=coalesce(?,thread_limit),tool_budget=coalesce(?,tool_budget),provider_instance=coalesce(?,provider_instance),model_options=coalesce(?,model_options),web_access=coalesce(?,web_access),learn_from_conversations=coalesce(?,learn_from_conversations),memory_model=coalesce(?,memory_model),revision=revision+1 WHERE id=?",rusqlite::params![name,role,model,instructions,v["threadLimit"].as_i64(),v["toolBudget"].as_i64(),provider_instance,model_options,v["webAccess"].as_bool(),learn,memory_model,id])?;
@@ -656,32 +657,26 @@ pub(super) fn avatar_input(v: &Value) -> Result<Option<Vec<u8>>> {
     if s.is_empty() || s.len() > 699052 {
         return Err(error(413, "Avatar limit: 512 KiB."));
     }
+    let bad_image = || {
+        error(
+            400,
+            "Choose a valid PNG, JPEG, or WebP image, up to 512 KiB.",
+        )
+    };
     let bytes = STANDARD
         .decode(s)
         .ok()
         .filter(|b| b.len() <= 512 * 1024 && STANDARD.encode(b) == s)
-        .ok_or_else(|| {
-            error(
-                400,
-                "Choose a valid PNG, JPEG, or WebP image, up to 512 KiB.",
-            )
-        })?;
+        .ok_or_else(bad_image)?;
     let format = image::guess_format(&bytes)
         .ok()
         .filter(|f| {
-            [
-                image::ImageFormat::Png,
-                image::ImageFormat::Jpeg,
-                image::ImageFormat::WebP,
-            ]
-            .contains(f)
-        })
-        .ok_or_else(|| {
-            error(
-                400,
-                "Choose a valid PNG, JPEG, or WebP image, up to 512 KiB.",
+            matches!(
+                f,
+                image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
             )
-        })?;
+        })
+        .ok_or_else(bad_image)?;
     if format == image::ImageFormat::Png {
         let mut offset = 8;
         while offset + 12 <= bytes.len() {

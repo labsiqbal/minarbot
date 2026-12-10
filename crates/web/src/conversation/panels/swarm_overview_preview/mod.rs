@@ -380,12 +380,14 @@ pub(super) fn build_thread_groups(detail: &SwarmDetailResponse) -> Vec<ThreadGro
             members.extend(children);
 
             let total_count = members.len();
-            let (mut done, mut working, mut waiting, mut failed, mut stopped) = (0, 0, 0, 0, 0);
+            let (mut done, mut working, mut waiting, mut blocked, mut failed, mut stopped) =
+                (0, 0, 0, 0, 0, 0);
             for m in &members {
                 match m.worker.status_kind() {
                     WorkerStatus::Done => done += 1,
                     WorkerStatus::Working => working += 1,
                     WorkerStatus::Waiting => waiting += 1,
+                    WorkerStatus::Blocked => blocked += 1,
                     WorkerStatus::Failed => failed += 1,
                     WorkerStatus::Stopped => stopped += 1,
                 }
@@ -396,6 +398,8 @@ pub(super) fn build_thread_groups(detail: &SwarmDetailResponse) -> Vec<ThreadGro
                 WorkerStatus::Waiting
             } else if failed > 0 {
                 WorkerStatus::Failed
+            } else if blocked > 0 {
+                WorkerStatus::Blocked
             } else if done == total_count && total_count > 0 {
                 WorkerStatus::Done
             } else {
@@ -405,6 +409,7 @@ pub(super) fn build_thread_groups(detail: &SwarmDetailResponse) -> Vec<ThreadGro
             let mut segment_classes = Vec::with_capacity(total_count);
             segment_classes.extend(std::iter::repeat_n("is-done", done));
             segment_classes.extend(std::iter::repeat_n("is-working", working + waiting));
+            segment_classes.extend(std::iter::repeat_n("is-warn", blocked));
             segment_classes.extend(std::iter::repeat_n("is-danger", failed));
             segment_classes.extend(std::iter::repeat_n("is-pending", stopped));
 

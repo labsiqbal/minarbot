@@ -271,7 +271,7 @@ pub(super) fn build_graph_scene(
             if let Some(worker) = worker_map.get(key) {
                 let st = match worker.status_kind() {
                     WorkerStatus::Working => NodeStepState::Working,
-                    WorkerStatus::Waiting => NodeStepState::Waiting,
+                    WorkerStatus::Waiting | WorkerStatus::Blocked => NodeStepState::Waiting,
                     WorkerStatus::Done => NodeStepState::Done,
                     WorkerStatus::Failed => NodeStepState::Failed,
                     WorkerStatus::Stopped => NodeStepState::Stopped,
@@ -546,7 +546,7 @@ impl From<WorkerStatus> for NodeStepState {
     fn from(value: WorkerStatus) -> Self {
         match value {
             WorkerStatus::Working => Self::Working,
-            WorkerStatus::Waiting => Self::Waiting,
+            WorkerStatus::Waiting | WorkerStatus::Blocked => Self::Waiting,
             WorkerStatus::Done => Self::Done,
             WorkerStatus::Failed => Self::Failed,
             WorkerStatus::Stopped => Self::Stopped,

@@ -153,6 +153,7 @@ struct Fixture {
 }
 pub struct Desktop {
     id: String,
+    env_hash: Option<[u8; 32]>,
     sensitive: AtomicBool,
     /// Held while this Computer writes the shared browser profile. `stop`
     /// releases it at once: other `Arc` holders (a reservation, a request in
@@ -201,6 +202,21 @@ pub struct Manager {
     shared_profiles: Mutex<std::collections::HashSet<String>>,
     #[cfg(test)]
     launcher: Option<PathBuf>,
+}
+fn env_fingerprint(environment: &HashMap<String, String>) -> Option<[u8; 32]> {
+    if environment.is_empty() {
+        return None;
+    }
+    let mut pairs: Vec<_> = environment.iter().collect();
+    pairs.sort_unstable();
+    let mut hasher = Sha256::new();
+    for (k, v) in pairs {
+        for part in [k.as_bytes(), v.as_bytes()] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+    }
+    Some(hasher.finalize().into())
 }
 impl Manager {
     pub fn new(config: &Config) -> crate::db::Result<Self> {
@@ -595,6 +611,7 @@ impl Manager {
             .entry(agent.to_owned())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
+        let want = env_fingerprint(environment);
         let _starting = gate.lock().await;
         if let Some(d) = self.get(agent)? {
             if d.stopped.load(Ordering::SeqCst) {
@@ -603,7 +620,10 @@ impl Manager {
                     "Computer is stopping. Try again after it stops.",
                 ));
             }
-            return Ok(d);
+            if d.env_hash == want {
+                return Ok(d);
+            }
+            self.stop(agent).await?;
         }
         let (profile, profile_lock) = self.browser_profile(agent)?;
         let dir = self.root.join(agent);
@@ -685,21 +705,13 @@ impl Manager {
                 })
                 .collect::<std::collections::BTreeMap<_, _>>();
             let id = uuid::Uuid::new_v4().to_string();
-            bridge
-                .call(
-                    "desktop-launch",
-                    json!({"id":id,"env":env,"profile":profile,"proxy":proxy}),
-                )
-                .await?;
-            (
-                None,
-                None,
-                None,
-                Some(Fixture {
-                    bridge: bridge.clone(),
-                    id,
-                }),
-            )
+            let payload = json!({"id":id,"env":env,"profile":profile,"proxy":proxy});
+            bridge.call("desktop-launch", payload).await?;
+            let fixture = Fixture {
+                bridge: bridge.clone(),
+                id,
+            };
+            (None, None, None, Some(fixture))
         } else {
             let (input, output) = private_stdio(&mut command)
                 .map_err(|_| error(503, "Desktop supervisor channel is unavailable."))?;
@@ -717,18 +729,20 @@ impl Manager {
             )
         };
         let (disconnected, _) = watch::channel(0);
+        let helper = Helper {
+            child,
+            input,
+            output,
+            sequence: 0,
+            container,
+        };
         let d = Arc::new(Desktop {
             id: uuid::Uuid::new_v4().to_string(),
+            env_hash: want,
             sensitive: AtomicBool::new(false),
             profile_lock: std::sync::Mutex::new(profile_lock),
             fixture,
-            helper: AsyncMutex::new(Helper {
-                child,
-                input,
-                output,
-                sequence: 0,
-                container,
-            }),
+            helper: AsyncMutex::new(helper),
             gate: AsyncMutex::new(()),
             slots: Semaphore::new(8),
             activity: AtomicI64::new(now),
@@ -836,7 +850,7 @@ impl Manager {
                 return Err(error(
                     503,
                     "Computer is still stopping. Its display lease remains reserved.",
-                ))
+                ));
             }
         }
         for file in ["vnc.sock".into(), format!("X{}", d.display)] {
@@ -1068,10 +1082,8 @@ impl Manager {
             .map_err(|_| error(429, "Computer is busy."))?;
         let _gate = d.gate.lock().await;
         let _busy = Busy::new(&d.busy);
-        let request = browser_actions::Request {
-            action,
-            epoch: d.browser_epoch.load(Ordering::SeqCst),
-        };
+        let epoch = d.browser_epoch.load(Ordering::SeqCst);
+        let request = browser_actions::Request { action, epoch };
         let packet = serde_json::to_string(&request).map_err(|_| Failure::storage())?;
         let response = Self::request(&d, "browser", &[packet]).await;
         d.activity.store(crate::config::now(), Ordering::SeqCst);
@@ -1110,14 +1122,14 @@ impl Manager {
         mut cancelled: tokio::sync::oneshot::Receiver<()>,
     ) -> Result<(Option<Vec<u8>>, Option<String>)> {
         let command = super::actions::validate(name, args, self.width, self.height)?;
-        self.stop(agent).await?;
-        let result = tokio::select! {
+        tokio::select! {
             biased;
-            _ = &mut cancelled => Err(error(409, "Computer action was cancelled.")),
+            _ = &mut cancelled => {
+                let _ = self.stop(agent).await;
+                Err(error(409, "Computer action was cancelled."))
+            }
             result = self.run_action(agent, name, command, now, environment) => result,
-        };
-        self.stop(agent).await?;
-        result
+        }
     }
     async fn run_action(
         &self,
@@ -1140,35 +1152,28 @@ impl Manager {
         let _busy = Busy::new(&d.busy);
         let result = async {
             if name == "computer_open_url" {
-                for cmd in [
-                    vec![
+                let commands: &[&[&str]] = &[
+                    &[
                         "search",
                         "--onlyvisible",
                         "--class",
                         super::desktop_supervisor::BROWSER_CLASS,
                         "windowactivate",
                         "--sync",
-                    ]
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                    vec!["key", "--clearmodifiers", "Control_L+l"]
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                    vec![
-                        "type".into(),
-                        "--clearmodifiers".into(),
-                        "--delay".into(),
-                        "0".into(),
-                        "--".into(),
-                        command[0].clone(),
                     ],
-                    vec!["key", "--clearmodifiers", "Return"]
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                ] {
+                    &["key", "--clearmodifiers", "Control_L+l"],
+                    &[
+                        "type",
+                        "--clearmodifiers",
+                        "--delay",
+                        "0",
+                        "--",
+                        &command[0],
+                    ],
+                    &["key", "--clearmodifiers", "Return"],
+                ];
+                for cmd in commands {
+                    let cmd: Vec<String> = cmd.iter().map(|part| (*part).to_owned()).collect();
                     Self::request(&d, "input", &cmd).await?;
                 }
                 if d.sensitive.load(Ordering::SeqCst) {
@@ -1181,17 +1186,13 @@ impl Manager {
                 )
                 .await
                 .unwrap_or_default();
-                Ok((
-                    None,
-                    Some(
-                        String::from_utf8_lossy(&title)
-                            .trim()
-                            .trim_end_matches(" - Google Chrome")
-                            .chars()
-                            .take(300)
-                            .collect(),
-                    ),
-                ))
+                let title: String = String::from_utf8_lossy(&title)
+                    .trim()
+                    .trim_end_matches(" - Google Chrome")
+                    .chars()
+                    .take(300)
+                    .collect();
+                Ok((None, Some(title)))
             } else {
                 if !command.is_empty() {
                     Self::request(&d, "input", &command).await?;
@@ -1253,8 +1254,7 @@ impl Manager {
         let agents = self
             .desktops
             .lock()
-            .map(|m| m.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_else(|_| vec![], |m| m.keys().cloned().collect());
         for agent in agents {
             let _ = self.stop(&agent).await;
         }

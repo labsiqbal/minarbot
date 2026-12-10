@@ -140,8 +140,7 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
                     set_timeout(move || { feedback.try_set(""); }, Duration::from_millis(1500));
                 });
             }>
-            <span class="appearance-icon" hidden=copied inner_html=icon></span>
-            <span class="appearance-icon copy-action-btn__check" hidden=move || !copied()><crate::connection_ui::Icon name="check" /></span>
+            <span class="appearance-icon" inner_html=icon></span>
         </button>
         <span class="k-tooltip" role="tooltip">{move || if copied() { "Copied" } else { label }}</span>
         </span>

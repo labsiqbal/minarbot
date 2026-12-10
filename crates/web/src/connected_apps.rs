@@ -182,39 +182,42 @@ impl Apps {
                 .set("Paste the Composio API key again to retry this save.".into());
             return;
         }
-        let popup = if command.path.contains("/connect/") {
-            window()
-                .open_with_url_and_target("about:blank", "_blank")
-                .ok()
-                .flatten()
-                .inspect(|popup| {
-                    let _ = popup.set_opener(&wasm_bindgen::JsValue::NULL);
-                })
-        } else {
-            None
-        };
+        let is_connect = command.path.contains("/connect/");
+        let popup = is_connect
+            .then(|| window().open_with_url_and_target("about:blank", "_blank").ok().flatten())
+            .flatten();
         self.journal.run(command, key, move |result| {
             let redirect = result
                 .as_ref()
                 .and_then(|result| result["redirect_url"].as_str())
                 .and_then(external_url);
-            if let Some(popup) = &popup {
-                if let Some(redirect) = &redirect {
+            match (&popup, &redirect) {
+                (Some(popup), Some(redirect)) => {
                     let _ = popup.location().set_href(redirect);
-                } else {
-                    let _ = popup.close();
+                    let _ = popup.set_opener(&wasm_bindgen::JsValue::NULL);
                 }
+                (Some(popup), None) => { let _ = popup.close(); }
+                (None, Some(redirect)) if is_connect => {
+                    let _ = window().open_with_url_and_target_and_features(redirect, "_blank", "noopener,noreferrer");
+                }
+                _ => {}
             }
-            if result.is_none() {
-                return;
-            }
+            if result.is_none() { return; }
             if key_change {
                 self.secret.set(String::new());
                 self.replacing.set(false);
                 self.setup.set(false);
             }
             if key_change || redirect.is_some() {
+                let has_redirect = redirect.is_some();
                 self.link.set(redirect);
+                if has_redirect {
+                    request_animation_frame(move || {
+                        if let Ok(Some(banner)) = document().query_selector(".apps-connect-alert") {
+                            banner.scroll_into_view();
+                        }
+                    });
+                }
             }
             self.refresh();
         });
@@ -441,6 +444,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
             })}
             <Show when=move || apps.catalog.data.with(|data| data.as_ref().is_some_and(|data| !data.configured))
                 fallback=move || view! {
+                    {connect_banner(apps)}
                     <Show when=move || apps.selected.with(String::is_empty) fallback=move || detail(apps)>
                         {move || browse(apps)}
                     </Show>
@@ -542,16 +546,23 @@ fn category_label(name: &str) -> String {
     }
 }
 
-fn browse(apps: Apps) -> impl IntoView {
-    let reload = UiAction::new(move |()| apps.catalog.reload.run(()));
+fn connect_banner(apps: Apps) -> impl IntoView {
     let check = UiAction::new(move |()| apps.refresh());
     view! {
         {move || apps.link.get().map(|url| view! {
-            <Alert tone="info" actions=Box::new(move || view! { <Button label="Check connection" size="sm" click=check /> }.into_any())>
-                <div class="k-alert__title">"Finish connecting in Composio"</div>
-                <a href=url target="_blank" rel="noopener noreferrer">"Open connection page"</a>
-            </Alert>
+            <div class="apps-connect-alert">
+                <Alert tone="info" actions=Box::new(move || view! { <Button label="Check connection" size="sm" click=check /> }.into_any())>
+                    <div class="k-alert__title">"Finish connecting in Composio"</div>
+                    <a href=url target="_blank" rel="noopener noreferrer">"Open connection page"</a>
+                </Alert>
+            </div>
         })}
+    }
+}
+
+fn browse(apps: Apps) -> impl IntoView {
+    let reload = UiAction::new(move |()| apps.catalog.reload.run(()));
+    view! {
         <Section title="Accounts">
             {move || match apps.accounts.data.get() {
                 None if apps.accounts.error.with(String::is_empty) => view! { <Loading count=2 label="Loading connected apps..." /> }.into_any(),
@@ -685,8 +696,18 @@ fn detail(apps: Apps) -> impl IntoView {
             })
         }
     };
+    let reconnect = UiAction::new(move |()| {
+        apps.execute(Command::new(
+            format!("{PATH}/connect/{}", encode(&toolkit.get_value())),
+            json!({}),
+        ))
+    });
     view! {
-        <Section title="Accounts">
+        <Section title="Accounts" actions=Box::new(move || view! {
+            <Show when=move || !connected()>
+                <Button label="Connect" size="sm" variant="secondary" disabled=move || apps.journal.locked() click=reconnect />
+            </Show>
+        }.into_any())>
             {move || {
                 let Some(rows) = apps.accounts.data.get() else {
                     return view! { <Loading count=1 /> }.into_any();

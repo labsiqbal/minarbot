@@ -558,7 +558,7 @@ pub(super) fn is_child_of(
 pub(super) const fn status_to_hive(status: WorkerStatus) -> HiveOrbState {
     match status {
         WorkerStatus::Working => HiveOrbState::Working,
-        WorkerStatus::Waiting => HiveOrbState::Waiting,
+        WorkerStatus::Waiting | WorkerStatus::Blocked => HiveOrbState::Waiting,
         WorkerStatus::Done => HiveOrbState::Done,
         WorkerStatus::Failed => HiveOrbState::Failed,
         WorkerStatus::Stopped => HiveOrbState::Stopped,

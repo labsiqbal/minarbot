@@ -1,3 +1,4 @@
+use super::fallback_fields::{BackupSection, BackupState};
 use super::permission_fields::{default_model_options, ensure_default_permission_mode};
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{model_section, number, switch_row, ModelSectionProps, SwarmState};
@@ -91,6 +92,7 @@ pub(super) fn agent_form(
             .unwrap_or_default(),
     ));
     let swarm = SwarmState::new(lifecycle, &profile, &saved, remote);
+    let backup = BackupState::new(lifecycle, &profile, &saved, remote);
     let instructions = RwSignal::new(initial("instructions", profile.instructions));
     let model = RwSignal::new(initial(
         "model",
@@ -195,6 +197,7 @@ pub(super) fn agent_form(
         model_options.set(default_model_options());
         model_edited.set(false);
         swarm.reset();
+        backup.reset();
         setup.set(false);
         submit_error.set(String::new());
     };
@@ -376,6 +379,9 @@ pub(super) fn agent_form(
         if journal.locked()
             || models.busy.get_untracked()
             || (!remote && swarm.enabled.get_untracked() && swarm.models.busy.get_untracked())
+            || (!remote
+                && !backup.provider_instance.with_untracked(String::is_empty)
+                && backup.models.busy.get_untracked())
         {
             return;
         }
@@ -445,6 +451,7 @@ pub(super) fn agent_form(
         });
         if !remote {
             swarm.write_body(&mut body);
+            backup.write_body(&mut body);
         }
         if let Some(revision) = revision {
             body["revision"] = json!(revision);
@@ -562,6 +569,9 @@ pub(super) fn agent_form(
         swarm,
         clear_error,
     });
+    let backup_fields = view! {
+        <BackupSection backup locked remote instances instance_options clear_error />
+    };
     let limits = move || {
         view! {
             {number("threadLimit", "Parallel chats", threads, 1, 32, locked, clear_error)}
@@ -613,7 +623,7 @@ pub(super) fn agent_form(
                 </div>
                 <form id="agent-form" node_ref=form class="k-fieldset" novalidate on:submit=submit>
                     <div class="k-tabs__panel" role="tabpanel" id="agent-panel-profile" aria-labelledby="agent-tab-profile" hidden=move || tab.get() != "profile">{profile_fields}</div>
-                    <div class="k-tabs__panel" role="tabpanel" id="agent-panel-model" aria-labelledby="agent-tab-model" hidden=move || tab.get() != "model">{model_fields}</div>
+                    <div class="k-tabs__panel" role="tabpanel" id="agent-panel-model" aria-labelledby="agent-tab-model" hidden=move || tab.get() != "model">{model_fields}{backup_fields}</div>
                     {advanced_section}
                 </form>
             </div>
@@ -685,7 +695,7 @@ pub(super) fn agent_form(
                 <details class="k-collapsible connection-disclosure" node_ref=advanced open=true>
                     <summary class="k-collapsible__trigger"><span class="k-collapsible__title">"Advanced settings"</span>
                       <span class="k-collapsible__chev"><ui::Icon name="chevron-down" /></span></summary>
-                    <div class="k-collapsible__content">{model_fields}{limits()}</div>
+                    <div class="k-collapsible__content">{model_fields}{backup_fields}{limits()}</div>
                 </details>
             </form>
         }.into_any()
@@ -695,7 +705,7 @@ pub(super) fn agent_form(
             <Button label=if onboarding.is_some() { "Back" } else { "Cancel" }
                 click=Callback::new(move |()| if let Some(setup) = onboarding { setup.back.run(()); } else { close(); }) disabled=journal.busy />
             <button type="submit" form="agent-form" class="k-btn k-btn--primary k-btn--md" class:is-busy=journal.busy
-                disabled=move || journal.busy.get() || journal.invalid.get() || models.busy.get() || (!remote.get() && swarm.enabled.get() && swarm.models.busy.get()) on:click=move |event| {
+                disabled=move || journal.busy.get() || journal.invalid.get() || models.busy.get() || (!remote.get() && swarm.enabled.get() && swarm.models.busy.get()) || (!remote.get() && !backup.provider_instance.with(String::is_empty) && backup.models.busy.get()) on:click=move |event| {
                     if journal.pending.with_untracked(Option::is_some) { event.prevent_default(); send(Value::Null); }
                 }>{move || if journal.busy.get() { "Saving..." } else if journal.pending.with(Option::is_some) { if editing { "Retry saved change" } else { "Retry creation" } }
                 else if editing { "Save changes" } else if setup.get() { "Create and draft" } else { "Create agent" }}</button>

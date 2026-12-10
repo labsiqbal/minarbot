@@ -11,7 +11,7 @@ pub fn process_alive(pid: i32) -> bool {
 }
 
 pub async fn launcher_exit() {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     if let Some(pid) = std::env::var("MINARBOT_LAUNCHER_PID")
         .ok()
         .and_then(|pid| pid.parse::<i32>().ok())

@@ -652,78 +652,72 @@ async fn project_environment_is_cleared_after_success_error_and_cancellation() -
     let launcher = scratch.supervisor()?;
     let manager = scratch.manager(&launcher, 1)?;
     let env = HashMap::from([("PROJECT_TOKEN".into(), "project-canary".into())]);
+    let other = HashMap::from([("PROJECT_TOKEN".into(), "other".into())]);
     let click = json!({"x":1,"y":1});
     check(manager.action(FIRST, "computer_click", &click, 0).await)?;
-    let (_active, cancelled) = tokio::sync::oneshot::channel();
-    check(
-        manager
-            .action_with_environment(FIRST, "computer_click", &click, 0, &env, cancelled)
-            .await,
-    )?;
-    assert_eq!(check(manager.status(FIRST, 0))?["state"], "off");
+    for _ in 0..2 {
+        let (_active, cancelled) = tokio::sync::oneshot::channel();
+        check(
+            manager
+                .action_with_environment(FIRST, "computer_click", &click, 0, &env, cancelled)
+                .await,
+        )?;
+        assert_eq!(check(manager.status(FIRST, 0))?["state"], "running");
+    }
     fs::write(scratch.0.join("fail"), [])?;
     let (_active, cancelled) = tokio::sync::oneshot::channel();
     assert!(manager
         .action_with_environment(FIRST, "computer_click", &click, 0, &env, cancelled)
         .await
         .is_err());
-    assert_eq!(check(manager.status(FIRST, 0))?["state"], "off");
     fs::remove_file(scratch.0.join("fail"))?;
+    let (_active, cancelled) = tokio::sync::oneshot::channel();
+    check(
+        manager
+            .action_with_environment(FIRST, "computer_click", &click, 0, &other, cancelled)
+            .await,
+    )?;
+    assert_eq!(check(manager.status(FIRST, 0))?["state"], "running");
+    check(manager.action(FIRST, "computer_click", &click, 0).await)?;
+    assert_eq!(check(manager.status(FIRST, 0))?["state"], "running");
     let commands = scratch.0.join("commands");
-    let initial = fs::read_to_string(&commands)?;
-    assert_eq!(
-        initial
+    let tokens = |path: &Path| -> TestResult<String> {
+        Ok(fs::read_to_string(path)?
             .lines()
-            .map(|line| line.split(' ').next().unwrap_or(""))
-            .collect::<Vec<_>>(),
-        ["unset", "project-canary", "project-canary"]
+            .map(|l| l.split(' ').next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(","))
+    };
+    assert_eq!(
+        tokens(&commands)?,
+        "unset,project-canary,project-canary,project-canary,other,unset"
     );
     fs::remove_file(&commands)?;
     fs::write(scratch.0.join("pause"), [])?;
     let (active, cancelled) = tokio::sync::oneshot::channel();
-    let cancel = async {
-        scratch.observed("commands").await?;
-        drop(active);
-        fs::write(scratch.0.join("release"), [])?;
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-    };
-    let gate = check(manager.control_gate(FIRST))?;
-    let order = gate.lock().await;
-    let (action, cancelled, later) = tokio::join!(
+    let (action, cancel) = tokio::join!(
+        manager.action_with_environment(FIRST, "computer_click", &click, 0, &env, cancelled),
         async {
-            let _guard = order;
-            manager
-                .action_with_environment(FIRST, "computer_click", &click, 0, &env, cancelled)
-                .await
-        },
-        cancel,
-        async {
-            let _guard = gate.lock().await;
-            manager.action(FIRST, "computer_click", &click, 0).await
+            scratch.observed("commands").await?;
+            drop(active);
+            fs::write(scratch.0.join("release"), [])?;
+            TestResult::Ok(())
         },
     );
     assert_eq!(action.err().ok_or("cancelled action")?.status, 409);
-    cancelled?;
-    check(later)?;
-    let logs = fs::read_to_string(commands)?;
-    assert_eq!(
-        logs.lines()
-            .map(|line| line.split(' ').next().unwrap_or(""))
-            .collect::<Vec<_>>(),
-        ["project-canary", "unset"]
-    );
-    let launches = fs::read_to_string(scratch.0.join("launches"))?;
-    assert_eq!(
-        launches
-            .lines()
-            .filter(|line| line.ends_with(" project-canary"))
-            .count(),
-        3
-    );
-    assert!(launches
+    cancel?;
+    assert_eq!(check(manager.status(FIRST, 0))?["state"], "off");
+    check(manager.action(FIRST, "computer_click", &click, 0).await)?;
+    assert_eq!(tokens(&commands)?, "project-canary,unset");
+    let launches = fs::read_to_string(scratch.0.join("launches"))?
         .lines()
-        .last()
-        .is_some_and(|line| line.ends_with(" unset")));
+        .filter_map(|l| l.rsplit(' ').next())
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_eq!(
+        launches,
+        "unset,project-canary,other,unset,project-canary,unset"
+    );
     manager.close().await;
     Ok(())
 }

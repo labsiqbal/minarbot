@@ -268,6 +268,23 @@ async fn tailscale_toggle_adds_live_origin_and_pairing_link() -> Result<()> {
         status(&pair_url).send().await?.status().is_success(),
         "enabled origin denied"
     );
+    ensure!(
+        app.get_expect("/api/device-pairing", 200).await?["required"] == true,
+        "enabling Tailscale did not enable remote sign-in"
+    );
+    let unpaired = client
+        .get(app.url("/api/machines"))
+        .header("Host", "node.fixture.ts.net")
+        .header("Origin", TAILNET)
+        .send()
+        .await?;
+    ensure!(
+        unpaired.status().as_u16() == 401,
+        "unpaired Tailscale origin reached Machines: {}",
+        unpaired.status()
+    );
+    app.post_expect("/api/device-pairing", json!({"required": false}), 200)
+        .await?;
     let check = client
         .get(app.url("/api/machines"))
         .header("Host", "node.fixture.ts.net")

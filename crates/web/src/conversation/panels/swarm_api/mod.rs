@@ -85,6 +85,8 @@ impl SwarmRunSummary {
         match self.state.to_ascii_lowercase().as_str() {
             "running" | "working" => ("Working", "is-info"),
             "done" | "completed" | "succeeded" => ("Completed", "is-success"),
+            "blocked" => ("Blocked", "is-warn"),
+            "partial" => ("Completed with issues", "is-warn"),
             "failed" | "error" => ("Failed", "is-danger"),
             "stopped" | "cancelled" => ("Stopped", "is-neutral"),
             _ if self.active_count > 0 => ("Working", "is-info"),
@@ -119,17 +121,41 @@ impl SwarmDetailResponse {
         out
     }
 
-    fn worker_status_counts(&self) -> (usize, usize, usize, usize) {
-        let (mut done, mut working, mut failed, mut stopped) = (0, 0, 0, 0);
+    pub(super) fn worker_status_counts(&self) -> (usize, usize, usize, usize, usize) {
+        let (mut done, mut working, mut blocked, mut failed, mut stopped) = (0, 0, 0, 0, 0);
         for w in &self.workers {
             match w.status_kind() {
                 WorkerStatus::Done => done += 1,
                 WorkerStatus::Working | WorkerStatus::Waiting => working += 1,
+                WorkerStatus::Blocked => blocked += 1,
                 WorkerStatus::Failed => failed += 1,
                 WorkerStatus::Stopped => stopped += 1,
             }
         }
-        (done, working, failed, stopped)
+        (done, working, blocked, failed, stopped)
+    }
+
+    pub(super) fn effective_status_badge(&self) -> (&'static str, &'static str) {
+        let (label, tone) = self.swarm.status_badge();
+        if self.swarm.is_running() || self.workers.is_empty() {
+            return (label, tone);
+        }
+        let (done, working, blocked, failed, stopped) = self.worker_status_counts();
+        if working > 0 {
+            return ("Working", "is-info");
+        }
+        if label == "Completed" {
+            if done == 0 && failed > 0 {
+                return ("Failed", "is-danger");
+            }
+            if done == 0 && blocked > 0 {
+                return ("Blocked", "is-warn");
+            }
+            if failed > 0 || blocked > 0 || stopped > 0 {
+                return ("Completed with issues", "is-warn");
+            }
+        }
+        (label, tone)
     }
 
     pub(super) fn segment_classes(&self) -> Vec<&'static str> {
@@ -140,10 +166,11 @@ impl SwarmDetailResponse {
                 Vec::new()
             };
         }
-        let (done, working, failed, stopped) = self.worker_status_counts();
+        let (done, working, blocked, failed, stopped) = self.worker_status_counts();
         let mut out = Vec::with_capacity(self.workers.len());
         out.extend(std::iter::repeat_n("is-done", done));
         out.extend(std::iter::repeat_n("is-working", working));
+        out.extend(std::iter::repeat_n("is-warn", blocked));
         out.extend(std::iter::repeat_n("is-danger", failed));
         out.extend(std::iter::repeat_n("is-pending", stopped));
         out
@@ -158,7 +185,7 @@ impl SwarmDetailResponse {
                 "Ready".into()
             };
         }
-        let (done, working, failed, stopped) = self.worker_status_counts();
+        let (done, working, blocked, failed, stopped) = self.worker_status_counts();
         if working > 0 {
             if done > 0 {
                 format!("{working} active · {done}/{total} done")
@@ -167,6 +194,8 @@ impl SwarmDetailResponse {
             }
         } else if failed > 0 {
             format!("{done}/{total} completed · {failed} failed")
+        } else if blocked > 0 {
+            format!("{done}/{total} completed · {blocked} blocked")
         } else if stopped > 0 {
             format!("{done}/{total} completed · {stopped} stopped")
         } else {
@@ -281,6 +310,7 @@ pub(super) enum WorkerStatus {
     Working,
     Waiting,
     Done,
+    Blocked,
     Failed,
     Stopped,
 }
@@ -291,6 +321,7 @@ impl WorkerStatus {
             Self::Working => "Working",
             Self::Waiting => "Waiting",
             Self::Done => "Done",
+            Self::Blocked => "Blocked",
             Self::Failed => "Failed",
             Self::Stopped => "Stopped",
         }
@@ -299,7 +330,7 @@ impl WorkerStatus {
     pub(super) const fn badge_class(self) -> &'static str {
         match self {
             Self::Working => "is-info",
-            Self::Waiting => "is-warn",
+            Self::Waiting | Self::Blocked => "is-warn",
             Self::Done => "is-success",
             Self::Failed => "is-danger",
             Self::Stopped => "is-neutral",
@@ -309,7 +340,7 @@ impl WorkerStatus {
     pub(super) const fn dot_class(self) -> &'static str {
         match self {
             Self::Working => "swarm-status-dot is-working",
-            Self::Waiting => "swarm-status-dot is-warn",
+            Self::Waiting | Self::Blocked => "swarm-status-dot is-warn",
             Self::Done => "swarm-status-dot is-done",
             Self::Failed => "swarm-status-dot is-failed",
             Self::Stopped => "swarm-status-dot is-stopped",
@@ -376,6 +407,7 @@ impl SwarmWorker {
             "working" | "running" => WorkerStatus::Working,
             "waiting" | "queued" | "idle" => WorkerStatus::Waiting,
             "done" | "completed" | "succeeded" => WorkerStatus::Done,
+            "blocked" => WorkerStatus::Blocked,
             "failed" | "error" => WorkerStatus::Failed,
             "stopped" | "killed" | "cancelled" => WorkerStatus::Stopped,
             _ if self.error.as_deref().is_some_and(|e| !e.trim().is_empty()) => {
@@ -719,6 +751,45 @@ mod tests {
             ..SwarmEvent::default()
         };
         assert_eq!(post_done.status_tag(), Some(("done", "is-success")));
+        Ok(())
+    }
+
+    #[test]
+    fn effective_status_badge_refuses_green_completed_when_workers_fail_or_block(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let all_blocked: SwarmDetailResponse = serde_json::from_value(json!({
+            "swarm": { "id": "sw-b", "state": "done" },
+            "workers": [
+                { "name": "vega", "state": "blocked" },
+                { "name": "alpha", "state": "blocked" }
+            ]
+        }))?;
+        assert_eq!(all_blocked.effective_status_badge(), ("Blocked", "is-warn"));
+
+        let all_failed: SwarmDetailResponse = serde_json::from_value(json!({
+            "swarm": { "id": "sw-f", "state": "done" },
+            "workers": [{ "name": "vega", "state": "failed" }]
+        }))?;
+        assert_eq!(all_failed.effective_status_badge(), ("Failed", "is-danger"));
+
+        let partial: SwarmDetailResponse = serde_json::from_value(json!({
+            "swarm": { "id": "sw-p", "state": "done" },
+            "workers": [
+                { "name": "alpha", "state": "done" },
+                { "name": "vega", "state": "blocked" }
+            ]
+        }))?;
+        assert_eq!(
+            partial.effective_status_badge(),
+            ("Completed with issues", "is-warn")
+        );
+        assert_eq!(partial.progress_text(), "1/2 completed · 1 blocked");
+
+        let clean: SwarmDetailResponse = serde_json::from_value(json!({
+            "swarm": { "id": "sw-ok", "state": "done" },
+            "workers": [{ "name": "alpha", "state": "done" }]
+        }))?;
+        assert_eq!(clean.effective_status_badge(), ("Completed", "is-success"));
         Ok(())
     }
 }

@@ -57,6 +57,12 @@ pub(super) const DEFAULT_SWARM_MAX_PARALLEL: u64 = 6;
 pub(super) const MIN_SWARM_MAX_PARALLEL: u64 = 1;
 pub(super) const MAX_SWARM_MAX_PARALLEL: u64 = 20;
 
+pub(super) const BACKUP_FIELDS: &[&str] = &[
+    "backupProviderInstance",
+    "backupModel",
+    "backupModelOptions",
+];
+
 pub(super) const SWARM_FIELDS: &[&str] = &[
     "swarmEnabled",
     "swarmProviderInstance",
@@ -75,6 +81,9 @@ pub(super) const CREATION_FIELDS: &[&str] = &[
     "toolBudget",
     "providerInstance",
     "modelOptions",
+    "backupProviderInstance",
+    "backupModel",
+    "backupModelOptions",
     "isolationMode",
     "setup",
     "swarmEnabled",
@@ -142,6 +151,18 @@ pub(super) fn valid_swarm_fields(value: &Value) -> bool {
     true
 }
 
+pub(super) fn valid_backup_fields(value: &Value) -> bool {
+    value
+        .get("backupProviderInstance")
+        .is_none_or(|instance| bounded(instance, 64, false))
+        && value
+            .get("backupModel")
+            .is_none_or(|model| bounded(model, 160, false))
+        && value
+            .get("backupModelOptions")
+            .is_none_or(valid_swarm_model_options)
+}
+
 pub(super) fn valid_base(value: &Value) -> bool {
     bounded(&value["name"], 80, true)
         && bounded(&value["model"], 160, true)
@@ -171,6 +192,7 @@ pub(super) fn valid_base(value: &Value) -> bool {
                 .as_u64()
                 .is_some_and(|value| (10..=200).contains(&value))
         })
+        && valid_backup_fields(value)
         && valid_swarm_fields(value)
 }
 
@@ -184,6 +206,7 @@ pub(super) fn valid_creation(value: &Value) -> bool {
             |machine| {
                 command_id(machine)
                     && value.get("setup").is_none()
+                    && BACKUP_FIELDS.iter().all(|key| value.get(*key).is_none())
                     && SWARM_FIELDS.iter().all(|key| value.get(*key).is_none())
                     && bounded(&value["providerInstance"], 64, true)
             },
@@ -462,6 +485,61 @@ mod tests {
         }
         if has_effort_option(&without_effort) {
             return Err("expected fastMode alone not to count as an effort option".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn backup_fields_validation_and_deserialization() -> Result<(), String> {
+        let mut create = base_create_payload();
+        create["backupProviderInstance"] = json!("codex-main");
+        create["backupModel"] = json!("gpt-5.3-codex");
+        create["backupModelOptions"] = json!({"effort": "high"});
+        if !valid_creation(&create) {
+            return Err("expected creation valid with backup fields".into());
+        }
+        let mut edit = base_edit_payload();
+        edit["backupProviderInstance"] = json!("");
+        edit["backupModel"] = json!("");
+        edit["backupModelOptions"] = json!({});
+        if !valid_edit(&edit) {
+            return Err("expected edit valid when clearing backup fields".into());
+        }
+        let mut bad = base_edit_payload();
+        bad["backupModelOptions"] = json!(["invalid"]);
+        if valid_edit(&bad) {
+            return Err("expected array backupModelOptions to be rejected".into());
+        }
+        let parsed: Profile = serde_json::from_value(json!({
+            "backupProviderInstance": null,
+            "backupModel": "fallback-1",
+            "backup_model": "fallback-1",
+            "backupModelOptions": {"reasoningEffort": "medium"}
+        }))
+        .map_err(|err| err.to_string())?;
+        if !parsed.backup_provider_instance.is_empty()
+            || parsed.backup_model != "fallback-1"
+            || parsed.backup_model_options["reasoningEffort"].as_str() != Some("medium")
+        {
+            return Err("parsed backup profile fields did not match".into());
+        }
+        let dir: crate::shell::Directory = serde_json::from_value(json!({
+            "agents": [{
+                "id": "a1",
+                "name": "Agent 1",
+                "backupProviderInstance": "",
+                "backupModel": "",
+                "backup_model": "",
+                "backupModelOptions": {}
+            }],
+            "guide": null,
+            "configured": true
+        }))
+        .map_err(|err| err.to_string())?;
+        if dir.agents.len() != 1 || dir.agents[0].id != "a1" {
+            return Err(
+                "expected Directory to deserialize with both backupModel and backup_model".into(),
+            );
         }
         Ok(())
     }

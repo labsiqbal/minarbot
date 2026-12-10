@@ -8,6 +8,7 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 mod ancestry;
 use ancestry::ancestry;
+mod changed;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
@@ -510,7 +511,11 @@ struct Local<'a> {
 }
 
 impl Local<'_> {
-    fn build(&self, image: Option<github::ImageCredentials>) -> Result<Info> {
+    fn build_since(
+        &self,
+        image: Option<github::ImageCredentials>,
+        since: Option<&str>,
+    ) -> Result<Info> {
         let Self {
             root,
             source,
@@ -536,12 +541,16 @@ impl Local<'_> {
         let binaries = root.join("target/release");
         if self.build {
             // CI cannot vouch for uncommitted changes.
-            let covered =
-                !self.allow_dirty && !self.local_gates && root.join("Cargo.toml").is_file();
-            if covered {
+            let covered = !self.allow_dirty
+                && !self.local_gates
+                && since.is_none()
+                && root.join("Cargo.toml").is_file();
+            if let Some(rev) = since {
+                changed::run_gate(root, rev)?;
+            } else if covered {
                 ci_passed(root, &commit)?;
             }
-            run_build(root, covered)?;
+            run_build(root, covered || since.is_some())?;
         }
         let computer_image = if let Some(credentials) = image {
             check_head(root, &commit)?;
@@ -607,6 +616,7 @@ const VALUES: &[&str] = &[
     "--draft-ci",
     "--sign-ci",
     "--output",
+    "--changed-since",
 ];
 
 pub fn command(root: &Path, args: &[String], public_key: &[u8]) -> Result<()> {
@@ -679,15 +689,24 @@ pub(super) fn command_with_desktop(
     if dry_run
         && !args
             .iter()
-            .any(|arg| arg == "--releases" || arg.starts_with("--releases="))
+            .any(|a| a == "--releases" || a.starts_with("--releases="))
     {
         return Err("--dry-run requires an explicit --releases directory for its output.".into());
     }
+    let changed_since = flags.get("--changed-since").map(String::as_str);
     let github = !dry_run && !allow_dirty && !flags.contains_key("--no-github");
     if !allow_dirty {
         check_clean(root)?;
-    } else if !flags.contains_key("--no-github") && !dry_run {
+    } else if !flags.contains_key("--no-github") && !dry_run && changed_since.is_none() {
         eprintln!("--allow-dirty publishes locally only.");
+    }
+    if let Some(since) = changed_since {
+        if flags
+            .keys()
+            .all(|k| k == "--changed-since" || k == "--allow-dirty")
+        {
+            return changed::run_gate(root, since);
+        }
     }
     let notes = flags.get("--notes").map(String::as_str);
     if github && notes.is_none_or(|notes| notes.trim().is_empty()) {
@@ -726,12 +745,9 @@ pub(super) fn command_with_desktop(
         }
         leptos::require_build(local.source)?;
     }
-    let info = local.build(image)?;
-    println!(
-        "{} {} locally",
-        if dry_run { "Staged" } else { "Published" },
-        info.id
-    );
+    let info = local.build_since(image, changed_since)?;
+    let verb = if dry_run { "Staged" } else { "Published" };
+    println!("{verb} {} locally", info.id);
     let directory = releases.join(".github").join(&info.id);
     if dry_run {
         files::mkdir(&directory)?;

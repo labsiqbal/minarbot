@@ -199,6 +199,11 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
                 "INSERT INTO machine_tailscale VALUES(1,?,?)",
                 rusqlite::params![origin, managed],
             )?;
+            db.connection.execute(
+                "INSERT OR IGNORE INTO browser_pairing_settings VALUES(1,1)",
+                [],
+            )?;
+            state.events.publish("browser-pairing".to_owned());
             *state
                 .computer
                 .tailscale

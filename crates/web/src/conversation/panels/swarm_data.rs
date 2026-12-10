@@ -571,6 +571,7 @@ pub(super) fn parse_exchange(value: &Value, include_text_mentions: bool) -> Exch
     } else {
         match status {
             "done" | "completed" | "succeeded" => ExchangeState::Done,
+            "blocked" => ExchangeState::NeedsApproval,
             "failed" | "error" => ExchangeState::Failed,
             "running" | "queued" | "waiting" => ExchangeState::Working,
             "cancelled" | "interrupted" | "uncertain" => ExchangeState::Stopped,

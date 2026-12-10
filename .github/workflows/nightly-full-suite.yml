@@ -1,0 +1,75 @@
+name: Nightly Full Suite
+on:
+  schedule:
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NEXTEST_VERSION: '0.9.152'
+
+jobs:
+  workspace:
+    name: Full workspace suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/web -> target
+            desktop/tauri -> target
+          save-if: false
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils libwebkit2gtk-4.1-dev
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo xtask file-size
+      - name: Build Leptos web client
+        run: cargo xtask leptos
+      - run: cargo build --locked --workspace
+      - name: Run full workspace tests outside e2e shards
+        run: cargo nextest run --locked --workspace --profile ci -E 'not binary(e2e) or test(/^browser_smokes::/)'
+      - run: cargo test --locked --workspace --doc
+      - run: cargo xtask install-smoke target/debug
+      - name: Check Tauri desktop
+        working-directory: desktop/tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+  e2e:
+    name: Nightly e2e shard ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+      - run: cargo build --locked --workspace
+      - name: Run e2e shard ${{ matrix.shard }} of 4
+        run: >-
+          cargo nextest run --locked --workspace --profile ci --test-threads 2
+          --partition count:${{ matrix.shard }}/4
+          -E 'binary(e2e) and not test(/^browser_smokes::/)'

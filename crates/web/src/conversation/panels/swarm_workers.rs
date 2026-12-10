@@ -241,7 +241,7 @@ fn worker_card(
     );
 
     view! {
-        <article class="swarm-agent swarm-worker-card" class:is-attention=status == super::swarm_api::WorkerStatus::Failed>
+        <article class="swarm-agent swarm-worker-card" class:is-attention=matches!(status, super::swarm_api::WorkerStatus::Failed | super::swarm_api::WorkerStatus::Blocked)>
             <div class="swarm-agent__head">
                 <span class=format!("swarm-avatar {hue}") aria-hidden="true">
                     {initial}
