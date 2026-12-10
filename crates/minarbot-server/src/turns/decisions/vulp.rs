@@ -17,7 +17,7 @@ const INTENTS: [(&str, &str, &str); 5] = [
     (
         "workspace_setup",
         "Creating or modifying agents, projects, routines, connected apps, machines, or Minarbot settings.",
-        "Propose the requested workspace changes with feature tools (each write returns an Apply/Cancel card).",
+        "Use `show_surface` (interactive inline form/picker) or `ask_user` when choices or details need owner input before proposing changes with feature tools (each write returns an Apply/Cancel card).",
     ),
     (
         "diagnose",

@@ -96,6 +96,57 @@ pub(crate) fn declarations() -> Vec<Value> {
     ]
 }
 
+pub(crate) fn append_interactive_tools(
+    state: &AppState,
+    turn: &Value,
+    specs: &mut Vec<Value>,
+) -> Result<()> {
+    specs.push(json!({
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": "Pause this task and ask the user for necessary input. Supply a question and up to eight distinct choices, or an empty choices array for free text. User answer resumes this task; do not ask for passwords or credentials. Previously completed effects remain saved. Maximum eight questions per task.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "maxLength": 2000},
+                    "choices": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {"type": "string", "maxLength": 200}
+                    }
+                },
+                "required": ["question", "choices"],
+                "additionalProperties": false
+            }
+        }
+    }));
+    if crate::files::rich_html::available(state, turn) {
+        specs.extend(crate::files::components::specs());
+    }
+    Ok(())
+}
+
+pub(crate) fn append_mcp_interactive_tools(
+    state: &AppState,
+    turn: &Value,
+    specs: &mut Vec<Value>,
+) -> Result<()> {
+    let mut native = Vec::new();
+    append_interactive_tools(state, turn, &mut native)?;
+    for spec in native {
+        let f = &spec["function"];
+        specs.push(json!({
+            "name": f["name"],
+            "description": f["description"],
+            "inputSchema": f["parameters"],
+            "scope": "orchestration",
+            "native": true,
+        }));
+    }
+    Ok(())
+}
+
 pub(crate) fn is_tool(name: &str) -> bool {
     matches!(
         name,

@@ -107,7 +107,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         return Ok(Vec::new());
     }
     if turn["agent"] == crate::mcp::guide::ID {
-        if let Some(specs) = crate::mcp::guide::offered_tools(db, turn)? {
+        if let Some(specs) = crate::mcp::guide::offered_tools(state, db, turn)? {
             return Ok(specs);
         }
     }
@@ -236,14 +236,17 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     if crate::swarm::tools::is_tool(name) {
         return crate::swarm::tools::run(state, turn, call, &args).await;
     }
-    if turn["agent"] == crate::mcp::guide::ID && crate::mcp::guide::eligible(turn) {
+    if crate::files::components::TOOLS.contains(&name) {
+        return crate::files::components::call(state, turn, call, name, &args).await;
+    }
+    if turn["agent"] == crate::mcp::guide::ID
+        && crate::mcp::guide::eligible(turn)
+        && name != "ask_user"
+    {
         return crate::mcp::guide::call(state, turn, name, &args).await;
     }
     if matches!(name, "recall" | "reflect" | "search_history") {
         return super::memory::tool(state, turn, name, &args).await;
-    }
-    if crate::files::components::TOOLS.contains(&name) {
-        return crate::files::components::call(state, turn, call, name, &args).await;
     }
     if ["project_stack", "library_docs"].contains(&name) {
         let result = match super::library_docs::tool(state, turn, name, &args).await {
@@ -775,9 +778,8 @@ mod tests {
             std::env::temp_dir().join(format!("minarbot-tools-test-{}", uuid::Uuid::new_v4())),
         );
         std::fs::create_dir(&scratch.0)?;
-        let config: crate::config::Config = serde_json::from_value(json!({
-            "database": scratch.0.join("data/minarbot.sqlite")
-        }))?;
+        let config: crate::config::Config =
+            serde_json::from_value(json!({"database": scratch.0.join("data/minarbot.sqlite")}))?;
         let database = crate::db::open(&config.database, false, 0)?;
         crate::files::init(&database.connection)?;
         crate::data::initialize(&database)?;
@@ -791,22 +793,12 @@ mod tests {
         let agent = uuid::Uuid::new_v4().to_string();
         let turn_id = uuid::Uuid::new_v4().to_string();
         let channel = uuid::Uuid::new_v4().to_string();
-        database.connection.execute(
-            "INSERT INTO agents(id,name,model,instructions) VALUES(?,'Fixture','','')",
-            [&agent],
-        )?;
-        database.connection.execute(
-            "INSERT INTO channels(id,name,instructions,lead) VALUES(?,'Fixture','',?)",
-            rusqlite::params![channel, agent],
-        )?;
-        database.connection.execute(
-            "INSERT INTO channel_members(channel,agent) VALUES(?,?)",
-            rusqlite::params![channel, agent],
-        )?;
-        database.connection.execute(
-            "INSERT INTO turns(id,agent,channel,text,status,created) VALUES(?,?,?,'Message','queued',?)",
-            rusqlite::params![turn_id, agent, channel, "2026-01-01T00:00:00.000Z"],
-        )?;
+        database.connection.execute_batch(&format!(
+            "INSERT INTO agents(id,name,model,instructions) VALUES('{agent}','Fixture','','');
+             INSERT INTO channels(id,name,instructions,lead) VALUES('{channel}','Fixture','','{agent}');
+             INSERT INTO channel_members(channel,agent) VALUES('{channel}','{agent}');
+             INSERT INTO turns(id,agent,channel,text,status,created) VALUES('{turn_id}','{agent}','{channel}','Message','queued','2026-01-01T00:00:00.000Z');"
+        ))?;
         let state = AppState {
             database: Arc::new(crate::db::Shared::new(database)),
             computer: Arc::new(crate::computer::Manager::new(&config)?),

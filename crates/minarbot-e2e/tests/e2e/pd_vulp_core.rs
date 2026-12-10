@@ -41,9 +41,16 @@ async fn send_turn(app: &Server, path: &str, text: &str) -> Result<Value> {
 #[tokio::test]
 async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
     let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+    let offered_tools: Arc<Mutex<Vec<String>>> = Arc::default();
     let captured = prompts.clone();
+    let offered_ref = offered_tools.clone();
     let model = ScriptedModel::start().await?;
     model.respond(move |request| {
+        if let Ok(mut guard) = offered_ref.lock() {
+            if guard.is_empty() {
+                *guard = request.tool_names();
+            }
+        }
         if let Ok(mut guard) = captured.lock() {
             let system = request
                 .messages()
@@ -53,6 +60,24 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
                 .unwrap_or("")
                 .to_owned();
             guard.push(system);
+        }
+        if request.last_user_text() == "render card"
+            && !request
+                .messages()
+                .last()
+                .is_some_and(|m| m["role"] == "tool")
+        {
+            return Reply::tool(
+                "render_component",
+                json!({
+                    "tree": {
+                        "type": "stack",
+                        "children": [{"type": "metric", "title": "Workspace", "data": "summary"}]
+                    },
+                    "data": {"summary": {"value": "Ready"}},
+                    "actions": []
+                }),
+            );
         }
         Reply::text("Chief of Staff ready.")
     });
@@ -163,6 +188,27 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
     ensure!(
         panel["workspace"]["name"] == "Chief Vulp workspace" && panel["computer"].is_null(),
         "unexpected Vulp panel metadata: {panel}"
+    );
+
+    // Interactive chat UI tools (show_surface, render_component, ask_user) are offered and work on Vulp.
+    let offered = offered_tools.lock().map_err(|_| "tools lock")?.clone();
+    for tool in ["show_surface", "render_component", "ask_user"] {
+        ensure!(
+            offered.iter().any(|name| name == tool),
+            "Vulp missing interactive UI tool {tool}: {offered:?}"
+        );
+    }
+    let rendered = send_turn(
+        &app,
+        &format!("/api/agents/{guide_id}/turns"),
+        "render card",
+    )
+    .await?;
+    ensure!(
+        rendered["componentReplies"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "Vulp render_component output missing: {rendered}"
     );
     Ok(())
 }

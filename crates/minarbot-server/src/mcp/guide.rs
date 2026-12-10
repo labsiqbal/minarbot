@@ -108,7 +108,11 @@ pub fn eligible(turn: &Value) -> bool {
             .all(|key| turn[key].is_null())
 }
 
-pub fn offered_tools(db: &Connection, turn: &Value) -> Result<Option<Vec<Value>>> {
+pub fn offered_tools(
+    state: &AppState,
+    db: &Connection,
+    turn: &Value,
+) -> Result<Option<Vec<Value>>> {
     if eligible(turn) {
         let mut specs: Vec<Value> = declarations()?
             .into_iter()
@@ -116,6 +120,7 @@ pub fn offered_tools(db: &Connection, turn: &Value) -> Result<Option<Vec<Value>>
                 json!({"type":"function","function":{"name":spec["name"],"description":spec["description"],"parameters":spec["inputSchema"]}})
             })
             .collect();
+        vulp_handoff::append_interactive_tools(state, turn, &mut specs)?;
         crate::swarm::tools::adjust_offered_specs(db, turn, &mut specs)?;
         return Ok(Some(specs));
     }
@@ -132,7 +137,7 @@ pub fn instructions() -> String {
          Use `list_workspace_activity` and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and errors. \
          NEVER hide delegated work in the background: when the owner asks for work in a Project, default to `handoff_to_project_section` whenever the Project has an active section (use `handoff_to_project_thread` only for an isolated 1-on-1 thread or when no active section exists); propose `add_project_member` first if the agent is not yet a member. For non-project work, use `handoff_to_agent_thread`. \
          When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
-         For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use feature tools to propose changes; each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
+         For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use `show_surface` to render an interactive form or picker inline in chat (or `ask_user` for a quick single choice) whenever details or options need owner selection before proposing the Apply card (never ask for secrets or passwords in forms); each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
          Use `list_guide_connections` for provider accounts and your current connection. Direct users to Vault for SSH passwords and keep secrets/pairing codes out of chat. \
          Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
     )
