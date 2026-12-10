@@ -57,6 +57,6 @@ For artifact verification, run `cargo xtask leptos` and build the release binari
 
 ## Issues
 
-Open an issue for each feature and claim it before editing with `Claimed by <agent>, branch t3/<slug>`; a small fix needs no issue.
+Open an issue for each feature and claim it before editing with `Claimed by <agent>, branch mb-<task>/<slug>` (for example `mb-feat/<slug>`, `mb-fix/<slug>`, `mb-chore/<slug>`); a small fix needs no issue.
 
 Product context, history, and decisions live in local notes under `notes/` in the primary checkout listed in `~/workspace/INDEX.md`.

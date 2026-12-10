@@ -3,8 +3,9 @@
 
 use super::*;
 
-static CLAIM: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(?m)^Claimed by [^\r\n]+, branch (t3/\S+)[ \t]*\r?$"));
+static CLAIM: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?m)^Claimed by [^\r\n]+, branch ((?:mb-[a-z0-9-]+|t3)/\S+)[ \t]*\r?$")
+});
 
 /// A merged pull request: the branch head it merged and the commit that
 /// merge put on the base branch.
@@ -100,7 +101,7 @@ pub(super) fn ancestry(root: &Path, issues: &[u64], commit: &str) -> Result<()> 
             }
         }
         if branches.is_empty() {
-            return Err(format!("Issue #{issue}: no claim comment. Add \"Claimed by <agent>, branch t3/<slug>\" and retry.").into());
+            return Err(format!("Issue #{issue}: no claim comment. Add \"Claimed by <agent>, branch mb-<task>/<slug>\" and retry.").into());
         }
         for branch in branches {
             shipped(root, branch, commit, |branch| merged(root, branch))
@@ -197,6 +198,40 @@ mod tests {
         git(root, &["merge", "-q", "--ff-only", "t3/merged"])?;
         let release = git(root, &["rev-parse", "HEAD"])?;
         verdict(root, "t3/merged", &release, None)?;
+        Ok(())
+    }
+
+    #[test]
+    fn claim_pattern_accepts_mb_task_prefixes_and_legacy_t3() -> Result<()> {
+        fn extract(line: &str) -> Option<&str> {
+            CLAIM
+                .captures(line)
+                .map(|capture| capture.extract::<1>().1[0])
+        }
+        for (line, expected) in [
+            (
+                "Claimed by agent, branch mb-feat/vulp-monitor",
+                Some("mb-feat/vulp-monitor"),
+            ),
+            (
+                "Claimed by agent, branch mb-fix/route-hint",
+                Some("mb-fix/route-hint"),
+            ),
+            (
+                "Claimed by agent, branch mb-chore/prefix",
+                Some("mb-chore/prefix"),
+            ),
+            (
+                "Claimed by agent, branch t3/vulp-chief-of-staff-core",
+                Some("t3/vulp-chief-of-staff-core"),
+            ),
+            ("Claimed by agent, branch main", None),
+            ("Claimed by agent, branch feature/other", None),
+        ] {
+            if extract(line) != expected {
+                return Err(format!("unexpected capture for {line:?}: {:?}", extract(line)).into());
+            }
+        }
         Ok(())
     }
 }
