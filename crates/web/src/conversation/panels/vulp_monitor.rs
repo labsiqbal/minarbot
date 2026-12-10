@@ -1,4 +1,5 @@
-//! Live visual System Monitor panel for Vulp (replaces the Computer tab on Vulp).
+//! Live visual System Monitor panel for Vulp (replaces the Computer tab on Vulp),
+//! styled to match Swarm Studio and Swarm Mention Network.
 
 mod topology;
 
@@ -6,7 +7,7 @@ use super::computer_popup::ComputerPopup;
 use crate::conversation::*;
 use serde::Deserialize;
 use serde_json::json;
-use topology::{topology_card, SelectedNode};
+use topology::{topology_section, SelectedNode};
 
 pub(super) const MONITOR_ICON: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>"#;
 
@@ -172,22 +173,22 @@ pub(super) struct MonitorFailedTurn {
 
 fn format_idle_remaining(ms: Option<u64>, always_on: bool) -> String {
     if always_on {
-        return "Always on".into();
+        return "always on".into();
     }
     let Some(ms) = ms else {
         return String::new();
     };
     let mins = (ms / 60_000).max(1);
-    format!("Stops in ~{mins}m")
+    format!("stops ~{mins}m")
 }
 
-fn swarm_badge(status: &str) -> (&'static str, &'static str) {
+fn swarm_tag(status: &str) -> (&'static str, &'static str) {
     match status {
-        "running" => ("Running", "is-brand"),
-        "completed" => ("Completed", "is-success"),
-        "partial" => ("Partial", "is-warn"),
-        "failed" => ("Failed", "is-danger"),
-        _ => ("Stopped", "is-idle"),
+        "running" => ("running", "swarm-mention"),
+        "completed" => ("completed", "swarm-inline-tag is-success"),
+        "partial" => ("partial", "swarm-inline-tag is-warn"),
+        "failed" => ("failed", "swarm-inline-tag is-danger"),
+        _ => ("stopped", "swarm-inline-tag"),
     }
 }
 
@@ -197,7 +198,8 @@ pub(super) fn panel(
     profile: Callback<()>,
 ) -> impl IntoView {
     let data = RwSignal::new(None::<Result<MonitorSnapshot, String>>);
-    let selected = RwSignal::new(SelectedNode::Vulp);
+    let selected = RwSignal::new(SelectedNode::None);
+    let live = RwSignal::new(true);
     let stopping = RwSignal::new(None::<String>);
     let action_error = RwSignal::new(String::new());
     let tick = RwSignal::new(0_u32);
@@ -225,7 +227,8 @@ pub(super) fn panel(
     crate::connection_ui::poll_with_backoff(
         POLL_MS,
         move || {
-            let active = chat.details.try_get_untracked() == Some(true)
+            let active = live.try_get_untracked() == Some(true)
+                && chat.details.try_get_untracked() == Some(true)
                 && chat.tab.try_get_untracked() == Some("monitor");
             (active && !reading.get_untracked()).then(|| failed.get_untracked())
         },
@@ -253,13 +256,32 @@ pub(super) fn panel(
 
     view! {
         <div class="right-panel__body vulp-mon" aria-label="Vulp System Monitor">
-            <div class="vulp-mon__bar">
-                <span class="vulp-mon__live">
-                    <span class="vulp-mon__dot is-success"></span>
-                    "Live Telemetry"
+            <div class="vulp-mon__toolbar">
+                <button type="button"
+                    class="swarm-live-btn"
+                    class:is-live=move || live.get()
+                    aria-pressed=move || live.get().to_string()
+                    on:click=move |_| {
+                        let next = !live.get_untracked();
+                        live.set(next);
+                        if next {
+                            fetch_now();
+                        }
+                    }>
+                    <span class="swarm-live-dot"></span>
+                    {move || if live.get() { "Live" } else { "Paused" }}
+                </button>
+                <span class="swarm-deck-meta">
+                    {move || data.with(|v| {
+                        v.as_ref()
+                            .and_then(|r| r.as_ref().ok())
+                            .map(|s| format!("{} agents · {} desktops", s.kpi.total_agents, s.kpi.running_desktops))
+                            .unwrap_or_else(|| "Telemetry".into())
+                    })}
                 </span>
-                <button type="button" class="k-btn k-btn--sm" on:click=move |_| fetch_now()
-                    disabled=move || reading.get()>
+                <button type="button" class="swarm-export-btn vulp-mon__refresh"
+                    disabled=move || reading.get()
+                    on:click=move |_| fetch_now()>
                     "Refresh"
                 </button>
             </div>
@@ -273,12 +295,12 @@ pub(super) fn panel(
 
             {move || match data.get() {
                 None => view! {
-                    <div class="vulp-mon-loading" role="status">"Loading live telemetry…"</div>
+                    <div class="swarm-sub-empty" role="status">"Loading live telemetry…"</div>
                 }.into_any(),
                 Some(Err(err)) => view! {
                     <div class="k-alert k-alert--danger" role="alert">
                         <span>{err}</span>
-                        <button type="button" class="k-btn k-btn--sm" on:click=move |_| fetch_now()>"Retry"</button>
+                        <button type="button" class="swarm-ov-action-btn" on:click=move |_| fetch_now()>"Retry"</button>
                     </div>
                 }.into_any(),
                 Some(Ok(snap)) => {
@@ -315,7 +337,7 @@ fn render_monitor(
     };
 
     view! {
-        // 1. Live workspace KPI tiles
+        // 1. Calm Swarm-style KPI metrics strip
         <div class="vulp-mon-kpis" aria-label="Workspace metrics">
             <div class="vulp-mon-kpi">
                 <div class="vulp-mon-kpi__val">{format!("{}/{}", kpi.active_agents, kpi.total_agents)}</div>
@@ -335,29 +357,29 @@ fn render_monitor(
             </div>
         </div>
 
-        // 2. Interactive SVG Live Workspace Topology Map + Node Inspector
-        {topology_card(snap_sig, selected, computer_popup, profile)}
+        // 2. Swarm-Mention-style Workspace Graph + Elevated Node Inspector
+        {topology_section(snap_sig, selected, computer_popup, profile)}
 
-        // 3. Mini Live Computer Preview Tiles
-        <section class="vulp-mon-card" aria-label="Agent computers">
-            <div class="vulp-mon-card__head">
-                <h3 class="vulp-mon-card__title">"Live Agent Computers"</h3>
-                <span class="vulp-mon-card__hint">
-                    {format!("{}/{} active", kpi.running_desktops, kpi.max_desktops)}
+        // 3. Live Agent Computers
+        <section class="swarm-ov-goal" aria-label="Agent computers">
+            <div class="swarm-ov-goal__top">
+                <span class="swarm-ov-eyebrow">"AGENT COMPUTERS"</span>
+                <span class="swarm-ov-goal__parallel">
+                    {format!("{}/{} running", kpi.running_desktops, kpi.max_desktops)}
                 </span>
             </div>
             {if desktops.is_empty() {
                 view! {
                     <div class="vulp-mon-empty">
-                        <p class="vulp-mon-empty__text">"No agent desktops running right now."</p>
+                        <p class="swarm-rich-text vulp-mon-muted">"No agent desktops running right now."</p>
                         {(!enabled_agents.is_empty()).then(|| view! {
-                            <div class="vulp-mon-quick-list">
+                            <div class="vulp-mon-actions">
                                 {enabled_agents.into_iter().map(|a| {
                                     let aid = a.agent_id.clone();
                                     let aname = a.agent_name.clone();
                                     let label = format!("Open {}'s Computer", a.agent_name);
                                     view! {
-                                        <button type="button" class="k-btn k-btn--sm"
+                                        <button type="button" class="swarm-ov-action-btn"
                                             on:click=move |_| computer_popup.open(aid.clone(), aname.clone(), None)>
                                             {label}
                                         </button>
@@ -377,13 +399,13 @@ fn render_monitor(
         </section>
 
         // 4. Honest Swarm Status Gauges
-        <section class="vulp-mon-card" aria-label="Swarm status">
-            <div class="vulp-mon-card__head">
-                <h3 class="vulp-mon-card__title">"Swarm Status"</h3>
-                <span class="vulp-mon-card__hint">"Honest worker outcomes"</span>
+        <section class="swarm-ov-goal" aria-label="Swarm status">
+            <div class="swarm-ov-goal__top">
+                <span class="swarm-ov-eyebrow">"SWARM STATUS"</span>
+                <span class="swarm-ov-goal__parallel">"honest outcomes"</span>
             </div>
             {if swarms.is_empty() {
-                view! { <p class="vulp-mon-empty__text">"No active or recent swarms."</p> }.into_any()
+                view! { <p class="swarm-rich-text vulp-mon-muted">"No active or recent swarms."</p> }.into_any()
             } else {
                 view! {
                     <div class="vulp-mon-swarms">
@@ -394,12 +416,12 @@ fn render_monitor(
         </section>
 
         // 5. System Health LED Strip
-        <section class="vulp-mon-card" aria-label="System health">
-            <div class="vulp-mon-card__head">
-                <h3 class="vulp-mon-card__title">"System Health"</h3>
-                <span class="vulp-mon-card__hint">
+        <section class="swarm-ov-goal" aria-label="System health">
+            <div class="swarm-ov-goal__top">
+                <span class="swarm-ov-eyebrow">"SYSTEM HEALTH"</span>
+                <span class="swarm-ov-goal__parallel">
                     {if health.alert_count == 0 {
-                        "All clear".to_owned()
+                        "all clear".to_owned()
                     } else {
                         format!("{} alert{}", health.alert_count, if health.alert_count == 1 { "" } else { "s" })
                     }}
@@ -408,9 +430,9 @@ fn render_monitor(
             <div class="vulp-mon-leds">
                 {health.providers.into_iter().map(|p| {
                     let cls = match p.status.as_str() {
-                        "ready" => "vulp-mon-led is-success",
-                        "error" => "vulp-mon-led is-danger",
-                        _ => "vulp-mon-led is-idle",
+                        "ready" => "swarm-inline-tag is-success vulp-mon-led-link",
+                        "error" => "swarm-inline-tag is-danger vulp-mon-led-link",
+                        _ => "swarm-inline-tag vulp-mon-led-link",
                     };
                     view! {
                         <a class=cls href="/settings/providers" title=p.detail.clone()>
@@ -421,9 +443,9 @@ fn render_monitor(
                 }).collect_view()}
                 {health.machines.into_iter().map(|m| {
                     let cls = match m.status.as_str() {
-                        "ready" => "vulp-mon-led is-success",
-                        "error" => "vulp-mon-led is-danger",
-                        _ => "vulp-mon-led is-warn",
+                        "ready" => "swarm-inline-tag is-success vulp-mon-led-link",
+                        "error" => "swarm-inline-tag is-danger vulp-mon-led-link",
+                        _ => "swarm-inline-tag is-warn vulp-mon-led-link",
                     };
                     view! {
                         <a class=cls href="/settings/machines" title=m.detail.clone()>
@@ -437,7 +459,7 @@ fn render_monitor(
                 <div class="vulp-mon-errors">
                     {health.failed_turns.into_iter().map(|e| view! {
                         <a class="vulp-mon-err-row" href=e.href>
-                            <span class="vulp-mon-err-row__agent">{e.agent_name}</span>
+                            <span class="swarm-inline-tag is-danger">{e.agent_name}</span>
                             <span class="vulp-mon-err-row__msg">{e.error}</span>
                         </a>
                     }).collect_view()}
@@ -463,7 +485,7 @@ fn desktop_tile(
     let aid_busy = d.agent_id.clone();
     let meta = format_idle_remaining(d.stops_in_ms, d.always_on);
     let ctrl_tag = if d.control_mode == "user" {
-        "You have control"
+        "you control"
     } else {
         d.state.as_str()
     };
@@ -474,16 +496,16 @@ fn desktop_tile(
         <div class="vulp-mon-desktop">
             <div class="vulp-mon-desktop__head">
                 <div class="vulp-mon-desktop__id">
-                    <span class="vulp-mon__dot is-success"></span>
-                    <span class="vulp-mon-desktop__name">{format!("{}'s Computer", d.agent_name)}</span>
-                    <span class="vulp-mon-desktop__state">{ctrl_tag}</span>
+                    <span class="swarm-live-dot vulp-mon-desktop__dot"></span>
+                    <span class="swarm-net-event__sender">{format!("{}'s Computer", d.agent_name)}</span>
+                    <span class="swarm-meta-pill">{ctrl_tag}</span>
                 </div>
-                <div class="vulp-mon-desktop__btns">
-                    <button type="button" class="k-btn k-btn--primary k-btn--sm"
+                <div class="vulp-mon-actions">
+                    <button type="button" class="swarm-ov-action-btn is-brand"
                         on:click=move |_| computer_popup.open(aid_watch.clone(), aname_watch.clone(), None)>
                         "Watch"
                     </button>
-                    <button type="button" class="k-btn k-btn--sm vulp-mon-stop-btn"
+                    <button type="button" class="swarm-ov-action-btn is-danger"
                         disabled=move || stopping.with(|s| s.as_deref() == Some(aid_busy.as_str()))
                         on:click=move |_| stop_desktop.run(aid_stop.clone())>
                         "Stop"
@@ -517,7 +539,7 @@ fn desktop_tile(
             {(!meta.is_empty() || !d.step.is_empty()).then(|| view! {
                 <div class="vulp-mon-desktop__foot">
                     <span class="vulp-mon-desktop__step">{d.step}</span>
-                    <span class="vulp-mon-desktop__ttl">{meta}</span>
+                    <span class="swarm-ov-goal__parallel">{meta}</span>
                 </div>
             })}
         </div>
@@ -525,22 +547,22 @@ fn desktop_tile(
 }
 
 fn swarm_row(s: MonitorSwarm) -> impl IntoView {
-    let (badge_label, badge_cls) = swarm_badge(&s.honest_status);
+    let (badge_label, badge_cls) = swarm_tag(&s.honest_status);
     let mut segs: Vec<&'static str> = Vec::new();
     for _ in 0..s.done.clamp(0, 20) {
-        segs.push("is-success");
+        segs.push("is-done");
     }
     for _ in 0..s.running.clamp(0, 20) {
-        segs.push("is-brand");
+        segs.push("is-working");
     }
     for _ in 0..s.failed.clamp(0, 20) {
         segs.push("is-danger");
     }
     for _ in 0..s.stopped.clamp(0, 20) {
-        segs.push("is-idle");
+        segs.push("is-pending");
     }
     if segs.is_empty() {
-        segs.push("is-idle");
+        segs.push("is-pending");
     }
     let summary = format!(
         "{} done · {} running · {} failed / {}",
@@ -552,12 +574,12 @@ fn swarm_row(s: MonitorSwarm) -> impl IntoView {
                 <span class="vulp-mon-swarm__title">
                     {format!("{} · {}", s.agent_name, if s.title.is_empty() { "Swarm" } else { s.title.as_str() })}
                 </span>
-                <span class=format!("vulp-mon-swarm__badge {badge_cls}")>{badge_label}</span>
+                <span class=badge_cls>{badge_label}</span>
             </div>
-            <div class="vulp-mon-swarm__gauge" aria-label=summary.clone()>
-                {segs.into_iter().map(|cls| view! { <span class=format!("vulp-mon-seg {cls}")></span> }).collect_view()}
+            <div class="vulp-mon-swarm__meter" aria-label=summary.clone()>
+                {segs.into_iter().map(|cls| view! { <span class=format!("inline-swarm-bar__fill {cls}")></span> }).collect_view()}
             </div>
-            <div class="vulp-mon-swarm__meta">{summary}</div>
+            <div class="swarm-ov-goal__parallel">{summary}</div>
             {s.error.map(|err| view! { <div class="vulp-mon-swarm__err">{err}</div> })}
         </a>
     }
