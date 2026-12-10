@@ -216,6 +216,99 @@ pub(super) fn workspace_folded_meta(
     }
 }
 
+/// Pinned built-in Master Agent (`Vulp`) shown above Projects in the sidebar.
+pub(super) fn vulp_nav_item(
+    selected_device: RwSignal<DeviceFilter>,
+    directory: RwSignal<Option<Result<Directory, String>>>,
+    summaries: RwSignal<Vec<Summary>>,
+    pending: ReadSignal<Option<Vec<attention::Notice>>>,
+    lifecycle: crate::agent_profile::Lifecycle,
+    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
+    on_navigate: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    move || {
+        if matches!(selected_device.get(), DeviceFilter::Remote(_)) {
+            return None;
+        }
+        let guide = directory.with(|res| {
+            res.as_ref()
+                .and_then(|res| res.as_ref().ok())
+                .and_then(|dir| dir.guide.clone())
+        })?;
+        if guide.hidden {
+            return None;
+        }
+        let id = guide.id.clone();
+        let id_selected = id.clone();
+        let id_status = id.clone();
+        let href = format!("/agents/{id}");
+        let name = guide.name.clone();
+        let role = if guide.role.trim().is_empty() {
+            "Chief of Staff".to_owned()
+        } else {
+            guide.role.clone()
+        };
+        let avatar_view = if guide.avatar_revision > 0 {
+            let src = format!("/api/agents/{id}/avatar/image?v={}", guide.avatar_revision);
+            view! { <img class="sidebar__vulp-img" src=src alt="" /> }.into_any()
+        } else {
+            crate::mascot::face(&name)
+        };
+        let is_selected = Signal::derive(move || {
+            let path = route_path();
+            let base = format!("/agents/{id_status}");
+            path == base
+                || path
+                    .strip_prefix(&base)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        });
+        let status_dot = move || {
+            let sum = summaries.get();
+            let row = sum.iter().find(|s| s.agent == id_selected);
+            let running = row.is_some_and(|s| matches!(s.status.as_str(), "running" | "queued"));
+            let needs_you = pending.get().map_or_else(
+                || row.is_some_and(|s| s.needs_you > 0),
+                |list| list.iter().any(|n| n.agent == id_selected),
+            );
+            if needs_you {
+                Some("is-warn")
+            } else if running {
+                Some("is-active")
+            } else {
+                None
+            }
+        };
+        let actions = crate::agent_profile::row_actions(
+            lifecycle,
+            id,
+            name.clone(),
+            guide.hidden,
+            guide.visibility_revision,
+            true,
+        );
+        Some(view! {
+            <div class="sidebar__vulp">
+                <div class="sidebar__vulp-row" class:is-selected=is_selected>
+                    <a class="sidebar__vulp-link"
+                        href=href
+                        aria-current=move || is_selected.get().then_some("page")
+                        on:click=move |_| on_navigate()>
+                        <span class="sidebar__vulp-avatar" aria-hidden="true">{avatar_view}</span>
+                        <span class="sidebar__vulp-text">
+                            <span class="sidebar__vulp-name">{name}</span>
+                            <span class="sidebar__vulp-role">{role}</span>
+                        </span>
+                        {move || status_dot().map(|cls| view! {
+                            <span class=format!("sidebar__vulp-dot {cls}") aria-hidden="true"></span>
+                        })}
+                    </a>
+                    {actions}
+                </div>
+            </div>
+        })
+    }
+}
+
 /// `Agents` navigation row placed first inside the bottom `Workspace` section.
 pub(super) fn agents_nav_item(
     selected_device: RwSignal<DeviceFilter>,

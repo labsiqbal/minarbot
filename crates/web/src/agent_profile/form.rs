@@ -26,6 +26,7 @@ pub(super) fn agent_form(
     preselected_machine: Option<String>,
 ) -> impl IntoView {
     let editing = agent.is_some();
+    let builtin = agent.as_ref().is_some_and(|agent| agent.builtin);
     let profile = agent
         .as_ref()
         .map(|agent| agent.profile.clone())
@@ -44,7 +45,15 @@ pub(super) fn agent_form(
             lifecycle.key("minarbot-agent-creation")
         },
         64_000,
-        if editing { valid_edit } else { valid_creation },
+        if editing {
+            if builtin {
+                valid_edit_builtin
+            } else {
+                valid_edit
+            }
+        } else {
+            valid_creation
+        },
     );
     let saved = journal.pending.get_untracked().unwrap_or(Value::Null);
     let initial =
@@ -403,7 +412,7 @@ pub(super) fn agent_form(
         let primary_provider = provider_instance.get_untracked();
         let invalid = if name_value.is_empty() {
             Some(("name", "profile", "Enter a name."))
-        } else if brief.is_empty() {
+        } else if brief.is_empty() && !builtin {
             Some(("instructions", "profile", "Instructions are required."))
         } else if remote && !can_create_remotely.get_untracked() {
             Some(("agent-machine", "profile", "Choose an available machine."))
@@ -515,11 +524,12 @@ pub(super) fn agent_form(
         </div>
         <Text id="name" label=name_label value=name locked max=80 placeholder=text("Iris") optional=move || !editing && setup.get() changed=clear_error />
         <Text id="role" label=text("Role") value=role locked max=60 optional=true changed=clear_error />
-        <label class="k-field" for="instructions"><span class="k-field__label">{move || if !editing && setup.get() { "Brief" } else { "Instructions" }}<span class="k-field__optional" hidden=move || editing || setup.get()>"Optional"</span></span>
-            <textarea id="instructions" name="instructions" class="k-input k-textarea" rows="6" maxlength="8000" placeholder=move || if !editing && setup.get() { "Describe the work this agent should help with." } else { "" } prop:value=instructions readonly=locked on:input=move |event| {
+        <label class="k-field" for="instructions"><span class="k-field__label">{move || if builtin { "Custom instructions" } else if !editing && setup.get() { "Brief" } else { "Instructions" }}<span class="k-field__optional" hidden=move || !builtin && (editing || setup.get())>"Optional"</span></span>
+            <textarea id="instructions" name="instructions" class="k-input k-textarea" rows="6" maxlength="8000" placeholder=move || if builtin { "Add standing preferences or workflow rules (layered above built-in operations)…" } else if !editing && setup.get() { "Describe the work this agent should help with." } else { "" } prop:value=instructions readonly=locked on:input=move |event| {
                 instructions.set(event_target_value(&event));
                 clear_error.run(());
             }></textarea>
+            {builtin.then(|| view! { <p class="k-field__hint">"Layered above Vulp's built-in Minarbot setup, handoff, and operations instructions."</p> })}
             {editing.then(|| view! { <span class="agent-profile__count" aria-hidden="true">{move || format!("{}/8000", instructions.with(|text| text.encode_utf16().count()))}</span> })}
         </label>
     };
@@ -597,7 +607,7 @@ pub(super) fn agent_form(
                 {switch_row("Web access", web.into(), locked, Callback::new(move |value| web.set(value)))}
             </Card>
             <Show when=move || tab.get() == "advanced">
-                {move || lifecycle.machine().is_none().then(|| resources::computer(id.get_value()))}
+                {move || (!builtin && lifecycle.machine().is_none()).then(|| resources::computer(id.get_value()))}
                 {move || resources::folder(id.get_value())}
             </Show>
             <div class="details-list agent-profile__resources">

@@ -164,9 +164,13 @@ pub(super) fn valid_backup_fields(value: &Value) -> bool {
 }
 
 pub(super) fn valid_base(value: &Value) -> bool {
+    valid_base_with(value, true)
+}
+
+fn valid_base_with(value: &Value, require_instructions: bool) -> bool {
     bounded(&value["name"], 80, true)
         && bounded(&value["model"], 160, true)
-        && bounded(&value["instructions"], 8000, true)
+        && bounded(&value["instructions"], 8000, require_instructions)
         && value.get("role").is_none_or(|role| {
             bounded(role, 60, false)
                 && role.as_str().is_some_and(|text| {
@@ -214,6 +218,14 @@ pub(super) fn valid_creation(value: &Value) -> bool {
 }
 
 pub(super) fn valid_edit(value: &Value) -> bool {
+    valid_edit_with(value, true)
+}
+
+pub(super) fn valid_edit_builtin(value: &Value) -> bool {
+    valid_edit_with(value, false)
+}
+
+fn valid_edit_with(value: &Value, require_instructions: bool) -> bool {
     let mut allowed = CREATION_FIELDS.to_vec();
     allowed.extend([
         "revision",
@@ -229,11 +241,11 @@ pub(super) fn valid_edit(value: &Value) -> bool {
     ) && bounded(&value["name"], 80, true)
         && bounded(&value["role"], 80, false)
         && bounded(&value["model"], 160, true)
-        && bounded(&value["instructions"], 8000, true);
+        && bounded(&value["instructions"], 8000, require_instructions);
     revision(&value["revision"], 1)
         && (pilot_change
             || (fields(value, &allowed)
-                && valid_base(value)
+                && valid_base_with(value, require_instructions)
                 && value.get("libraryDocsAccess").is_none_or(Value::is_boolean)
                 && ["webAccess", "learnFromConversations"]
                     .iter()
@@ -540,6 +552,16 @@ mod tests {
             return Err(
                 "expected Directory to deserialize with both backupModel and backup_model".into(),
             );
+        }
+        let mut builtin_empty = base_edit_payload();
+        builtin_empty["name"] = json!("Vulp");
+        builtin_empty["instructions"] = json!("");
+        if valid_edit(&builtin_empty) || !valid_edit_builtin(&builtin_empty) {
+            return Err("builtin edit must allow empty custom instructions".into());
+        }
+        builtin_empty["instructions"] = json!("Be concise and route to Kira.");
+        if !valid_edit_builtin(&builtin_empty) {
+            return Err("builtin edit must allow custom instructions".into());
         }
         Ok(())
     }

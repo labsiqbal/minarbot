@@ -1,5 +1,5 @@
 use super::Result;
-use super::{features, guide_infra, validate};
+use super::{features, guide_infra, validate, vulp_handoff};
 use crate::{
     data::{self, all, closed, error, exists, one, string, transaction, uuid},
     web::Failure,
@@ -10,8 +10,11 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 pub const ID: &str = "00000000-0000-4000-8000-000000000005";
-pub const NAME: &str = "Minarbot Guide";
-pub const PROFILE: &str = "Setup and help";
+pub const NAME: &str = "Vulp";
+pub const ROLE: &str = "Chief of Staff";
+pub const PROFILE: &str = "";
+pub const LEGACY_NAME: &str = "Minarbot Guide";
+pub const LEGACY_PROFILE: &str = "Setup and help";
 const TTL_MS: i64 = 15 * 60 * 1000;
 const PAGES: &str = concat!(
     include_str!("../../../../app/guide/overview.md"),
@@ -47,9 +50,12 @@ const PROJECT_WRITES: &[&str] = &["create_project", "add_project_member"];
 pub fn initialize(db: &Connection) -> Result<()> {
     transaction(db, || {
         db.execute(
-            "INSERT INTO agents(id,name,model,instructions,provider_instance,model_options,web_access) VALUES(?,?,'',?,'','{}',0)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name",
-            [ID, NAME, PROFILE],
+            "INSERT OR IGNORE INTO agents(id,name,role,model,instructions,provider_instance,model_options,web_access) VALUES(?,?,?,'',?,'','{}',1)",
+            [ID, NAME, ROLE, PROFILE],
+        )?;
+        db.execute(
+            "UPDATE agents SET name=?, role=CASE WHEN role='' THEN ? ELSE role END, instructions=CASE WHEN instructions=? THEN '' ELSE instructions END WHERE id=? AND name=?",
+            [NAME, ROLE, LEGACY_PROFILE, ID, LEGACY_NAME],
         )?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS guide_changes(
@@ -65,6 +71,7 @@ pub fn initialize(db: &Connection) -> Result<()> {
             ) STRICT;
             UPDATE guide_changes SET status='unknown' WHERE status='applying';",
         )?;
+        vulp_handoff::initialize(db)?;
         Ok(())
     })
 }
@@ -101,21 +108,32 @@ pub fn eligible(turn: &Value) -> bool {
             .all(|key| turn[key].is_null())
 }
 
+pub fn offered_tools(db: &Connection, turn: &Value) -> Result<Option<Vec<Value>>> {
+    if eligible(turn) {
+        let mut specs: Vec<Value> = declarations()?
+            .into_iter()
+            .map(|spec| {
+                json!({"type":"function","function":{"name":spec["name"],"description":spec["description"],"parameters":spec["inputSchema"]}})
+            })
+            .collect();
+        crate::swarm::tools::adjust_offered_specs(db, turn, &mut specs)?;
+        return Ok(Some(specs));
+    }
+    if crate::swarm::worker_workspace(db, turn)?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some(Vec::new()))
+}
+
 pub fn instructions() -> String {
     format!(
-        "You are {NAME}, the built-in setup and help assistant for Minarbot. \
-         In onboarding, ask what work the user wants to do, what output they need and when. \
-         Suggest a fitting starter template, instructions, available model and runtime, connected apps, and routines or triggers as needed. \
-         Use list_guide_connections for available provider account IDs and your current connection. \
-         Use feature tools to propose only the requested changes. Each write returns a proposed change set. \
-         Tell the user to use Apply or Cancel in Minarbot. Text agreement cannot apply it. \
-         Propose prerequisites first. Use list_guide_agents to check that an agent was created before proposing its routines, app access or project membership. \
-         For projects, pick members with list_guide_agents and give them Read and write access unless the user wants read only. Use list_projects and read_project for project IDs and revisions. \
-         Direct users to Vault for SSH passwords. Ask for the Vault entry name only. Keep credentials and pairing codes out of chat. \
-         Use a status tool to verify setup after Apply. Browser-only install commands and QR codes are available through the setup cards or Settings. \
-         For sign-ins or settings without a tool, open the appropriate screen. \
-         For help, use this guide and open_guide_screen to attach a screen link when useful. \
-         Report proposed, applied and cancelled changes accurately.\n\n{PAGES}"
+        "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot. \
+         You coordinate projects, specialist agents, routines, connected apps, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
+         Use `list_workspace_activity` and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and errors. \
+         NEVER hide delegated work in the background: when the owner asks for work in a Project, always dispatch via `handoff_to_project_section` or `handoff_to_project_thread` so the brief, progress, and files live visibly inside that Project (if a chosen agent is not a project member yet, propose `add_project_member` first). For non-project work, use `handoff_to_agent_thread`. \
+         For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use feature tools to propose changes; each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
+         Use `list_guide_connections` for provider accounts and your current connection. Direct users to Vault for SSH passwords and keep secrets/pairing codes out of chat. \
+         Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
     )
 }
 
@@ -198,6 +216,7 @@ pub fn declarations() -> Result<Vec<Value>> {
             ));
         }
     }
+    specs.extend(vulp_handoff::declarations());
     Ok(specs)
 }
 
@@ -495,7 +514,9 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
             _ => {}
         }
     }
-    let result = if guide_infra::READS.contains(&name) {
+    let result = if vulp_handoff::is_tool(name) {
+        vulp_handoff::call(state, turn, name, args).await?
+    } else if guide_infra::READS.contains(&name) {
         guide_infra::read(state, name, args).await?
     } else {
         features::read(state, &json!({"kind":"peer"}), name, args).await?
@@ -532,7 +553,9 @@ pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
     .into_iter()
     .map(|row| row["screen"].clone())
     .collect::<Vec<_>>();
-    Ok(json!({"changes":changes,"screens":screens}))
+    let handoffs = vulp_handoff::for_turn(db, turn)?;
+    let route = crate::turns::decisions::vulp_route_for_turn(db, turn)?;
+    Ok(json!({"changes":changes,"screens":screens,"handoffs":handoffs,"route":route}))
 }
 
 fn claim(db: &Connection, id: &str, now: i64, action: &str, change: &Value) -> Result<Value> {

@@ -9,8 +9,10 @@ use std::time::Duration;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod vulp;
 
 pub(crate) use settings::route;
+pub(crate) use vulp::{route_vulp, vulp_route_for_turn, vulp_route_hint};
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;

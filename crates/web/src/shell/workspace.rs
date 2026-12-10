@@ -632,6 +632,10 @@ pub(crate) fn WorkspaceShell(
                         <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
                     </div>
                     <div class="sidebar__scroll">
+                        {sidebar_rows::vulp_nav_item(selected_device, directory, summaries, pending, lifecycle, route_path, move || {
+                            narrow_open.set(false);
+                            phone_projects.set(false);
+                        })}
                         <details id="workspace-panel-projects" class="sidebar__section" open>
                             <summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
                             <nav class="project-navigation" aria-label="Projects">

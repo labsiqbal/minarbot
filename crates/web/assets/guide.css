@@ -6,3 +6,11 @@
 .guide-change__fields dt { color: var(--color-text-secondary); }
 .guide-change__fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .guide-screen-links { justify-content: flex-start; }
+.vulp-route-pill { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 999px; border: 0.5px solid color-mix(in srgb, var(--color-brand) 40%, transparent); background: var(--color-brand-soft, color-mix(in srgb, var(--color-brand) 12%, transparent)); font-size: 12px; color: var(--color-ink); }
+.vulp-route-pill__tag { font-weight: 600; color: var(--color-brand-text, var(--color-brand)); }
+.vulp-route-pill__summary { color: var(--color-text-secondary); }
+.k-card.vulp-handoff { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border-color: color-mix(in srgb, var(--color-brand) 32%, var(--color-border-tertiary)); }
+.vulp-handoff__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.vulp-handoff__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--color-ink); }
+.vulp-handoff__summary { margin: 0; font-size: 13px; color: var(--color-text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.vulp-handoff__foot { display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }

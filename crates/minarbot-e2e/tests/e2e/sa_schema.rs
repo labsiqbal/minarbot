@@ -218,6 +218,12 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         "CREATE TABLE agent_fallback( agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}' ) STRICT;
          CREATE TABLE agent_fallback_turns( turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '' ) STRICT;",
     )?;
+    if mode == Mode::Local {
+        // Vulp visible handoff threads (#149).
+        db.execute_batch(
+            "CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(turn, request) ) STRICT;",
+        )?;
+    }
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

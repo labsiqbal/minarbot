@@ -311,7 +311,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
         }
     }
     let agent = string(turn, "agent");
-    if turn["profile_setup"] == 1 || agent == crate::mcp::guide::ID {
+    if turn["profile_setup"] == 1 {
         return Ok(None);
     }
     let enabled = agents::swarm::is_enabled(db, agent)?;
@@ -330,7 +330,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
 }
 
 pub(crate) fn slash_directive(db: &Connection, turn: &Value) -> Result<Option<String>> {
-    if turn["profile_setup"] == 1 || turn["agent"] == crate::mcp::guide::ID {
+    if turn["profile_setup"] == 1 {
         return Ok(None);
     }
     let turn_id = string(turn, "id");

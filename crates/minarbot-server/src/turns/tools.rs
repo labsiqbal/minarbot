@@ -107,13 +107,9 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         return Ok(Vec::new());
     }
     if turn["agent"] == crate::mcp::guide::ID {
-        return if crate::mcp::guide::eligible(turn) {
-            Ok(crate::mcp::guide::declarations()?.into_iter().map(|spec| {
-                json!({"type":"function","function":{"name":spec["name"],"description":spec["description"],"parameters":spec["inputSchema"]}})
-            }).collect())
-        } else {
-            Ok(Vec::new())
-        };
+        if let Some(specs) = crate::mcp::guide::offered_tools(db, turn)? {
+            return Ok(specs);
+        }
     }
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
@@ -237,7 +233,10 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         let tools = crate::connectors::composio::tools(state, turn).await?;
         return crate::connectors::composio::call(state, turn, call, &tools).await;
     }
-    if turn["agent"] == crate::mcp::guide::ID {
+    if crate::swarm::tools::is_tool(name) {
+        return crate::swarm::tools::run(state, turn, call, &args).await;
+    }
+    if turn["agent"] == crate::mcp::guide::ID && crate::mcp::guide::eligible(turn) {
         return crate::mcp::guide::call(state, turn, name, &args).await;
     }
     if matches!(name, "recall" | "reflect" | "search_history") {
@@ -327,9 +326,6 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     }
     if crate::computer::craft::is_tool(name) {
         return crate::computer::craft::run(state, turn, call, &args).await;
-    }
-    if crate::swarm::tools::is_tool(name) {
-        return crate::swarm::tools::run(state, turn, call, &args).await;
     }
     if name == "run_shell" {
         return super::shell::run(state, turn, call, args).await;
