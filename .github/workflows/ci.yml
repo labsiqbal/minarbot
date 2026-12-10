@@ -302,3 +302,39 @@ jobs:
           cargo nextest run --locked --workspace --profile ci --test-threads 2
           --partition count:${{ matrix.shard }}/4
           -E 'binary(e2e) and not test(/^browser_smokes::/)'
+
+  # Single required check for GitHub Auto-Merge across path-filtered PR jobs.
+  ci-gate:
+    name: CI Gate
+    needs: [changes, linux, tauri-desktop, tauri-mobile, e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify every active CI job passed
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          DESKTOP_RESULT: ${{ needs.tauri-desktop.result }}
+          MOBILE_RESULT: ${{ needs.tauri-mobile.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "changes:${CHANGES_RESULT}" \
+            "linux:${LINUX_RESULT}" \
+            "tauri-desktop:${DESKTOP_RESULT}" \
+            "tauri-mobile:${MOBILE_RESULT}" \
+            "e2e:${E2E_RESULT}"; do
+            job="${pair%%:*}"
+            res="${pair#*:}"
+            echo "${job}: ${res}"
+            if [[ "${res}" != "success" && "${res}" != "skipped" ]]; then
+              failed=1
+            fi
+          done
+          if [[ "${failed}" -ne 0 ]]; then
+            echo "One or more active CI jobs failed or were cancelled."
+            exit 1
+          fi

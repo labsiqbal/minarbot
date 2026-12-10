@@ -30,7 +30,8 @@ shards (two tests at a time each), `tauri-desktop`, and `tauri-mobile`. On pull
 requests, `changes` filters checks to the touched areas (docs-only PRs skip
 builds, `crates/web/` PRs run Leptos + `xtask` asset checks + `browser_smokes::`,
 and `desktop/` / `mobile/` run only their Tauri jobs), while `concurrency`
-cancels superseded PR runs. In `profile.ci`, process-spawning suites
+cancels superseded PR runs and `CI Gate` aggregates all active jobs as the
+single required check for GitHub Auto-Merge. In `profile.ci`, process-spawning suites
 (`minarbot-launcher` and `e2e`) retry up to twice with a 2 s fixed backoff to
 absorb shared-runner jitter while keeping deterministic unit tests at zero
 retries. `cargo test` works the same locally.
