@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="125" height="22" viewBox="0 0 125 22" role="img" aria-label="release: v0.30.0">
+<svg xmlns="http://www.w3.org/2000/svg" width="125" height="22" viewBox="0 0 125 22" role="img" aria-label="release: v0.31.0">
   <rect width="61" height="22" rx="4" fill="#161311"/>
   <rect x="57" width="4" height="22" fill="#161311"/>
   <rect x="61" width="64" height="22" rx="4" fill="#F27438"/>
@@ -6,6 +6,6 @@
   <rect x="0.5" y="0.5" width="124" height="21" rx="3.5" fill="none" stroke="rgba(255,255,255,0.1)"/>
   <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif" font-size="11" text-anchor="middle">
     <text x="30.5" y="15" fill="#D6CEC5" font-weight="500">release</text>
-    <text x="93.0" y="15" fill="#161311" font-weight="700">v0.30.0</text>
+    <text x="93.0" y="15" fill="#161311" font-weight="700">v0.31.0</text>
   </g>
 </svg>

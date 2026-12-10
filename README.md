@@ -6,10 +6,10 @@
 
 **A self-hosted workspace where a team of AI agents finishes real work across your machines.**
 
-Organize agents with scoped permissions into multi-agent projects, follow live interleaved streaming timelines with step summaries, browse and control multi-tab Chromium sessions beside a Computer popup, render interactive [A2UI v1.0](https://a2ui.org) cards, author visual DAG workflows, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models. Every agent gets a deterministic 64-bit `FNV-1a` animal crest & mineral pigment derived from its name (visual identity only—no hidden prompt templates).
+Organize agents with scoped permissions into multi-agent projects, split big tasks across a **Swarm Studio** of up to 20 helpers, follow live interleaved streaming timelines with step summaries, browse and control multi-tab Chromium sessions beside a Computer popup, preview the dev servers your agents start, render interactive [A2UI v1.0](https://a2ui.org) cards, author visual DAG workflows, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, **Pi**, **OpenCode**, **Qwen Code**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models. Every agent gets a deterministic 64-bit `FNV-1a` animal crest & mineral pigment derived from its name (visual identity only—no hidden prompt templates).
 
 <p>
-  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.28.0" height="22" /></a>
+  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.31.0" height="22" /></a>
   <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="Apache 2.0 License" height="22" /></a>
   <img src="docs/assets/badge-backend.svg" alt="Rust Axum SQLite" height="22" />
   <img src="docs/assets/badge-client.svg" alt="Leptos WASM and Tauri v2" height="22" />
@@ -52,13 +52,13 @@ Organize agents with scoped permissions into multi-agent projects, follow live i
       <img src="docs/assets/welcome-onboarding.png" alt="Zero-Friction Onboarding" width="100%" />
       <br /><br />
       <strong>1 · Zero-Friction Onboarding</strong><br />
-      Minarbot auto-detects <code>Claude Code</code>, <code>Codex</code>, and <code>Antigravity</code> CLIs already installed and signed in on your machine, guiding you from provider setup to your first agent and project in under a minute.
+      Minarbot auto-detects <code>Claude Code</code>, <code>Codex</code>, <code>Antigravity</code>, <code>Pi</code>, <code>OpenCode</code>, and <code>Qwen Code</code> CLIs already installed and signed in on your machine, scans their models, guiding you from provider setup to your first agent and project in under a minute.
     </td>
     <td width="50%" valign="top">
       <img src="docs/assets/providers-brains.png" alt="Pluggable Brains and Local OpenAI-Compatible Models" width="100%" />
       <br /><br />
       <strong>2 · Bring Your Own Brains &amp; Quota Offload</strong><br />
-      Run <strong>Codex</strong>, <strong>Claude Code</strong>, and <strong>Antigravity</strong> unmodified alongside <strong>OpenAI-Compatible</strong> servers (<code>vLLM</code>, <code>llama.cpp</code>, <code>Ollama</code>, <code>OpenRouter</code>) with auto-detected thinking/reasoning effort and background quota offloading.
+      Run <strong>Codex</strong>, <strong>Claude Code</strong>, <strong>Antigravity</strong>, <strong>Pi</strong>, <strong>OpenCode</strong>, and <strong>Qwen Code</strong> unmodified alongside <strong>OpenAI-Compatible</strong> servers (<code>vLLM</code>, <code>llama.cpp</code>, <code>Ollama</code>, <code>OpenRouter</code>) with auto-detected thinking/reasoning effort and background quota offloading.
     </td>
   </tr>
   <tr>
@@ -72,7 +72,7 @@ Organize agents with scoped permissions into multi-agent projects, follow live i
       <img src="docs/assets/agent-isolation.png" alt="Sandboxed Linux Environment and Per-Agent Computer" width="100%" />
       <br /><br />
       <strong>4 · Personal by Default, Sandboxed on Demand</strong><br />
-      Reuse your signed-in CLI and local toolchain in <strong>Personal</strong> mode, or switch untrusted tasks into a Linux <code>bwrap</code> <strong>Sandboxed</strong> environment with an optional isolated Xfce + Chromium VNC <strong>Computer</strong>.
+      Reuse your signed-in CLI and local toolchain in <strong>Personal</strong> mode, or switch untrusted tasks into a Linux <code>bwrap</code> <strong>Sandboxed</strong> environment with an optional isolated Xfce + Google Chrome VNC <strong>Computer</strong>.
     </td>
   </tr>
 </table>
@@ -89,7 +89,7 @@ Organize agents with scoped permissions into multi-agent projects, follow live i
 
 > [!TIP]
 > **Prerequisites:** Have at least one AI provider ready (you can add or switch providers anytime in **Settings -> Providers**):
-> - **Codex CLI** (`codex`), **Claude Code** (`claude`), or **Antigravity CLI** (`agy`), **or**
+> - **Codex CLI** (`codex`), **Claude Code** (`claude`), **Antigravity CLI** (`agy`), **Pi** (`pi`), **OpenCode** (`opencode`), or **Qwen Code** (`qwen`), **or**
 > - Any **OpenAI-compatible** HTTP endpoint (`Ollama`, `vLLM`, `llama.cpp`, `OpenRouter`, etc.).
 
 ### Install on Linux (`curl`, `python3`, `openssl` 3.x)
@@ -119,9 +119,10 @@ irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps
 | Capability | What It Gives You |
 | --- | --- |
 | **Multi-Agent Projects & Streaming Timeline** | Group agents (`Can edit` builders vs `Read only` reviewers/auditors) into **Projects** and topic **Sections**, follow live interleaved timelines with step summaries & file chips, steer live turns, and answer structured [A2UI v1.0](https://a2ui.org) cards directly in chat. |
-| **Pluggable Brains & Thinking Effort** | Mix **Codex**, **Claude Code**, **Antigravity (`agy`)**, and **OpenAI-Compatible** endpoints (`vLLM`, `llama.cpp`, `Ollama`, `SGLang`, `OpenRouter`) with auto-detected thinking/reasoning effort—and route background memory/compaction & sub-second classification to local models so primary quotas stay untouched. |
+| **Pluggable Brains & Thinking Effort** | Mix **Codex**, **Claude Code**, **Antigravity (`agy`)**, **Pi**, **OpenCode**, **Qwen Code**, and **OpenAI-Compatible** endpoints (`vLLM`, `llama.cpp`, `Ollama`, `SGLang`, `OpenRouter`) with auto-detected thinking/reasoning effort—and route background memory/compaction & sub-second classification to local models so primary quotas stay untouched. |
+| **Swarm Studio** | Hand one big task to an agent that splits it across up to 20 helper subagents—or, with **Subagent swarm** off, across your own specialist agents—then follow every worker live in the Overview, Feed, and Hive graph and get one merged answer. |
 | **Personal or `bwrap` Sandboxed** | **Personal** mode reuses your signed-in CLI and `git`/`gh`/`cargo`/`mise` setup immediately. Flip any agent to **Sandboxed** mode for an isolated home and Linux `bubblewrap` boundary hiding `$HOME`, SSH keys, and personal configs. |
-| **Multi-Tab Browser, Computer Popup & Vault** | Stream multi-tab headless Chromium CDP sessions right beside chat, open any isolated Xfce + Chromium VNC **Computer** in a resizable popup with live takeover, and protect logins via domain-scoped Vault autofill. |
+| **Multi-Tab Browser, Dev Servers, Computer & Vault** | Stream multi-tab headless Chromium CDP sessions right beside chat, open `localhost` links from agents' persistent `dev_server` processes in that same Browser panel, open any isolated Xfce + Google Chrome VNC **Computer** in a resizable popup with live takeover, and protect logins via domain-scoped Vault autofill. |
 | **Routines & DAG Workflows** | Run single-agent cron **Routines** or multi-agent **Workflows** (`agent`, `model`, `parallel`, `condition`, `approval`, `wait`, `output`)—authored visually or created directly by agents in chat (`create_workflow` / `update_workflow`). |
 | **Side-by-Side Channels & Desktop Apps** | Run **Stable (`Minarbot`, `:4317`, Warm Ember icon)** alongside **Nightly (`Minarbot Nightly`, `:4318`, Midnight Moonlight icon)** with Ed25519-verified updates, pre-migration SQLite snapshots, and automatic health-checked rollback via `minarbot-launcher`. |
 
@@ -162,7 +163,7 @@ flowchart LR
   end
 
   subgraph Brains["Pluggable Brains"]
-    CLI["Codex · Claude Code · Antigravity (Personal or Sandboxed)"]
+    CLI["Codex · Claude Code · Antigravity · Pi · OpenCode · Qwen Code (Personal or Sandboxed)"]
     OpenAI["OpenAI-Compatible HTTP (vLLM · llama.cpp · Ollama · OpenRouter)"]
   end
 
@@ -211,7 +212,7 @@ Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4
 | `crates/minarbot-memory` | Conversation fact extraction, consolidation, and standing-question memory |
 | `crates/web` | Leptos WASM workspace and Hub UI (`~428 KB` gzipped core + 28 lazy chunks) |
 | `desktop/tauri` & `mobile` | Tauri v2 desktop and mobile clients |
-| `crates/minarbot-testkit` & `crates/minarbot-e2e` | Hermetic fake peers (`Codex`, `Claude`, `Antigravity`, `OpenAI`) and end-to-end test suite |
+| `crates/minarbot-testkit` & `crates/minarbot-e2e` | Hermetic fake peers (`Codex`, `Claude`, `Antigravity`, `Pi`, `OpenAI`) and end-to-end test suite |
 | `crates/xtask` & `scripts` | Build, Wasm/file-size/resource gates, installers, and release packaging |
 
 **Deep Reference:**
