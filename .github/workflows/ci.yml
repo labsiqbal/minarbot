@@ -7,49 +7,264 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NEXTEST_VERSION: '0.9.152'
 
 jobs:
-  linux:
+  changes:
+    name: Detect changed scope
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.filter.outputs.scope }}
+      run_linux_build: ${{ steps.filter.outputs.run_linux_build }}
+      run_fmt: ${{ steps.filter.outputs.run_fmt }}
+      run_clippy: ${{ steps.filter.outputs.run_clippy }}
+      run_file_size: ${{ steps.filter.outputs.run_file_size }}
+      run_xtask_tests: ${{ steps.filter.outputs.run_xtask_tests }}
+      run_leptos: ${{ steps.filter.outputs.run_leptos }}
+      run_unit_tests: ${{ steps.filter.outputs.run_unit_tests }}
+      run_browser_smokes: ${{ steps.filter.outputs.run_browser_smokes }}
+      run_install_smoke: ${{ steps.filter.outputs.run_install_smoke }}
+      run_e2e: ${{ steps.filter.outputs.run_e2e }}
+      run_desktop: ${{ steps.filter.outputs.run_desktop }}
+      run_mobile: ${{ steps.filter.outputs.run_mobile }}
     steps:
       - uses: actions/checkout@v5
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          set_all() {
+            local v="$1"
+            run_fmt="$v"
+            run_clippy="$v"
+            run_file_size="$v"
+            run_xtask_tests="$v"
+            run_leptos="$v"
+            run_unit_tests="$v"
+            run_browser_smokes="$v"
+            run_install_smoke="$v"
+            run_e2e="$v"
+            run_desktop="$v"
+            run_mobile="$v"
+          }
+
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+            set_all "true"
+            scope="main-full"
+          else
+            set_all "false"
+            scope="pr-filtered"
+
+            if files=$(git diff --name-only "${PR_BASE_SHA}...${PR_HEAD_SHA}" 2>/dev/null); then
+              echo "Changed files in PR:"
+              echo "${files}"
+            elif files=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+              echo "Changed files in PR (merge diff):"
+              echo "${files}"
+            else
+              echo "Could not compute PR diff; falling back to full CI."
+              set_all "true"
+              scope="pr-fallback-full"
+              files=""
+            fi
+
+            if [[ "${scope}" == "pr-filtered" ]]; then
+              while IFS= read -r path; do
+                [[ -z "${path}" ]] && continue
+                case "${path}" in
+                  docs/*|notes/*|*.md|LICENSE|NOTICE|.gitignore|.gitattributes)
+                    ;;
+                  crates/web/*|app/*)
+                    run_file_size="true"
+                    run_xtask_tests="true"
+                    run_leptos="true"
+                    run_browser_smokes="true"
+                    ;;
+                  crates/xtask/*)
+                    run_fmt="true"
+                    run_clippy="true"
+                    run_file_size="true"
+                    run_xtask_tests="true"
+                    ;;
+                  desktop/*)
+                    run_desktop="true"
+                    ;;
+                  mobile/*)
+                    run_mobile="true"
+                    ;;
+                  crates/minarbot-codegraph/*|crates/minarbot-memory/*)
+                    run_fmt="true"
+                    run_clippy="true"
+                    run_file_size="true"
+                    run_unit_tests="true"
+                    run_e2e="true"
+                    ;;
+                  crates/minarbot-launcher/*)
+                    run_fmt="true"
+                    run_clippy="true"
+                    run_file_size="true"
+                    run_unit_tests="true"
+                    run_leptos="true"
+                    run_browser_smokes="true"
+                    run_install_smoke="true"
+                    run_e2e="true"
+                    run_desktop="true"
+                    ;;
+                  crates/minarbot-server/*|crates/minarbot-testkit/*|crates/minarbot-e2e/*)
+                    run_fmt="true"
+                    run_clippy="true"
+                    run_file_size="true"
+                    run_unit_tests="true"
+                    run_leptos="true"
+                    run_browser_smokes="true"
+                    run_install_smoke="true"
+                    run_e2e="true"
+                    ;;
+                  *)
+                    set_all "true"
+                    scope="pr-full"
+                    break
+                    ;;
+                esac
+              done <<< "${files}"
+            fi
+          fi
+
+          run_linux_build="false"
+          if [[ "${run_fmt}" == "true" || "${run_clippy}" == "true" || "${run_file_size}" == "true" || \
+                "${run_xtask_tests}" == "true" || "${run_leptos}" == "true" || "${run_unit_tests}" == "true" || \
+                "${run_browser_smokes}" == "true" || "${run_install_smoke}" == "true" ]]; then
+            run_linux_build="true"
+          fi
+
+          {
+            echo "scope=${scope}"
+            echo "run_linux_build=${run_linux_build}"
+            echo "run_fmt=${run_fmt}"
+            echo "run_clippy=${run_clippy}"
+            echo "run_file_size=${run_file_size}"
+            echo "run_xtask_tests=${run_xtask_tests}"
+            echo "run_leptos=${run_leptos}"
+            echo "run_unit_tests=${run_unit_tests}"
+            echo "run_browser_smokes=${run_browser_smokes}"
+            echo "run_install_smoke=${run_install_smoke}"
+            echo "run_e2e=${run_e2e}"
+            echo "run_desktop=${run_desktop}"
+            echo "run_mobile=${run_mobile}"
+          } | tee -a "${GITHUB_OUTPUT}"
+
+  # Keep the job ID `linux` stable: `cargo xtask release` checks its verdict on main.
+  linux:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Skip workspace build for unrelated changes
+        if: needs.changes.outputs.run_linux_build != 'true'
+        run: echo "Scope=${{ needs.changes.outputs.scope }} — no root workspace or web files changed."
+      - uses: actions/checkout@v5
+        if: needs.changes.outputs.run_linux_build == 'true'
       # Without a cache every run compiled all dependencies from scratch.
       # Only main saves it, so pull requests do not fill the cache quota.
       - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.run_linux_build == 'true'
         with:
           workspaces: |
             . -> target
             crates/web -> target
-            desktop/tauri -> target
-            mobile/tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install test tools
+        if: needs.changes.outputs.run_linux_build == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils libwebkit2gtk-4.1-dev
+          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo xtask file-size
+      - if: needs.changes.outputs.run_fmt == 'true'
+        run: cargo fmt --check
+      - if: needs.changes.outputs.run_clippy == 'true'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: needs.changes.outputs.run_file_size == 'true'
+        run: cargo xtask file-size
       # The e2e browser smokes serve the built client in the runner's Chrome.
       - name: Build Leptos web client
+        if: needs.changes.outputs.run_leptos == 'true'
         run: cargo xtask leptos
-      - run: cargo build --locked --workspace
+      # Workspace-wide builds keep dependency features identical to the cached ones.
+      - name: Build workspace
+        if: >-
+          needs.changes.outputs.run_unit_tests == 'true' ||
+          needs.changes.outputs.run_browser_smokes == 'true' ||
+          needs.changes.outputs.run_install_smoke == 'true'
+        run: cargo build --locked --workspace
+      - name: Test xtask (asset & tooling checks)
+        if: needs.changes.outputs.run_xtask_tests == 'true' && needs.changes.outputs.run_unit_tests != 'true'
+        run: cargo nextest run --locked -p xtask --profile ci
       # The e2e shards below run everything else in the e2e binary.
-      - name: Test everything outside the e2e shards
-        run: cargo nextest run --locked --workspace --profile ci -E 'not binary(e2e) or test(/^browser_smokes::/)'
-      - run: cargo test --locked --workspace --doc
-      - run: cargo xtask install-smoke target/debug
+      - name: Test workspace crates outside e2e
+        if: needs.changes.outputs.run_unit_tests == 'true'
+        run: cargo nextest run --locked --workspace --profile ci -E 'not binary(e2e)'
+      - name: Run browser smokes
+        if: needs.changes.outputs.run_browser_smokes == 'true'
+        run: cargo nextest run --locked --workspace --profile ci -E 'test(/^browser_smokes::/)'
+      - if: needs.changes.outputs.run_unit_tests == 'true'
+        run: cargo test --locked --workspace --doc
+      - if: needs.changes.outputs.run_install_smoke == 'true'
+        run: cargo xtask install-smoke target/debug
+
+  tauri-desktop:
+    name: Tauri desktop
+    needs: changes
+    if: needs.changes.outputs.run_desktop == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tauri-desktop
+          workspaces: desktop/tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Tauri desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev
       - name: Check Tauri desktop
         working-directory: desktop/tauri
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+  tauri-mobile:
+    name: Tauri mobile
+    needs: changes
+    if: needs.changes.outputs.run_mobile == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tauri-mobile
+          workspaces: mobile/tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Tauri mobile host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev
       - name: Check Tauri mobile
         working-directory: mobile/tauri
         run: |
@@ -59,6 +274,8 @@ jobs:
 
   # The e2e binary is most of the test time, so it runs in parallel shards.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.run_e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
