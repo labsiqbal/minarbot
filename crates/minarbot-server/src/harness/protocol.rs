@@ -48,19 +48,30 @@ pub fn elicitation(params: &Value) -> Value {
 }
 
 pub(crate) fn models(value: &Value) -> Value {
-    let mut result = Vec::new();
+    let mut result: Vec<Value> = Vec::new();
     let state = value
         .get("models")
         .filter(|v| !v.is_null())
         .unwrap_or(&value["_meta"]["modelState"]);
+    let current_model_id = state["currentModelId"].as_str();
     for model in state["availableModels"].as_array().into_iter().flatten() {
         let id = string(model, "modelId");
-        result.push(json!({"id":id,"label":if string(model,"name").is_empty(){id}else{string(model,"name")}}));
+        let label = if string(model, "name").is_empty() {
+            id
+        } else {
+            string(model, "name")
+        };
+        let mut entry = json!({"id": id, "label": label});
+        if !id.is_empty() && current_model_id == Some(id) {
+            entry["default"] = json!(true);
+        }
+        result.push(entry);
     }
     for option in value["configOptions"].as_array().into_iter().flatten() {
         if string(option, "category") != "model" && string(option, "id") != "model" {
             continue;
         }
+        let current_value = option["currentValue"].as_str();
         for item in option["options"].as_array().into_iter().flatten() {
             let options = item["options"].as_array();
             for model in options
@@ -69,31 +80,140 @@ pub(crate) fn models(value: &Value) -> Value {
                 .chain(std::iter::once(item).filter(|_| options.is_none()))
             {
                 let id = string(model, "value");
-                result.push(json!({"id":id,"label":if string(model,"name").is_empty(){id}else{string(model,"name")}}));
+                let label = if string(model, "name").is_empty() {
+                    id
+                } else {
+                    string(model, "name")
+                };
+                let mut entry = json!({"id": id, "label": label});
+                if !id.is_empty() && current_value == Some(id) {
+                    entry["default"] = json!(true);
+                }
+                result.push(entry);
             }
         }
     }
-    let mut seen = std::collections::HashSet::new();
-    Value::Array(
-        result
-            .into_iter()
-            .filter(|v| {
-                let id = string(v, "id");
-                !id.is_empty() && id.encode_utf16().count() <= 256 && seen.insert(id.to_owned())
-            })
-            .take(256)
-            .collect(),
-    )
+    let mut deduped: Vec<Value> = Vec::new();
+    let mut index_by_id = std::collections::HashMap::<String, usize>::new();
+    for entry in result {
+        let id = string(&entry, "id");
+        if id.is_empty() || id.encode_utf16().count() > 256 {
+            continue;
+        }
+        if let Some(&idx) = index_by_id.get(id) {
+            if entry["default"] == true {
+                deduped[idx]["default"] = json!(true);
+            }
+            continue;
+        }
+        if deduped.len() >= 256 {
+            break;
+        }
+        index_by_id.insert(id.to_owned(), deduped.len());
+        deduped.push(entry);
+    }
+    Value::Array(deduped)
 }
 
-pub async fn probe(path: &std::path::Path, hydrated_path: &str) -> Option<(bool, Value)> {
+async fn pi_rpc_reply(process: &mut process::Process, id: i64, command: &str) -> Option<Value> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let msg = process.next().await.ok()?;
+            if msg["id"] == id || (msg["type"] == "response" && msg["command"] == command) {
+                return Some(msg);
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub async fn probe(
+    path: &std::path::Path,
+    runtime: &str,
+    hydrated_path: &str,
+) -> Option<(bool, Value)> {
     let home = process::ProbeHome::new().ok()?;
-    let mut process = home.launch(path, &store::acp_args(), hydrated_path)?;
+    if runtime == "pi" {
+        let args = [
+            "--mode",
+            "rpc",
+            "--offline",
+            "--no-extensions",
+            "--no-session",
+        ]
+        .map(str::to_owned);
+        let mut process = home.launch(path, &args, hydrated_path)?;
+        process
+            .send(json!({"id":1,"type":"get_state"}))
+            .await
+            .ok()?;
+        let state = pi_rpc_reply(&mut process, 1, "get_state").await?;
+        if state["success"] != true {
+            return None;
+        }
+        let default_id = {
+            let p = string(&state["data"]["model"], "provider");
+            let m = string(&state["data"]["model"], "id");
+            (!p.is_empty() && !m.is_empty()).then(|| format!("{p}/{m}"))
+        };
+        process
+            .send(json!({"id":2,"type":"get_available_models"}))
+            .await
+            .ok()?;
+        let models_reply = pi_rpc_reply(&mut process, 2, "get_available_models").await?;
+        let models_array: Vec<Value> = models_reply["data"]["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let provider = string(m, "provider");
+                let id = string(m, "id");
+                if id.is_empty() {
+                    return None;
+                }
+                let full_id = if provider.is_empty() {
+                    id.to_owned()
+                } else {
+                    format!("{provider}/{id}")
+                };
+                let name = string(m, "name");
+                let label = if name.is_empty() {
+                    full_id.clone()
+                } else {
+                    name.to_owned()
+                };
+                let mut entry = json!({"id": full_id, "label": label});
+                if default_id.as_deref() == Some(full_id.as_str()) {
+                    entry["default"] = json!(true);
+                }
+                Some(entry)
+            })
+            .take(256)
+            .collect();
+        return Some((true, Value::Array(models_array)));
+    }
+
+    let args = super::resolve_acp_args(runtime, path, hydrated_path).await;
+    let mut process = home.launch(path, &args, hydrated_path)?;
     let mut seq = 0;
-    let initialized = antigravity::initialize(&mut process, &mut seq, false)
-        .await
-        .ok()?;
-    Some((true, models(&initialized)))
+    let reply = store::rpc_response(
+        &mut process,
+        &mut seq,
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientInfo": {"name": "minarbot", "version": crate::updates::version()},
+            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}
+        }),
+    )
+    .await
+    .ok()?;
+    if reply.get("error").is_some() || reply["result"]["protocolVersion"] != 1 {
+        return None;
+    }
+    Some((true, models(&reply["result"])))
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ pub(super) struct ModelOption {
 pub(super) fn option_label(id: &str) -> String {
     match id {
         "reasoningEffort" => "Reasoning effort".into(),
+        "thinking" => "Thinking level".into(),
         "serviceTier" => "Service tier".into(),
         "fastMode" => "Fast mode".into(),
         _ => id
@@ -122,13 +123,18 @@ pub(super) fn valid_swarm_fields(value: &Value) -> bool {
         return false;
     }
     if enabled {
-        let primary_provider = value["providerInstance"].as_str().unwrap_or_default().trim();
+        let primary_provider = value["providerInstance"]
+            .as_str()
+            .unwrap_or_default()
+            .trim();
         let swarm_provider = value["swarmProviderInstance"]
             .as_str()
             .unwrap_or_default()
             .trim();
         let swarm_model = value["swarmModel"].as_str().unwrap_or_default().trim();
-        if !swarm_provider.is_empty() && swarm_provider != primary_provider && swarm_model.is_empty()
+        if !swarm_provider.is_empty()
+            && swarm_provider != primary_provider
+            && swarm_model.is_empty()
         {
             return false;
         }
@@ -289,7 +295,9 @@ mod tests {
             let mut create = base_create_payload();
             create["swarmMaxParallel"] = json!(valid);
             if !valid_creation(&create) {
-                return Err(format!("expected creation valid for swarmMaxParallel={valid}"));
+                return Err(format!(
+                    "expected creation valid for swarmMaxParallel={valid}"
+                ));
             }
             let mut edit = base_edit_payload();
             edit["swarmMaxParallel"] = json!(valid);
@@ -425,8 +433,19 @@ mod tests {
         if value_label("xhigh") != "Max" {
             return Err(format!("expected Max, got {}", value_label("xhigh")));
         }
+        if option_label("thinking") != "Thinking level" {
+            return Err(format!(
+                "expected Thinking level, got {}",
+                option_label("thinking")
+            ));
+        }
         let with_reasoning = vec![ModelOption {
             id: "reasoningEffort".into(),
+            kind: "enum".into(),
+            values: vec!["low".into(), "high".into()],
+        }];
+        let with_thinking = vec![ModelOption {
+            id: "thinking".into(),
             kind: "enum".into(),
             values: vec!["low".into(), "high".into()],
         }];
@@ -437,6 +456,9 @@ mod tests {
         }];
         if !has_effort_option(&with_reasoning) {
             return Err("expected reasoningEffort to count as an effort option".into());
+        }
+        if !has_effort_option(&with_thinking) {
+            return Err("expected thinking to count as an effort option".into());
         }
         if has_effort_option(&without_effort) {
             return Err("expected fastMode alone not to count as an effort option".into());

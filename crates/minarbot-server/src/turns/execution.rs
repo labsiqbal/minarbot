@@ -521,7 +521,7 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
         text.push_str(&context);
     }
     text.push_str(&super::decisions::reply_hint(db, string(t, "id"))?);
-    if let Some(directive) = swarm_directive(string(t, "text")) {
+    if let Some(directive) = crate::swarm::slash_directive(db, t)? {
         text.push_str(&directive);
     }
     if parts.is_empty() {
@@ -531,26 +531,6 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
     Ok(json!(parts))
 }
 
-fn swarm_directive(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start();
-    let rest = trimmed.strip_prefix("/swarm")?;
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let goal = rest.trim();
-    let goal_line = if goal.is_empty() {
-        "Act as the Swarm Coordinator for the user's request.".to_owned()
-    } else {
-        format!("Act as the Swarm Coordinator for this goal: {goal}")
-    };
-    Some(format!(
-        "\n\nSwarm Coordinator instructions from Minarbot:\n\
-         {goal_line}\n\
-         1. By default, fan out parallel subtasks across your own ephemeral subagent workers via `swarm_spawn` with clear briefs and non-overlapping file ownership, then coordinate via `swarm_wait`, `swarm_read`, and `swarm_post`.\n\
-         2. Follow your agent custom instructions and the user's request when deciding whether to also involve named teammate agents via `delegate_task` (such as specialist handoffs or peer review); otherwise keep swarm subtasks inside `swarm_spawn`.\n\
-         3. Verify integrated outputs, post a final `[done]` summary on the swarm board, and report clean workspace-relative file paths."
-    ))
-}
 fn append_screenshot(
     db: &Connection,
     turn: &str,
@@ -764,23 +744,6 @@ mod tests {
             workspace_conventions(&root.0)?,
             "\n\n<project_conventions>\nProject fixtures only.\n</project_conventions>"
         );
-        Ok(())
-    }
-
-    #[test]
-    fn swarm_directive_frames_swarm_prompts_without_matching_other_commands() -> Result<()> {
-        let with_goal =
-            swarm_directive("/swarm Build the launch landing page").ok_or_else(Failure::storage)?;
-        assert!(with_goal.contains("Swarm Coordinator"));
-        assert!(with_goal.contains("Build the launch landing page"));
-        assert!(with_goal.contains("swarm_spawn"));
-        assert!(with_goal.contains("custom instructions"));
-
-        let bare = swarm_directive("  /swarm  ").ok_or_else(Failure::storage)?;
-        assert!(bare.contains("Act as the Swarm Coordinator"));
-
-        assert!(swarm_directive("/swarm-ui").is_none());
-        assert!(swarm_directive("Regular prompt about /swarm").is_none());
         Ok(())
     }
 }

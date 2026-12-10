@@ -9,6 +9,7 @@ mod execute;
 mod home;
 mod launch;
 mod openai;
+mod pi;
 mod prepare;
 mod rpc;
 mod run;

@@ -60,6 +60,7 @@ mod push;
 mod questions;
 mod rg_antigravity;
 mod rg_channels;
+mod rg_cli_harnesses;
 mod rg_craft_anything;
 mod rg_isolation;
 mod rg_mcp_feature_tools;

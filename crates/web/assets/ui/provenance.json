@@ -57,9 +57,9 @@
           "adaptation": "Semantic role projection and minimum contrast across role surfaces adapted to Minarbot's existing tokens. Uses Hermes sRGB mixing rather than copying T3's OKLCH solver or importing VS Code theme files."
         },
         {
-          "sourcePath": "apps/web/src/components/Icons.tsx; apps/web/src/components/chat/ProviderInstanceIcon.tsx",
+          "sourcePath": "apps/web/src/components/Icons.tsx; apps/web/src/components/chat/ProviderInstanceIcon.tsx; packages/provider-opencode/src/client.ts; packages/provider-pi/src/client.ts",
           "localPath": "crates/web/src/provider_icons.rs",
-          "adaptation": "Codex and Claude marks are inline SVG adaptations. Antigravity uses original Minarbot geometry. All marks use currentColor or fixed brand colors and share one local size/alignment component."
+          "adaptation": "Codex, Claude, OpenCode and Pi marks are inline SVG adaptations. Antigravity, Qwen Code and OpenAI-Compatible use original Minarbot geometry. All marks use currentColor or fixed brand colors and share one local size/alignment component."
         }
       ]
     }

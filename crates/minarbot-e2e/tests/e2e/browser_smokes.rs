@@ -402,7 +402,7 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
         page.click("button", "Add provider").await?;
         let dialog = page.find("dialog", "Add provider").await?;
         let kinds = page.on(dialog, "function() { return [...this.querySelectorAll('.provider-kind-tile')].map(tile => tile.textContent.trim()); }").await?;
-        ensure!(kinds == json!(["Codex", "Claude", "Antigravity", "OpenAI-Compatible"]), "provider choices: {kinds}");
+        ensure!(kinds == json!(["Codex", "Claude", "Antigravity", "Pi", "OpenCode", "Qwen Code", "OpenAI-Compatible"]), "provider choices: {kinds}");
         page.click_element(page.find_in("button", "Codex", Some(dialog)).await?)
             .await?;
         page.click_element(page.find_in("button", "Continue", Some(dialog)).await?)

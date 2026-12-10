@@ -5,7 +5,7 @@ use super::launch;
 use super::prepare::{self, Prepared};
 use super::sessions::save_session;
 use super::usage::Usage;
-use super::{acp, claude, codex, steer};
+use super::{acp, claude, codex, pi, steer};
 use crate::data::{self, error, one, string};
 use crate::harness::{config, process::Process, snapshot::Snapshot, Result};
 use crate::{turns, web::Failure, AppState};
@@ -101,7 +101,26 @@ pub(super) async fn execute(
         .saved
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let args = launch::args(&ctx, &prepared, &session, launch.args)?;
+    let resolved_acp_args = if matches!(ctx.runtime, "antigravity" | "opencode" | "qwen") {
+        Some(
+            crate::harness::resolve_acp_args(
+                ctx.runtime,
+                executable,
+                &crate::harness::path(ctx.state),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    let (args, _extension_home) = launch::args(
+        &ctx,
+        &prepared,
+        &session,
+        launch.args,
+        resolved_acp_args,
+        launch.sandbox_home.as_deref(),
+    )?;
     let mut child = launch::spawn(
         &ctx,
         executable,
@@ -118,6 +137,10 @@ pub(super) async fn execute(
     match ctx.runtime {
         "codex" => session = codex::start(&ctx, process, &mut seq, &prepared).await?,
         "claude" => claude::start(&ctx, process).await?,
+        "pi" => {
+            pi::start(process, &prepared.native_model).await?;
+            seq = 10;
+        }
         _ => {
             session = acp::start(
                 &ctx,
@@ -148,16 +171,20 @@ pub(super) async fn execute(
         ..
     } = prepared;
     let estimated_input = (prompt.len() as i64 + 3) / 4;
+    let mut snapshot = Snapshot::new(
+        ctx.state,
+        ctx.call,
+        string(ctx.turn, "id"),
+        ctx.secrets.clone(),
+    )
+    .private(ctx.judging);
+    if ctx.runtime == "pi" {
+        snapshot.enable_tail_join();
+    }
     let mut stream = Stream {
         session,
         seq,
-        snapshot: Snapshot::new(
-            ctx.state,
-            ctx.call,
-            string(ctx.turn, "id"),
-            ctx.secrets.clone(),
-        )
-        .private(ctx.judging),
+        snapshot,
         usage: None,
         codex_start: None,
         acp_segment: 0,
@@ -248,6 +275,14 @@ async fn send_prompt(
                 .await?;
             Ok(Value::Null)
         }
+        "pi" => {
+            stream.seq += 1;
+            let id = stream.seq;
+            process
+                .send(json!({"id": id, "type": "prompt", "message": prompt}))
+                .await?;
+            Ok(json!(id))
+        }
         _ => acp::prompt(process, stream, instructions, prompt).await,
     }
 }
@@ -274,6 +309,7 @@ async fn read_reply(
         let flow = match ctx.runtime {
             "codex" => codex::event(ctx, process, stream, &value).await?,
             "claude" => claude::event(ctx, process, stream, &value).await?,
+            "pi" => pi::event(ctx, process, stream, &value).await?,
             _ => acp::event(ctx, process, stream, prompt_id, &value).await?,
         };
         if flow == Flow::Done {

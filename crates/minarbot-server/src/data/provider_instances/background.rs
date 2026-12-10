@@ -113,10 +113,10 @@ fn save(db: &Connection, body: &Value) -> Result<()> {
         let Some(target) = super::row(db, instance_id)? else {
             return Err(error(404, "Background provider instance not found."));
         };
-        if string(&target, "kind") == "antigravity" {
+        if !matches!(string(&target, "kind"), "codex" | "claude" | openai::KIND) {
             return Err(error(
                 400,
-                "Antigravity cannot run background model tasks. Choose an OpenAI-compatible, Codex, or Claude provider.",
+                "Antigravity and ACP/Pi engines cannot run dedicated background model tasks. Choose an OpenAI-compatible, Codex, or Claude provider.",
             ));
         }
         if enabled
@@ -200,7 +200,7 @@ pub(crate) fn background_target(
         }
     }
 
-    if current["kind"] != "antigravity" {
+    if matches!(string(current, "kind"), "codex" | "claude" | openai::KIND) {
         let chosen = if current["kind"] == openai::KIND && model.trim().is_empty() {
             openai::default_model_from_row(current)
         } else {

@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub type Result<T> = std::result::Result<T, Failure>;
-pub const RUNTIMES: [&str; 3] = ["codex", "claude", "antigravity"];
+pub const RUNTIMES: [&str; 6] = ["codex", "claude", "antigravity", "pi", "opencode", "qwen"];
 // Shared deadline for version, sign-in and protocol checks.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(55);
 pub fn label(runtime: &str) -> &str {
@@ -32,6 +32,9 @@ pub fn label(runtime: &str) -> &str {
         "claude" => "Claude Code",
         "codex" => "Codex",
         "antigravity" => "Antigravity",
+        "pi" => "Pi",
+        "opencode" => "OpenCode",
+        "qwen" => "Qwen Code",
         "openai-compatible" => "OpenAI-Compatible",
         _ => runtime,
     }
@@ -40,27 +43,79 @@ pub fn capabilities(runtime: &str) -> Value {
     json!({"steer":store::steers(runtime),"interrupt":true,"resume":true,"images":false,"mcp":true,"approvals":true})
 }
 pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
-    let retired = ["hermes", "grok", "pi", "opencode", "gemini", "kiro", "acp"];
+    let retired = ["hermes", "grok", "gemini", "kiro", "acp"];
     let tx = db.unchecked_transaction()?;
     tx.execute_batch(include_str!("schema.sql"))?;
     tx.execute(
         "UPDATE agents SET provider_instance='' WHERE provider_instance IN (
-            SELECT id FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5,?6,?7)
+            SELECT id FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5)
         )",
         retired,
     )?;
     tx.execute(
-        "DELETE FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5,?6,?7)",
+        "DELETE FROM provider_instances WHERE kind IN (?1,?2,?3,?4,?5)",
         retired,
     )?;
     for table in ["harness_catalog", "harness_sessions"] {
         tx.execute(
-            &format!("DELETE FROM {table} WHERE runtime IN (?1,?2,?3,?4,?5,?6,?7)"),
+            &format!("DELETE FROM {table} WHERE runtime IN (?1,?2,?3,?4,?5)"),
             retired,
         )?;
     }
     tx.commit()?;
     Ok(())
+}
+fn standard_cli_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+        .filter(|p| p.is_absolute())
+    {
+        for rel in [
+            ".local/bin",
+            ".opencode/bin",
+            ".bun/bin",
+            ".npm-global/bin",
+            ".cargo/bin",
+            ".volta/bin",
+        ] {
+            let dir = home.join(rel);
+            if dir.is_dir() && !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    for sys in ["/usr/local/bin", "/opt/homebrew/bin"] {
+        let dir = PathBuf::from(sys);
+        if dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+fn merge_hydrated_path(shell_path: Option<&str>, inherited: &str) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    for entry in shell_path
+        .into_iter()
+        .flat_map(|s| s.split(':'))
+        .chain(inherited.split(':'))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        if !entries.iter().any(|existing| existing == entry) {
+            entries.push(entry.to_owned());
+        }
+    }
+    for dir in standard_cli_dirs() {
+        if let Some(dir_str) = dir.to_str().filter(|v| !v.is_empty()) {
+            if !entries.iter().any(|existing| existing == dir_str) {
+                entries.push(dir_str.to_owned());
+            }
+        }
+    }
+    entries.join(":")
 }
 pub async fn hydrate(config: &mut config::Config) {
     let inherited = std::env::var("PATH").unwrap_or_default();
@@ -68,6 +123,9 @@ pub async fn hydrate(config: &mut config::Config) {
     if config.test_mode {
         return;
     }
+    config
+        .environment
+        .insert("PATH".into(), merge_hydrated_path(None, &inherited));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let shells = [
         std::env::var("SHELL").unwrap_or_default(),
@@ -98,18 +156,9 @@ pub async fn hydrate(config: &mut config::Config) {
                 .map(|(v, _)| v.trim())
                 .filter(|v| !v.is_empty() && !v.contains('\0'))
             {
-                let mut entries = Vec::new();
-                for entry in value
-                    .split(':')
-                    .chain(inherited.split(':'))
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                {
-                    if !entries.contains(&entry) {
-                        entries.push(entry);
-                    }
-                }
-                config.environment.insert("PATH".into(), entries.join(":"));
+                config
+                    .environment
+                    .insert("PATH".into(), merge_hydrated_path(Some(value), &inherited));
                 return;
             }
         }
@@ -140,10 +189,19 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
     }
     let names: &[&str] = match runtime {
         "antigravity" => &["agy", "antigravity"],
+        "qwen" => &["qwen", "qwen-code"],
         _ => std::slice::from_ref(&runtime),
     };
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path(state)).collect();
+    if !state.config.harness.test_mode {
+        for extra in standard_cli_dirs() {
+            if !dirs.contains(&extra) {
+                dirs.push(extra);
+            }
+        }
+    }
     for name in names {
-        for dir in std::env::split_paths(&path(state)) {
+        for dir in &dirs {
             let path = dir.join(name);
             if !dir.is_absolute()
                 || !path.is_file()
@@ -177,6 +235,34 @@ pub(crate) fn mise_environment(
 fn lists_acp(help: &str) -> bool {
     help.lines()
         .any(|line| line.split_whitespace().next() == Some("acp"))
+}
+fn qwen_acp_arg(help: &str) -> Option<&'static str> {
+    if help.contains("--acp") {
+        Some("--acp")
+    } else if help.contains("--experimental-acp") {
+        Some("--experimental-acp")
+    } else if lists_acp(help) {
+        Some("acp")
+    } else {
+        None
+    }
+}
+pub(crate) async fn resolve_acp_args(
+    runtime: &str,
+    executable: &std::path::Path,
+    hydrated_path: &str,
+) -> Vec<String> {
+    match runtime {
+        "qwen" => {
+            let flag = process::help(executable, hydrated_path)
+                .await
+                .as_deref()
+                .and_then(qwen_acp_arg)
+                .unwrap_or("--acp");
+            vec![flag.into()]
+        }
+        _ => vec!["acp".into()],
+    }
 }
 async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::Instant) -> Value {
     let missing = || json!({"runtime":runtime,"available":false,"version":null,"signedIn":null,"models":[],"reason":format!("{} is missing from PATH. Install it and sign in on this host.",label(runtime))});
@@ -213,6 +299,16 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
     {
         return json!({"runtime":runtime,"available":false,"signedIn":null,"models":[],"version":version,"reason":"Installed Antigravity command has no ACP server. Install the standalone agy ACP CLI."});
     }
+    if runtime == "qwen"
+        && tokio::time::timeout_at(deadline, process::help(&path, &self::path(state)))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|help| qwen_acp_arg(&help))
+            .is_none()
+    {
+        return json!({"runtime":runtime,"available":false,"signedIn":null,"models":[],"version":version,"reason":"Installed Qwen Code command has no ACP server flag (--acp). Upgrade Qwen Code on this host."});
+    }
     let (available, signed, models) = if crate::data::logins::device_runtime(runtime) {
         let signed = tokio::time::timeout_at(
             deadline,
@@ -223,12 +319,14 @@ async fn availability(state: &AppState, runtime: &str, deadline: tokio::time::In
         .flatten();
         (true, signed.map_or(Value::Null, Value::Bool), json!([]))
     } else {
-        let (available, models) =
-            tokio::time::timeout_at(deadline, protocol::probe(&path, &self::path(state)))
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or((false, json!([])));
+        let (available, models) = tokio::time::timeout_at(
+            deadline,
+            protocol::probe(&path, runtime, &self::path(state)),
+        )
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((false, json!([])));
         (available, Value::Null, models)
     };
     json!({"runtime":runtime,"available":available,"signedIn":signed,"models":models,"version":version,"reason":if available{Value::Null}else{json!("Installed command did not pass the harness protocol check. Check its ACP support and host login.")}})
@@ -373,6 +471,16 @@ mod tests {
             "Usage: antigravity [options]\n  --accept  Accept the license\n"
         ));
         assert!(!lists_acp(""));
+        assert_eq!(
+            qwen_acp_arg("qwen --acp --model qwen3-coder"),
+            Some("--acp")
+        );
+        assert_eq!(
+            qwen_acp_arg("qwen --experimental-acp"),
+            Some("--experimental-acp")
+        );
+        assert_eq!(qwen_acp_arg(agy), Some("acp"));
+        assert_eq!(qwen_acp_arg("Usage: qwen [options]"), None);
     }
 
     #[test]
@@ -380,8 +488,8 @@ mod tests {
     {
         let home = process::ProbeHome::new()?;
         let path = home.0.join("state.sqlite");
-        let supported = ["codex", "claude", "antigravity"];
-        let removed = ["hermes", "grok", "pi", "opencode", "gemini", "kiro", "acp"];
+        let supported = ["codex", "claude", "antigravity", "pi", "opencode", "qwen"];
+        let removed = ["hermes", "grok", "gemini", "kiro", "acp"];
         {
             let database = crate::db::open(&path, false, 0)?;
             let db = &database.connection;
@@ -429,7 +537,11 @@ mod tests {
                     .prepare(&format!("SELECT {column} FROM {table} ORDER BY {column}"))?
                     .query_map([], |row| row.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(values, ["antigravity", "claude", "codex"], "{table}");
+                assert_eq!(
+                    values,
+                    ["antigravity", "claude", "codex", "opencode", "pi", "qwen"],
+                    "{table}"
+                );
             }
             for kind in supported.into_iter().chain(removed) {
                 let (binding, model, instructions): (String, String, String) = db.query_row(

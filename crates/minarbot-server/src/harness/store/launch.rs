@@ -2,28 +2,48 @@
 
 use super::execute::TurnContext;
 use super::prepare::Prepared;
-use super::{acp, claude};
+use super::{acp, claude, pi};
 use crate::data::{error, exists, string};
-use crate::harness::{config, process::Process, Result};
+use crate::harness::{
+    config,
+    process::{ProbeHome, Process},
+    Result,
+};
 use crate::{turns, web::Failure};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
 
-/// The harness command line.
+/// The harness command line, and any temporary directory Pi loads its
+/// permission extension from.
 pub(super) fn args(
     ctx: &TurnContext<'_>,
     prepared: &Prepared,
     session: &str,
     launch_args: Option<Vec<String>>,
-) -> Result<Vec<String>> {
-    let mut args = match ctx.runtime {
-        "codex" => vec!["app-server".into()],
-        "claude" => claude::args(ctx, prepared, session)?,
-        "antigravity" => acp::acp_args(),
+    resolved_acp_args: Option<Vec<String>>,
+    sandbox_home: Option<&Path>,
+) -> Result<(Vec<String>, Option<ProbeHome>)> {
+    let (mut args, extension_home) = match ctx.runtime {
+        "codex" => (vec!["app-server".into()], None),
+        "claude" => (claude::args(ctx, prepared, session)?, None),
+        "pi" => pi::args(ctx, prepared, session, sandbox_home)?,
+        "antigravity" | "opencode" => (resolved_acp_args.unwrap_or_else(acp::acp_args), None),
+        "qwen" => (
+            resolved_acp_args.unwrap_or_else(|| vec!["--acp".into()]),
+            None,
+        ),
         _ => return Err(error(400, "Provider kind is not supported.")),
     };
+    let has_custom_model = launch_args.as_ref().is_some_and(|extra| {
+        extra
+            .iter()
+            .any(|arg| arg == "--model" || arg == "-m" || arg.starts_with("--model="))
+    });
     if let Some(extra) = launch_args {
         args.extend(extra);
+    }
+    if ctx.runtime == "qwen" && !prepared.native_model.is_empty() && !has_custom_model {
+        args.extend(["--model".into(), prepared.native_model.clone()]);
     }
     if let Some((meter, provider)) = ctx.meter.and_then(|meter| {
         meter
@@ -40,7 +60,7 @@ pub(super) fn args(
             args.extend(["-c".into(), option]);
         }
     }
-    Ok(args)
+    Ok((args, extension_home))
 }
 
 pub(super) struct TurnProcess<'a> {

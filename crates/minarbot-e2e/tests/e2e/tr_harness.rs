@@ -56,7 +56,10 @@ async fn folder_browser_and_runtime_discovery_retain_json_strings() -> Result<()
         .env("HOME", home.display().to_string())
         .executable("codex", &executable)
         .executable("claude", "/missing-harness")
-        .executable("antigravity", "/missing-harness");
+        .executable("antigravity", "/missing-harness")
+        .executable("pi", "/missing-harness")
+        .executable("opencode", "/missing-harness")
+        .executable("qwen", "/missing-harness");
     let app = root.start(config).await?;
     let folders = app.get("/api/project-folders").await?;
     ensure!(
@@ -78,7 +81,7 @@ async fn folder_browser_and_runtime_discovery_retain_json_strings() -> Result<()
         .map(|row| &row["runtime"])
         .collect();
     ensure!(
-        kinds == ["codex", "claude", "antigravity"],
+        kinds == ["codex", "claude", "antigravity", "pi", "opencode", "qwen"],
         "runtimes: {runtimes}"
     );
     let peer_tokens = app.get("/api/mcp-server/peer-tokens").await?;

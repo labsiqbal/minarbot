@@ -13,9 +13,12 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 | **Codex** | `codex app-server` | Codex app-server protocol over `stdio` |
 | **Claude Code** | `claude --print` with `stream-json` | Claude Code streaming JSON over `stdio` |
 | **Antigravity** | `agy acp` | Agent Client Protocol (ACP JSON-RPC 2.0) over `stdio` |
+| **Pi** | `pi --mode rpc` | Pi JSON-lines RPC over `stdio` with scoped MCP & approval extension |
+| **OpenCode** | `opencode acp` | Agent Client Protocol (ACP JSON-RPC 2.0) over `stdio` + `opencode models` catalog scan |
+| **Qwen Code** | `qwen --acp` (`--experimental-acp`) | Agent Client Protocol (ACP JSON-RPC 2.0) over `stdio` + `~/.qwen/settings.json` catalog scan |
 | **OpenAI-Compatible** | In-process HTTPS / private-network HTTP client | OpenAI `/v1/models` and `/v1/chat/completions` (SSE & JSON + `tool_calls`) |
 
-- For CLI engines, Minarbot runs the binary found on your `PATH` or at the binary path configured on the provider. It does not patch, repackage or bundle an engine, and updates come from the engine's own updater.
+- For CLI engines, Minarbot auto-detects binaries on your `PATH` and standard user CLI folders (`~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin`, `~/.npm-global/bin`, `/usr/local/bin`, `/opt/homebrew/bin`) or at the binary path configured on the provider, and dynamically scans each engine's available models. It does not patch, repackage or bundle an engine, and updates come from the engine's own updater.
 - Minarbot identifies itself to engines as `minarbot`. It never impersonates another editor or client.
 - CLI engines run their own tool loop and permission checks; Minarbot answers permission prompts according to your approval policy and streams progress.
 - OpenAI-compatible providers call your configured Base URL directly from `minarbot-server` and execute tool calls against Minarbot's built-in MCP server (and any external MCP connections granted to the agent).
