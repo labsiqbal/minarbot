@@ -1,6 +1,6 @@
 # Infrastructure setup
 
-Guide can help set up machines, a VPS, remote access, and Computer. Every setting change creates a review card. Select **Apply** only after checking its target and settings.
+Vulp can help set up machines, a VPS, remote access, and Computer. Every setting change creates a review card. Select **Apply** only after checking its target and settings.
 
 ## Machines
 
@@ -22,7 +22,7 @@ When a pairing fails, the error names the reason. A wrong, expired or used code 
 
 Use a fresh Linux user with user systemd and an HTTPS proxy to the Minarbot port. Prefer SSH key login: use `install_guide_vps` with `destination` (an SSH alias or `user@host`). If the result asks to confirm a host fingerprint, show it to the user, then propose again with `fingerprint`.
 
-Without key login, use the Vault fallback. In [[settings.vault]], add a **Secret** with the SSH password and `https://<ssh-host>` as the site URL, and grant Minarbot Guide access. Ask for the Vault entry name, SSH host and user, VPS HTTPS origin, and the host's Ed25519 public key (type and base64 value) from the VPS console.
+Without key login, use the Vault fallback. In [[settings.vault]], add a **Secret** with the SSH password and `https://<ssh-host>` as the site URL, and grant Vulp access. Ask for the Vault entry name, SSH host and user, VPS HTTPS origin, and the host's Ed25519 public key (type and base64 value) from the VPS console.
 
 Apply runs the signed installer, pairs the VPS, and checks health. If setup fails, follow the card's recovery steps. Check the VPS and [[settings.machines]] before retrying.
 

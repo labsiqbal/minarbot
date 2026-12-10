@@ -1,5 +1,5 @@
 use super::Result;
-use super::{features, guide_infra, validate, vulp_diagnostics, vulp_handoff};
+use super::{features, guide_infra, validate, vulp_diagnostics, vulp_handoff, vulp_settings};
 use crate::{
     data::{self, all, closed, error, exists, one, string, transaction, uuid},
     web::Failure,
@@ -132,13 +132,14 @@ pub fn offered_tools(
 
 pub fn instructions() -> String {
     format!(
-        "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot. \
-         You coordinate projects, specialist agents, routines, connected apps, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
-         Use `list_workspace_activity`, `inspect_workspace_diagnostics`, and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and sanitized error diagnostics; use `propose_github_issue_report` to file redacted bug reports to GitHub Issues via a review card. \
-         NEVER hide delegated work in the background: when the owner asks for work in a Project, default to `handoff_to_project_section` whenever the Project has an active section (use `handoff_to_project_thread` only for an isolated 1-on-1 thread or when no active section exists); propose `add_project_member` first if the agent is not yet a member. For non-project work, use `handoff_to_agent_thread`. \
-         When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
-         For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use `show_surface` to render an interactive form or picker inline in chat (or `ask_user` for a quick single choice) whenever details or options need owner selection before proposing the Apply card (never ask for secrets or passwords in forms); each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
-         Use `list_guide_connections` for provider accounts and your current connection. Direct users to Vault for SSH passwords and keep secrets/pairing codes out of chat. \
+        "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot (never refer to yourself as Guide or Minarbot Guide). \
+         You coordinate projects, specialist agents, routines, connected apps, workspace settings, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
+         Use `list_workspace_activity` (including `recentCompleted` handoffs), `inspect_workspace_diagnostics`, `list_projects`, `list_guide_agents`, and `read_workspace_settings` to inspect live team state, recent completed/failed handoffs, swarms, sanitized error diagnostics, and settings before answering or acting; use `propose_github_issue_report` to file redacted bug reports to GitHub Issues via a review card. \
+         NEVER hide delegated work in the background: for every new Project task, default to `handoff_to_project_section` with a clear `sectionTitle` (and omit `section`) so a dedicated Section is created automatically; pass an existing `section` ID only when continuing work in an existing Section. Use `handoff_to_project_thread` only for an isolated 1-on-1 Project thread, and `handoff_to_agent_thread` for non-project work; propose `add_project_member` first if the agent is not yet a member. Completed or failed handoffs report back to this chat automatically. \
+         When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` (and `swarmProviderInstance`/`swarmModel`/`swarmModelOptions`/`swarmMaxParallel` if requested) first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
+         For multi-step workspace setups (such as creating a project, adding members, and creating sections), prefer `propose_batch_changes` (using \"$step:0\" references) so the owner can approve everything in a single Apply card. \
+         Use `show_surface` (or `ask_user` for a single quick choice) whenever details need owner selection before proposing an Apply card (never ask for secrets or passwords in forms); each write returns a proposed change card requiring Apply or Cancel in Minarbot. \
+         Use `list_guide_connections` and `read_workspace_settings` for provider accounts, decision model, background model, and device pairing policy. Direct users to Vault for SSH passwords and Settings for API keys; keep secrets and pairing codes out of chat. \
          Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
     )
 }
@@ -192,7 +193,14 @@ pub fn declarations() -> Result<Vec<Value>> {
             let props = &mut spec["inputSchema"]["properties"];
             props["providerInstance"] = json!({"type":"string","maxLength":64});
             props["model"] = json!({"type":"string","minLength":1,"maxLength":160});
+            props["modelOptions"] = json!({"type":"object"});
+            props["backupProviderInstance"] = json!({"type":"string","maxLength":64});
+            props["backupModel"] = json!({"type":"string","maxLength":160});
+            props["backupModelOptions"] = json!({"type":"object"});
             props["swarmEnabled"] = json!({"type":"boolean"});
+            props["swarmProviderInstance"] = json!({"type":"string","maxLength":64});
+            props["swarmModel"] = json!({"type":"string","maxLength":160});
+            props["swarmModelOptions"] = json!({"type":"object"});
             props["swarmMaxParallel"] = json!({"type":"integer","minimum":1,"maximum":20});
         }
         if name == "create_routine" {
@@ -226,6 +234,7 @@ pub fn declarations() -> Result<Vec<Value>> {
     }
     specs.extend(vulp_handoff::declarations());
     specs.extend(vulp_diagnostics::declarations());
+    specs.extend(vulp_settings::declarations());
     Ok(specs)
 }
 
@@ -326,7 +335,13 @@ fn project_plan(
     Ok(())
 }
 
-fn plan(state: &AppState, db: &Connection, name: &str, args: &Value, id: &str) -> Result<Value> {
+pub(super) fn build_plan(
+    state: &AppState,
+    db: &Connection,
+    name: &str,
+    args: &Value,
+    id: &str,
+) -> Result<Value> {
     if args["agent"] == ID {
         return Err(error(400, "Choose a regular agent."));
     }
@@ -370,15 +385,26 @@ fn plan(state: &AppState, db: &Connection, name: &str, args: &Value, id: &str) -
             routine
         }
     };
+    const AGENT_EXTRA_FIELDS: &[&str] = &[
+        "modelOptions",
+        "backupProviderInstance",
+        "backupModel",
+        "backupModelOptions",
+        "swarmEnabled",
+        "swarmProviderInstance",
+        "swarmModel",
+        "swarmModelOptions",
+        "swarmMaxParallel",
+    ];
     if name == "create_agent" {
         let guide = data::agents::read(db, ID)?;
         plan["body"]["providerInstance"] = args
             .get("providerInstance")
             .unwrap_or(&guide["providerInstance"])
             .clone();
-        for key in ["swarmEnabled", "swarmMaxParallel"] {
-            if let Some(value) = args.get(key) {
-                plan["body"][key] = value.clone();
+        for key in AGENT_EXTRA_FIELDS {
+            if let Some(value) = args.get(*key) {
+                plan["body"][*key] = value.clone();
             }
         }
     } else if name == "create_routine" {
@@ -394,9 +420,12 @@ fn plan(state: &AppState, db: &Connection, name: &str, args: &Value, id: &str) -
             plan["body"]["nextAt"] = json!(1);
         }
     } else if name == "update_agent" {
-        for key in ["providerInstance", "swarmEnabled", "swarmMaxParallel"] {
-            if let Some(value) = args.get(key) {
-                plan["body"][key] = value.clone();
+        if let Some(value) = args.get("providerInstance") {
+            plan["body"]["providerInstance"] = value.clone();
+        }
+        for key in AGENT_EXTRA_FIELDS {
+            if let Some(value) = args.get(*key) {
+                plan["body"][*key] = value.clone();
             }
         }
     }
@@ -432,6 +461,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         if WRITES.contains(&name)
             || guide_infra::WRITES.contains(&name)
             || vulp_diagnostics::WRITES.contains(&name)
+            || vulp_settings::WRITES.contains(&name)
         {
             let request = string(args, "requestId");
             let fingerprint = crate::db::digest(&json!([name, args]).to_string());
@@ -479,8 +509,10 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 plan
             } else if vulp_diagnostics::WRITES.contains(&name) {
                 vulp_diagnostics::plan(state, db, args)?
+            } else if vulp_settings::WRITES.contains(&name) {
+                vulp_settings::plan(state, db, name, args, &id)?
             } else {
-                plan(state, db, name, args, &id)?
+                build_plan(state, db, name, args, &id)?
             };
             plan["requestDigest"] = json!(fingerprint);
             let vault_reflected = if guide_infra::WRITES.contains(&name) {
@@ -522,7 +554,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 );
             }
             "list_guide_agents" => {
-                let mut rows = all(db,"SELECT a.id,a.name,a.revision,a.model,a.provider_instance AS providerInstance,coalesce(s.enabled,0) AS swarmEnabledInt,coalesce(s.max_parallel,6) AS swarmMaxParallel FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id LEFT JOIN agent_swarm_configs s ON s.agent=a.id WHERE a.id<>? AND a.id>? AND coalesce(v.hidden,0)=0 ORDER BY a.id LIMIT 31",[ID,string(args,"after")])?;
+                let mut rows = all(db,"SELECT a.id,a.name,a.revision,a.model,a.provider_instance AS providerInstance,coalesce(s.enabled,0) AS swarmEnabledInt,coalesce(s.provider_instance,'') AS swarmProviderInstance,coalesce(s.model,'') AS swarmModel,coalesce(s.max_parallel,6) AS swarmMaxParallel,coalesce(f.provider_instance,'') AS backupProviderInstance,coalesce(f.model,'') AS backupModel FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id LEFT JOIN agent_swarm_configs s ON s.agent=a.id LEFT JOIN agent_fallback f ON f.agent=a.id WHERE a.id<>? AND a.id>? AND coalesce(v.hidden,0)=0 ORDER BY a.id LIMIT 31",[ID,string(args,"after")])?;
                 let next = (rows.len() > 30).then(|| rows[29]["id"].clone());
                 rows.truncate(30);
                 for row in &mut rows {
@@ -541,6 +573,8 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         vulp_handoff::call(state, turn, name, args).await?
     } else if vulp_diagnostics::READS.contains(&name) {
         vulp_diagnostics::read(state, name).await?
+    } else if vulp_settings::READS.contains(&name) {
+        vulp_settings::read(state, name).await?
     } else if guide_infra::READS.contains(&name) {
         guide_infra::read(state, name, args).await?
     } else {
@@ -674,11 +708,16 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     if action == "cancel" {
         return Ok(crate::json_response(200, json!({"status":"cancelled"})));
     }
-    if plan.get("guideOperation").is_some() || plan.get("vulpDiagnosticsOperation").is_some() {
+    if plan.get("guideOperation").is_some()
+        || plan.get("vulpDiagnosticsOperation").is_some()
+        || plan.get("vulpSettingsOperation").is_some()
+    {
         let state = state.clone();
         return tokio::spawn(async move {
             let result = if plan.get("vulpDiagnosticsOperation").is_some() {
                 vulp_diagnostics::apply(&state, &plan).await
+            } else if plan.get("vulpSettingsOperation").is_some() {
+                vulp_settings::apply(&state, &id, &plan).await
             } else {
                 guide_infra::apply(&state, &id, &plan).await
             };
@@ -712,88 +751,5 @@ fn record_apply(state: &AppState, id: &str, result: &Result<Value>) -> Result<&'
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guide_pages_link_only_known_screens() -> Result<()> {
-        let screens = screens()?;
-        let missing: Vec<&str> = PAGES
-            .split("[[")
-            .skip(1)
-            .filter_map(|rest| rest.split_once("]]").map(|(key, _)| key))
-            .filter(|key| screens.get(*key).is_none())
-            .collect();
-        assert!(
-            missing.is_empty(),
-            "guide links without a screen: {missing:?}"
-        );
-        Ok(())
-    }
-
-    /// The Guide's screen for each Settings section. A new section must choose one.
-    fn settings_screen(route: crate::appearance::SettingsRoute) -> Option<&'static str> {
-        use crate::appearance::SettingsRoute::*;
-        match route {
-            Index => None,
-            // minarbot.com is not available yet.
-            Hub => None,
-            General => Some("settings.general"),
-            Appearance => Some("settings.appearance"),
-            Machines => Some("settings.machines"),
-            Devices => Some("settings.devices"),
-            Computer => Some("settings.computer"),
-            Updates => Some("settings.updates"),
-            Usage => Some("settings.usage"),
-            Data => Some("settings.data"),
-            Backup => Some("settings.backup"),
-            External => Some("settings.external"),
-            Providers => Some("settings.providers"),
-            Vault => Some("settings.vault"),
-            Email => Some("settings.email"),
-            Decisions => Some("settings.decisions"),
-            ConnectedApps => Some("settings.connected-apps"),
-            Mcp => Some("settings.mcp"),
-            Skills => Some("settings.skills"),
-        }
-    }
-
-    #[test]
-    fn guide_pages_cover_every_settings_section() -> Result<()> {
-        use crate::appearance::SettingsRoute::*;
-        let screens = screens()?;
-        let mut missing = Vec::new();
-        for route in [
-            General,
-            Appearance,
-            Machines,
-            Devices,
-            Computer,
-            Updates,
-            Usage,
-            Data,
-            Backup,
-            External,
-            Providers,
-            Vault,
-            Email,
-            Decisions,
-            ConnectedApps,
-            Mcp,
-            Skills,
-        ] {
-            let key = settings_screen(route).ok_or_else(Failure::storage)?;
-            let path = screens.get(key).map(|screen| string(screen, "path"));
-            if path.and_then(crate::appearance::SettingsRoute::from_path) != Some(route)
-                || !PAGES.contains(&format!("[[{key}]]"))
-            {
-                missing.push(key);
-            }
-        }
-        assert!(
-            missing.is_empty(),
-            "Settings sections the Guide does not describe: {missing:?}"
-        );
-        Ok(())
-    }
-}
+#[path = "guide_tests.rs"]
+mod tests;

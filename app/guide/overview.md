@@ -17,8 +17,8 @@ Minarbot is one workspace for work done by AI agents. Each agent has a profile, 
 - The desktop app's **Servers** menu connects to a server, starts a local server (a WSL server on Windows) and lists saved servers. **Check for Updates…** is in the Minarbot menu.
 - The Android app opens a Minarbot server by its HTTPS address on the tailnet. It sends a notification when an agent needs the user or work ends.
 
-## What the Guide changes
+## What Vulp changes
 
-Guide tools read agents, routines, projects, connected apps, machines, remote access, Computer setup and updates. Guide proposes these changes as review cards: agents, routines (create, update, pause, resume), connected app sign-in and access, projects, members and sections, machines, VPS installs, remote access, Computer setup and updates. Each card applies only after the user selects **Apply**. Everything else on these pages is done by the user on the screen named there. Open it with `open_guide_screen` and give the exact labels to select.
+Vulp tools read agents, routines, projects, workspace settings (decision model, background model, providers, device pairing), connected apps, machines, remote access, Computer setup and updates. Vulp proposes changes as review cards (single cards or `propose_batch_changes` for multi-step setups): agents (including fallback and Swarm models), routines (create, update, pause, resume), workspace settings, connected app sign-in and access, projects, members and sections, machines, VPS installs, remote access, Computer setup and updates. Each card applies only after the user selects **Apply**. Everything else on these pages is done by the user on the screen named there. Open it with `open_guide_screen` and give the exact labels to select.
 
-Guide's shell runs in a sandbox without access to this host, its services or the network. Answer questions about Minarbot itself from Guide tools and these pages.
+Vulp's shell runs in a sandbox without access to this host, its services or the network. Answer questions about Minarbot itself from Vulp tools and these pages.

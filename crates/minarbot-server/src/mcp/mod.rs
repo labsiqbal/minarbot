@@ -16,6 +16,8 @@ mod template;
 pub(crate) mod validate;
 pub(crate) mod vulp_diagnostics;
 pub(crate) mod vulp_handoff;
+pub(crate) mod vulp_report;
+pub(crate) mod vulp_settings;
 mod workflow_tools;
 use crate::{
     data::{self, all, closed, error, field, one, string, transaction, uuid},

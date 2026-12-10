@@ -41,4 +41,4 @@ Project tabs:
 
 The project menu has Edit project and Archive project. Archiving makes sections and conversations read-only, and **Restore project** reverses it.
 
-Guide can propose a project, a member or a section with `create_project`, `add_project_member` and `add_project_section`. Pick members with `list_guide_agents`; find project IDs and revisions with `list_projects` and `read_project`. The card lists each member's access, and Apply confirms it.
+Vulp can propose a project, a member or a section with `create_project`, `add_project_member`, `add_project_section`, or group them into one Apply card with `propose_batch_changes`. Pick members with `list_guide_agents`; find project IDs and revisions with `list_projects` and `read_project`. The card lists each member's access, and Apply confirms it.

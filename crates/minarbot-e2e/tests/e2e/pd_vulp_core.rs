@@ -253,6 +253,7 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
                 json!({
                     "requestId": new_id(),
                     "project": project_ref,
+                    "newSection": false,
                     "agent": kira_ref,
                     "task": "Build the Promo Q1 hero section."
                 }),
@@ -273,6 +274,7 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
                 json!({
                     "requestId": new_id(),
                     "project": project_ref,
+                    "newSection": false,
                     "agent": kira_ref,
                     "swarm": true,
                     "task": "Run parallel three.js upgrade"
