@@ -261,3 +261,111 @@ async fn room_reply_opens_its_work_log_with_tool_steps() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn room_pending_members_render_as_overlapping_avatar_stack_and_computer_lists_artcraft(
+) -> Result<()> {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    let gate = Arc::new(AtomicBool::new(false));
+    let responder_gate = gate.clone();
+    model.respond(move |request| {
+        let sys = request.system();
+        let who = if sys.contains("You are Alpha") || request.mentions("Alpha") {
+            "Alpha"
+        } else {
+            "Reply"
+        };
+        Reply::text(format!("{who} finished.")).until(responder_gate.clone())
+    });
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let alpha = minarbot_testkit::providers::AgentSpec::new("Alpha")
+        .field("model", MODELS[0])
+        .field("instructions", "You are Alpha.")
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let cyrus = minarbot_testkit::providers::AgentSpec::new("Cyrus")
+        .field("model", MODELS[0])
+        .field("instructions", "You are Cyrus.")
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let room = app
+        .post_expect(
+            "/api/channels",
+            json!({"id": new_id(), "name": "Design Room", "instructions": "Collaborate.",
+                "members": [alpha["id"], cyrus["id"]], "lead": null}),
+            201,
+        )
+        .await?;
+    let room = room["id"].as_str().ok_or("room id")?.to_owned();
+    app.post_expect(
+        &format!("/api/channels/{room}/turns"),
+        json!({"id": new_id(), "text": "Everyone share a quick status update."}),
+        202,
+    )
+    .await?;
+
+    browser::smoke("room-pending-stack-and-artcraft", async |page: &Browser| {
+        page.goto(&app.url(&format!("/rooms/{room}"))).await?;
+        until("overlapping room pending avatar stack", || async {
+            let state = page
+                .evaluate(
+                    "(() => { \
+                        const stack = document.querySelector('.room-pending-stack:not([hidden])'); \
+                        if (!stack) return null; \
+                        const avatars = [...stack.querySelectorAll('.room-pending-stack__avatar')]; \
+                        if (avatars.length < 2) return null; \
+                        const r0 = avatars[0].getBoundingClientRect(); \
+                        const r1 = avatars[1].getBoundingClientRect(); \
+                        return { \
+                            count: avatars.length, \
+                            overlapsHorizontally: r1.left < r0.right && r1.left > r0.left, \
+                            sameRow: Math.abs(r1.top - r0.top) <= 2, \
+                            graduatedCount: document.querySelectorAll('.room-agent').length, \
+                            text: stack.innerText \
+                        }; \
+                    })()",
+                )
+                .await?;
+            if state.is_null() {
+                return Ok(None);
+            }
+            let ok = state["overlapsHorizontally"] == true
+                && state["sameRow"] == true
+                && state["graduatedCount"] == 0;
+            Ok(ok.then_some(state))
+        })
+        .await?;
+
+        page.evaluate("document.querySelector('.room-pending-stack button')?.click()")
+            .await?;
+        page.find("region", "Pending reply details").await?;
+
+        gate.store(true, Ordering::SeqCst);
+        until("room replies graduate out of pending stack", || async {
+            let done = page
+                .evaluate(
+                    "document.querySelectorAll('.room-agent').length >= 2 \
+                     && !document.querySelector('.room-pending-stack:not([hidden])')",
+                )
+                .await?;
+            Ok((done == true).then_some(()))
+        })
+        .await?;
+
+        page.goto(&app.url("/settings/computer")).await?;
+        page.wait_text("Applications").await?;
+        page.wait_text("ArtCraft").await?;
+        page.expect_clean("room pending stack and computer artcraft")?;
+        Ok(())
+    })
+    .await
+}

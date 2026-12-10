@@ -120,7 +120,8 @@ impl LiveBrowser {
                     let msg_tab = msg["tabId"].as_str();
                     if msg_tab.is_none() || active_cdp.as_deref() == msg_tab {
                         if let Some(data) = msg["data"].as_str() {
-                            let _ = frame_src.try_set(Some(format!("data:image/jpeg;base64,{data}")));
+                            let _ =
+                                frame_src.try_set(Some(format!("data:image/jpeg;base64,{data}")));
                         }
                     }
                 }
@@ -130,7 +131,10 @@ impl LiveBrowser {
                     }
                 }
                 Some("meta") => {
-                    let u = msg["url"].as_str().filter(|u| !u.is_empty()).map(str::to_owned);
+                    let u = msg["url"]
+                        .as_str()
+                        .filter(|u| !u.is_empty())
+                        .map(str::to_owned);
                     let t = msg["title"].as_str().map(str::to_owned);
                     tabs.sync_active_meta(u, t);
                 }
@@ -259,11 +263,7 @@ impl LiveBrowser {
             return;
         }
         match cmd {
-            BrowserCmd::Navigate {
-                key,
-                cdp_id,
-                url,
-            } => {
+            BrowserCmd::Navigate { key, cdp_id, url } => {
                 self.send(&json!({
                     "type": "navigate",
                     "clientKey": key,

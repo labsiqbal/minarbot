@@ -36,16 +36,44 @@ const MAX_OUTPUT: u64 = 1024 * 1024;
 const MAX_ENVIRONMENT_LINE: u64 = 13 * 1024 * 1024;
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
+fn detect_artcraft() -> Option<(&'static str, &'static str)> {
+    if Path::new("/usr/bin/artcraft").is_file() {
+        Some(("artcraft", "artcraft"))
+    } else if Path::new("/usr/bin/artcraft-launcher").is_file() {
+        Some(("artcraft-launcher", "ai.storyteller.artcraft-launcher"))
+    } else {
+        None
+    }
+}
+
 fn seed_desktop() -> io::Result<()> {
-    let base = Path::new(HOME).join(".config/xfce4");
+    seed_desktop_in(Path::new(HOME), detect_artcraft())
+}
+
+fn seed_desktop_in(home: &Path, artcraft_exec: Option<(&str, &str)>) -> io::Result<()> {
+    let base = home.join(".config/xfce4");
     let channels = base.join("xfconf/xfce-perchannel-xml");
     std::fs::create_dir_all(&channels)?;
     let launcher = base.join("panel/launcher-1");
     std::fs::create_dir_all(&launcher)?;
     let panel = channels.join("xfce4-panel.xml");
-    if panel.exists() && !std::fs::read_to_string(&panel)?.contains("applicationsmenu") {
-        std::fs::remove_file(panel)?;
+    if panel.exists() {
+        let existing = std::fs::read_to_string(&panel)?;
+        let missing_menu = !existing.contains("applicationsmenu");
+        let missing_artcraft =
+            artcraft_exec.is_some() && !existing.contains("minarbot-artcraft.desktop");
+        if missing_menu || missing_artcraft {
+            std::fs::remove_file(&panel)?;
+        }
     }
+    let launcher_items = if artcraft_exec.is_some() {
+        r#"<value type="string" value="minarbot-terminal.desktop"/><value type="string" value="minarbot-artcraft.desktop"/>"#
+    } else {
+        r#"<value type="string" value="minarbot-terminal.desktop"/>"#
+    };
+    let panel_xml = format!(
+        r#"<property name="configver" type="int" value="2"/><property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty"><property name="position" type="string" value="p=6;x=0;y=0"/><property name="position-locked" type="bool" value="true"/><property name="length" type="uint" value="100"/><property name="size" type="uint" value="32"/><property name="plugin-ids" type="array"><value type="int" value="1"/><value type="int" value="5"/><value type="int" value="2"/><value type="int" value="3"/><value type="int" value="4"/></property></property></property><property name="plugins" type="empty"><property name="plugin-5" type="string" value="applicationsmenu"><property name="button-title" type="string" value="Apps"/><property name="show-button-title" type="bool" value="true"/><property name="show-generic-names" type="bool" value="false"/></property><property name="plugin-1" type="string" value="launcher"><property name="items" type="array">{launcher_items}</property></property><property name="plugin-2" type="string" value="tasklist"/><property name="plugin-3" type="string" value="separator"><property name="expand" type="bool" value="true"/><property name="style" type="uint" value="0"/></property><property name="plugin-4" type="string" value="clock"/></property>"#
+    );
     for (name, xml) in [
         (
             "xfwm4",
@@ -55,10 +83,7 @@ fn seed_desktop() -> io::Result<()> {
             "xfce4-desktop",
             r#"<property name="backdrop" type="empty"><property name="screen0" type="empty"><property name="monitorVNC-0" type="empty"><property name="workspace0" type="empty"><property name="image-style" type="int" value="0"/><property name="color-style" type="int" value="0"/><property name="rgba1" type="array"><value type="double" value="0.11"/><value type="double" value="0.12"/><value type="double" value="0.16"/><value type="double" value="1"/></property></property></property></property></property><property name="desktop-icons" type="empty"><property name="style" type="int" value="0"/></property>"#,
         ),
-        (
-            "xfce4-panel",
-            r#"<property name="configver" type="int" value="2"/><property name="panels" type="array"><value type="int" value="1"/><property name="panel-1" type="empty"><property name="position" type="string" value="p=6;x=0;y=0"/><property name="position-locked" type="bool" value="true"/><property name="length" type="uint" value="100"/><property name="size" type="uint" value="32"/><property name="plugin-ids" type="array"><value type="int" value="1"/><value type="int" value="5"/><value type="int" value="2"/><value type="int" value="3"/><value type="int" value="4"/></property></property></property><property name="plugins" type="empty"><property name="plugin-5" type="string" value="applicationsmenu"><property name="button-title" type="string" value="Apps"/><property name="show-button-title" type="bool" value="true"/><property name="show-generic-names" type="bool" value="false"/></property><property name="plugin-1" type="string" value="launcher"><property name="items" type="array"><value type="string" value="minarbot-terminal.desktop"/></property></property><property name="plugin-2" type="string" value="tasklist"/><property name="plugin-3" type="string" value="separator"><property name="expand" type="bool" value="true"/><property name="style" type="uint" value="0"/></property><property name="plugin-4" type="string" value="clock"/></property>"#,
-        ),
+        ("xfce4-panel", panel_xml.as_str()),
     ] {
         let file = channels.join(format!("{name}.xml"));
         if !file.exists() {
@@ -73,7 +98,17 @@ fn seed_desktop() -> io::Result<()> {
     std::fs::write(
         launcher.join("minarbot-terminal.desktop"),
         "[Desktop Entry]\nType=Application\nName=Terminal\nIcon=utilities-terminal\nExec=xfce4-terminal --disable-server\nTerminal=false\n",
-    )
+    )?;
+    if let Some((exec, icon)) = artcraft_exec {
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nCategories=Graphics;\nName=ArtCraft\nComment=AI image and video studio\nExec={exec}\nIcon={icon}\nTerminal=false\n"
+        );
+        std::fs::write(launcher.join("minarbot-artcraft.desktop"), &entry)?;
+        let apps = home.join(".local/share/applications");
+        std::fs::create_dir_all(&apps)?;
+        std::fs::write(apps.join("minarbot-artcraft.desktop"), entry)?;
+    }
+    Ok(())
 }
 
 struct Program {
@@ -112,6 +147,12 @@ impl Supervisor {
             ("NO_PROXY", ""),
             ("XDG_CURRENT_DESKTOP", "XFCE"),
             ("XDG_SESSION_TYPE", "x11"),
+            (
+                "XDG_DATA_DIRS",
+                "/home/desktop/.local/share:/usr/local/share:/usr/share",
+            ),
+            ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+            ("LIBGL_ALWAYS_SOFTWARE", "1"),
         ] {
             environment.insert(name.into(), value.into());
         }
@@ -663,4 +704,40 @@ pub(crate) async fn run() -> Result<()> {
     proxy.abort();
     supervisor.stop().await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_desktop_writes_artcraft_launchers_and_refreshes_existing_panel() -> Result<()> {
+        let scratch = crate::computer::desktop::tests::Scratch::new()?;
+        let home = scratch.0.join("home");
+        std::fs::create_dir_all(&home)?;
+
+        // Seed once without ArtCraft to simulate an existing agent desktop.
+        seed_desktop_in(&home, None)?;
+        let panel = home.join(".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml");
+        assert!(!std::fs::read_to_string(&panel)?.contains("minarbot-artcraft.desktop"));
+
+        // Re-seed with ArtCraft available: panel XML refreshes and both desktop files exist.
+        seed_desktop_in(&home, Some(("artcraft", "artcraft")))?;
+        let panel_xml = std::fs::read_to_string(&panel)?;
+        assert!(panel_xml.contains("minarbot-terminal.desktop"));
+        assert!(panel_xml.contains("minarbot-artcraft.desktop"));
+
+        let launcher_entry = std::fs::read_to_string(
+            home.join(".config/xfce4/panel/launcher-1/minarbot-artcraft.desktop"),
+        )?;
+        let app_entry = std::fs::read_to_string(
+            home.join(".local/share/applications/minarbot-artcraft.desktop"),
+        )?;
+        assert_eq!(launcher_entry, app_entry);
+        assert!(launcher_entry.contains("Name=ArtCraft\n"));
+        assert!(launcher_entry.contains("Categories=Graphics;\n"));
+        assert!(launcher_entry.contains("Exec=artcraft\n"));
+        assert!(launcher_entry.contains("Icon=artcraft\n"));
+        Ok(())
+    }
 }

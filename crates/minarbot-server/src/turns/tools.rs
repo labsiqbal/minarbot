@@ -140,6 +140,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         }
         name if PRIVATE_TOOLS.contains(&name) => private,
         "run_shell" => bound && crate::platform::LINUX_SANDBOX,
+        "dev_server" => writable && cfg!(unix),
         "git_status"
         | "git_diff"
         | "git_log"
@@ -332,6 +333,9 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     }
     if name == "run_shell" {
         return super::shell::run(state, turn, call, args).await;
+    }
+    if name == "dev_server" {
+        return super::dev_server::run(state, turn, call, args).await;
     }
     if name.starts_with("git_") {
         let binding = {
@@ -597,37 +601,7 @@ pub(super) fn dispatch(
             super::profile::execute(state, db, turn, name, args, avatar)
         }
         "list_workspace" | "read_workspace_file" | "inspect_workspace_file" => {
-            let binding = workspace(state, db, turn)?.ok_or_else(|| {
-                error(
-                    403,
-                    "Workspace access is not granted for this conversation.",
-                )
-            })?;
-            let params = args
-                .as_object()
-                .ok_or_else(Failure::storage)?
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        k.clone(),
-                        v.as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| v.to_string()),
-                    )
-                })
-                .collect::<Vec<_>>();
-            if name == "inspect_workspace_file" {
-                if !closed(args, &["path"]) {
-                    return Err(error(400, "Invalid workspace arguments."));
-                }
-                let path = field(args, "path", 2048)?;
-                let (_, bytes) = crate::files::workspace::download(&binding.directory, &path)?;
-                Ok(
-                    json!({"path":path,"size":bytes.len(),"digest":format!("{:x}",Sha256::digest(bytes))}),
-                )
-            } else {
-                crate::files::workspace::read(&binding.directory, name == "list_workspace", &params)
-            }
+            super::shell::read_workspace(state, db, turn, name, args)
         }
         "list_skills" | "read_skill" | "read_skill_file" => skill(db, agent, name, args),
         _ => Err(error(502, "Invalid coordination request.")),

@@ -10,9 +10,8 @@
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// The chat column keeps at least this width beside both panes (matching the
-/// sidebar minimum width).
-const MAIN: f64 = 220.0;
+/// The chat column keeps at least 440 px beside both panes on wide screens.
+const MAIN: f64 = 440.0;
 const STEP: f64 = 16.0;
 const BIG_STEP: f64 = 64.0;
 const RESIZING: &str = "is-panel-resizing";
@@ -356,16 +355,16 @@ mod tests {
     }
 
     #[test]
-    fn minimum_chat_width_matches_sidebar_minimum() -> TestResult {
+    fn minimum_chat_width_is_440_and_pane_bounds_stay_consistent() -> TestResult {
         let sidebar = Pane::Sidebar.spec();
         let details = Pane::Details.spec();
         ensure(
-            (MAIN - 220.0).abs() < f64::EPSILON,
-            format!("expected MAIN == 220.0, got {MAIN}"),
+            (MAIN - 440.0).abs() < f64::EPSILON,
+            format!("expected MAIN == 440.0, got {MAIN}"),
         )?;
         ensure(
-            (MAIN - sidebar.min).abs() < f64::EPSILON,
-            format!("expected MAIN ({MAIN}) == sidebar.min ({})", sidebar.min),
+            (sidebar.min - 220.0).abs() < f64::EPSILON,
+            format!("expected sidebar.min == 220.0, got {}", sidebar.min),
         )?;
         ensure(
             (sidebar.max - 680.0).abs() < f64::EPSILON,
@@ -391,8 +390,8 @@ mod tests {
 
     #[test]
     fn details_expands_wide_beside_sidebar_and_minimum_chat() -> TestResult {
-        // 1440 px viewport with default 260 px sidebar leaves 1440 - 260 - 220 = 960 px for details.
-        let applied = compute_applied(1440.0, [None, Some(960.0)], [true, true]);
+        // 1440 px viewport with default 260 px sidebar leaves 1440 - 260 - 440 = 740 px for details.
+        let applied = compute_applied(1440.0, [None, Some(740.0)], [true, true]);
         let sidebar = applied[Pane::Sidebar.index()];
         let details = applied[Pane::Details.index()];
         ensure(
@@ -400,12 +399,12 @@ mod tests {
             format!("expected sidebar width 260.0, got {}", sidebar.width),
         )?;
         ensure(
-            (details.max - 960.0).abs() < f64::EPSILON,
-            format!("expected details max 960.0, got {}", details.max),
+            (details.max - 740.0).abs() < f64::EPSILON,
+            format!("expected details max 740.0, got {}", details.max),
         )?;
         ensure(
-            (details.width - 960.0).abs() < f64::EPSILON,
-            format!("expected details width 960.0, got {}", details.width),
+            (details.width - 740.0).abs() < f64::EPSILON,
+            format!("expected details width 740.0, got {}", details.width),
         )?;
         let chat_remaining = 1440.0 - sidebar.width - details.width;
         ensure(
@@ -413,13 +412,13 @@ mod tests {
             format!("expected remaining chat width {MAIN}, got {chat_remaining}"),
         )?;
 
-        // Over-dragging details clamps smoothly right when chat hits 220 px.
+        // Over-dragging details clamps smoothly right when chat hits 440 px.
         let clamped = compute_applied(1440.0, [None, Some(1400.0)], [true, true]);
         let clamped_details = clamped[Pane::Details.index()];
         ensure(
-            (clamped_details.width - 960.0).abs() < f64::EPSILON,
+            (clamped_details.width - 740.0).abs() < f64::EPSILON,
             format!(
-                "expected clamped details width 960.0, got {}",
+                "expected clamped details width 740.0, got {}",
                 clamped_details.width
             ),
         )
@@ -427,15 +426,15 @@ mod tests {
 
     #[test]
     fn details_expands_across_desktop_when_sidebar_hidden_and_caps_at_2400() -> TestResult {
-        let wide = compute_applied(1440.0, [None, Some(1220.0)], [false, true]);
+        let wide = compute_applied(1440.0, [None, Some(1000.0)], [false, true]);
         let details = wide[Pane::Details.index()];
         ensure(
-            (details.max - 1220.0).abs() < f64::EPSILON,
-            format!("expected details max 1220.0, got {}", details.max),
+            (details.max - 1000.0).abs() < f64::EPSILON,
+            format!("expected details max 1000.0, got {}", details.max),
         )?;
         ensure(
-            (details.width - 1220.0).abs() < f64::EPSILON,
-            format!("expected details width 1220.0, got {}", details.width),
+            (details.width - 1000.0).abs() < f64::EPSILON,
+            format!("expected details width 1000.0, got {}", details.width),
         )?;
 
         let ultrawide = compute_applied(3000.0, [None, Some(2400.0)], [false, true]);
@@ -469,8 +468,8 @@ mod tests {
             format!("expected sidebar width 680.0, got {}", sidebar.width),
         )?;
 
-        // On 900 px with 380 px details open, sidebar stops at 900 - 380 - 220 = 300 px.
-        let shared = compute_applied(900.0, [Some(300.0), Some(380.0)], [true, true]);
+        // On 1120 px with 380 px details open, sidebar stops at 1120 - 380 - 440 = 300 px.
+        let shared = compute_applied(1120.0, [Some(300.0), Some(380.0)], [true, true]);
         let shared_sidebar = shared[Pane::Sidebar.index()];
         let shared_details = shared[Pane::Details.index()];
         ensure(
@@ -481,7 +480,7 @@ mod tests {
             ),
         )?;
         ensure(
-            (900.0 - shared_sidebar.width - shared_details.width - MAIN).abs() < f64::EPSILON,
+            (1120.0 - shared_sidebar.width - shared_details.width - MAIN).abs() < f64::EPSILON,
             "expected shared layout to preserve MAIN chat width",
         )
     }

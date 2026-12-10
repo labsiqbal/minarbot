@@ -161,7 +161,7 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
             let name = string(spec, "name");
             swarm_worker.is_none_or(|(depth, read_only)| {
                 !crate::swarm::tools::is_forbidden_for_worker(depth, name)
-                    && (!read_only || name != "run_shell")
+                    && (!read_only || !matches!(name, "run_shell" | "dev_server"))
             }) && (private
                 || !matches!(
                     name,

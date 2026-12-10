@@ -4,7 +4,7 @@
 use super::{
     entity::{decode, escape},
     file_chips::{resolve_workspace_relpath, workspace_file_route},
-    link::{markdown_link, result_target, ResultTarget},
+    link::{is_loopback_http_url, markdown_link, result_target, ResultTarget},
     mentions::Mentions,
     Page,
 };
@@ -174,6 +174,33 @@ impl<'p> Files<'p> {
             return label.to_owned();
         };
         if files.is_none() {
+            if (*workspace_connected || name != href)
+                && target.external
+                && is_loopback_http_url(&target.href, page.urls)
+            {
+                if let Some(url) = page.urls.parse(&target.href, Some(page.origin)) {
+                    let candidate = ResultTarget {
+                        view: "url",
+                        path: url.href,
+                        name: target.href.clone(),
+                        agent: None,
+                    };
+                    if let Some(result) = serde_json::from_str(&candidate.json())
+                        .ok()
+                        .and_then(|value| result_target(&value, page.urls))
+                    {
+                        if let Some(route) =
+                            page.urls.with_param(page.href, "result", &result.json())
+                        {
+                            let href = escape(&target.href);
+                            let route = escape(&route);
+                            return format!(
+                                "<a href=\"{href}\" target=\"_blank\" rel=\"noopener noreferrer\" data-minarbot-result=\"{route}\" title=\"{href}\">{label}</a>"
+                            );
+                        }
+                    }
+                }
+            }
             let attributes = if target.external {
                 " target=\"_blank\" rel=\"noopener noreferrer\""
             } else if target.result.is_some() {
@@ -263,5 +290,122 @@ fn scope_of(scope: &str, file: &File) -> String {
     match file.thread.as_deref().filter(|thread| !thread.is_empty()) {
         Some(thread) => format!("/api/threads/{thread}"),
         None => scope.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::{html, ParsedUrl, Urls};
+
+    struct Native;
+
+    impl Urls for Native {
+        fn parse(&self, input: &str, base: Option<&str>) -> Option<ParsedUrl> {
+            let url = match base {
+                Some(base) => url::Url::parse(base).ok()?.join(input).ok()?,
+                None => url::Url::parse(input).ok()?,
+            };
+            let empty_or = |value: Option<&str>, prefix: &str| {
+                value
+                    .filter(|value| !value.is_empty())
+                    .map_or_else(String::new, |value| format!("{prefix}{value}"))
+            };
+            Some(ParsedUrl {
+                href: url.as_str().to_owned(),
+                origin: url.origin().ascii_serialization(),
+                protocol: format!("{}:", url.scheme()),
+                username: url.username().to_owned(),
+                password: url.password().unwrap_or_default().to_owned(),
+                pathname: url.path().to_owned(),
+                search: empty_or(url.query(), "?"),
+                hash: empty_or(url.fragment(), "#"),
+            })
+        }
+
+        fn with_param(&self, href: &str, name: &str, value: &str) -> Option<String> {
+            let mut url = url::Url::parse(href).ok()?;
+            let mut pairs = url.query_pairs().into_owned().collect::<Vec<_>>();
+            match pairs.iter().position(|(key, _)| key == name) {
+                Some(first) => {
+                    pairs[first].1 = value.to_owned();
+                    let mut index = 0;
+                    pairs.retain(|(key, _)| {
+                        index += 1;
+                        index - 1 == first || key != name
+                    });
+                }
+                None => pairs.push((name.to_owned(), value.to_owned())),
+            }
+            url.query_pairs_mut().clear().extend_pairs(pairs);
+            Some(format!(
+                "{}?{}",
+                url.path(),
+                url.query().unwrap_or_default()
+            ))
+        }
+    }
+
+    #[test]
+    fn loopback_links_emit_browser_result_route_without_attachments() {
+        let page = Page {
+            origin: "https://nuc.tailcf7779.ts.net",
+            href: "https://nuc.tailcf7779.ts.net/agents/00000000-0000-4000-8000-0000000000a1",
+            urls: &Native,
+        };
+        let scope = "/api/agents/00000000-0000-4000-8000-0000000000a1";
+
+        assert!(is_loopback_http_url("http://localhost:3000", &Native));
+        assert!(is_loopback_http_url("http://app.localhost:5173/", &Native));
+        assert!(is_loopback_http_url("http://127.0.0.1:8000/docs", &Native));
+        assert!(is_loopback_http_url("http://[::1]:8080/api", &Native));
+        assert!(is_loopback_http_url("http://0.0.0.0:4000", &Native));
+        assert!(!is_loopback_http_url("https://example.com", &Native));
+        assert!(!is_loopback_http_url("https://127.example.com", &Native));
+        assert!(!is_loopback_http_url("http://user@localhost:3000", &Native));
+
+        let loopback_html = html::render_with_workspace(
+            "Open [Preview app](http://localhost:3000) or [API](http://127.0.0.1:8000/docs).",
+            scope,
+            None,
+            &page,
+            true,
+            None,
+        );
+        assert!(
+            loopback_html.contains("data-minarbot-result="),
+            "{loopback_html}"
+        );
+        assert!(
+            loopback_html.contains("view%22%3A%22url"),
+            "{loopback_html}"
+        );
+        assert!(
+            loopback_html.contains("localhost%3A3000"),
+            "{loopback_html}"
+        );
+        assert!(
+            loopback_html.contains("127.0.0.1%3A8000%2Fdocs"),
+            "{loopback_html}"
+        );
+
+        let external_html = html::render_with_workspace(
+            "Read [Example](https://example.com).",
+            scope,
+            None,
+            &page,
+            true,
+            None,
+        );
+        assert!(
+            !external_html.contains("data-minarbot-result"),
+            "{external_html}"
+        );
+        assert!(
+            external_html.contains(
+                "<a href=\"https://example.com/\" target=\"_blank\" rel=\"noopener noreferrer\">Example</a>"
+            ),
+            "{external_html}"
+        );
     }
 }

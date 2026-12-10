@@ -23,6 +23,94 @@ enum Phase {
     Failed,
 }
 
+const CRAFT_SUITE_APPS: &[(&str, &str)] = &[
+    ("photocraft", "PhotoCraft"),
+    ("vectorcraft", "VectorCraft"),
+    ("filmcraft", "FilmCraft"),
+    ("figcraft", "FigCraft"),
+    ("designcraft", "DesignCraft"),
+    ("deckcraft", "DeckCraft"),
+    ("wordcraft", "WordCraft"),
+    ("gridcraft", "GridCraft"),
+    ("pdfcraft", "PdfCraft"),
+    ("lightcraft", "LightCraft"),
+    ("effectcraft", "EffectCraft"),
+    ("cadcraft", "CADCraft"),
+    ("soundcraft", "SoundCraft"),
+    ("anicraft", "AniCraft"),
+    ("texturecraft", "TextureCraft"),
+    ("materialcraft", "MaterialCraft"),
+];
+
+fn craft_suite_detail(found: &[&str]) -> Option<String> {
+    if found.is_empty() {
+        return None;
+    }
+    let noun = if found.len() == 1 { "app" } else { "apps" };
+    if found.len() <= 4 {
+        Some(format!(
+            "{} Craft suite {noun} installed ({})",
+            found.len(),
+            found.join(", ")
+        ))
+    } else {
+        Some(format!(
+            "{} Craft suite apps installed ({}, +{} more)",
+            found.len(),
+            found[..4].join(", "),
+            found.len() - 4
+        ))
+    }
+}
+
+fn applications_value(fixture_ready: bool) -> Value {
+    let browser_installed =
+        fixture_ready || program(&["google-chrome", "google-chrome-stable", "chromium"]).is_some();
+    let terminal_installed = fixture_ready || program(&["xfce4-terminal"]).is_some();
+    let artcraft_installed = fixture_ready || program(&["artcraft", "artcraft-launcher"]).is_some();
+    let artcraft_detail = if artcraft_installed {
+        let found = CRAFT_SUITE_APPS
+            .iter()
+            .filter(|(bin, _)| program(&[bin]).is_some())
+            .map(|(_, label)| *label)
+            .collect::<Vec<_>>();
+        craft_suite_detail(&found)
+    } else {
+        None
+    };
+    let files_installed = program(&["thunar"]).is_some();
+    json!([
+        {
+            "id": "browser",
+            "name": "Chromium / Chrome",
+            "description": "Web browser with live DevTools inspection",
+            "installed": browser_installed,
+            "detail": Value::Null,
+        },
+        {
+            "id": "terminal",
+            "name": "Terminal",
+            "description": "XFCE desktop terminal inside the Computer sandbox",
+            "installed": terminal_installed,
+            "detail": Value::Null,
+        },
+        {
+            "id": "artcraft",
+            "name": "ArtCraft",
+            "description": "AI image and video studio and Craft App Suite",
+            "installed": artcraft_installed,
+            "detail": artcraft_detail,
+        },
+        {
+            "id": "files",
+            "name": "File Manager",
+            "description": "Browse files inside the agent desktop",
+            "installed": files_installed,
+            "detail": Value::Null,
+        },
+    ])
+}
+
 struct Status {
     phase: Phase,
     runtime: Option<&'static str>,
@@ -32,7 +120,7 @@ struct Status {
     backend: Option<Backend>,
 }
 impl Status {
-    fn value(&self) -> Value {
+    fn value(&self, fixture_ready: bool) -> Value {
         let phase = match self.phase {
             Phase::NoRuntime => "no_runtime",
             Phase::ImageMissing => "image_missing",
@@ -40,8 +128,14 @@ impl Status {
             Phase::Ready => "ready",
             Phase::Failed => "failed",
         };
-        json!({"state":phase,"runtime":self.runtime,"missingPrograms":self.missing,
-            "canSetup":self.can_setup,"message":self.message})
+        json!({
+            "state": phase,
+            "runtime": self.runtime,
+            "missingPrograms": self.missing,
+            "canSetup": self.can_setup,
+            "message": self.message,
+            "applications": applications_value(fixture_ready),
+        })
     }
 }
 
@@ -83,7 +177,12 @@ impl Setup {
         self.status.lock().ok()?.backend.clone()
     }
     pub fn status(&self) -> Result<Value> {
-        Ok(self.status.lock().map_err(|_| Failure::storage())?.value())
+        let fixture_ready = self.fixture && self.override_enabled == Some(true);
+        Ok(self
+            .status
+            .lock()
+            .map_err(|_| Failure::storage())?
+            .value(fixture_ready))
     }
     #[cfg(test)]
     pub fn set_backend(&self, backend: Backend) {
@@ -384,6 +483,65 @@ mod tests {
                 status
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn applications_include_artcraft_and_preserve_status_fields() -> Result<()> {
+        let setup = Setup::new(Some(true), true);
+        let value = setup.status()?;
+        assert!(value.get("state").is_some());
+        assert!(value.get("runtime").is_some());
+        assert!(value.get("missingPrograms").is_some());
+        assert!(value.get("canSetup").is_some());
+        assert!(value.get("message").is_some());
+        let apps = value["applications"]
+            .as_array()
+            .ok_or_else(|| error(500, "applications array"))?;
+        assert_eq!(apps.len(), 4);
+        assert_eq!(apps[0]["id"], "browser");
+        assert_eq!(apps[0]["name"], "Chromium / Chrome");
+        assert_eq!(apps[0]["installed"], true);
+        assert_eq!(apps[1]["id"], "terminal");
+        assert_eq!(apps[1]["name"], "Terminal");
+        assert_eq!(apps[1]["installed"], true);
+        assert_eq!(apps[2]["id"], "artcraft");
+        assert_eq!(apps[2]["name"], "ArtCraft");
+        assert_eq!(
+            apps[2]["description"],
+            "AI image and video studio and Craft App Suite"
+        );
+        assert_eq!(apps[2]["installed"], true);
+        assert!(apps[2].get("detail").is_some());
+        assert_eq!(apps[3]["id"], "files");
+        assert_eq!(apps[3]["name"], "File Manager");
+
+        assert_eq!(craft_suite_detail(&[]), None);
+        assert_eq!(
+            craft_suite_detail(&["PhotoCraft"]),
+            Some("1 Craft suite app installed (PhotoCraft)".into())
+        );
+        assert_eq!(
+            craft_suite_detail(&["PhotoCraft", "VectorCraft", "FilmCraft", "FigCraft"]),
+            Some(
+                "4 Craft suite apps installed (PhotoCraft, VectorCraft, FilmCraft, FigCraft)"
+                    .into()
+            )
+        );
+        assert_eq!(
+            craft_suite_detail(&[
+                "PhotoCraft",
+                "VectorCraft",
+                "FilmCraft",
+                "FigCraft",
+                "DesignCraft",
+                "DeckCraft",
+            ]),
+            Some(
+                "6 Craft suite apps installed (PhotoCraft, VectorCraft, FilmCraft, FigCraft, +2 more)"
+                    .into()
+            )
+        );
         Ok(())
     }
 }
