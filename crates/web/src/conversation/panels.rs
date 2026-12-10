@@ -19,6 +19,7 @@ mod swarm_overview;
 mod swarm_overview_preview;
 mod swarm_rich_text;
 mod swarm_workers;
+mod vulp_monitor;
 
 use super::*;
 
@@ -257,6 +258,10 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     };
     let icons = use_context::<Icons>().unwrap_or_default();
     let channel = chat.config.with_value(|c| c.channel);
+    let (agent, thread) = chat
+        .config
+        .with_value(|config| (config.agent.clone(), config.thread.clone()));
+    let is_vulp = agent.as_ref().is_some_and(|agent| agent.builtin);
     let tabs = [
         (
             "chats",
@@ -266,13 +271,14 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         ("swarm", "Swarm", swarm_data::SWARM_ICON.to_owned()),
         ("files", "Files", icons.files),
         ("browser", "Browser", icons.globe.clone()),
-        ("computer", "Computer", icons.computer),
+        if is_vulp {
+            ("monitor", "Monitor", vulp_monitor::MONITOR_ICON.to_owned())
+        } else {
+            ("computer", "Computer", icons.computer)
+        },
         ("run", "Run", icons.inspect.clone()),
     ];
     let thread_settings = NodeRef::<leptos::html::Dialog>::new();
-    let (agent, thread) = chat
-        .config
-        .with_value(|config| (config.agent.clone(), config.thread.clone()));
     let settings_label = if thread.is_some() {
         "Conversation settings"
     } else if agent.as_ref().is_some_and(|agent| agent.builtin) {
@@ -446,6 +452,9 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                             "diff" => changes::panel(chat, git).into_any(),
                             "preview" => context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())
                                 .map_or_else(|| files::loading("Loading preview...").into_any(), |context| files::artifacts(chat, context).into_any()),
+                            "monitor" if is_vulp => {
+                                vulp_monitor::panel(chat, computer_popup, profile).into_any()
+                            }
                             "computer" => {
                                 if let Some(target) = chat.result.get().filter(|target| target.view == results::Kind::Computer) {
                                     browser_panel::result_preview(chat, target, computer, status).into_any()
