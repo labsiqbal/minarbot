@@ -313,6 +313,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         "configure_guide_remote_access" => "Configure remote access",
         "setup_guide_computer" => "Set up Computer",
         "install_guide_update" => "Install update",
+        "propose_github_issue_report" => "File GitHub issue",
         _ => "Proposed change",
     };
     let fields = fields(&change["target"])
@@ -415,7 +416,14 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                     _ => None,
                 }.into_any() }}
             </Show>
-            {move || link.get().map(|href| view! { <a class="k-link" href=href target="_blank" rel="noopener noreferrer">"Finish app sign-in"</a> })}
+            {move || link.get().map(|href| {
+                let link_text = if tool.get_value() == "propose_github_issue_report" {
+                    "Open GitHub issue"
+                } else {
+                    "Finish app sign-in"
+                };
+                view! { <a class="k-link" href=href target="_blank" rel="noopener noreferrer">{link_text}</a> }
+            })}
             <Show when=move || shown() == "pending">
                 <footer class="k-row-actions">
                     <kit::Button label=kit::text("Cancel") disabled=Signal::derive(blocked) on_click=move || review("cancel") />

@@ -1,5 +1,5 @@
 use super::Result;
-use super::{features, guide_infra, validate, vulp_handoff};
+use super::{features, guide_infra, validate, vulp_diagnostics, vulp_handoff};
 use crate::{
     data::{self, all, closed, error, exists, one, string, transaction, uuid},
     web::Failure,
@@ -134,7 +134,7 @@ pub fn instructions() -> String {
     format!(
         "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot. \
          You coordinate projects, specialist agents, routines, connected apps, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
-         Use `list_workspace_activity` and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and errors. \
+         Use `list_workspace_activity`, `inspect_workspace_diagnostics`, and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and sanitized error diagnostics; use `propose_github_issue_report` to file redacted bug reports to GitHub Issues via a review card. \
          NEVER hide delegated work in the background: when the owner asks for work in a Project, default to `handoff_to_project_section` whenever the Project has an active section (use `handoff_to_project_thread` only for an isolated 1-on-1 thread or when no active section exists); propose `add_project_member` first if the agent is not yet a member. For non-project work, use `handoff_to_agent_thread`. \
          When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
          For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use `show_surface` to render an interactive form or picker inline in chat (or `ask_user` for a quick single choice) whenever details or options need owner selection before proposing the Apply card (never ask for secrets or passwords in forms); each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
@@ -225,6 +225,7 @@ pub fn declarations() -> Result<Vec<Value>> {
         }
     }
     specs.extend(vulp_handoff::declarations());
+    specs.extend(vulp_diagnostics::declarations());
     Ok(specs)
 }
 
@@ -428,7 +429,10 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         {
             return Err(error(409, "Guide conversation is unavailable."));
         }
-        if WRITES.contains(&name) || guide_infra::WRITES.contains(&name) {
+        if WRITES.contains(&name)
+            || guide_infra::WRITES.contains(&name)
+            || vulp_diagnostics::WRITES.contains(&name)
+        {
             let request = string(args, "requestId");
             let fingerprint = crate::db::digest(&json!([name, args]).to_string());
             let receipt = one(
@@ -473,6 +477,8 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 let mut plan = guide_infra::plan(state, db, name, args)?;
                 plan["tool"] = json!(name);
                 plan
+            } else if vulp_diagnostics::WRITES.contains(&name) {
+                vulp_diagnostics::plan(state, db, args)?
             } else {
                 plan(state, db, name, args, &id)?
             };
@@ -533,6 +539,8 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
     }
     let result = if vulp_handoff::is_tool(name) {
         vulp_handoff::call(state, turn, name, args).await?
+    } else if vulp_diagnostics::READS.contains(&name) {
+        vulp_diagnostics::read(state, name).await?
     } else if guide_infra::READS.contains(&name) {
         guide_infra::read(state, name, args).await?
     } else {
@@ -666,10 +674,14 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     if action == "cancel" {
         return Ok(crate::json_response(200, json!({"status":"cancelled"})));
     }
-    if plan.get("guideOperation").is_some() {
+    if plan.get("guideOperation").is_some() || plan.get("vulpDiagnosticsOperation").is_some() {
         let state = state.clone();
         return tokio::spawn(async move {
-            let result = guide_infra::apply(&state, &id, &plan).await;
+            let result = if plan.get("vulpDiagnosticsOperation").is_some() {
+                vulp_diagnostics::apply(&state, &plan).await
+            } else {
+                guide_infra::apply(&state, &id, &plan).await
+            };
             let status = record_apply(&state, &id, &result)?;
             let mut result = result?;
             result["status"] = json!(status);
