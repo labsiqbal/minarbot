@@ -40,13 +40,17 @@ impl Chat {
             .flatten()
             .and_then(|storage| storage.get_item(&key("right-panel")).ok().flatten())
             .and_then(|raw| serde_json::from_str::<String>(&raw).ok());
+        let is_vulp = config.agent.as_ref().is_some_and(|a| a.builtin);
         let tab = match stored_tab.as_deref() {
             Some("swarm") => "swarm",
             Some("files") => "files",
             Some("diff") => "diff",
             Some("preview") => "preview",
             Some("browser") => "browser",
-            Some("computer") => "computer",
+            Some("monitor") if is_vulp => "monitor",
+            Some("computer") if !is_vulp => "computer",
+            Some("chats") => "chats",
+            _ if is_vulp => "monitor",
             _ => "chats",
         };
         let workspace_connected = RwSignal::new(

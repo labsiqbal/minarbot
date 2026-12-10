@@ -24,6 +24,7 @@ pub(crate) mod providers;
 mod schema;
 pub(crate) mod sidebar;
 pub(crate) mod sync;
+pub(crate) mod vulp_monitor;
 pub(crate) use sync::append_device;
 mod sync_projection;
 pub(crate) mod wire;
@@ -290,6 +291,7 @@ pub fn handles(path: &str) -> bool {
                 | "test"
         ] | ["api", "provider-instances", "detected" | "background"]
             | ["api", "agents", "board"]
+            | ["api", "vulp", "monitor"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
             | ["api", "settings", "library-docs" | "decisions"]
@@ -531,6 +533,9 @@ fn route(
         ["api", "agents", "board"] if get => {
             return agents_board::response(state, db, q, headers);
         }
+        ["api", "vulp", "monitor"] if get => {
+            return vulp_monitor::response(state, db, q, headers);
+        }
         ["api", "agents"] if get => {
             let mut value = agents::list(state, db)?;
             if let Some(items) = value["agents"].as_array_mut() {
@@ -736,6 +741,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/project-folders", any(crate::dispatch))
         .route("/api/agents/board", any(crate::dispatch))
+        .route("/api/vulp/monitor", any(crate::dispatch))
         .route("/api/agents/{id}/edit", any(crate::dispatch))
         .route("/api/agents/{id}/folder", any(crate::dispatch))
         .route("/api/agents/{id}/folder/reset", any(crate::dispatch))
