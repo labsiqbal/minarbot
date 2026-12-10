@@ -19,3 +19,8 @@
 .human-message > .attachments { justify-content: flex-end; }
 
 .composer-attachments:has(> :not(input)) { margin-bottom: 10px; }
+.composer > .composer-attachments[hidden] { display: none; }
+.composer > .composer-attachments { width: 100%; max-width: none; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--color-border-tertiary); }
+.composer > .composer-attachments:has(> :not(input)) { margin-bottom: 0; }
+.composer .composer-attachment { height: 48px; border-radius: 10px; }
+.composer .composer-attachment.is-image { width: 48px; }

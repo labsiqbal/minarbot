@@ -1,6 +1,7 @@
 /* ---------- chat column (screens 01/02) ---------- */
 .chat {
   position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-width: 220px; height: 100%;
+  container-type: inline-size; container-name: chat-pane;
   background: var(--color-bg-chrome); overflow: hidden;
 }
 .chat--empty { align-items: center; justify-content: center; }
@@ -162,30 +163,46 @@
 .empty-chat__sub { max-width: 380px; font-size: 14px; line-height: 20px; color: var(--color-text-secondary); }
 
 /* ---------- composer ---------- */
-.composer-area { flex-shrink: 0; padding: 0 16px 16px; position: relative; min-width: 0; }
-.chat .composer-area:not(:has(.composer__slash-menu:not([hidden]))) { overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable both-edges; scrollbar-width: thin; }
+.composer-area { flex-shrink: 0; padding: 0 16px 12px; position: relative; min-width: 0; }
+.chat .composer-area:not(:has(.composer__slash-menu:not([hidden]))) { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 @media (min-width: 768px) {
-  :root:not([data-content-width='full']) .chat :is(.transcript, .composer-area) {
-    padding-inline: clamp(20px, 4vw, 48px);
+  :root:not([data-content-width='full']) .chat .transcript {
+    padding-inline: clamp(20px, 4cqi, 48px);
   }
+  :root:not([data-content-width='full']) .chat .composer-area {
+    padding: 0 clamp(16px, 4cqi, 48px) 14px;
+  }
+}
+@container chat-pane (max-width: 760px) {
+  .chat .composer-area { padding: 0 10px 10px; }
+  .chat .transcript { padding-inline: 12px; scrollbar-gutter: auto; }
+}
+@container chat-pane (max-width: 520px) {
+  .chat .composer-area { padding: 0 8px 8px; }
+  .chat .composer { border-radius: 16px; }
+  .chat .composer__left { padding: 10px 12px 6px; }
+  .chat .composer__toolbar { padding: 2px 6px 6px; gap: 4px; flex-wrap: nowrap; }
+  .chat .composer__right { gap: 4px; flex-wrap: nowrap; }
+  .chat .composer__toolbar > :not(.composer__plus-anchor):not(.composer__right) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat .composer > .composer-attachments { padding: 8px 10px; gap: 6px; }
 }
 .composer__inner { min-width: 0; }
 .composer-area .composer,
 .chat .composer-area .composer {
   display: flex; flex-direction: column; width: 100%; max-width: min(100%, var(--chat-content-max, 760px)); margin-inline: auto; padding: 0; min-width: 0;
-  background: var(--color-bg-pane); border: 1px solid var(--color-border-secondary); border-radius: 16px;
+  background: var(--color-bg-pane); border: 1px solid var(--color-border-secondary); border-radius: 18px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 5%); transition: border-color 120ms;
 }
 .composer-area .composer__note, .composer-area .composer__foot { max-width: var(--chat-content-max, 760px); margin-inline: auto; }
 .composer:focus-within { border-color: var(--color-border-primary); }
-.composer__left { min-width: 0; padding: 14px 16px 8px; }
-.composer__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; padding: 0 8px 8px; }
-.composer__right { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; }
+.composer__left { min-width: 0; padding: 12px 14px 6px; }
+.composer__toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px 8px; }
+.composer__right { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; flex-shrink: 0; }
 .composer__right .k-icon-btn, .composer__btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: var(--color-text-secondary); flex-shrink: 0; }
 .composer__right .k-icon-btn:hover:not(:disabled), .composer__btn:hover:not(:disabled) { background: var(--color-bg-secondary-hover); color: var(--color-text-primary); }
 .composer__plus-anchor { position: relative; display: inline-flex; }
 .composer__input {
-  width: 100%; min-width: 0; min-height: calc(2lh + 8px); max-height: 200px; display: block;
+  width: 100%; min-width: 0; min-height: calc(1.5lh + 4px); max-height: 200px; display: block;
   border: 0; outline: none; resize: none; background: transparent; padding: 0; margin: 0;
   font-size: var(--text-message); line-height: 1.625; letter-spacing: 0; color: var(--color-ink);
 }
