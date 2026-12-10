@@ -157,11 +157,19 @@ pub(super) fn header(
                         if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
                         history::begin_find(chat);
                     }><span class="appearance-icon" inner_html=icons.search.clone()></span>"Find messages"</button>
-                    {builtin.then(|| view! {
-                        <button type="button" class="k-menu__item" on:click=move |_| {
-                            if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
-                            chat.guide_connection.set(true);
-                        }><crate::connection_ui::Icon name="plug" />"AI connection"</button>
+                    {builtin.then(|| {
+                        let target = StoredValue::new(profile_agent.clone().unwrap_or_default());
+                        view! {
+                            <button type="button" class="k-menu__item" on:click=move |_| {
+                                if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
+                                if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
+                                if let Some(lifecycle) = lifecycle {
+                                    lifecycle.edit(chat.machine(), target.get_value());
+                                } else {
+                                    chat.guide_connection.set(true);
+                                }
+                            }><crate::connection_ui::Icon name="plug" />"AI connection"</button>
+                        }
                     })}
                     {named.then(|| view! {
                         <button type="button" class="k-menu__item" on:click=move |_| {

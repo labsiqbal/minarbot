@@ -46,7 +46,7 @@
   .leptos-workspace .chat-row > .chat { min-width: 220px; }
   .leptos-workspace .page .chat-row > .chat { min-width: 0; }
 }
-.chat > *, .chat .transcript-wrap, .chat .composer-area { min-width: 0; max-width: 100%; }
+.chat > :not(dialog), .chat .transcript-wrap, .chat .composer-area { min-width: 0; max-width: 100%; }
 .chat .composer { min-width: 0; }
 .chat .transcript__col, .chat .agent-message, .chat .human-message, .chat .md { min-width: 0; overflow-wrap: anywhere; }
 .chat .md pre { max-width: 100%; }

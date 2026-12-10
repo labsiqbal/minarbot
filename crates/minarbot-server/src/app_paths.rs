@@ -12,18 +12,31 @@ pub(crate) fn navigation(path: &str) -> bool {
                 }
             })
     }
+    fn handle(value: &str) -> bool {
+        value.strip_prefix('@').is_some_and(|slug| {
+            !slug.is_empty()
+                && slug.len() <= 64
+                && slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+    }
     let parts: Vec<_> = path.split('/').skip(1).collect();
     match parts.as_slice() {
         [""]
         | ["welcome"]
+        | ["vulp"]
         | ["agents"]
         | ["routines"]
         | ["workflows"]
         | ["calendar"]
         | ["settings"] => true,
+        [slug] if handle(slug) => true,
         // An earlier settings path that still opens.
         ["settings", "engines"] => true,
         ["settings", _] => crate::appearance::SettingsRoute::from_path(path).is_some(),
+        ["vulp", "conversations", thread] => id(thread),
+        [slug, "conversations", thread] if handle(slug) => id(thread),
         ["agents" | "rooms" | "projects", value] => id(value),
         ["agents", agent, "inbox"] => id(agent),
         ["agents", agent, "conversations", thread] => id(agent) && id(thread),
@@ -46,6 +59,11 @@ mod tests {
         for path in [
             "/",
             "/welcome",
+            "/vulp",
+            "/vulp/conversations/00000000-0000-4000-8000-000000000001",
+            "/@vulp",
+            "/@jarvis",
+            "/@chief-vulp/conversations/00000000-0000-4000-8000-000000000001",
             "/agents",
             "/routines",
             "/workflows",
@@ -66,6 +84,9 @@ mod tests {
         for path in [
             "/settings/craft-anything",
             "/settings/nope",
+            "/@",
+            "/@bad space",
+            "/@vulp/nope",
             "/agents/malformed",
             "/machines/malformed/agents",
             "/machines/00000000-0000-4000-8000-000000000002/projects/deleted",

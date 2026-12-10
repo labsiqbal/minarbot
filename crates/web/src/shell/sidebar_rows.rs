@@ -240,8 +240,7 @@ pub(super) fn vulp_nav_item(
         }
         let id = guide.id.clone();
         let id_selected = id.clone();
-        let id_status = id.clone();
-        let href = format!("/agents/{id}");
+        let href = crate::workspace_route::agent_path(&id, Some(&guide.name));
         let name = guide.name.clone();
         let role = if guide.role.trim().is_empty() {
             "Chief of Staff".to_owned()
@@ -254,14 +253,7 @@ pub(super) fn vulp_nav_item(
         } else {
             crate::mascot::face(&name)
         };
-        let is_selected = Signal::derive(move || {
-            let path = route_path();
-            let base = format!("/agents/{id_status}");
-            path == base
-                || path
-                    .strip_prefix(&base)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        });
+        let is_selected = Signal::derive(move || crate::workspace_route::is_vulp_path(&route_path()));
         let status_dot = move || {
             let sum = summaries.get();
             let row = sum.iter().find(|s| s.agent == id_selected);

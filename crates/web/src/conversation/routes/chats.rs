@@ -134,7 +134,12 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
     }
     // Routines run on the machine that runs the agent and are managed there.
     let upcoming = (!agent.builtin && chat.machine().is_none()).then(|| agent.id.clone());
-    let base = StoredValue::new(chat.page(&format!("/agents/{}", agent.id)));
+    let agent_base = if chat.machine().is_none() {
+        crate::workspace_route::agent_path(&agent.id, Some(&agent.name))
+    } else {
+        format!("/agents/{}", agent.id)
+    };
+    let base = StoredValue::new(chat.page(&agent_base));
     let api = StoredValue::new(chat.api(&format!("/api/agents/{}/threads", agent.id)));
     let threads = RwSignal::new(Vec::<Thread>::new());
     let error = RwSignal::new(String::new());
@@ -237,7 +242,6 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         pending.set(Some(raw));
         error.set(String::new());
         let body = body.to_string();
-        let agent = owner.get_value();
         leptos::task::spawn_local(async move {
             let result = post::<Thread>(&path, &body).await;
             if busy.is_disposed() {
@@ -255,13 +259,13 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                     if let Some(dialog) = dialog.get_untracked() {
                         dialog.close();
                     }
+                    let agent_base = base.get_value();
                     if create {
-                        let route = chat.page(&format!("/agents/{agent}/conversations/{}", thread.id));
+                        let route = format!("{agent_base}/conversations/{}", thread.id);
                         crate::router::open(&route);
                     } else if selected.with_value(|id| id.as_ref() == Some(&thread.id)) {
                         if thread.archived != 0 || thread.deleted != 0 {
-                            let route = chat.page(&format!("/agents/{agent}"));
-                            crate::router::open(&route);
+                            crate::router::open(&agent_base);
                         } else {
                             document().set_title(&format!("{} · Minarbot", thread.name));
                             load();
@@ -356,16 +360,11 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                     <details class="chat-pilot-menu chat-list-menu" node_ref=main_menu><summary class="k-icon-btn" aria-label="Actions for Main chat" title="More actions" node_ref=main_menu_trigger>
                         <span class="appearance-icon" inner_html=more.get_value()></span></summary>
                         <div class="k-pop k-menu">
-                            {if agent.builtin {
-                                let from = link(&base_link);
-                                view! { <a class="k-menu__item" href=crate::settings::section_url("/settings/providers", &from)>"AI connection"</a> }.into_any()
-                            } else {
-                                view! { <button class="k-menu__item" type="button" on:click=move |_| {
-                                    if let Some(menu) = main_menu.get_untracked() { menu.set_open(false); }
-                                    if let Some(trigger) = main_menu_trigger.get_untracked() { let _ = trigger.focus(); }
-                                    edit_profile.run(());
-                                }>"Edit profile"</button> }.into_any()
-                            }}
+                            <button class="k-menu__item" type="button" on:click=move |_| {
+                                if let Some(menu) = main_menu.get_untracked() { menu.set_open(false); }
+                                if let Some(trigger) = main_menu_trigger.get_untracked() { let _ = trigger.focus(); }
+                                edit_profile.run(());
+                            }>"Edit profile"</button>
                         </div>
                     </details>
                 </div>
