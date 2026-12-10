@@ -394,6 +394,7 @@ fn synthesize_delegation_detail(db: &Connection, turn_id: &str) -> Result<Option
     let mut workers = Vec::with_capacity(deliveries.len());
     let mut raw_events: Vec<(i64, usize, Value)> = Vec::new();
     let mut active_count: i64 = 0;
+    let (mut done_count, mut failed_count, mut blocked_count, mut stopped_count) = (0, 0, 0, 0);
 
     for (idx, row) in deliveries.iter().enumerate() {
         let base_slug = slugify(string(row, "agent_name"), idx + 1);
@@ -406,10 +407,24 @@ fn synthesize_delegation_detail(db: &Connection, turn_id: &str) -> Result<Option
         };
         let child_id = string(row, "id");
         let child_status = string(row, "status");
+        let reply_text = string(row, "reply");
         let worker_state = match child_status {
-            "done" => "done",
-            "failed" => "failed",
-            "cancelled" | "interrupted" => "stopped",
+            "done" if store::is_blocked_report(reply_text) => {
+                blocked_count += 1;
+                "blocked"
+            }
+            "done" => {
+                done_count += 1;
+                "done"
+            }
+            "failed" => {
+                failed_count += 1;
+                "failed"
+            }
+            "cancelled" | "interrupted" => {
+                stopped_count += 1;
+                "stopped"
+            }
             _ => {
                 active_count += 1;
                 "working"
@@ -427,7 +442,6 @@ fn synthesize_delegation_detail(db: &Connection, turn_id: &str) -> Result<Option
         updated_at = updated_at.max(w_updated);
 
         let brief = crate::turns::step_summary::clean_task_text(string(row, "text"));
-        let reply_text = string(row, "reply");
         let files =
             crate::data::history::swarm::collect_delivery_files(db, child_id, reply_text, None)
                 .unwrap_or_default();
@@ -461,15 +475,25 @@ fn synthesize_delegation_detail(db: &Connection, turn_id: &str) -> Result<Option
             }),
         ));
 
-        if worker_state == "done" {
+        if worker_state == "done" || worker_state == "blocked" {
             let summary = truncate_chars(reply_text.trim(), 600);
+            let kind = if worker_state == "blocked" {
+                "blocked"
+            } else {
+                "done"
+            };
+            let fallback = if worker_state == "blocked" {
+                "Task blocked."
+            } else {
+                "Completed task."
+            };
             raw_events.push((
                 w_updated.max(w_created + 1),
                 idx * 2 + 1,
                 json!({
                     "sender": slug,
-                    "kind": "done",
-                    "text": format!("@coordinator [done] {}", if summary.is_empty() { "Completed task." } else { &summary }),
+                    "kind": kind,
+                    "text": format!("@coordinator [{kind}] {}", if summary.is_empty() { fallback } else { &summary }),
                     "mentions": [store::COORDINATOR],
                     "broadcast": false,
                     "files": files,
@@ -567,7 +591,7 @@ fn synthesize_delegation_detail(db: &Connection, turn_id: &str) -> Result<Option
     } else if turn["status"] == "cancelled" {
         "stopped"
     } else {
-        "done"
+        store::aggregate_run_state(done_count, failed_count, blocked_count, stopped_count)
     };
 
     Ok(Some(json!({

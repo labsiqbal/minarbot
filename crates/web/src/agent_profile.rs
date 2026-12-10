@@ -1,5 +1,7 @@
 mod avatar;
 #[cfg(not(feature = "hub"))]
+mod fallback_fields;
+#[cfg(not(feature = "hub"))]
 mod form;
 mod journal;
 #[cfg(not(feature = "hub"))]
@@ -50,7 +52,12 @@ pub(crate) struct Profile {
     pub provider_instance: String,
     #[serde(alias = "modelOptions")]
     pub model_options: Value,
+    #[serde(alias = "backupProviderInstance", deserialize_with = "string_or_null")]
+    pub backup_provider_instance: String,
+    #[serde(alias = "backupModel", deserialize_with = "string_or_null")]
     pub backup_model: String,
+    #[serde(alias = "backupModelOptions")]
+    pub backup_model_options: Value,
     pub goal_judge_model: Option<String>,
     pub memory_model: String,
     pub thread_limit: Option<u64>,

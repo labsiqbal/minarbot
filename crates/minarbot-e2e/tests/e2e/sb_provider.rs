@@ -104,7 +104,7 @@ async fn native_anthropic_messages_catalog_tools_resume_cancellation_and_fallbac
         .post(
             "/api/agents",
             json!({"runtime": "api", "id": new_id(), "name": "Native", "model": "primary",
-                "backupModel": "backup", "instructions": "Use native tools"}),
+                "instructions": "Use native tools"}),
         )
         .await?)?;
     let path = format!("/api/agents/{a}/turns");

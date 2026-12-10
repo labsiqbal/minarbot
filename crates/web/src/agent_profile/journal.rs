@@ -127,8 +127,8 @@ impl Journal {
             }
         };
         let (path, body) = request(&command);
-        self.pending.set(Some(command));
         self.busy.set(true);
+        self.pending.set(Some(command));
         self.error.set(String::new());
         spawn_local(async move {
             let result = api::post_status::<Value>(&path, &body).await;
@@ -137,11 +137,11 @@ impl Journal {
             let cleared = settled
                 && (storage.get_item(&key).ok().flatten().as_deref() != Some(raw.as_str())
                     || storage.remove_item(&key).is_ok());
+            if cleared {
+                let _ = self.pending.try_set(None);
+            }
             if self.busy.try_set(false).is_some() {
                 return;
-            }
-            if cleared {
-                self.pending.set(None);
             }
             match result {
                 Ok(value) if cleared => finish(value),
@@ -181,7 +181,7 @@ pub fn Recovery(
         )
     });
     view! {
-        <Show when=move || journal.pending.with(Option::is_some) || journal.invalid.get()>
+        <Show when=move || (!journal.busy.get() && journal.pending.with(Option::is_some)) || journal.invalid.get()>
             <Alert tone="warn" actions=content(move || view! {
                 <Show when=move || !journal.invalid.get()><Button label="Try again" size="sm" disabled=journal.busy click=retry /></Show>
                 <Button label="Discard and reload" size="sm" disabled=journal.busy click=discard />

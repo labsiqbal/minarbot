@@ -54,7 +54,7 @@ fn render_thread_group(
 ) -> impl IntoView {
     let dot_cls = match group.status {
         WorkerStatus::Working => "swarm-ov-thread__dot is-working",
-        WorkerStatus::Waiting => "swarm-ov-thread__dot is-warn",
+        WorkerStatus::Waiting | WorkerStatus::Blocked => "swarm-ov-thread__dot is-warn",
         WorkerStatus::Done => "swarm-ov-thread__dot is-done",
         WorkerStatus::Failed => "swarm-ov-thread__dot is-failed",
         WorkerStatus::Stopped => "swarm-ov-thread__dot is-stopped",
@@ -97,7 +97,7 @@ fn render_thread_group(
                     let brief = w.brief.clone().filter(|b| !b.trim().is_empty());
                     let member_dot = match status {
                         WorkerStatus::Working => "swarm-ov-member__dot is-working",
-                        WorkerStatus::Waiting => "swarm-ov-member__dot is-warn",
+                        WorkerStatus::Waiting | WorkerStatus::Blocked => "swarm-ov-member__dot is-warn",
                         WorkerStatus::Done => "swarm-ov-member__dot is-done",
                         WorkerStatus::Failed => "swarm-ov-member__dot is-failed",
                         WorkerStatus::Stopped => "swarm-ov-member__dot is-stopped",

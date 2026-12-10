@@ -162,24 +162,39 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
                         )
                         .unwrap_or_default();
                         let merged_files = merge_files(existing_files, &new_files);
+                        let summary = compact_summary(&reply);
+                        let posted_blocked = crate::data::exists(
+                            db,
+                            "SELECT 1 FROM swarm_events WHERE swarm_id=? AND sender=? AND kind='blocked' LIMIT 1",
+                            params![swarm_id, worker_name],
+                        )
+                        .unwrap_or(false);
+                        let blocked = posted_blocked || store::is_blocked_report(&reply);
+                        let (worker_state, event_kind) = if blocked {
+                            ("blocked", "blocked")
+                        } else {
+                            ("done", "done")
+                        };
+                        let err_note = if blocked { summary.as_str() } else { "" };
                         let _ = db.execute(
-                            "UPDATE swarm_workers SET state='done',files_json=?,error='',updated_at=? WHERE swarm_id=? AND name=?",
-                            params![json!(merged_files).to_string(), now, swarm_id, worker_name],
+                            "UPDATE swarm_workers SET state=?,files_json=?,error=?,updated_at=? WHERE swarm_id=? AND name=?",
+                            params![worker_state, json!(merged_files).to_string(), err_note, now, swarm_id, worker_name],
                         );
                         let needs_auto_post = if trigger_sender.is_some() {
                             last_post_seq <= start_post_seq
+                        } else if blocked {
+                            !posted_blocked
                         } else {
                             !store::worker_already_posted_done(db, &swarm_id, &worker_name)
                                 .unwrap_or(false)
                         };
                         if needs_auto_post {
-                            let summary = compact_summary(&reply);
-                            let text = format!("@{reply_target} [done] {summary}");
+                            let text = format!("@{reply_target} [{event_kind}] {summary}");
                             let _ = store::append_event(
                                 db,
                                 &swarm_id,
                                 &worker_name,
-                                "done",
+                                event_kind,
                                 &text,
                                 &new_files,
                                 now,
@@ -420,25 +435,7 @@ pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str, cancelled
             let next_state = if cancelled {
                 "stopped"
             } else {
-                let done_count: i64 = db
-                    .query_row(
-                        "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND state='done'",
-                        [swarm_id.as_str()],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
-                let failed_count: i64 = db
-                    .query_row(
-                        "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND state='failed'",
-                        [swarm_id.as_str()],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(0);
-                if done_count == 0 && failed_count > 0 {
-                    "failed"
-                } else {
-                    "done"
-                }
+                store::run_state_from_workers(db, &swarm_id)
             };
             let _ = db.execute(
                 "UPDATE swarm_runs SET state=?,updated_at=? WHERE id=? AND state='running'",

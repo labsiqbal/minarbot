@@ -85,16 +85,29 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         tools.extend(crate::connectors::composio::specs(&connector_tools));
         let early_replies = super::messaging::capture(db, id)?;
         room::admit(db, id)?;
+        let fallback_active = data::agents::fallback::active_turn(db, id)?;
         let worker_override = crate::swarm::worker_harness_override(db, id)?;
         let effective_instance = worker_override
             .as_ref()
             .map(|ov| ov.provider_instance.as_str())
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                fallback_active
+                    .as_ref()
+                    .map(|(inst, _)| inst.as_str())
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| string(&profile, "provider_instance"));
         let effective_model = worker_override
             .as_ref()
             .map(|ov| ov.model.as_str())
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                fallback_active
+                    .as_ref()
+                    .map(|(_, m)| m.as_str())
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| string(&profile, "model"));
         let runtime = one(
             db,
@@ -259,6 +272,14 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             } else {
                 string(&profile, "model").to_owned()
             }
+        } else if let Some((_, fallback_model)) =
+            data::agents::fallback::active_turn(&guard.connection, id)?
+        {
+            if !fallback_model.is_empty() {
+                fallback_model
+            } else {
+                string(&profile, "model").to_owned()
+            }
         } else if let Some(model) = crate::automation::model(&guard.connection, id)? {
             model
         } else {
@@ -360,7 +381,14 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 continue;
             }
         }
-        let judgment = goals::judge(state, &turn, &text, &model).await?;
+        let judge_model = {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            data::agents::fallback::active_turn(&guard.connection, id)?
+                .map(|(_, m)| m)
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| model.clone())
+        };
+        let judgment = goals::judge(state, &turn, &text, &judge_model).await?;
         // Hub withdrawal can race provider completion. Recheck local authority before publishing a final result.
         if crate::computer::hub::check(state, id).is_err() {
             return Ok(());

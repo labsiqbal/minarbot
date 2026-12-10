@@ -644,13 +644,7 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
         stream = visible;
     }
     v["stream"] = json!(stream);
-    v["fallback_model"] = row(
-        db,
-        "model_fallbacks",
-        "SELECT model FROM model_fallbacks WHERE turn=?",
-        [id],
-    )?["model"]
-        .clone();
+    v["fallback_model"] = agents::fallback::turn_model(db, id)?;
     v["checkpoints"] = json!(rows(
         db,
         "workspace_checkpoints",

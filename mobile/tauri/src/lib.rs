@@ -100,28 +100,89 @@ fn show_connect(app: &AppHandle, status: &str, error: &str) -> Result<()> {
     Ok(())
 }
 
-/// The shared form reads its status from the query; the saved address comes from here.
+/// The shared form reads its status from the query; the saved address and recent origins come from here.
 fn fill_form(app: &AppHandle, window: &WebviewWindow) -> Result<()> {
     let state = app.state::<Phone>();
     let saved = lock(&state.saved)?
         .as_ref()
         .map(Url::to_string)
         .unwrap_or_default();
+    let recent = Settings::load(&state.path).recent;
     let (status, error) = lock(&state.form)?.clone();
-    window.eval(format!(
+    window.eval(fill_form_script(&saved, &recent, &status, &error)?)?;
+    Ok(())
+}
+
+fn fill_form_script(saved: &str, recent: &[String], status: &str, error: &str) -> Result<String> {
+    Ok(format!(
         "(() => {{ const update = () => {{
+            const saved = {saved};
             const input = document.querySelector('#server-url');
-            if (input && !input.value) input.value = {saved};
-            document.querySelector('#status').textContent = {status};
-            document.querySelector('#error').textContent = {error};
+            if (input && !input.value) input.value = saved;
+            const status = document.querySelector('#status');
+            if (status) status.textContent = {status};
+            const error = document.querySelector('#error');
+            if (error) error.textContent = {error};
+            if (!input) return;
+            const recent = {recent};
+            const existing = document.querySelector('#minarbot-recent-servers');
+            if (!recent.length) {{ if (existing) existing.remove(); return; }}
+            const box = existing || document.createElement('div');
+            if (!existing) {{
+                box.id = 'minarbot-recent-servers';
+                box.setAttribute('aria-label', 'Recent servers');
+                Object.assign(box.style, {{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    marginTop: '10px',
+                }});
+                input.insertAdjacentElement('afterend', box);
+            }}
+            while (box.firstChild) box.removeChild(box.firstChild);
+            for (const origin of recent) {{
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                const label = origin.endsWith('/') ? origin.slice(0, -1) : origin;
+                chip.textContent = label;
+                chip.title = origin;
+                chip.setAttribute('aria-label', 'Connect to ' + label);
+                Object.assign(chip.style, {{
+                    width: 'auto',
+                    maxWidth: '100%',
+                    minHeight: '44px',
+                    marginTop: '0',
+                    padding: '8px 12px',
+                    border: '1px solid rgba(128, 128, 144, 0.45)',
+                    borderRadius: '999px',
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: '13px',
+                    fontWeight: origin === saved ? '600' : '500',
+                    lineHeight: '1.2',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                }});
+                chip.addEventListener('click', () => {{
+                    input.value = origin;
+                    const form = input.form || input.closest('form');
+                    if (!form) return;
+                    const submit = form.querySelector('button[type=\"submit\"]');
+                    if (submit && submit.disabled) return;
+                    if (typeof form.requestSubmit === 'function') form.requestSubmit();
+                    else form.dispatchEvent(new Event('submit', {{ cancelable: true, bubbles: true }}));
+                }});
+                box.appendChild(chip);
+            }}
         }};
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', update, {{ once: true }});
         else update(); }})();",
-        saved = serde_json::to_string(&saved)?,
-        status = serde_json::to_string(&status)?,
-        error = serde_json::to_string(&error)?,
-    ))?;
-    Ok(())
+        saved = serde_json::to_string(saved)?,
+        recent = serde_json::to_string(recent)?,
+        status = serde_json::to_string(status)?,
+        error = serde_json::to_string(error)?,
+    ))
 }
 
 /// The bundled page's origin differs per platform (tauri://localhost, http://tauri.localhost).
@@ -142,10 +203,9 @@ fn show_server(app: &AppHandle, url: Url, generation: u64) -> Result<()> {
     if state.generation.load(Ordering::SeqCst) != generation {
         return Ok(());
     }
-    Settings {
-        server: Some(url.to_string()),
-    }
-    .save(&state.path)?;
+    let mut settings = Settings::load(&state.path);
+    settings.record_server(url.to_string());
+    settings.save(&state.path)?;
     *lock(&state.saved)? = Some(url.clone());
     *lock(&state.server)? = Some(url.clone());
     // Back from the server returns to the form; it shows no stale status then.
@@ -492,6 +552,28 @@ mod tests {
             config["app"]["security"]["capabilities"],
             serde_json::json!(["connect"])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fill_form_script_renders_recent_servers_safely() -> Result<()> {
+        let recent = vec![
+            "https://nuc.example:4317/".to_owned(),
+            "https://omarchy.example:4317/".to_owned(),
+        ];
+        let script = fill_form_script(
+            "https://nuc.example:4317/",
+            &recent,
+            "",
+            "Could not reach <server>",
+        )?;
+        assert!(script.contains("#server-url"));
+        assert!(script.contains("#minarbot-recent-servers"));
+        assert!(script.contains("document.createElement('button')"));
+        assert!(script.contains("addEventListener('click'"));
+        assert!(script.contains("https://omarchy.example:4317/"));
+        assert!(!script.contains("innerHTML"));
+        assert!(!script.contains("onclick="));
         Ok(())
     }
 }

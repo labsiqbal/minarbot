@@ -14,6 +14,7 @@ use std::time::Duration;
 
 mod access;
 mod credentials;
+mod discover;
 mod health;
 mod pairing;
 mod peer_agents;

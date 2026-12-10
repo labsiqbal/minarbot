@@ -24,6 +24,7 @@ jobs:
             . -> target
             crates/web -> target
             desktop/tauri -> target
+            mobile/tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install test tools
         run: |
@@ -45,6 +46,12 @@ jobs:
       - run: cargo xtask install-smoke target/debug
       - name: Check Tauri desktop
         working-directory: desktop/tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Check Tauri mobile
+        working-directory: mobile/tauri
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings

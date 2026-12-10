@@ -213,6 +213,11 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
          CREATE INDEX swarm_workers_turn ON swarm_workers(worker_turn);
          CREATE TABLE swarm_events( swarm_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE, seq INTEGER NOT NULL, sender TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'post', text TEXT NOT NULL, mentions_json TEXT NOT NULL DEFAULT '[]', broadcast INTEGER NOT NULL DEFAULT 0, files_json TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, PRIMARY KEY(swarm_id, seq) ) STRICT;",
     )?;
+    // Per-agent backup provider/model configuration and turn receipts (#4).
+    db.execute_batch(
+        "CREATE TABLE agent_fallback( agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}' ) STRICT;
+         CREATE TABLE agent_fallback_turns( turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '' ) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

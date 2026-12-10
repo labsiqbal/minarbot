@@ -9,6 +9,7 @@ pub(crate) mod sandbox;
 mod snapshot;
 pub(crate) mod store;
 pub use store::steers;
+pub(crate) use store::FallbackOverride;
 
 use crate::{
     data::{self, error, one, string},
@@ -378,11 +379,42 @@ pub async fn run(
     phase: &str,
     private: bool,
 ) -> Result<Option<String>> {
-    match store::run(state, turn, model, messages, phase, private).await {
+    run_with_override(state, turn, model, messages, phase, private, None).await
+}
+
+pub(crate) async fn run_with_override(
+    state: &AppState,
+    turn: &str,
+    model: &str,
+    messages: &[Value],
+    phase: &str,
+    private: bool,
+    override_target: Option<FallbackOverride>,
+) -> Result<Option<String>> {
+    match store::run_with_override(
+        state,
+        turn,
+        model,
+        messages,
+        phase,
+        private,
+        override_target.clone(),
+    )
+    .await
+    {
         // The engine lost the saved conversation before doing any work; the
         // session is forgotten, so the turn starts a new one.
         Err(failure) if failure.code == store::SESSION_MISSING => {
-            store::run(state, turn, model, messages, phase, private).await
+            store::run_with_override(
+                state,
+                turn,
+                model,
+                messages,
+                phase,
+                private,
+                override_target,
+            )
+            .await
         }
         result => result,
     }

@@ -62,7 +62,15 @@ async fn bridge(state: &AppState, operation: &str, args: Value) -> Result<Value>
     Ok(value["value"].clone())
 }
 
+#[derive(Clone, Debug)]
+pub struct FallbackOverride {
+    pub provider_instance: String,
+    pub model: String,
+    pub model_options: Value,
+}
+
 /// Runs one harness call for `turn_id` in `phase` and returns the reply.
+#[cfg(test)]
 pub async fn run(
     state: &AppState,
     turn_id: &str,
@@ -71,49 +79,89 @@ pub async fn run(
     phase: &str,
     judging: bool,
 ) -> Result<Option<String>> {
+    run_with_override(state, turn_id, model, messages, phase, judging, None).await
+}
+
+/// Runs one harness call with an optional fallback provider/model override.
+pub async fn run_with_override(
+    state: &AppState,
+    turn_id: &str,
+    model: &str,
+    messages: &[Value],
+    phase: &str,
+    judging: bool,
+    override_target: Option<FallbackOverride>,
+) -> Result<Option<String>> {
     let memory = judging && phase.starts_with("memory_");
     let mut judge_home = judging
         .then(process::ProbeHome::new)
         .transpose()
         .map_err(|_| Failure::storage())?;
     let (turn, profile, binding) = load(state, turn_id, phase, memory, &mut judge_home)?;
-    let (original_owned, worker_options, is_swarm_worker) = {
-        let db = state.database.lock().map_err(|_| Failure::storage())?;
-        if let Some(ov) = crate::swarm::worker_harness_override(&db.connection, turn_id)? {
+    let fallback_override = (!judging).then_some(override_target).flatten();
+    let is_fallback_override = fallback_override.is_some();
+    let (original_owned, override_options, override_model, is_swarm_worker) =
+        if let Some(ov) = fallback_override {
             let inst = if !ov.provider_instance.is_empty() {
                 ov.provider_instance
             } else {
                 string(&profile, "provider_instance").to_owned()
             };
-            (inst, Some(ov.model_options), true)
+            (inst, Some(ov.model_options), Some(ov.model), false)
         } else {
-            (
-                string(&profile, "provider_instance").to_owned(),
-                None,
-                false,
-            )
-        }
-    };
+            let db = state.database.lock().map_err(|_| Failure::storage())?;
+            if let Some(ov) = crate::swarm::worker_harness_override(&db.connection, turn_id)? {
+                let inst = if !ov.provider_instance.is_empty() {
+                    ov.provider_instance
+                } else {
+                    string(&profile, "provider_instance").to_owned()
+                };
+                (inst, Some(ov.model_options), None, true)
+            } else {
+                (
+                    string(&profile, "provider_instance").to_owned(),
+                    None,
+                    None,
+                    false,
+                )
+            }
+        };
     let original = original_owned.as_str();
     let (instance_id, instance, model_owned) = {
         use data::provider_instances::{
             background_target, instance_from_db, launch_config_from_db,
         };
         let db = state.database.lock().map_err(|_| Failure::storage())?;
-        let current = instance_from_db(&db.connection, original)?
-            .ok_or_else(|| error(503, "Choose a provider instance before starting this task."))?;
+        let current = instance_from_db(&db.connection, original)?.ok_or_else(|| {
+            error(
+                503,
+                if is_fallback_override {
+                    "Backup provider instance was not found."
+                } else {
+                    "Choose a provider instance before starting this task."
+                },
+            )
+        })?;
+        let target_model = override_model.as_deref().unwrap_or(model);
         let selected = if judging {
-            background_target(&db.connection, &current, model, |kind| {
+            background_target(&db.connection, &current, target_model, |kind| {
                 crate::harness::executable(state, kind)
             })?
         } else {
-            Some((original.to_owned(), model.to_owned()))
+            Some((original.to_owned(), target_model.to_owned()))
         };
         let Some((id, chosen_model)) = selected else {
             return Ok(None);
         };
         if id == original && current["enabled"] != 1 {
-            return Err(error(503, "This provider instance is disabled."));
+            return Err(error(
+                503,
+                if is_fallback_override {
+                    "Backup provider instance is disabled."
+                } else {
+                    "This provider instance is disabled."
+                },
+            ));
         }
         let instance = launch_config_from_db(state, &db.connection, &id)?;
         (id, instance, chosen_model)
@@ -135,7 +183,7 @@ pub async fn run(
         .as_ref()
         .map(|instance| instance.3.clone())
         .unwrap_or_default();
-    let model_options = if let Some(opts) = worker_options {
+    let model_options = if let Some(opts) = override_options {
         opts
     } else if instance_id == original {
         serde_json::from_str(string(&profile, "model_options")).unwrap_or_else(|_| json!({}))
@@ -187,6 +235,7 @@ pub async fn run(
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         if judging
             || is_swarm_worker
+            || is_fallback_override
             || exists(
                 &db.connection,
                 "SELECT 1 FROM dispatch_links WHERE target_turn=? AND mode='restart'",

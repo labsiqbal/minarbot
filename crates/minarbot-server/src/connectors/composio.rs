@@ -18,7 +18,7 @@ fn fields(v: &Value, names: &[&str]) -> Result<()> {
     }
     Ok(())
 }
-fn bounded(v: &Value, max: usize) -> Result<&str> {
+pub(super) fn bounded(v: &Value, max: usize) -> Result<&str> {
     v.as_str()
         .filter(|s| s.encode_utf16().count() <= max && !s.chars().any(|c| c < ' ' || c == '\u{7f}'))
         .ok_or_else(|| error(400, "Invalid connected apps field."))
@@ -29,7 +29,7 @@ fn slug(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
-fn lock(state: &AppState) -> Result<crate::db::Guard<'_>> {
+pub(super) fn lock(state: &AppState) -> Result<crate::db::Guard<'_>> {
     state.database.lock().map_err(|_| Failure::storage())
 }
 pub fn initialize(db: &Connection) -> Result<()> {
@@ -115,7 +115,7 @@ pub fn redact(v: &mut Value, key: &str) {
         _ => (),
     }
 }
-fn identity(db: &Connection, project: &str) -> Result<String> {
+pub(super) fn identity(db: &Connection, project: &str) -> Result<String> {
     let root = one(
         db,
         "SELECT user_id FROM composio_installation WHERE id=1",
@@ -204,7 +204,7 @@ async fn read(mut response: reqwest::Response, limit: usize) -> Result<Value> {
             )
         })
 }
-async fn request(
+pub(super) async fn request(
     state: &AppState,
     path: &str,
     method: reqwest::Method,
@@ -267,7 +267,7 @@ fn page(v: &Value, limit: usize) -> Result<&Vec<Value>> {
         })
         .ok_or_else(|| error(502, "Invalid Composio page."))
 }
-fn encode(s: &str) -> String {
+pub(super) fn encode(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 async fn pages(state: &AppState, path: &str) -> Result<Vec<Value>> {
@@ -303,7 +303,7 @@ async fn pages(state: &AppState, path: &str) -> Result<Vec<Value>> {
         "Composio pagination exceeds five pages or repeats.",
     ))
 }
-fn receipt(db: &Connection, id: &str, data: &Value) -> Result<Option<Value>> {
+pub(super) fn receipt(db: &Connection, id: &str, data: &Value) -> Result<Option<Value>> {
     if !uuid(id) {
         return Err(error(400, "Invalid connected apps request ID."));
     }
@@ -325,7 +325,7 @@ fn receipt(db: &Connection, id: &str, data: &Value) -> Result<Option<Value>> {
     }
     Ok(None)
 }
-fn command(
+pub(super) fn command(
     db: &Connection,
     id: &str,
     data: &Value,
@@ -704,6 +704,9 @@ pub async fn route(
             } else {
                 json!({"disconnect":target,"project":project})
             };
+            if *action == "connect" {
+                return super::composio_key::connect(state, target, project, id, &data).await;
+            }
             {
                 let guard = lock(state)?;
                 if let Some(prior) = receipt(&guard.connection, id, &data)? {
@@ -711,63 +714,7 @@ pub async fn route(
                 }
                 command(&guard.connection, id, &data, || Ok(Value::Null))?;
             }
-            let result = if *action == "connect" {
-                let saved = one(
-                    &lock(state)?.connection,
-                    "SELECT config FROM composio_auth_configs WHERE toolkit=?",
-                    [target],
-                )?;
-                let config = if let Some(saved) = saved {
-                    string(&saved, "config").to_owned()
-                } else {
-                    let info = request(
-                        state,
-                        &format!("/toolkits/{}", encode(target)),
-                        reqwest::Method::GET,
-                        None,
-                    )
-                    .await?;
-                    if !info["composio_managed_auth_schemes"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|s| s == "OAUTH2"))
-                    {
-                        return Err(error(409,"This app needs a custom authentication configuration. Managed OAuth is unavailable."));
-                    }
-                    let created=request(state,"/auth_configs",reqwest::Method::POST,Some(&json!({"toolkit":{"slug":target},"auth_config":{"type":"use_composio_managed_auth","credentials":{}}}))).await?;
-                    let config = bounded(&created["auth_config"]["id"], 160)?.to_owned();
-                    if config.is_empty() {
-                        return Err(error(
-                            502,
-                            "Composio did not return an authentication configuration.",
-                        ));
-                    }
-                    lock(state)?.connection.execute(
-                        "INSERT OR REPLACE INTO composio_auth_configs VALUES(?,?)",
-                        [target, &config.as_str()],
-                    )?;
-                    config
-                };
-                let user = identity(&lock(state)?.connection, project)?;
-                let link = request(
-                    state,
-                    "/connected_accounts/link",
-                    reqwest::Method::POST,
-                    Some(&json!({"user_id":user,"auth_config_id":config})),
-                )
-                .await?;
-                let redirect = url::Url::parse(bounded(&link["redirect_url"], 4000)?)
-                    .map_err(|_| error(502, "Composio returned an invalid connect link."))?;
-                if redirect.scheme() != "https"
-                    || !redirect.username().is_empty()
-                    || redirect.password().is_some()
-                    || !redirect
-                        .host_str()
-                        .is_some_and(|h| h == "composio.dev" || h.ends_with(".composio.dev"))
-                {
-                    return Err(error(502, "Composio returned an invalid connect link."));
-                }
-                Ok(json!({"redirect_url":redirect.as_str()}))
-            } else {
+            let result = {
                 let owned = connections(state, project)
                     .await?
                     .into_iter()

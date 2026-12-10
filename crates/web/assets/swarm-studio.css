@@ -238,6 +238,7 @@ button.swarm-accent-file:focus-visible {
 }
 .swarm-ov-tasks__glyph.is-done { color: var(--color-success); }
 .swarm-ov-tasks__glyph.is-working { color: var(--color-brand); }
+.swarm-ov-tasks__glyph.is-warn { color: var(--color-warn-text); }
 .swarm-ov-tasks__glyph.is-failed { color: var(--color-danger); }
 .swarm-ov-tasks__glyph.is-stopped { color: var(--color-text-tertiary); }
 .swarm-ov-tasks__info {
@@ -697,6 +698,7 @@ button.swarm-accent-file:focus-visible {
 }
 .swarm-ov-thread__seg.is-done { background: var(--color-success); }
 .swarm-ov-thread__seg.is-working { background: var(--color-brand); }
+.swarm-ov-thread__seg.is-warn { background: var(--color-warn); }
 .swarm-ov-thread__seg.is-danger { background: var(--color-danger); }
 .swarm-ov-thread__seg.is-pending { background: var(--color-border-primary); }
 .swarm-ov-thread__count {

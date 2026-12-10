@@ -370,6 +370,204 @@ pub(super) async fn logo(state: &AppState, toolkit: &str) -> Result<axum::respon
     logo_response(content_type, bytes)
 }
 
+fn pick_existing_auth_config(list: &Value) -> Option<String> {
+    let items = list.get("items").and_then(Value::as_array)?;
+    let valid = |item: &Value| -> Option<(u8, String)> {
+        let status = string(item, "status").to_ascii_uppercase();
+        if matches!(status.as_str(), "DISABLED" | "ARCHIVED" | "DELETED") {
+            return None;
+        }
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.encode_utf16().count() <= 160
+                    && !s.chars().any(|c| c < ' ' || c == '\u{7f}')
+            })?;
+        let managed = item["is_composio_managed"].as_bool() == Some(true)
+            || string(item, "type") == "use_composio_managed_auth";
+        let oauth = string(item, "auth_scheme").eq_ignore_ascii_case("OAUTH2");
+        let custom = string(item, "type").eq_ignore_ascii_case("custom");
+        let rank = match (managed, oauth, custom) {
+            (true, true, _) => 0,
+            (true, false, _) => 1,
+            (false, true, false) => 2,
+            (false, false, false) => 3,
+            _ => 4,
+        };
+        Some((rank, id.to_owned()))
+    };
+    items
+        .iter()
+        .filter_map(valid)
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, id)| id)
+}
+
+async fn resolve_auth_config(state: &AppState, target: &str) -> Result<String> {
+    let info = super::composio::request(
+        state,
+        &format!("/toolkits/{}", super::composio::encode(target)),
+        reqwest::Method::GET,
+        None,
+    )
+    .await?;
+    if !info["composio_managed_auth_schemes"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|s| s == "OAUTH2"))
+    {
+        return Err(error(
+            409,
+            "This app needs a custom authentication configuration. Managed OAuth is unavailable.",
+        ));
+    }
+    let body = json!({
+        "toolkit": { "slug": target },
+        "auth_config": { "type": "use_composio_managed_auth", "credentials": {} }
+    });
+    let config =
+        match super::composio::request(state, "/auth_configs", reqwest::Method::POST, Some(&body))
+            .await
+        {
+            Ok(created) => {
+                let id = created["auth_config"]["id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                match id {
+                    Some(id) => super::composio::bounded(&json!(id), 160)?.to_owned(),
+                    None => {
+                        let list = super::composio::request(
+                            state,
+                            &format!(
+                                "/auth_configs?toolkit_slug={}",
+                                super::composio::encode(target)
+                            ),
+                            reqwest::Method::GET,
+                            None,
+                        )
+                        .await?;
+                        pick_existing_auth_config(&list).ok_or_else(|| {
+                            error(
+                                502,
+                                "Composio did not return an authentication configuration.",
+                            )
+                        })?
+                    }
+                }
+            }
+            Err(post_err) => {
+                let existing = super::composio::request(
+                    state,
+                    &format!(
+                        "/auth_configs?toolkit_slug={}",
+                        super::composio::encode(target)
+                    ),
+                    reqwest::Method::GET,
+                    None,
+                )
+                .await
+                .ok()
+                .and_then(|list| pick_existing_auth_config(&list));
+                match existing {
+                    Some(id) => id,
+                    None => return Err(post_err),
+                }
+            }
+        };
+    super::composio::lock(state)?.connection.execute(
+        "INSERT OR REPLACE INTO composio_auth_configs VALUES(?,?)",
+        [target, config.as_str()],
+    )?;
+    Ok(config)
+}
+
+fn validate_redirect_url(raw: &Value) -> Result<String> {
+    let text = super::composio::bounded(raw, 4000)?;
+    let redirect = url::Url::parse(text)
+        .map_err(|_| error(502, "Composio returned an invalid connect link."))?;
+    if redirect.scheme() != "https"
+        || !redirect.username().is_empty()
+        || redirect.password().is_some()
+        || !redirect
+            .host_str()
+            .is_some_and(|h| h == "composio.dev" || h.ends_with(".composio.dev"))
+    {
+        return Err(error(502, "Composio returned an invalid connect link."));
+    }
+    Ok(redirect.to_string())
+}
+
+pub(super) async fn connect(
+    state: &AppState,
+    target: &str,
+    project: &str,
+    id: &str,
+    data: &Value,
+) -> Result<Value> {
+    let saved = {
+        let guard = super::composio::lock(state)?;
+        if let Some(prior) = super::composio::receipt(&guard.connection, id, data)? {
+            return Ok(prior);
+        }
+        one(
+            &guard.connection,
+            "SELECT config FROM composio_auth_configs WHERE toolkit=?",
+            [target],
+        )?
+        .map(|row| string(&row, "config").to_owned())
+    };
+    let (had_cached, mut config) = match saved {
+        Some(cached) => (true, cached),
+        None => (false, resolve_auth_config(state, target).await?),
+    };
+    let user = {
+        let guard = super::composio::lock(state)?;
+        let user = super::composio::identity(&guard.connection, project)?;
+        super::composio::command(&guard.connection, id, data, || Ok(Value::Null))?;
+        user
+    };
+    let link = match super::composio::request(
+        state,
+        "/connected_accounts/link",
+        reqwest::Method::POST,
+        Some(&json!({"user_id": user, "auth_config_id": config})),
+    )
+    .await
+    {
+        Ok(link) => link,
+        Err(first_err) if had_cached => {
+            super::composio::lock(state)?.connection.execute(
+                "DELETE FROM composio_auth_configs WHERE toolkit=?",
+                [target],
+            )?;
+            let refreshed = resolve_auth_config(state, target).await?;
+            if refreshed == config {
+                return Err(first_err);
+            }
+            config = refreshed;
+            super::composio::request(
+                state,
+                "/connected_accounts/link",
+                reqwest::Method::POST,
+                Some(&json!({"user_id": user, "auth_config_id": config})),
+            )
+            .await?
+        }
+        Err(err) => return Err(err),
+    };
+    let redirect = validate_redirect_url(&link["redirect_url"])?;
+    let result = json!({ "redirect_url": redirect });
+    super::composio::lock(state)?.connection.execute(
+        "UPDATE composio_commands SET result=? WHERE id=?",
+        rusqlite::params![result.to_string(), id],
+    )?;
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +621,35 @@ mod tests {
         ));
         assert!(!valid_logo_svg(b"<svg onload=\"alert(1)\"></svg>"));
         assert!(!valid_logo_svg(b"<svg><image onerror=\"alert(1)\"/></svg>"));
+    }
+
+    #[test]
+    fn picks_managed_oauth_auth_config_over_custom_or_disabled() {
+        let list = json!({
+            "items": [
+                { "id": "ac_disabled", "status": "DISABLED", "is_composio_managed": true, "auth_scheme": "OAUTH2" },
+                { "id": "ac_custom", "status": "ENABLED", "type": "custom", "is_composio_managed": false, "auth_scheme": "OAUTH2" },
+                { "id": "ac_managed", "status": "ENABLED", "is_composio_managed": true, "auth_scheme": "OAUTH2" }
+            ]
+        });
+        assert_eq!(
+            pick_existing_auth_config(&list).as_deref(),
+            Some("ac_managed")
+        );
+        assert!(pick_existing_auth_config(&json!({"items": []})).is_none());
+    }
+
+    #[test]
+    fn validates_composio_redirect_hosts_and_rejects_userinfo_or_http() -> Result<()> {
+        assert_eq!(
+            validate_redirect_url(&json!("https://connect.composio.dev/link/abc"))?,
+            "https://connect.composio.dev/link/abc"
+        );
+        assert!(validate_redirect_url(&json!("http://connect.composio.dev/link/abc")).is_err());
+        assert!(
+            validate_redirect_url(&json!("https://user@connect.composio.dev/link/abc")).is_err()
+        );
+        assert!(validate_redirect_url(&json!("https://evil.example/link/abc")).is_err());
+        Ok(())
     }
 }

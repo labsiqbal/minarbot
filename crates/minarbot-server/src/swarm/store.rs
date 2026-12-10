@@ -285,9 +285,10 @@ pub(crate) fn append_event(
     } else if kind == "done"
         || (!matches!(kind, "assign" | "brief" | "spawn") && has_done_marker(text))
     {
+        let next_state = run_state_from_workers(db, swarm_id);
         db.execute(
-            "UPDATE swarm_runs SET state='done',updated_at=? WHERE id=?",
-            params![now, swarm_id],
+            "UPDATE swarm_runs SET state=?,updated_at=? WHERE id=?",
+            params![next_state, now, swarm_id],
         )?;
     }
     db.execute(
@@ -558,6 +559,65 @@ pub(crate) fn is_worker_turn_in_db(db: &Connection, turn_id: &str) -> Result<boo
     )
 }
 
+pub(crate) fn is_blocked_report(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower.contains("[blocked]") {
+        return true;
+    }
+    lower.lines().any(|line| {
+        let trimmed = line.trim_start();
+        [
+            "blocked:",
+            "blocked —",
+            "blocked -",
+            "status: blocked",
+            "review blocked",
+            "task blocked",
+            "cannot proceed:",
+        ]
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    })
+}
+
+pub(crate) fn aggregate_run_state(
+    done: usize,
+    failed: usize,
+    blocked: usize,
+    stopped: usize,
+) -> &'static str {
+    if done == 0 && failed > 0 {
+        "failed"
+    } else if done == 0 && blocked > 0 {
+        "blocked"
+    } else if failed > 0 || blocked > 0 || stopped > 0 {
+        "partial"
+    } else {
+        "done"
+    }
+}
+
+pub(crate) fn run_state_from_workers(db: &Connection, swarm_id: &str) -> &'static str {
+    let count = |state: &str| -> usize {
+        db.query_row(
+            "SELECT count(*) FROM swarm_workers WHERE swarm_id=? AND state=?",
+            params![swarm_id, state],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        .max(0) as usize
+    };
+    aggregate_run_state(
+        count("done"),
+        count("failed"),
+        count("blocked"),
+        count("stopped"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +722,26 @@ mod tests {
             })?;
         assert_eq!(state, "done");
         Ok(())
+    }
+
+    #[test]
+    fn classifies_blocked_reports_and_aggregates_honest_run_states() {
+        assert!(is_blocked_report(
+            "Review blocked — outside the bound workspace. No counts produced."
+        ));
+        assert!(is_blocked_report(
+            "@coordinator [blocked] Missing DB migration"
+        ));
+        assert!(!is_blocked_report(
+            "Fixed the blocked popup button cleanly."
+        ));
+        assert!(!is_blocked_report("All 4 checks passed."));
+
+        assert_eq!(aggregate_run_state(4, 0, 0, 0), "done");
+        assert_eq!(aggregate_run_state(0, 4, 0, 0), "failed");
+        assert_eq!(aggregate_run_state(0, 0, 4, 0), "blocked");
+        assert_eq!(aggregate_run_state(2, 1, 0, 0), "partial");
+        assert_eq!(aggregate_run_state(3, 0, 1, 0), "partial");
+        assert_eq!(aggregate_run_state(2, 0, 0, 1), "partial");
     }
 }

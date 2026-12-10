@@ -171,8 +171,8 @@ impl Journal {
                 return;
             }
         };
-        self.pending.set(Some(command.clone()));
         self.busy.set(true);
+        self.pending.set(Some(command.clone()));
         self.error.set(String::new());
         let storage_key = self.key.get_value();
         let path = self.endpoint(&command.path);
@@ -190,13 +190,15 @@ impl Journal {
                 }
                 Ok(value)
             });
+            if settled.is_ok() {
+                let _ = self.pending.try_set(None);
+            }
             if self.busy.try_set(false).is_some() {
                 finish(None);
                 return;
             }
             match settled {
                 Ok(result) => {
-                    self.pending.set(None);
                     finish(Some(result));
                 }
                 Err(message) => {

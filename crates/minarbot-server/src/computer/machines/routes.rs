@@ -47,6 +47,22 @@ pub(in crate::computer) async fn handle_route(
     if request.uri().query().is_some() {
         return Err(error(400, "Machine routes do not accept query parameters."));
     }
+    if path == "/api/machines/discover" {
+        if method != Method::GET {
+            return Err(error(405, "Method not allowed."));
+        }
+        if route.is_some() || auth.is_some() {
+            return Err(error(
+                403,
+                "Discovery requires the local owner in Minarbot.",
+            ));
+        }
+        crate::files::origin(s, &request)?;
+        return Ok(crate::json_response(
+            200,
+            super::discover::discover(s).await?,
+        ));
+    }
     if method == Method::GET {
         let value = match path.as_str() {
             "/api/environment" => route_environment(s, route, requested)?,

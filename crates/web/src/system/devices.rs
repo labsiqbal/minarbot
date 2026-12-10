@@ -146,8 +146,17 @@ pub fn panel() -> impl IntoView {
                 <Switch label=SIGN_IN checked=Signal::derive(move || settings.with(|value| value.as_ref().is_some_and(|value| value.required)))
                   disabled=Signal::derive(move || busy.get() || !query.fresh.get() || settings.with(|value| value.as_ref().is_none_or(|value| !value.can_require))) on_change=toggle />
               }) /></Card>
+            <Show when=move || settings.with(|value| value.as_ref().is_some_and(|value| value.pairing_url.is_some() && !value.required))>
+              <Alert tone="warn" actions=content(move || view! {
+                <Show when=move || settings.with(|value| value.as_ref().is_some_and(|value| value.can_require))>
+                  <Button label=text("Require sign-in") size="sm" disabled=busy on_click=move || toggle(true) />
+                </Show>
+              })>"Remote browsers on your network can open Minarbot without pairing until Remote sign-in required is turned on."</Alert>
+            </Show>
             <Show when=move || settings.with(|value| value.as_ref().is_some_and(|value| value.pairing_url.is_none()))>
-              <Alert>"Set up an HTTPS address to pair a device."</Alert>
+              <Alert actions=content(move || view! {
+                <a class="k-link" href="/settings/machines">"Set up in Linked devices"</a>
+              })>"Set up an HTTPS address to pair a device."</Alert>
             </Show>
           </Show>
         </Section>
