@@ -272,7 +272,7 @@ pub(super) fn panel(
     });
     view! {
         <div class="right-panel__body k-stack">
-            {move || active.get().map(|file| inline(file, close))}
+            {move || active.get().map(|file| inline(chat, file, close))}
             <div class="k-stack" hidden=move || active.with(Option::is_some)>
                 <div class="k-stack" hidden=move || !has_preview() && !git.with(|value| {
                     value.as_ref().and_then(|value| value.as_ref().ok()).is_some_and(|value| value.is_repo)
@@ -822,7 +822,7 @@ pub(super) fn artifacts(chat: Chat, context: Context) -> impl IntoView {
         }))}
         {move || match current.get() {
             Some((_, name, path, Some(_))) => view! { <iframe class="right-panel__preview" title=format!("Visual preview {name}") sandbox="" referrerpolicy="no-referrer" src=path></iframe> }.into_any(),
-            Some((_, name, path, None)) => html_preview(path, name).into_any(),
+            Some((_, name, path, None)) => html_preview(Some(chat), path, name).into_any(),
             None => empty("No HTML artifacts yet").into_any(),
         }}
     </div> }

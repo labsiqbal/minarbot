@@ -20,7 +20,7 @@ pub(super) fn is_html(name: &str) -> bool {
     name.ends_with(".html") || name.ends_with(".htm")
 }
 
-pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
+pub(super) fn inline(chat: Chat, file: Preview, close: Callback<()>) -> impl IntoView {
     let path = StoredValue::new(file.path.clone());
     let title = NodeRef::<leptos::html::Span>::new();
     request_animation_frame(move || {
@@ -77,7 +77,7 @@ pub(super) fn inline(file: Preview, close: Callback<()>) -> impl IntoView {
                 (move || match preview.get() {
                     Err(error) => retry(error, refresh).into_any(),
                     Ok(meta) if meta.image => image_preview(path.get_value(), meta.name).into_any(),
-                    Ok(meta) if is_html(&meta.name) => html_preview(path.get_value(), meta.name).into_any(),
+                    Ok(meta) if is_html(&meta.name) => html_preview(Some(chat), path.get_value(), meta.name).into_any(),
                     Ok(meta) => text_preview(path.get_value(), meta.name, false).into_any(),
                 }).into_any()
             }}
@@ -108,11 +108,22 @@ enum HtmlViewMode {
     Source,
 }
 
-pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
+fn workspace_rel_path(file_url: &str) -> Option<String> {
+    let query = file_url.split_once('?')?.1;
+    let params = web_sys::UrlSearchParams::new_with_str(query).ok()?;
+    params.get("path").filter(|p| !p.trim().is_empty())
+}
+
+pub(super) fn html_preview(chat: Option<Chat>, path: String, name: String) -> impl IntoView {
     let data = RwSignal::new(None::<Result<Value, String>>);
     let refresh = RwSignal::new(0_u32);
     let mode = RwSignal::new(HtmlViewMode::Preview);
+    let opening_browser = RwSignal::new(false);
+    let browser_error = RwSignal::new(String::new());
     let is_workspace = path.contains("/workspace/file?");
+    let open_target = chat
+        .filter(|c| is_workspace && c.machine().is_none())
+        .and_then(|c| workspace_rel_path(&path).map(|rel| (c, rel)));
     let html_check = url(&path, &[("preview", "html")]);
     let interactive_check = url(&path, &[("preview", "interactive_meta")]);
     let sanitized_render = url(&path, &[("preview", "render")]);
@@ -133,6 +144,7 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
         data,
     );
     let label = format!("Preview {name}");
+    let icons = use_context::<Icons>().unwrap_or_default();
     view! {
         <div class="k-stack bs-root right-panel__html-host">
             <div class="right-panel__html-toolbar">
@@ -155,6 +167,54 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                         aria-pressed=move || (mode.get() == HtmlViewMode::Source).to_string()
                         on:click=move |_| mode.set(HtmlViewMode::Source)>"Source"</button>
                 </div>
+                {open_target.map(|(chat, rel_path)| {
+                    let globe = icons.globe.clone();
+                    view! {
+                        <button
+                            type="button"
+                            class="k-btn k-btn--sm k-btn--primary"
+                            title="Serve locally and open in Browser panel (supports Three.js, CDN & ES modules)"
+                            disabled=move || opening_browser.get()
+                            on:click=move |_| {
+                                if opening_browser.get_untracked() {
+                                    return;
+                                }
+                                opening_browser.set(true);
+                                browser_error.set(String::new());
+                                let endpoint = format!("{}/panel/workspace/open-browser", chat.base());
+                                let body = json!({ "path": rel_path });
+                                let title = file_name.get_value();
+                                leptos::task::spawn_local(async move {
+                                    let res = crate::api::post::<Value>(&endpoint, &body).await;
+                                    let _ = opening_browser.try_set(false);
+                                    match res {
+                                        Ok(val) => {
+                                            if let Some(live_url) = val["url"].as_str().filter(|s| !s.is_empty()) {
+                                                let _ = results::open(
+                                                    chat,
+                                                    results::ResultTarget {
+                                                        view: results::Kind::Url,
+                                                        path: live_url.to_owned(),
+                                                        name: title,
+                                                        agent: None,
+                                                    },
+                                                );
+                                            } else {
+                                                let _ = browser_error.try_set("Preview server returned no URL.".into());
+                                            }
+                                        }
+                                        Err(msg) => {
+                                            let _ = browser_error.try_set(msg);
+                                        }
+                                    }
+                                });
+                            }
+                        >
+                            <span class="appearance-icon" inner_html=globe></span>
+                            <span>{move || if opening_browser.get() { "Opening..." } else { "Open in Browser" }}</span>
+                        </button>
+                    }
+                })}
                 <button
                     type="button"
                     class="k-btn k-btn--sm k-btn--ghost right-panel__html-reload"
@@ -171,6 +231,12 @@ pub(super) fn html_preview(path: String, name: String) -> impl IntoView {
                     <span>"Reload"</span>
                 </button>
             </div>
+            {move || {
+                let err = browser_error.get();
+                (!err.is_empty()).then(|| view! {
+                    <div class="k-alert is-error" role="alert">{err}</div>
+                })
+            }}
             <section class="k-stack right-panel__html-stage" aria-label=label>
                 {move || match mode.get() {
                     HtmlViewMode::Source => {

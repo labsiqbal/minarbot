@@ -2,6 +2,7 @@ pub(crate) mod attachments;
 mod backup;
 pub(crate) mod components;
 pub(crate) mod git;
+pub(crate) mod live_preview;
 mod panel;
 pub(crate) mod preview;
 pub(crate) mod rich_html;
@@ -230,6 +231,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agents/{id}/panel/workspace/entries", any(entry))
         .route("/api/agents/{id}/panel/workspace/file", any(entry))
         .route("/api/agents/{id}/panel/workspace/download", any(entry))
+        .route("/api/agents/{id}/panel/workspace/open-browser", any(entry))
         .route("/api/agents/{id}/panel/git", any(entry))
         .route("/api/agents/{id}/panel/git/diff", any(entry))
         .route("/api/agents/{id}/panel/sites/{site}", any(entry))
@@ -239,6 +241,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/{id}/panel/workspace/entries", any(entry))
         .route("/api/threads/{id}/panel/workspace/file", any(entry))
         .route("/api/threads/{id}/panel/workspace/download", any(entry))
+        .route("/api/threads/{id}/panel/workspace/open-browser", any(entry))
         .route("/api/threads/{id}/panel/git", any(entry))
         .route("/api/threads/{id}/panel/git/diff", any(entry))
         .route("/api/threads/{id}/panel/sites/{site}", any(entry))
@@ -248,6 +251,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/channels/{id}/panel/workspace/entries", any(entry))
         .route("/api/channels/{id}/panel/workspace/file", any(entry))
         .route("/api/channels/{id}/panel/workspace/download", any(entry))
+        .route(
+            "/api/channels/{id}/panel/workspace/open-browser",
+            any(entry),
+        )
         .route("/api/channels/{id}/panel/git", any(entry))
         .route("/api/channels/{id}/panel/git/diff", any(entry))
         .route("/api/channels/{id}/panel/sites/{site}", any(entry))
