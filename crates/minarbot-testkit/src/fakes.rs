@@ -19,8 +19,10 @@ pub enum Fake {
     Codex,
     /// Claude Code `--input-format stream-json` peer with scripted turns.
     Claude,
-    /// Antigravity `agy acp` JSON-RPC peer with scripted turns.
+    /// Antigravity / OpenCode / Qwen ACP JSON-RPC peer with scripted turns.
     Antigravity,
+    /// Pi `--mode rpc` JSON-lines peer with scripted turns.
+    Pi,
     /// Codex `app-server` peer that asks an OpenAI-compatible model.
     Gateway,
     /// Owner SSH client, host-key handling and local/reverse forwarding.
@@ -35,18 +37,20 @@ impl Fake {
             Self::Codex => "fake-codex",
             Self::Claude => "fake-claude",
             Self::Antigravity => "fake-antigravity",
+            Self::Pi => "fake-pi",
             Self::Gateway => "fake-gateway",
             Self::Ssh => "fake-ssh",
             Self::Tailscale => "fake-tailscale",
         }
     }
 
-    /// Native peer for a harness runtime name (`codex`, `claude`, or `antigravity`).
+    /// Native peer for a harness runtime name.
     pub fn native(runtime: &str) -> Result<Self> {
         match runtime {
             "codex" => Ok(Self::Codex),
             "claude" => Ok(Self::Claude),
-            "antigravity" => Ok(Self::Antigravity),
+            "antigravity" | "opencode" | "qwen" => Ok(Self::Antigravity),
+            "pi" => Ok(Self::Pi),
             other => Err(format!("no native fake peer for runtime {other}").into()),
         }
     }

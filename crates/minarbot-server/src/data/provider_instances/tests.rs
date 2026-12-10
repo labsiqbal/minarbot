@@ -1,4 +1,6 @@
 use super::*;
+use rusqlite::OptionalExtension;
+use std::fs;
 
 #[test]
 fn secret_environment_is_redacted() -> Result<()> {

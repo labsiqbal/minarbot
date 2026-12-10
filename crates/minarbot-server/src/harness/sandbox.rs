@@ -100,6 +100,13 @@ pub fn prepare_home(
             .map_err(|_| Failure::storage())?;
     }
 
+    let host_home = existing_env
+        .get("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+        .filter(|p| p.is_absolute());
+
     match runtime {
         "codex" => {
             let source_home = existing_env
@@ -125,10 +132,7 @@ pub fn prepare_home(
             .iter()
             .map(|cmd| format!("prefix_rule(pattern={}, decision=\"prompt\")", json!([cmd])))
             .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
+            .join("\n");
             write_private(&codex.join("rules/default.rules"), rules.as_bytes())?;
             environment.insert("CODEX_HOME".into(), codex.to_string_lossy().into_owned());
         }
@@ -150,6 +154,101 @@ pub fn prepare_home(
             environment.insert(
                 "CLAUDE_CONFIG_DIR".into(),
                 claude.to_string_lossy().into_owned(),
+            );
+        }
+        "pi" => {
+            let source_dir = existing_env
+                .get("PI_CODING_AGENT_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("PI_CODING_AGENT_DIR")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| host_home.as_ref().map(|h| h.join(".pi/agent")));
+            let pi_dir = path.join(".pi/agent");
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&pi_dir)
+                .map_err(|_| Failure::storage())?;
+            if let Some(src) = source_dir {
+                copy_credential_if_present(&src.join("auth.json"), &pi_dir.join("auth.json"))?;
+                copy_credential_if_present(&src.join("models.json"), &pi_dir.join("models.json"))?;
+            }
+            environment.insert(
+                "PI_CODING_AGENT_DIR".into(),
+                pi_dir.to_string_lossy().into_owned(),
+            );
+        }
+        "opencode" => {
+            let share_dir = path.join(".local/share/opencode");
+            let config_dir = path.join(".config/opencode");
+            for dir in [&share_dir, &config_dir] {
+                DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)
+                    .map_err(|_| Failure::storage())?;
+            }
+            if let Some(h) = &host_home {
+                copy_credential_if_present(
+                    &h.join(".local/share/opencode/auth.json"),
+                    &share_dir.join("auth.json"),
+                )?;
+            }
+            let source_cfg = existing_env
+                .get("OPENCODE_CONFIG_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("OPENCODE_CONFIG_DIR")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| host_home.as_ref().map(|h| h.join(".config/opencode")));
+            if let Some(src) = source_cfg {
+                copy_credential_if_present(
+                    &src.join("opencode.json"),
+                    &config_dir.join("opencode.json"),
+                )?;
+            }
+            environment.insert(
+                "OPENCODE_CONFIG_DIR".into(),
+                config_dir.to_string_lossy().into_owned(),
+            );
+        }
+        "qwen" => {
+            let source_dir = existing_env
+                .get("QWEN_CODE_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("QWEN_CODE_HOME")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| host_home.as_ref().map(|h| h.join(".qwen")));
+            let qwen_dir = path.join(".qwen");
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&qwen_dir)
+                .map_err(|_| Failure::storage())?;
+            if let Some(src) = source_dir {
+                copy_credential_if_present(
+                    &src.join("oauth_creds.json"),
+                    &qwen_dir.join("oauth_creds.json"),
+                )?;
+                copy_credential_if_present(
+                    &src.join("settings.json"),
+                    &qwen_dir.join("settings.json"),
+                )?;
+            }
+            environment.insert(
+                "QWEN_CODE_HOME".into(),
+                qwen_dir.to_string_lossy().into_owned(),
             );
         }
         _ => {}
@@ -252,7 +351,16 @@ fn build_wrap_args(
         if home.is_dir() {
             let h = home.to_str()?;
             args.extend(["--tmpfs".into(), h.into()]);
-            for tool_rel in [".cargo/bin", ".rustup", ".local/share/mise", ".local/bin"] {
+            for tool_rel in [
+                ".cargo/bin",
+                ".rustup",
+                ".local/share/mise",
+                ".local/bin",
+                ".opencode/bin",
+                ".bun",
+                ".npm-global",
+                ".volta",
+            ] {
                 let candidate = home.join(tool_rel);
                 if candidate.exists() {
                     if let Some(c) = candidate.to_str() {
@@ -362,6 +470,50 @@ mod tests {
         assert!(new_codex.starts_with(&isolated.path));
         assert!(new_codex.join("auth.json").is_file());
         assert!(!new_codex.join("AGENTS.md").exists());
+
+        // Pi, OpenCode, and Qwen Code isolate credentials without copying personal prompts.
+        let owner_home = temp.join("owner-home");
+        let owner_pi = owner_home.join(".pi/agent");
+        let owner_oc_share = owner_home.join(".local/share/opencode");
+        let owner_oc_cfg = owner_home.join(".config/opencode");
+        let owner_qwen = owner_home.join(".qwen");
+        for dir in [&owner_pi, &owner_oc_share, &owner_oc_cfg, &owner_qwen] {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(owner_pi.join("auth.json"), "{}")?;
+        fs::write(owner_pi.join("models.json"), "{}")?;
+        fs::write(owner_pi.join("AGENTS.md"), "secret")?;
+        fs::write(owner_oc_share.join("auth.json"), "{}")?;
+        fs::write(owner_oc_cfg.join("opencode.json"), "{}")?;
+        fs::write(owner_oc_cfg.join("AGENTS.md"), "secret")?;
+        fs::write(owner_qwen.join("oauth_creds.json"), "{}")?;
+        fs::write(owner_qwen.join("settings.json"), "{}")?;
+        fs::write(owner_qwen.join("QWEN.md"), "secret")?;
+
+        let mut host_env = HashMap::new();
+        host_env.insert("HOME".into(), owner_home.to_string_lossy().into_owned());
+
+        let pi_iso =
+            prepare_home(&homes_root, "pi", &host_env, "fp-pi".into()).map_err(|e| e.message)?;
+        assert!(pi_iso.path.join(".pi/agent/auth.json").is_file());
+        assert!(pi_iso.path.join(".pi/agent/models.json").is_file());
+        assert!(!pi_iso.path.join(".pi/agent/AGENTS.md").exists());
+
+        let oc_iso = prepare_home(&homes_root, "opencode", &host_env, "fp-oc".into())
+            .map_err(|e| e.message)?;
+        assert!(oc_iso
+            .path
+            .join(".local/share/opencode/auth.json")
+            .is_file());
+        assert!(oc_iso.path.join(".config/opencode/opencode.json").is_file());
+        assert!(!oc_iso.path.join(".config/opencode/AGENTS.md").exists());
+
+        let qw_iso =
+            prepare_home(&homes_root, "qwen", &host_env, "fp-qw".into()).map_err(|e| e.message)?;
+        assert!(qw_iso.path.join(".qwen/oauth_creds.json").is_file());
+        assert!(qw_iso.path.join(".qwen/settings.json").is_file());
+        assert!(!qw_iso.path.join(".qwen/QWEN.md").exists());
+
         let _ = fs::remove_dir_all(&temp);
         Ok(())
     }

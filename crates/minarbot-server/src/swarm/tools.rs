@@ -202,7 +202,7 @@ pub(crate) fn adjust_offered_specs(
     if turn["profile_setup"] == 1 || agent == crate::mcp::guide::ID {
         return Ok(());
     }
-    let enabled = agents::swarm::is_enabled(db, agent)? || is_swarm_prompt(string(turn, "text"));
+    let enabled = agents::swarm::is_enabled(db, agent)?;
     if enabled {
         push_unique(
             specs,

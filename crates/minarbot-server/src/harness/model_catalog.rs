@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use tokio::time::timeout;
 
+mod scanners;
+
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PAGES: usize = 20;
 const MAX_MODELS: usize = 10_000;
@@ -26,6 +28,8 @@ pub(crate) struct Model {
     preferred: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<Value>,
 }
 
 impl Model {
@@ -39,7 +43,13 @@ impl Model {
             label: label.into(),
             preferred: preferred.then_some(true),
             group: None,
+            options: None,
         }
+    }
+
+    pub(crate) fn with_options(mut self, options: Value) -> Self {
+        self.options = Some(options);
+        self
     }
 }
 
@@ -91,43 +101,83 @@ pub(crate) async fn models_for_instance(
     });
     let scratch = ProbeHome::new().map_err(|_| launch_error(&runtime))?;
     let mut env = state.config.harness.environment.clone();
+    for key in [
+        "PI_CODING_AGENT_DIR",
+        "OPENCODE_CONFIG_DIR",
+        "QWEN_CODE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+    ] {
+        if !env.contains_key(key) {
+            if let Ok(value) = std::env::var(key) {
+                if !value.is_empty() {
+                    env.insert(key.into(), value);
+                }
+            }
+        }
+    }
     env.extend(configured_environment);
     env.insert("TMPDIR".into(), scratch.0.to_string_lossy().into_owned());
     mise_environment(&executable, &mut env);
-    let catalog = if matches!(runtime.as_str(), "codex" | "claude") {
-        let mut launch_args = if configured_args.is_empty() {
-            args(&runtime)
-        } else {
-            configured_args
-        };
-        if launch_args.is_empty() {
-            launch_args = args(&runtime);
+    let hydrated_path = super::path(state);
+    let catalog = match runtime.as_str() {
+        "codex" | "claude" => {
+            let mut launch_args = if configured_args.is_empty() {
+                args(&runtime)
+            } else {
+                configured_args
+            };
+            if launch_args.is_empty() {
+                launch_args = args(&runtime);
+            }
+            let process = Process::launch(&executable, &launch_args, &scratch.0, &env)
+                .map_err(|_| launch_error(&runtime))?;
+            probe_process(process, &runtime, PROBE_TIMEOUT).await?
         }
-        let process = Process::launch(&executable, &launch_args, &scratch.0, &env)
-            .map_err(|_| launch_error(&runtime))?;
-        probe_process(process, &runtime, PROBE_TIMEOUT).await?
-    } else {
-        let launch_args = if configured_args.is_empty() {
-            store::acp_args()
-        } else {
-            configured_args
-        };
-        let process = Process::launch(&executable, &launch_args, &scratch.0, &env)
-            .map_err(|_| launch_error(&runtime))?;
-        timeout(
-            Duration::from_secs(20),
-            acp_models(process, account, &scratch.0),
-        )
-        .await
-        .map_err(|_| {
-            error(
-                502,
-                format!(
-                    "{} model discovery timed out. Check the engine and try again.",
-                    super::label(&runtime)
-                ),
+        "pi" => scanners::pi_models(&executable, &configured_args, &scratch.0, &env).await?,
+        "opencode" => {
+            scanners::opencode_models(
+                &executable,
+                &configured_args,
+                &scratch.0,
+                &env,
+                &hydrated_path,
             )
-        })??
+            .await?
+        }
+        "qwen" => {
+            scanners::qwen_models(
+                &executable,
+                &configured_args,
+                &scratch.0,
+                &env,
+                &hydrated_path,
+            )
+            .await?
+        }
+        _ => {
+            let launch_args = if configured_args.is_empty() {
+                store::acp_args()
+            } else {
+                configured_args
+            };
+            let process = Process::launch(&executable, &launch_args, &scratch.0, &env)
+                .map_err(|_| launch_error(&runtime))?;
+            timeout(
+                Duration::from_secs(20),
+                acp_models(process, account, &scratch.0),
+            )
+            .await
+            .map_err(|_| {
+                error(
+                    502,
+                    format!(
+                        "{} model discovery timed out. Check the engine and try again.",
+                        super::label(&runtime)
+                    ),
+                )
+            })??
+        }
     };
     let mut result = response(catalog);
     // A catalog that echoes an instance secret (for example the provider key
@@ -145,6 +195,9 @@ pub(crate) async fn models_for_instance(
     }
     if let Some(models) = result["catalog"].as_array_mut() {
         for model in models {
+            if model.get("options").is_some() {
+                continue;
+            }
             model["options"] = match runtime.as_str() {
                 "codex" => json!([
                     {"id":"reasoningEffort","type":"string","values":["minimal","low","medium","high","xhigh"]},

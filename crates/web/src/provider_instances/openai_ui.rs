@@ -273,7 +273,9 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
     let eligible = Signal::derive(move || {
         providers.with(|list| {
             list.iter()
-                .filter(|p| p.enabled && p.kind != "antigravity")
+                .filter(|p| {
+                    p.enabled && matches!(p.kind.as_str(), "codex" | "claude" | "openai-compatible")
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         })

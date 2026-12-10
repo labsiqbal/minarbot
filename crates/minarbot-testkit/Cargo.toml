@@ -42,5 +42,9 @@ path = "src/bin/fake-gateway.rs"
 name = "fake-antigravity"
 path = "src/bin/fake-antigravity.rs"
 
+[[bin]]
+name = "fake-pi"
+path = "src/bin/fake-pi.rs"
+
 [lints]
 workspace = true

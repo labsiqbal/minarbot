@@ -139,6 +139,9 @@
     }
   ],
   "licenseSha256": "935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43",
+  "localFiles": {
+    "app/third-party/pi-harness-extension.mjs": "c0235498d40833a45c997104644be6af267cbe36bb6b1b0e06a93c9b7446a253"
+  },
   "typeSubstitutions": {
     "HttpServerRequest.HttpServerRequest": "LinkRequest with originalUrl and lowercase scalar headers",
     "RelayManagedEndpointOrigin": "ManagedEndpointOrigin with localHttpHost and localHttpPort",
@@ -2461,6 +2464,19 @@
       "dependencies": [],
       "adaptation": "Rust protocol and access-control translation from existing Minarbot TypeScript adaptation; no upstream runtime dependency.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs"
+    },
+    {
+      "sourcePath": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+      "sourceRevision": "0af2d21647416e3092347d4be82af6cfa6fa6b2d",
+      "sourceSha256": "82e6cf6f9f0efce76c87edea0829a5f035daade383a06970be131cd28bc53e67",
+      "license": "MIT",
+      "notice": "app/third-party/NOTICE",
+      "dependencies": [],
+      "adaptation": "Embeds existing MIT-adapted Minarbot Pi permission and MCP extension in disposable runtime directory.",
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sb_rust_harness.rs",
+      "localPaths": [
+        "app/third-party/pi-harness-extension.mjs"
+      ]
     },
     {
       "sourcePath": "packages/effect-codex-app-server/src/protocol.ts",

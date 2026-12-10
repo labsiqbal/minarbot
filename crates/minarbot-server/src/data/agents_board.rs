@@ -208,6 +208,9 @@ impl<'a> Ctx<'a> {
             "claude" => "Claude Code",
             "codex" => "Codex",
             "antigravity" => "Antigravity",
+            "pi" => "Pi",
+            "opencode" => "OpenCode",
+            "qwen" => "Qwen Code",
             "openai-compatible" => "OpenAI API",
             other => crate::harness::label(other),
         };

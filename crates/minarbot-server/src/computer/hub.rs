@@ -308,7 +308,7 @@ pub fn policy_digest(state: &AppState, agent: &str) -> Result<String> {
 fn status(state: &AppState) -> Result<Value> {
     let i = identity(state)?.unwrap_or(Value::Null);
     let hub = state.computer.hub.lock()?;
-    let mut v = json!({"enrolled":i["account_id"].is_string(),"connected":hub.principal.is_some()&&hub.reconciled,"supportedRuntimes":["api"],"unsupportedRuntimes":{"codex":"native_effect_fencing_unavailable","claude":"native_effect_fencing_unavailable","antigravity":"native_effect_fencing_unavailable"},"pendingWithdrawals":db(state,|db|Ok(db.query_row("SELECT count(*) FROM hub_link_withdrawals",[],|r|r.get::<_,i64>(0))?))?,"accountName":db(state,|db|Ok(one(db,"SELECT name FROM hub_link_profile WHERE id=1",[])?.map(|v|v["name"].clone())))?,"nodeId":i["node_id"],"accountId":i["account_id"],"disabled":i["disabled"]==1});
+    let mut v = json!({"enrolled":i["account_id"].is_string(),"connected":hub.principal.is_some()&&hub.reconciled,"supportedRuntimes":["api"],"unsupportedRuntimes":{"codex":"native_effect_fencing_unavailable","claude":"native_effect_fencing_unavailable","antigravity":"native_effect_fencing_unavailable","pi":"native_effect_fencing_unavailable","opencode":"native_effect_fencing_unavailable","qwen":"native_effect_fencing_unavailable"},"pendingWithdrawals":db(state,|db|Ok(db.query_row("SELECT count(*) FROM hub_link_withdrawals",[],|r|r.get::<_,i64>(0))?))?,"accountName":db(state,|db|Ok(one(db,"SELECT name FROM hub_link_profile WHERE id=1",[])?.map(|v|v["name"].clone())))?,"nodeId":i["node_id"],"accountId":i["account_id"],"disabled":i["disabled"]==1});
     if let Some(keys) = state
         .computer
         .hub

@@ -50,10 +50,20 @@ pub async fn main(args: Args) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if args.has("--help") || args.has("-h") || args.nth(1) == Some("help") {
-        println!("Usage: agy <command>\n\nCommands:\n  acp  Run Agent Client Protocol server");
+        println!(
+            "Usage: agy <command> [options]\n\nCommands:\n  acp     Run Agent Client Protocol server\n  models  List available models\n\nOptions:\n  --acp               Run ACP stdio server\n  --experimental-acp  Run experimental ACP stdio server"
+        );
         return Ok(ExitCode::SUCCESS);
     }
-    if args.nth(1) != Some("acp") {
+    if args.nth(1) == Some("models") {
+        print!("anthropic/claude-sonnet-4-5\nopenai/gpt-5.4\n");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let is_acp = args.nth(1) == Some("acp")
+        || args.has("acp")
+        || args.has("--acp")
+        || args.has("--experimental-acp");
+    if !is_acp {
         return Err(format!("unexpected agy arguments: {:?}", args.0).into());
     }
     if args.has("--login") {
@@ -69,7 +79,9 @@ pub async fn main(args: Args) -> Result<ExitCode> {
     let mut authenticated = !signed_out;
     let mut workspace: Option<PathBuf> = None;
     let mut current_session = String::new();
-    let mut current_model = String::from("gemini-4-neon-high");
+    let mut current_model = args
+        .value("--model")
+        .unwrap_or_else(|| String::from("gemini-4-neon-high"));
     let mut counter: u64 = 0;
 
     let stdin = io::stdin();
@@ -189,6 +201,24 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                 append_log(
                     workspace.as_deref(),
                     &json!({"event": "session/set_model", "modelId": current_model}),
+                );
+                if let Some(id) = id {
+                    out.send(&json!({"jsonrpc": "2.0", "id": id, "result": {}}));
+                }
+            }
+            "session/set_config_option" => {
+                if params["configId"] == "model" {
+                    if let Some(model_id) = params["value"].as_str() {
+                        current_model = model_id.to_owned();
+                    }
+                }
+                append_log(
+                    workspace.as_deref(),
+                    &json!({
+                        "event": "session/set_config_option",
+                        "configId": params["configId"],
+                        "value": params["value"]
+                    }),
                 );
                 if let Some(id) = id {
                     out.send(&json!({"jsonrpc": "2.0", "id": id, "result": {}}));

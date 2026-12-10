@@ -150,10 +150,87 @@ pub(crate) fn default_instance(
         .map(|row| string(row, "id").to_owned()))
 }
 
+fn has_nonempty_file(path: &std::path::Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 2)
+}
+
+fn instance_has_api_key_env(row: &Value) -> bool {
+    serde_json::from_str::<Vec<Value>>(string(row, "environment"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            let name = string(&entry, "name");
+            let val = string(&entry, "value");
+            !val.is_empty() && (name.ends_with("_API_KEY") || name.ends_with("_TOKEN"))
+        })
+}
+
+fn third_party_cli_status(kind: &str, row: &Value) -> Value {
+    if instance_has_api_key_env(row) {
+        return json!({"status":"authenticated","method":"API key"});
+    }
+    let configured_home =
+        (!string(row, "home_path").is_empty()).then(|| PathBuf::from(string(row, "home_path")));
+    let user_home = std::env::home_dir();
+    match kind {
+        "pi" => {
+            let dir = configured_home
+                .or_else(|| std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from))
+                .or_else(|| user_home.as_ref().map(|h| h.join(".pi/agent")));
+            if let Some(dir) = dir {
+                if has_nonempty_file(&dir.join("auth.json"))
+                    || has_nonempty_file(&dir.join("models.json"))
+                {
+                    return json!({"status":"authenticated","method":"Pi"});
+                }
+            }
+            json!({"status":"unknown"})
+        }
+        "opencode" => {
+            let mut candidates = Vec::new();
+            if let Some(dir) = configured_home {
+                candidates.push(dir.join("opencode.json"));
+                candidates.push(dir.join("auth.json"));
+            }
+            if let Some(dir) = std::env::var_os("OPENCODE_CONFIG_DIR").map(PathBuf::from) {
+                candidates.push(dir.join("opencode.json"));
+            }
+            if let Some(home) = user_home.as_ref() {
+                candidates.push(home.join(".local/share/opencode/auth.json"));
+                candidates.push(home.join(".config/opencode/opencode.json"));
+                candidates.push(home.join(".opencode.json"));
+            }
+            if candidates.iter().any(|p| has_nonempty_file(p)) {
+                return json!({"status":"authenticated","method":"OpenCode"});
+            }
+            json!({"status":"unknown"})
+        }
+        "qwen" => {
+            let dir = configured_home
+                .or_else(|| std::env::var_os("QWEN_CODE_HOME").map(PathBuf::from))
+                .or_else(|| user_home.as_ref().map(|h| h.join(".qwen")));
+            if let Some(dir) = dir {
+                if has_nonempty_file(&dir.join("oauth_creds.json")) {
+                    return json!({"status":"authenticated","method":"Qwen OAuth"});
+                }
+                if has_nonempty_file(&dir.join("settings.json")) {
+                    return json!({"status":"authenticated","method":"Qwen Code"});
+                }
+            }
+            json!({"status":"unknown"})
+        }
+        _ => json!({"status":"unknown"}),
+    }
+}
+
 pub(super) fn local_status(row: &Value) -> Value {
     let kind = string(row, "kind");
     if kind == super::openai::KIND {
         return super::openai::local_status(row);
+    }
+    if matches!(kind, "pi" | "opencode" | "qwen") {
+        return third_party_cli_status(kind, row);
     }
     if !matches!(kind, "codex" | "claude") {
         return json!({"status":"unknown"});

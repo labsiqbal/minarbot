@@ -49,10 +49,10 @@ pub(crate) struct Connection {
 fn ready(instance: &ProviderInstance) -> bool {
     instance.enabled
         && instance.installed
-        && (!matches!(
-            instance.kind.as_str(),
-            "codex" | "claude" | "antigravity" | "openai-compatible"
-        ) || instance.auth.status == "authenticated")
+        && match instance.kind.as_str() {
+            "pi" | "opencode" | "qwen" => instance.auth.status != "unauthenticated",
+            _ => instance.auth.status == "authenticated",
+        }
 }
 
 #[cfg_attr(not(feature = "workspace"), allow(dead_code))]
@@ -67,12 +67,7 @@ pub(crate) async fn connections() -> Result<(Vec<Connection>, Option<String>), S
                 "Disabled".into()
             } else if !instance.installed {
                 "Provider is not installed".into()
-            } else if instance.auth.status != "authenticated"
-                && matches!(
-                    instance.kind.as_str(),
-                    "codex" | "claude" | "antigravity" | "openai-compatible"
-                )
-            {
+            } else if !is_ready {
                 instance
                     .auth
                     .reason

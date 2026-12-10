@@ -314,8 +314,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
     if turn["profile_setup"] == 1 || agent == crate::mcp::guide::ID {
         return Ok(None);
     }
-    let enabled =
-        agents::swarm::is_enabled(db, agent)? || tools::is_swarm_prompt(string(turn, "text"));
+    let enabled = agents::swarm::is_enabled(db, agent)?;
     if !enabled {
         return Ok(None);
     }
@@ -328,6 +327,52 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
          3. Once all subagents finish, inspect and verify that their outputs integrate cleanly, post a final `[done]` summary on the swarm board via `swarm_post`, and return your verified final reply referencing clean workspace-relative paths.",
         max_p = resolved.max_parallel,
     )))
+}
+
+pub(crate) fn slash_directive(db: &Connection, turn: &Value) -> Result<Option<String>> {
+    if turn["profile_setup"] == 1 || turn["agent"] == crate::mcp::guide::ID {
+        return Ok(None);
+    }
+    let turn_id = string(turn, "id");
+    if store::has_swarm_tables(db)? && store::worker_depth(db, turn_id)?.is_some() {
+        return Ok(None);
+    }
+    let subagent_swarm_enabled = agents::swarm::is_enabled(db, string(turn, "agent"))?;
+    Ok(format_slash_directive(
+        string(turn, "text"),
+        subagent_swarm_enabled,
+    ))
+}
+
+fn format_slash_directive(raw: &str, subagent_swarm_enabled: bool) -> Option<String> {
+    let trimmed = raw.trim_start();
+    let rest = trimmed.strip_prefix("/swarm")?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let goal = rest.trim();
+    let goal_line = if goal.is_empty() {
+        "Act as the Swarm Coordinator for the user's request.".to_owned()
+    } else {
+        format!("Act as the Swarm Coordinator for this goal: {goal}")
+    };
+    if subagent_swarm_enabled {
+        Some(format!(
+            "\n\nSwarm Coordinator instructions from Minarbot:\n\
+             {goal_line}\n\
+             1. Your Subagent swarm toggle is enabled: fan out parallel subtasks across your own ephemeral subagent workers via `swarm_spawn` with clear briefs and non-overlapping file ownership, then coordinate via `swarm_wait`, `swarm_read`, and `swarm_post`.\n\
+             2. Follow your agent custom instructions and the user's request when deciding whether to also involve named teammate agents via `delegate_task` (such as specialist handoffs or peer review); otherwise keep swarm subtasks inside `swarm_spawn`.\n\
+             3. Verify integrated outputs, post a final `[done]` summary on the swarm board, and report clean workspace-relative file paths."
+        ))
+    } else {
+        Some(format!(
+            "\n\nSwarm Coordinator instructions from Minarbot:\n\
+             {goal_line}\n\
+             1. Your Subagent swarm toggle is disabled (`swarm_spawn` is off for this agent): fan out parallel bounded subtasks across specialist teammate agents in this workspace or room using `delegate_task(..., wait: false)` with clear non-overlapping deliverables, then synchronize with `wait_task`.\n\
+             2. Follow your agent custom instructions and the user's request when choosing which teammate agents to delegate to, and execute direct slices yourself when no suitable teammate exists.\n\
+             3. Verify integrated outputs before reporting completion with clean workspace-relative file paths."
+        ))
+    }
 }
 
 pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str, cancelled: bool) {
@@ -620,6 +665,58 @@ mod tests {
         assert_eq!(vdetail["swarm"]["agentName"], "Nadia");
         assert_eq!(vdetail["workers"].as_array().map(Vec::len), Some(1));
         assert_eq!(vdetail["workers"][0]["name"], "kira");
+        Ok(())
+    }
+
+    #[test]
+    fn slash_directive_and_tools_branch_on_agent_subagent_swarm_toggle() -> Result<()> {
+        let db = setup_swarm_db()?;
+        // Nadia has Subagent swarm toggle OFF (`swarmEnabled = false` by default).
+        let nadia_turn = json!({
+            "id": "turn-nadia-off",
+            "agent": "nadia",
+            "text": "/swarm Build the launch landing page",
+            "profile_setup": 0
+        });
+        let mut nadia_specs = vec![json!({"function": {"name": "delegate_task"}})];
+        tools::adjust_offered_specs(&db, &nadia_turn, &mut nadia_specs)?;
+        assert!(
+            !nadia_specs
+                .iter()
+                .any(|s| s["function"]["name"] == "swarm_spawn"),
+            "swarm_spawn must stay disabled when Subagent swarm toggle is OFF"
+        );
+        assert!(turn_instructions(&db, &nadia_turn)?.is_none());
+        let off_dir = slash_directive(&db, &nadia_turn)?.ok_or_else(Failure::storage)?;
+        assert!(off_dir.contains("Build the launch landing page"));
+        assert!(off_dir.contains("delegate_task(..., wait: false)"));
+        assert!(off_dir.contains("wait_task"));
+        assert!(off_dir.contains("custom instructions"));
+
+        // Enable Subagent swarm toggle ON for Kira (`swarmEnabled = true`).
+        let upd = agents::swarm::parse_update(&db, &json!({"swarmEnabled": true}))?;
+        agents::swarm::save_update(&db, "kira", &upd)?;
+        let kira_turn = json!({
+            "id": "turn-kira-on",
+            "agent": "kira",
+            "text": "/swarm Build the launch landing page",
+            "profile_setup": 0
+        });
+        let mut kira_specs = vec![json!({"function": {"name": "delegate_task"}})];
+        tools::adjust_offered_specs(&db, &kira_turn, &mut kira_specs)?;
+        assert!(kira_specs
+            .iter()
+            .any(|s| s["function"]["name"] == "swarm_spawn"));
+        assert!(turn_instructions(&db, &kira_turn)?.is_some());
+        let on_dir = slash_directive(&db, &kira_turn)?.ok_or_else(Failure::storage)?;
+        assert!(on_dir.contains("Subagent swarm toggle is enabled"));
+        assert!(on_dir.contains("swarm_spawn"));
+        assert!(on_dir.contains("custom instructions"));
+
+        // Non-/swarm prompts do not match slash_directive.
+        assert!(format_slash_directive("  /swarm  ", true).is_some());
+        assert!(format_slash_directive("/swarm-ui", true).is_none());
+        assert!(format_slash_directive("Regular prompt about /swarm", false).is_none());
         Ok(())
     }
 }

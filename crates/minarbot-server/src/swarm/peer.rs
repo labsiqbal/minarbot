@@ -237,8 +237,7 @@ pub(crate) fn resolve_spawn_context(
         });
     }
 
-    let enabled = agents::swarm::is_enabled(db, &agent_id)?
-        || super::tools::is_swarm_prompt(string(turn, "text"));
+    let enabled = agents::swarm::is_enabled(db, &agent_id)?;
     if !enabled {
         return Err(error(403, "Subagent swarm is not enabled for this agent."));
     }

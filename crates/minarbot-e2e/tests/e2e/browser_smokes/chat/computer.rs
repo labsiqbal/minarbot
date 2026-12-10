@@ -147,13 +147,20 @@ async fn computer_popup_opens_in_app_and_browser_panel_supports_multiple_tabs() 
     browser::smoke("computer-popup-and-browser-tabs", async |page: &Browser| {
         page.goto(&app.url(&format!("/agents/{agent}"))).await?;
         page.find("textbox", "Message Popup Agent").await?;
-        if page
-            .evaluate("!!document.querySelector('.conversation-panel-shell[open]')")
-            .await?
-            != true
-        {
-            page.click("button", "Show details").await?;
-        }
+        until("details panel to open", || async {
+            let open = page
+                .evaluate(
+                    "(() => { \
+                     if (document.querySelector('.conversation-panel-shell[open]')) return true; \
+                     const btn = Array.from(document.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === 'Show details' || b.textContent.trim() === 'Show details'); \
+                     if (btn) btn.click(); \
+                     return !!document.querySelector('.conversation-panel-shell[open]'); \
+                     })()",
+                )
+                .await?;
+            Ok((open == true).then_some(()))
+        })
+        .await?;
         page.click("tab", "Computer").await?;
         live(page).await?;
         ensure!(desktop.accepted() == 1, "connections: {}", desktop.accepted());

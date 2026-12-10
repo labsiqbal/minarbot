@@ -84,7 +84,7 @@
         "task_status",
         "cancel_task"
       ],
-      "Delegate bounded work to named teammate agents when the user asks for them or your agent instructions call for specialist collaboration or review. When swarm_spawn is available, default to swarm_spawn for your own parallel subagent swarm work unless your instructions or the user specify teammate delegation. Retain ownership, wait for results, and inspect evidence before reporting completion. Do not repeat completed work or delegate back to the requester."
+      "When swarm_spawn is enabled on this agent, default to swarm_spawn for parallel subagent work and reserve delegate_task for named teammate agents requested by the user or your agent custom instructions. When swarm_spawn is disabled on this agent, use delegate_task to coordinate specialist teammate agents in parallel as guided by your custom instructions. Retain ownership, wait for results, and inspect evidence before reporting completion. Do not repeat completed work or delegate back to the requester."
     ],
     [
       [

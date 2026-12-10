@@ -48,13 +48,16 @@ pub(super) fn provider_options(data: &ProviderInstances) -> Vec<(String, String,
         .map(|provider| {
             let ready = provider.enabled
                 && provider.installed
-                && (!matches!(
-                    provider.kind.as_str(),
-                    "codex" | "claude" | "antigravity" | "openai-compatible"
-                ) || provider
-                    .auth
-                    .as_ref()
-                    .is_some_and(|auth| auth.status == "authenticated"));
+                && match provider.kind.as_str() {
+                    "pi" | "opencode" | "qwen" => provider
+                        .auth
+                        .as_ref()
+                        .is_none_or(|auth| auth.status != "unauthenticated"),
+                    _ => provider
+                        .auth
+                        .as_ref()
+                        .is_some_and(|auth| auth.status == "authenticated"),
+                };
             let reason = if !provider.enabled {
                 "Disabled".into()
             } else if !provider.installed {
