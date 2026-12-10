@@ -291,8 +291,37 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
     }
     if section.is_none() {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
-        let workspace=scope.workspace.as_ref().map(|w|json!({"name":w.directory.file_name().map(|s|s.to_string_lossy()),"project":scope.project}));
-        let mut result = json!({"workspace":workspace,"computer":if kind=="channels" {Value::Null}else{json!(scope.agent)},"sites":sites(&db.connection,&scope)?,"previews":files(&db.connection,&scope,9007199254740991,true)?});
+        let workspace_name = match scope.workspace.as_ref() {
+            Some(w) if w.managed && scope.project.is_none() => {
+                let agent_name = one(
+                    &db.connection,
+                    "SELECT name FROM agents WHERE id=?",
+                    [w.agent.as_str()],
+                )?
+                .and_then(|row| row["name"].as_str().map(str::trim).map(str::to_owned))
+                .filter(|name| !name.is_empty());
+                Some(agent_name.map_or_else(
+                    || "Workspace".to_owned(),
+                    |name| format!("{name} workspace"),
+                ))
+            }
+            Some(w) => w
+                .directory
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned()),
+            None => None,
+        };
+        let workspace = scope
+            .workspace
+            .as_ref()
+            .map(|_| json!({"name": workspace_name, "project": scope.project}));
+        let computer =
+            if kind == "channels" || scope.agent.as_deref() == Some(crate::mcp::guide::ID) {
+                Value::Null
+            } else {
+                json!(scope.agent)
+            };
+        let mut result = json!({"workspace":workspace,"computer":computer,"sites":sites(&db.connection,&scope)?,"previews":files(&db.connection,&scope,9007199254740991,true)?});
         if scope.project.is_none() {
             if let Some(w) = result["workspace"].as_object_mut() {
                 w.remove("project");

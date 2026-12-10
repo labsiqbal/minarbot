@@ -36,10 +36,11 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
 pub(crate) fn declarations() -> Vec<Value> {
     let uuid = json!({"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"});
     let task = json!({"type":"string","minLength":1,"maxLength":8000});
+    let swarm = json!({"type":"boolean"});
     vec![
         json!({
             "name": "handoff_to_project_section",
-            "description": "Dispatch work visibly into a Project section (channel) so the task, progress, and files live inside that Project. Requires an active project; if agent is specified, they must already be a member of the project.",
+            "description": "Default handoff for Project work whenever the Project has an active section (channel), so the brief, progress, and files live visibly inside the Project room. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -47,6 +48,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "project": uuid,
                     "section": uuid,
                     "agent": uuid,
+                    "swarm": swarm,
                     "task": task
                 },
                 "required": ["requestId", "project", "task"],
@@ -55,7 +57,7 @@ pub(crate) fn declarations() -> Vec<Value> {
         }),
         json!({
             "name": "handoff_to_project_thread",
-            "description": "Create a visible 1-on-1 Project thread for a specific project member and dispatch the task directly inside that Project.",
+            "description": "Create a visible 1-on-1 Project thread when an isolated thread is specifically requested or when the Project has no active sections. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -63,6 +65,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "project": uuid,
                     "agent": uuid,
                     "title": {"type":"string","minLength":1,"maxLength":80},
+                    "swarm": swarm,
                     "task": task
                 },
                 "required": ["requestId", "project", "agent", "task"],
@@ -71,13 +74,14 @@ pub(crate) fn declarations() -> Vec<Value> {
         }),
         json!({
             "name": "handoff_to_agent_thread",
-            "description": "Dispatch non-project specialist work into a visible direct thread owned by that agent (never hidden in backend).",
+            "description": "Dispatch non-project specialist work into a visible direct thread owned by that agent (never hidden in backend). Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "requestId": uuid,
                     "agent": uuid,
                     "title": {"type":"string","minLength":1,"maxLength":80},
+                    "swarm": swarm,
                     "task": task
                 },
                 "required": ["requestId", "agent", "task"],
@@ -212,6 +216,37 @@ fn require_project_member(db: &Connection, project_id: &str, agent_id: &str) -> 
     Ok(agent)
 }
 
+fn wants_swarm(args: &Value, task: &str) -> bool {
+    if args["swarm"] == true {
+        return true;
+    }
+    let trimmed = task.trim_start();
+    matches!(
+        trimmed.strip_prefix("/swarm"),
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace)
+    )
+}
+
+fn strip_swarm_prefix(task: &str) -> &str {
+    let trimmed = task.trim_start();
+    match trimmed.strip_prefix("/swarm") {
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => task,
+    }
+}
+
+fn require_swarm_enabled(db: &Connection, agent_id: &str, agent_name: &str) -> Result<()> {
+    if !data::agents::swarm::is_enabled(db, agent_id)? {
+        return Err(error(
+            409,
+            format!(
+                "Agent {agent_name} does not have Subagent Swarm enabled. Propose update_agent with swarmEnabled=true first before dispatching a swarm handoff."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn summarize(text: &str) -> String {
     let trimmed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = trimmed.chars().take(MAX_SUMMARY_CHARS).collect();
@@ -229,6 +264,8 @@ async fn dispatch_section(
 ) -> Result<Value> {
     let project_id = string(args, "project");
     let task = string(args, "task").trim();
+    let swarm = wants_swarm(args, task);
+    let clean_task = strip_swarm_prefix(task);
     let requested_section = args["section"].as_str().filter(|s| !s.is_empty());
     let requested_agent = args["agent"].as_str().filter(|s| !s.is_empty());
 
@@ -256,10 +293,16 @@ async fn dispatch_section(
         }
         let (agent_id, agent_name) = if let Some(agent) = requested_agent {
             let row = require_project_member(db, project_id, agent)?;
-            (
-                string(&row, "id").to_owned(),
-                string(&row, "name").to_owned(),
-            )
+            let name = string(&row, "name").to_owned();
+            if swarm {
+                require_swarm_enabled(db, agent, &name)?;
+            }
+            (string(&row, "id").to_owned(), name)
+        } else if swarm {
+            return Err(error(
+                400,
+                "Specify a target agent when dispatching a swarm handoff.",
+            ));
         } else {
             (String::new(), String::new())
         };
@@ -273,10 +316,11 @@ async fn dispatch_section(
     };
 
     let target_turn = ::uuid::Uuid::new_v4().to_string();
+    let prefix = if swarm { "/swarm " } else { "" };
     let message_text = if agent_name.is_empty() {
-        format!("[Handoff from Vulp]\n{task}")
+        format!("{prefix}[Handoff from Vulp]\n{clean_task}")
     } else {
-        format!("[Handoff from Vulp → @{agent_name}]\n{task}")
+        format!("{prefix}[Handoff from Vulp → @{agent_name}]\n{clean_task}")
     };
     let mut body = json!({"id": target_turn, "text": message_text});
     if agent_id.is_empty() {
@@ -306,7 +350,7 @@ async fn dispatch_section(
             agent: &agent_id,
             agent_name: &agent_name,
             target_turn: &target_turn,
-            summary: &summarize(task),
+            summary: &summarize(clean_task),
             url: &url,
         },
     )
@@ -321,18 +365,25 @@ async fn dispatch_project_thread(
     let project_id = string(args, "project");
     let agent_id = string(args, "agent");
     let task = string(args, "task").trim();
+    let swarm = wants_swarm(args, task);
+    let clean_task = strip_swarm_prefix(task);
     let title = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| summarize(task).chars().take(64).collect());
+        .unwrap_or_else(|| summarize(clean_task).chars().take(64).collect());
+    let now = state.config.now();
 
     let (project_name, agent_name, thread_id) = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
         let project = active_project(db, project_id)?;
         let agent = require_project_member(db, project_id, agent_id)?;
+        let agent_name = string(&agent, "name").to_owned();
+        if swarm {
+            require_swarm_enabled(db, agent_id, &agent_name)?;
+        }
         let folder = one(
             db,
             "SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid LIMIT 1",
@@ -350,19 +401,20 @@ async fn dispatch_project_thread(
                 "INSERT INTO local_project_threads(thread,project,folder) VALUES(?,?,?)",
                 params![thread_id, project_id, folder],
             )?;
+            db.execute(
+                "UPDATE local_projects SET updated=? WHERE id=?",
+                params![now, project_id],
+            )?;
             Ok(())
         })?;
-        (
-            string(&project, "name").to_owned(),
-            string(&agent, "name").to_owned(),
-            thread_id,
-        )
+        (string(&project, "name").to_owned(), agent_name, thread_id)
     };
 
     let target_turn = ::uuid::Uuid::new_v4().to_string();
+    let prefix = if swarm { "/swarm " } else { "" };
     let body = json!({
         "id": target_turn,
-        "text": format!("[Handoff from Vulp]\n{task}"),
+        "text": format!("{prefix}[Handoff from Vulp]\n{clean_task}"),
     });
     features::api(
         state,
@@ -371,7 +423,7 @@ async fn dispatch_project_thread(
     )
     .await?;
 
-    let url = format!("/agents/{agent_id}?thread={thread_id}");
+    let url = format!("/agents/{agent_id}/conversations/{thread_id}");
     save_handoff(
         state,
         HandoffRecord {
@@ -386,7 +438,7 @@ async fn dispatch_project_thread(
             agent: agent_id,
             agent_name: &agent_name,
             target_turn: &target_turn,
-            summary: &summarize(task),
+            summary: &summarize(clean_task),
             url: &url,
         },
     )
@@ -400,17 +452,24 @@ async fn dispatch_agent_thread(
 ) -> Result<Value> {
     let agent_id = string(args, "agent");
     let task = string(args, "task").trim();
+    let swarm = wants_swarm(args, task);
+    let clean_task = strip_swarm_prefix(task);
     let title = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| summarize(task).chars().take(64).collect());
+        .unwrap_or_else(|| summarize(clean_task).chars().take(64).collect());
 
     let agent_name = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
-        let agent = target_agent(&lock.connection, agent_id)?;
-        string(&agent, "name").to_owned()
+        let db = &lock.connection;
+        let agent = target_agent(db, agent_id)?;
+        let name = string(&agent, "name").to_owned();
+        if swarm {
+            require_swarm_enabled(db, agent_id, &name)?;
+        }
+        name
     };
 
     let thread_res = features::api(
@@ -425,9 +484,10 @@ async fn dispatch_agent_thread(
     }
 
     let target_turn = ::uuid::Uuid::new_v4().to_string();
+    let prefix = if swarm { "/swarm " } else { "" };
     let body = json!({
         "id": target_turn,
-        "text": format!("[Handoff from Vulp]\n{task}"),
+        "text": format!("{prefix}[Handoff from Vulp]\n{clean_task}"),
     });
     features::api(
         state,
@@ -436,7 +496,7 @@ async fn dispatch_agent_thread(
     )
     .await?;
 
-    let url = format!("/agents/{agent_id}?thread={thread_id}");
+    let url = format!("/agents/{agent_id}/conversations/{thread_id}");
     save_handoff(
         state,
         HandoffRecord {
@@ -451,7 +511,7 @@ async fn dispatch_agent_thread(
             agent: agent_id,
             agent_name: &agent_name,
             target_turn: &target_turn,
-            summary: &summarize(task),
+            summary: &summarize(clean_task),
             url: &url,
         },
     )

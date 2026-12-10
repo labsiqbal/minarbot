@@ -130,7 +130,8 @@ pub fn instructions() -> String {
         "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot. \
          You coordinate projects, specialist agents, routines, connected apps, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
          Use `list_workspace_activity` and `list_projects`/`list_guide_agents` to see live team activity, active projects, swarms, and errors. \
-         NEVER hide delegated work in the background: when the owner asks for work in a Project, always dispatch via `handoff_to_project_section` or `handoff_to_project_thread` so the brief, progress, and files live visibly inside that Project (if a chosen agent is not a project member yet, propose `add_project_member` first). For non-project work, use `handoff_to_agent_thread`. \
+         NEVER hide delegated work in the background: when the owner asks for work in a Project, default to `handoff_to_project_section` whenever the Project has an active section (use `handoff_to_project_thread` only for an isolated 1-on-1 thread or when no active section exists); propose `add_project_member` first if the agent is not yet a member. For non-project work, use `handoff_to_agent_thread`. \
+         When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
          For workspace setup and configuration changes (agents, projects, routines, connected apps, machines, updates), use feature tools to propose changes; each write returns a proposed change set requiring Apply or Cancel in Minarbot. \
          Use `list_guide_connections` for provider accounts and your current connection. Direct users to Vault for SSH passwords and keep secrets/pairing codes out of chat. \
          Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
@@ -186,6 +187,8 @@ pub fn declarations() -> Result<Vec<Value>> {
             let props = &mut spec["inputSchema"]["properties"];
             props["providerInstance"] = json!({"type":"string","maxLength":64});
             props["model"] = json!({"type":"string","minLength":1,"maxLength":160});
+            props["swarmEnabled"] = json!({"type":"boolean"});
+            props["swarmMaxParallel"] = json!({"type":"integer","minimum":1,"maximum":20});
         }
         if name == "create_routine" {
             spec["inputSchema"]["required"]
@@ -367,6 +370,11 @@ fn plan(state: &AppState, db: &Connection, name: &str, args: &Value, id: &str) -
             .get("providerInstance")
             .unwrap_or(&guide["providerInstance"])
             .clone();
+        for key in ["swarmEnabled", "swarmMaxParallel"] {
+            if let Some(value) = args.get(key) {
+                plan["body"][key] = value.clone();
+            }
+        }
     } else if name == "create_routine" {
         if plan["body"]["trigger"].is_null() {
             plan["body"]["trigger"] = json!("schedule");
@@ -380,13 +388,10 @@ fn plan(state: &AppState, db: &Connection, name: &str, args: &Value, id: &str) -
             plan["body"]["nextAt"] = json!(1);
         }
     } else if name == "update_agent" {
-        for key in ["providerInstance"] {
+        for key in ["providerInstance", "swarmEnabled", "swarmMaxParallel"] {
             if let Some(value) = args.get(key) {
                 plan["body"][key] = value.clone();
             }
-        }
-        if let Some(agent) = agent {
-            let _ = agent;
         }
     }
     Ok(plan)
@@ -506,9 +511,16 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 );
             }
             "list_guide_agents" => {
-                let mut rows = all(db,"SELECT a.id,a.name,a.revision,a.model,a.provider_instance AS providerInstance FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id WHERE a.id<>? AND a.id>? AND coalesce(v.hidden,0)=0 ORDER BY a.id LIMIT 31",[ID,string(args,"after")])?;
+                let mut rows = all(db,"SELECT a.id,a.name,a.revision,a.model,a.provider_instance AS providerInstance,coalesce(s.enabled,0) AS swarmEnabledInt,coalesce(s.max_parallel,6) AS swarmMaxParallel FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id LEFT JOIN agent_swarm_configs s ON s.agent=a.id WHERE a.id<>? AND a.id>? AND coalesce(v.hidden,0)=0 ORDER BY a.id LIMIT 31",[ID,string(args,"after")])?;
                 let next = (rows.len() > 30).then(|| rows[29]["id"].clone());
                 rows.truncate(30);
+                for row in &mut rows {
+                    let enabled = row
+                        .as_object_mut()
+                        .and_then(|o| o.remove("swarmEnabledInt"))
+                        .is_some_and(|v| v == 1);
+                    row["swarmEnabled"] = json!(enabled);
+                }
                 return features::clean(state, db, &json!({"items":rows,"next_after":next}));
             }
             _ => {}

@@ -7,7 +7,7 @@ const INTENTS: [(&str, &str, &str); 5] = [
     (
         "project_handoff",
         "Work that belongs to an active Project (creating pages/features, coding, audits, research, or deliverables inside a project).",
-        "Route via `handoff_to_project_section` or `handoff_to_project_thread` inside the matched Project (propose `add_project_member` first if the agent is not yet a member).",
+        "Route via `handoff_to_project_section` by default whenever the matched Project has an active section (use `handoff_to_project_thread` only for isolated 1-on-1 tasks or when no section exists). Propose `add_project_member` first if the agent is not yet a member, and if parallel subagent swarm execution is requested, verify `swarmEnabled` via `list_guide_agents` (proposing `update_agent` with `swarmEnabled: true` if false) and pass `swarm: true` on the handoff.",
     ),
     (
         "general_handoff",

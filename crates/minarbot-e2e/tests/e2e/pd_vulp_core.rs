@@ -157,6 +157,13 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
             && recorded.contains("handoff_to_project_section"),
         "layered system prompt missing expected sections: {recorded}"
     );
+
+    // Panel reports friendly workspace display name (never raw guide UUID) and hides Computer.
+    let panel = browser(&app, &format!("/api/agents/{guide_id}/panel"), None, 200).await?;
+    ensure!(
+        panel["workspace"]["name"] == "Chief Vulp workspace" && panel["computer"].is_null(),
+        "unexpected Vulp panel metadata: {panel}"
+    );
     Ok(())
 }
 
@@ -212,6 +219,17 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
                     "agent": kira_ref,
                     "title": "Pricing polish",
                     "task": "Audit mobile pricing spacing."
+                }),
+            ),
+            "list agents" => Reply::tool("list_guide_agents", json!({})),
+            "swarm blocked" | "swarm handoff" => Reply::tool(
+                "handoff_to_project_section",
+                json!({
+                    "requestId": new_id(),
+                    "project": project_ref,
+                    "agent": kira_ref,
+                    "swarm": true,
+                    "task": "Run parallel three.js upgrade"
                 }),
             ),
             "activity" => Reply::tool("list_workspace_activity", json!({})),
@@ -341,7 +359,7 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
     let thread_id = th_handoff["thread"].as_str().ok_or("thread id")?.to_owned();
     ensure!(
         th_handoff["kind"] == "project_thread"
-            && th_handoff["url"] == format!("/agents/{kira_id}?thread={thread_id}"),
+            && th_handoff["url"] == format!("/agents/{kira_id}/conversations/{thread_id}"),
         "unexpected project thread handoff: {th_handoff}"
     );
     app.wait_row(
@@ -373,6 +391,85 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
             .as_array()
             .is_some_and(|rows| rows.iter().any(|p| p["name"] == "Promo Q1")),
         "list_workspace_activity missing Promo Q1: {activity}"
+    );
+
+    // 5. list_guide_agents exposes swarmEnabled, and swarm handoffs require swarmEnabled=true on target.
+    send_turn(&app, &format!("/api/agents/{vulp_id}/turns"), "list agents").await?;
+    {
+        let results = tool_results.lock().map_err(|_| "lock")?;
+        let listed = results.last().ok_or("missing agent list")?;
+        ensure!(
+            listed["items"].as_array().is_some_and(|rows| rows
+                .iter()
+                .any(|a| a["id"] == kira_id && a["swarmEnabled"] == false)),
+            "expected swarmEnabled=false for Kira in list_guide_agents: {listed}"
+        );
+    }
+
+    let blocked_swarm = send_turn(
+        &app,
+        &format!("/api/agents/{vulp_id}/turns"),
+        "swarm blocked",
+    )
+    .await?;
+    ensure!(
+        blocked_swarm["guide"]["handoffs"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "swarm handoff should be blocked when target swarmEnabled is false: {blocked_swarm}"
+    );
+    {
+        let results = tool_results.lock().map_err(|_| "lock")?;
+        let last = results.last().ok_or("missing blocked swarm tool result")?;
+        ensure!(
+            last.to_string().contains("Subagent Swarm enabled"),
+            "expected Subagent Swarm gate error: {last}"
+        );
+    }
+
+    let list = browser(&app, "/api/agents", None, 200).await?;
+    let kira_profile = list["agents"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|a| a["id"] == kira_id))
+        .ok_or("Kira missing from /api/agents")?;
+    browser(
+        &app,
+        &format!("/api/agents/{kira_id}/edit"),
+        Some(json!({
+            "id": new_id(),
+            "revision": kira_profile["revision"],
+            "name": "Kira",
+            "role": "Frontend",
+            "model": "fixture",
+            "runtime": "api",
+            "instructions": "Work cleanly.",
+            "swarmEnabled": true,
+            "swarmMaxParallel": 4
+        })),
+        200,
+    )
+    .await?;
+
+    let swarm_turn = send_turn(
+        &app,
+        &format!("/api/agents/{vulp_id}/turns"),
+        "swarm handoff",
+    )
+    .await?;
+    let swarm_handoff = &swarm_turn["guide"]["handoffs"][0];
+    let swarm_target_turn = swarm_handoff["targetTurn"].as_str().ok_or("targetTurn")?;
+    let dispatched_swarm = app
+        .wait_row(
+            &format!("/api/channels/{section_id}/turns"),
+            swarm_target_turn,
+            |r| r["status"] == "done",
+        )
+        .await?;
+    ensure!(
+        dispatched_swarm["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("/swarm [Handoff from Vulp → @Kira]")),
+        "expected /swarm prefix on swarm handoff target turn: {dispatched_swarm}"
     );
     Ok(())
 }

@@ -528,9 +528,11 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     });
     view! {
         {move || route.get().map(|route| view! {
-            <div class="vulp-route-pill" role="status">
-                <span class="vulp-route-pill__tag">"Decision"</span>
-                <span class="vulp-route-pill__summary">{route.summary}</span>
+            <div class="vulp-route-note" role="status">
+                <span class="vulp-route-note__dot" aria-hidden="true"></span>
+                <span class="vulp-route-note__tag">"Routed"</span>
+                <span class="vulp-route-note__sep" aria-hidden="true">"·"</span>
+                <span class="vulp-route-note__summary">{route.summary}</span>
             </div>
         })}
         <For each=move || handoffs.get() key=|handoff| handoff.id.clone()

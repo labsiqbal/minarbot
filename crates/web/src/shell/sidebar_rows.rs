@@ -415,12 +415,18 @@ fn render_project_item(
             && (name_matches || section.name.to_lowercase().contains(query))
             && (!needs_you_only || channel_needs_you(section))
     };
+    let matching_thread = |thread: &&crate::projects::Thread| {
+        !thread.archived
+            && (name_matches || thread.name.to_lowercase().contains(query))
+            && (!needs_you_only || thread_needs_you(thread))
+    };
     let has_sections = project.sections.iter().any(|section| matching(&section));
+    let has_threads = project.threads.iter().any(|thread| matching_thread(&thread));
     let has_thread_attention = project.threads.iter().any(&thread_needs_you);
     if needs_you_only && !has_sections && !has_thread_attention {
         return None;
     }
-    if !name_matches && !has_sections {
+    if !name_matches && !has_sections && !has_threads {
         return None;
     }
     let sections = project
@@ -440,6 +446,43 @@ fn render_project_item(
                         {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Unread"></span> })}
                     </a>
                     {management::section_menu_on(project_commands, machine_id.clone(), project.clone(), section.clone())}
+                </div>
+            }
+        })
+        .collect_view();
+    let threads = project
+        .threads
+        .iter()
+        .filter(matching_thread)
+        .map(|thread| {
+            let path = page_on(
+                scope,
+                &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
+            );
+            let current = route_path() == path;
+            let unread = thread_needs_you(thread);
+            let title = if thread.name.trim().is_empty() {
+                "Project conversation".to_owned()
+            } else {
+                thread.name.clone()
+            };
+            let label = format!(
+                "{title} in {}{}",
+                project.name,
+                if unread { " - Needs you" } else { "" }
+            );
+            view! {
+                <div class="project-navigation__section" class:is-selected=current>
+                    <a class="project-navigation__room" class:is-selected=current href=path aria-current=current.then_some("page")
+                        aria-label=label>
+                        <span class="appearance-icon" aria-hidden="true">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </svg>
+                        </span>
+                        <span>{title}</span>
+                        {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Needs you"></span> })}
+                    </a>
                 </div>
             }
         })
@@ -480,8 +523,9 @@ fn render_project_item(
                     {management::project_menu_on(project_commands, machine_id, project)}
                 </div>
                 <div class="project-navigation__sections" hidden=move || !open()>
-                    {(!has_sections).then(|| view! { <p class="machine-group__note">"No active sections."</p> })}
+                    {(!has_sections && !has_threads).then(|| view! { <p class="machine-group__note">"No active sections."</p> })}
                     {sections}
+                    {threads}
                 </div>
             </div>
         }
