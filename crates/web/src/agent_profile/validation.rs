@@ -513,6 +513,7 @@ mod tests {
         let parsed: Profile = serde_json::from_value(json!({
             "backupProviderInstance": null,
             "backupModel": "fallback-1",
+            "backup_model": "fallback-1",
             "backupModelOptions": {"reasoningEffort": "medium"}
         }))
         .map_err(|err| err.to_string())?;
@@ -521,6 +522,24 @@ mod tests {
             || parsed.backup_model_options["reasoningEffort"].as_str() != Some("medium")
         {
             return Err("parsed backup profile fields did not match".into());
+        }
+        let dir: crate::shell::Directory = serde_json::from_value(json!({
+            "agents": [{
+                "id": "a1",
+                "name": "Agent 1",
+                "backupProviderInstance": "",
+                "backupModel": "",
+                "backup_model": "",
+                "backupModelOptions": {}
+            }],
+            "guide": null,
+            "configured": true
+        }))
+        .map_err(|err| err.to_string())?;
+        if dir.agents.len() != 1 || dir.agents[0].id != "a1" {
+            return Err(
+                "expected Directory to deserialize with both backupModel and backup_model".into(),
+            );
         }
         Ok(())
     }

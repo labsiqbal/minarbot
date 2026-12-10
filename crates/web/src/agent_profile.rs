@@ -54,7 +54,7 @@ pub(crate) struct Profile {
     pub model_options: Value,
     #[serde(alias = "backupProviderInstance", deserialize_with = "string_or_null")]
     pub backup_provider_instance: String,
-    #[serde(alias = "backupModel", deserialize_with = "string_or_null")]
+    #[serde(rename = "backupModel", deserialize_with = "string_or_null")]
     pub backup_model: String,
     #[serde(alias = "backupModelOptions")]
     pub backup_model_options: Value,
