@@ -1,4 +1,7 @@
-use super::super::runtime::program;
+use super::{
+    super::runtime::program,
+    types::{ViewportSize, VIEWPORT_H, VIEWPORT_W},
+};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -20,8 +23,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(super) const VIEWPORT_W: u32 = 1280;
-pub(super) const VIEWPORT_H: u32 = 800;
 const MAX_PACKET: u64 = 12 * 1024 * 1024;
 
 pub(super) struct TempProfile(pub(super) PathBuf);
@@ -122,23 +123,27 @@ impl CdpPipe {
         Some(id)
     }
 
-    pub(super) async fn configure_session(&self, session_id: &str) {
+    pub(super) async fn set_viewport(&self, session_id: &str, viewport: ViewportSize) {
         let _ = self
             .send(
                 Some(session_id),
                 "Emulation.setDeviceMetricsOverride",
                 json!({
-                    "width": VIEWPORT_W,
-                    "height": VIEWPORT_H,
+                    "width": viewport.width,
+                    "height": viewport.height,
                     "deviceScaleFactor": 1,
                     "mobile": false
                 }),
             )
             .await;
+    }
+
+    pub(super) async fn configure_session(&self, session_id: &str, viewport: ViewportSize) {
+        self.set_viewport(session_id, viewport).await;
         let _ = self.send(Some(session_id), "Page.enable", json!({})).await;
     }
 
-    pub(super) async fn start_screencast(&self, session_id: &str) {
+    pub(super) async fn start_screencast(&self, session_id: &str, viewport: ViewportSize) {
         let _ = self
             .send(
                 Some(session_id),
@@ -146,8 +151,8 @@ impl CdpPipe {
                 json!({
                     "format": "jpeg",
                     "quality": 80,
-                    "maxWidth": VIEWPORT_W,
-                    "maxHeight": VIEWPORT_H,
+                    "maxWidth": viewport.width,
+                    "maxHeight": viewport.height,
                     "everyNthFrame": 1
                 }),
             )
@@ -286,7 +291,8 @@ async fn init_cdp(
             json!({ "discover": true }),
         )
         .await;
-    pipe.configure_session(&session_id).await;
+    pipe.configure_session(&session_id, ViewportSize::default())
+        .await;
     Some((target_id, session_id, browser_context_id))
 }
 

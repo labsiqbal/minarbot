@@ -262,3 +262,51 @@ fn remember_login_query_defaults_off_and_capture_collects_text_and_screenshot() 
     assert_eq!(out["text"], "Hello world");
     assert_eq!(out["screenshot"], "ZmFrZWpwZWc=");
 }
+
+#[test]
+fn resize_and_init_viewport_clamp_and_deduplicate() {
+    let mut state = SessionState::new("t1".into(), "s1".into(), None);
+    assert_eq!(state.viewport.width, 1280);
+    assert_eq!(state.viewport.height, 800);
+
+    // Init with custom panel size applies viewport before navigation.
+    let out = state.handle_client_cmd(&json!({
+        "type": "init",
+        "width": 720,
+        "height": 900,
+        "tabs": [{ "clientKey": 1, "url": "https://example.com" }],
+        "activeClientKey": 1
+    }));
+    assert_eq!(state.viewport.width, 720);
+    assert_eq!(state.viewport.height, 900);
+    assert!(matches!(
+        out.first(),
+        Some(Out::ApplyViewport(v)) if v.width == 720 && v.height == 900
+    ));
+    assert!(out.iter().any(|item| matches!(
+        item,
+        Out::Ws(v) if v["type"] == "viewport" && v["width"] == 720 && v["height"] == 900
+    )));
+
+    // Identical resize is a no-op.
+    assert!(state
+        .handle_client_cmd(&json!({ "type": "resize", "width": 720, "height": 900 }))
+        .is_empty());
+
+    // Extreme dimensions are clamped safely.
+    let out = state.handle_client_cmd(&json!({
+        "type": "resize",
+        "width": 100,
+        "height": 9999
+    }));
+    assert_eq!(state.viewport.width, 320);
+    assert_eq!(state.viewport.height, 1600);
+    assert!(out
+        .iter()
+        .any(|item| matches!(item, Out::ApplyViewport(v) if v.width == 320 && v.height == 1600)));
+
+    // Invalid dimensions are ignored.
+    assert!(state
+        .handle_client_cmd(&json!({ "type": "resize", "width": 0, "height": -50 }))
+        .is_empty());
+}

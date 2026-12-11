@@ -1,6 +1,8 @@
 use super::{
     super::actions::http_url,
-    types::{Out, PendingAttach, PendingCreate, TabEntry, Track, MAX_TABS_PER_SESSION},
+    types::{
+        Out, PendingAttach, PendingCreate, TabEntry, Track, ViewportSize, MAX_TABS_PER_SESSION,
+    },
 };
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -10,6 +12,7 @@ pub(super) struct SessionState {
     pub(super) active_target: String,
     pub(super) screencast_target: Option<String>,
     pub(super) browser_context_id: Option<String>,
+    pub(super) viewport: ViewportSize,
     pub(super) pending_creates: HashMap<u64, PendingCreate>,
     pub(super) pending_attaches: HashMap<u64, PendingAttach>,
     pub(super) pending_history: Option<(u64, String, i64)>,
@@ -38,6 +41,7 @@ impl SessionState {
             active_target: target_id.clone(),
             screencast_target: Some(target_id),
             browser_context_id,
+            viewport: ViewportSize::default(),
             pending_creates: HashMap::new(),
             pending_attaches: HashMap::new(),
             pending_history: None,
@@ -209,10 +213,25 @@ impl SessionState {
         }
     }
 
+    fn apply_viewport_cmd(&mut self, out: &mut Vec<Out>, cmd: &Value) {
+        if let Some(next) = ViewportSize::from_cmd(cmd) {
+            if next != self.viewport {
+                self.viewport = next;
+                out.push(Out::ApplyViewport(next));
+                out.push(Out::Ws(json!({
+                    "type": "viewport",
+                    "width": next.width,
+                    "height": next.height,
+                })));
+            }
+        }
+    }
+
     pub(super) fn handle_client_cmd(&mut self, cmd: &Value) -> Vec<Out> {
         let mut out = Vec::new();
         match cmd["type"].as_str() {
             Some("init") => {
+                self.apply_viewport_cmd(&mut out, cmd);
                 let Some(specs) = cmd["tabs"].as_array() else {
                     return out;
                 };
@@ -398,6 +417,9 @@ impl SessionState {
                         }
                     }
                 }
+            }
+            Some("resize") => {
+                self.apply_viewport_cmd(&mut out, cmd);
             }
             Some("reload") => {
                 if let Some(session) = self.active_session().map(str::to_owned) {
