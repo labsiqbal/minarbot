@@ -111,16 +111,18 @@ pub fn route_title(path: &str, query: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether some agent can chat. `None` when the directory cannot be read.
+/// Whether some agent (including the Chief of Staff) can chat. `None` when the directory cannot be read.
 fn ready(state: &crate::AppState) -> Option<bool> {
     let db = state.database.lock().ok()?;
     let directory = crate::data::agents::list(state, &db.connection).ok()?;
-    Some(
-        directory["agents"]
-            .as_array()?
-            .iter()
-            .any(|agent| agent["runnable"] == true && agent["hidden"] != true),
-    )
+    let any_agent = directory["agents"]
+        .as_array()?
+        .iter()
+        .any(|agent| agent["runnable"] == true && agent["hidden"] != true);
+    let guide_ready = directory
+        .get("guide")
+        .is_some_and(|guide| guide["runnable"] == true && guide["hidden"] != true);
+    Some(any_agent || guide_ready)
 }
 
 /// First run lives at `/welcome`: `/` leads there while no agent can chat,

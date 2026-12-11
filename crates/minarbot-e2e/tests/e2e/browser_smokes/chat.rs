@@ -25,14 +25,14 @@ async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()>
         page.goto(&app.url("/")).await?;
         page.find("heading", "Set up Minarbot").await?;
         continue_setup(page).await?;
+        page.find("heading", "Meet your Chief of Staff").await?;
         wait_models(page).await?;
-        page.fill("textbox", "Name", "Smoke Agent").await?;
-        page.click("button", "Create agent").await?;
-        page.find("heading", "Set up a project").await?;
-        page.gone("textbox", "Name").await?;
-        page.click("button", "Skip").await?;
+        page.fill("textbox", "Chief of Staff name", "Smoke Agent")
+            .await?;
+        page.click("button", "Start chatting with Smoke Agent")
+            .await?;
         until("agent page", || async {
-            Ok(page.url().await?.contains("/agents/").then_some(()))
+            Ok((!page.url().await?.contains("/welcome")).then_some(()))
         })
         .await?;
         let composer = page.find("textbox", "Message Smoke Agent").await?;

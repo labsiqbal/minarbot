@@ -20,7 +20,7 @@
 1767 crates/minarbot-codegraph/src/tsjs/extractors.rs
 1218 crates/minarbot-codegraph/src/tsjs/mod.rs
 1079 crates/minarbot-e2e/tests/e2e/agent_create.rs
-1313 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
+1295 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
 2037 crates/minarbot-e2e/tests/e2e/cli.rs
 1477 crates/minarbot-e2e/tests/e2e/fx_composio.rs
 1402 crates/minarbot-e2e/tests/e2e/fx_delegation.rs
@@ -68,8 +68,7 @@
 933 crates/minarbot-server/src/files/writes.rs
 907 crates/minarbot-server/src/hub/node.rs
 1491 crates/minarbot-server/src/hub/tests.rs
-874 crates/minarbot-server/src/main.rs
-1305 crates/minarbot-server/src/mcp/features.rs
+1303 crates/minarbot-server/src/mcp/features.rs
 1025 crates/minarbot-server/src/tasks/execution.rs
 1053 crates/minarbot-server/src/tasks/recovery.rs
 960 crates/minarbot-server/src/turns/messaging.rs

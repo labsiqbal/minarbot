@@ -28,6 +28,7 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             url TEXT NOT NULL,
             created INTEGER NOT NULL,
             reported INTEGER NOT NULL DEFAULT 0,
+            wake_on_complete INTEGER NOT NULL DEFAULT 0,
             UNIQUE(turn, request)
         ) STRICT;",
     )?;
@@ -38,6 +39,12 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             [],
         )?;
     }
+    if !cols.iter().any(|c| c["name"] == "wake_on_complete") {
+        db.execute(
+            "ALTER TABLE vulp_handoffs ADD COLUMN wake_on_complete INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -45,10 +52,11 @@ pub(crate) fn declarations() -> Vec<Value> {
     let uuid = json!({"type":"string","pattern":"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"});
     let task = json!({"type":"string","minLength":1,"maxLength":8000});
     let swarm = json!({"type":"boolean"});
+    let wake = json!({"type":"boolean","description":"Set true only when you must take a follow-up step after this specialist finishes (e.g., routing to QA or compiling a final report). Leave false for single-step handoffs so the zero-token status card notifies the owner."});
     vec![
         json!({
             "name": "handoff_to_project_section",
-            "description": "Default handoff for Project work so brief, progress, and files live visibly inside a Project Section. By default (when `section` is omitted), automatically creates a fresh named Section using `sectionTitle` (or a title derived from `task`). Pass an existing `section` ID only when continuing work in an existing Section, or set `newSection: false` to reuse the first active Section. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
+            "description": "Default handoff for Project work so brief, progress, and files live visibly inside a Project Section. By default (when `section` is omitted), automatically creates a fresh named Section using `sectionTitle` (or a title derived from `task`). Pass an existing `section` ID only when continuing work in an existing Section, or set `newSection: false` to reuse the first active Section. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true). Set wakeOnComplete=true when you need to continue a multi-step workflow after this handoff finishes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -59,6 +67,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "newSection": {"type":"boolean"},
                     "agent": uuid,
                     "swarm": swarm,
+                    "wakeOnComplete": wake,
                     "task": task
                 },
                 "required": ["requestId", "project", "task"],
@@ -76,6 +85,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "agent": uuid,
                     "title": {"type":"string","minLength":1,"maxLength":80},
                     "swarm": swarm,
+                    "wakeOnComplete": wake,
                     "task": task
                 },
                 "required": ["requestId", "project", "agent", "task"],
@@ -92,6 +102,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "agent": uuid,
                     "title": {"type":"string","minLength":1,"maxLength":80},
                     "swarm": swarm,
+                    "wakeOnComplete": wake,
                     "task": task
                 },
                 "required": ["requestId", "agent", "task"],
@@ -525,6 +536,7 @@ async fn dispatch_section(
             target_turn: &target_turn,
             summary: &summarize(clean_task),
             url: &url,
+            wake_on_complete: args["wakeOnComplete"] == true,
         },
     )
 }
@@ -613,6 +625,7 @@ async fn dispatch_project_thread(
             target_turn: &target_turn,
             summary: &summarize(clean_task),
             url: &url,
+            wake_on_complete: args["wakeOnComplete"] == true,
         },
     )
 }
@@ -686,6 +699,7 @@ async fn dispatch_agent_thread(
             target_turn: &target_turn,
             summary: &summarize(clean_task),
             url: &url,
+            wake_on_complete: args["wakeOnComplete"] == true,
         },
     )
 }
@@ -704,6 +718,7 @@ struct HandoffRecord<'a> {
     target_turn: &'a str,
     summary: &'a str,
     url: &'a str,
+    wake_on_complete: bool,
 }
 
 fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
@@ -711,8 +726,8 @@ fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
     let created = state.config.now();
     let lock = state.database.lock().map_err(|_| Failure::storage())?;
     lock.connection.execute(
-        "INSERT INTO vulp_handoffs(id,turn,request,kind,project,project_name,section,section_name,thread,agent,agent_name,target_turn,summary,url,created)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO vulp_handoffs(id,turn,request,kind,project,project_name,section,section_name,thread,agent,agent_name,target_turn,summary,url,created,wake_on_complete)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![
             id,
             rec.turn_id,
@@ -729,6 +744,7 @@ fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
             rec.summary,
             rec.url,
             created,
+            i64::from(rec.wake_on_complete),
         ],
     )?;
     Ok(json!({
@@ -748,6 +764,7 @@ fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
             "summary": rec.summary,
             "url": rec.url,
             "created": created,
+            "wakeOnComplete": rec.wake_on_complete,
         }
     }))
 }

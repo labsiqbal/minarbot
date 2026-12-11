@@ -138,7 +138,7 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
             let name = entry.file_name();
             if !matches!(
                 name.to_str(),
-                Some("_leptos" | "icons" | "manifest.webmanifest" | "pair.css")
+                Some("_leptos" | "icons" | "videos" | "manifest.webmanifest" | "pair.css")
             ) {
                 return Err(format!(
                     "Release contains unsupported file: {}",
@@ -154,6 +154,7 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "dist/icons/icon-192.png",
         "dist/icons/icon-512.png",
         "dist/icons/icon-maskable-512.png",
+        "dist/videos",
         "dist/manifest.webmanifest",
         "dist/pair.css",
         "package.json",

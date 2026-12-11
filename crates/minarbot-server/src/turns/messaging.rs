@@ -385,7 +385,7 @@ fn send(
     {
         return Err(error(
             409,
-            "Recipient is unavailable or requested this task.",
+            "Recipient is unavailable or requested this task (your final reply is delivered to the requester automatically).",
         ));
     }
     enforce(state, db, turn, recipients.len())?;

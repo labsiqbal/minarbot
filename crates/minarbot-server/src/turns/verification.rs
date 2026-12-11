@@ -217,6 +217,27 @@ pub fn review(db: &Connection, turn: &Value, args: &Value) -> Result<Value> {
     Ok(json!({"verified":true,"evidenceInWorkLog":true}))
 }
 pub fn nudge(db: &Connection, id: &str, turn: &Value, profile: &Value) -> Result<bool> {
+    if turn["agent"] == crate::mcp::guide::ID {
+        return Ok(false);
+    }
+    if data::table(db, "guide_changes")?
+        && exists(
+            db,
+            "SELECT 1 FROM guide_changes WHERE turn=? AND status='pending'",
+            [id],
+        )?
+    {
+        return Ok(false);
+    }
+    if data::table(db, "skill_proposals")?
+        && exists(
+            db,
+            "SELECT 1 FROM skill_proposals sp, json_each(sp.evidence_turns) ev WHERE ev.value=? AND sp.status='pending' LIMIT 1",
+            [id],
+        )?
+    {
+        return Ok(false);
+    }
     capture(db, id)?;
     let stamp = stamp(db, id)?;
     let used = one(db, "SELECT tool_budget_used FROM turns WHERE id=?", [id])?
@@ -366,6 +387,49 @@ mod tests {
                 .get::<_, u32>(0))?,
             4
         );
+        Ok(())
+    }
+
+    #[test]
+    fn nudge_skips_chief_of_staff_and_pending_approval_cards() -> super::Result<()> {
+        use super::*;
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE turns(id TEXT, agent TEXT, channel TEXT, thread TEXT, tool_budget_used INTEGER);
+             CREATE TABLE flow_tool_calls(turn TEXT, call_id TEXT, call TEXT, result TEXT, after_output INTEGER DEFAULT 0);
+             CREATE TABLE harness_steps(turn TEXT, name TEXT);
+             CREATE TABLE generated_files(turn TEXT);
+             CREATE TABLE computer_actions(turn TEXT, call_id TEXT, image BLOB);
+             CREATE TABLE turn_verification(turn TEXT PRIMARY KEY, review TEXT, kind TEXT, stamp TEXT, nudged INTEGER);
+             CREATE TABLE verification_artifacts(turn TEXT, source TEXT, file TEXT, kind TEXT, stamp TEXT, PRIMARY KEY(turn,source));
+             CREATE TABLE guide_changes(id TEXT PRIMARY KEY, turn TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending');
+             CREATE TABLE skill_proposals(id TEXT PRIMARY KEY, evidence_turns TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending');
+             INSERT INTO turns VALUES('vulp-turn', '00000000-0000-4000-8000-000000000005', NULL, NULL, 0);
+             INSERT INTO turns VALUES('proposal-turn', 'agent-1', NULL, NULL, 0);
+             INSERT INTO turns VALUES('skill-turn', 'agent-1', NULL, NULL, 0);
+             INSERT INTO turns VALUES('normal-turn', 'agent-1', NULL, NULL, 0);
+             INSERT INTO guide_changes VALUES('change-1', 'proposal-turn', 'pending');
+             INSERT INTO skill_proposals VALUES('skill-1', '[\"skill-turn\"]', 'pending');",
+        )?;
+        let prompt = "Create a Landing Page project with a frontend agent and a QA reviewer.";
+        let profile = json!({});
+
+        let vulp_turn = json!({"id": "vulp-turn", "agent": crate::mcp::guide::ID, "text": prompt});
+        assert!(!nudge(&db, "vulp-turn", &vulp_turn, &profile)?);
+        assert!(!exists(
+            &db,
+            "SELECT 1 FROM turn_verification WHERE turn='vulp-turn'",
+            []
+        )?);
+
+        let proposal_turn = json!({"id": "proposal-turn", "agent": "agent-1", "text": prompt});
+        assert!(!nudge(&db, "proposal-turn", &proposal_turn, &profile)?);
+
+        let skill_turn = json!({"id": "skill-turn", "agent": "agent-1", "text": prompt});
+        assert!(!nudge(&db, "skill-turn", &skill_turn, &profile)?);
+
+        let normal_turn = json!({"id": "normal-turn", "agent": "agent-1", "text": prompt});
+        assert!(nudge(&db, "normal-turn", &normal_turn, &profile)?);
         Ok(())
     }
 }
