@@ -161,7 +161,8 @@ async fn setup_adds_a_provider_in_the_wizard_and_signs_it_in() -> Result<()> {
         finish_claude_sign_in(page, "Sign in to Work Claude").await?;
         page.wait_text("Signed in").await?;
         continue_setup(page).await?;
-        page.find("textbox", "Name").await?;
+        page.find("heading", "Meet your Chief of Staff").await?;
+        page.find("textbox", "Chief of Staff name").await?;
         Ok(())
     })
     .await
@@ -178,15 +179,16 @@ async fn setup_keeps_agent_draft_on_back_and_creates_a_project_on_phone() -> Res
         page.goto(&app.url("/")).await?;
         page.find("heading", "Connect a provider").await?;
         fits(page, "provider step").await?;
-        page.gone("textbox", "Name").await?;
+        page.gone("textbox", "Chief of Staff name").await?;
         continue_setup(page).await?;
+        page.find("heading", "Meet your Chief of Staff").await?;
         wait_models(page).await?;
-        page.fill("textbox", "Name", "Project Agent").await?;
-        page.fill("textbox", "Role Optional", "Researcher").await?;
-        fits(page, "agent step").await?;
+        page.fill("textbox", "Chief of Staff name", "Project Chief")
+            .await?;
+        fits(page, "chief of staff step").await?;
         page.click("button", "Back").await?;
         page.find("heading", "Connect a provider").await?;
-        page.gone("textbox", "Name").await?;
+        page.gone("textbox", "Chief of Staff name").await?;
         let home = root.dir("second-provider-home")?;
         std::fs::write(home.join(".credentials.json"), "{}")?;
         app.post_expect(
@@ -199,50 +201,32 @@ async fn setup_keeps_agent_draft_on_back_and_creates_a_project_on_phone() -> Res
         page.click("button", "Refresh providers").await?;
         page.click("button", "Select second-provider").await?;
         continue_setup(page).await?;
-        let provider = page.find("combobox", "Provider instance").await?;
-        until("new provider available in agent form", || async {
-            Ok((page
-                .on(provider, "function() { return this.value; }")
-                .await?
-                == "second-provider")
-                .then_some(()))
-        })
-        .await?;
+        page.find("heading", "Meet your Chief of Staff").await?;
         wait_models(page).await?;
-        let name = page.find("textbox", "Name").await?;
+        let name = page.find("textbox", "Chief of Staff name").await?;
         ensure!(
-            page.on(name, "function() { return this.value; }").await? == "Project Agent",
-            "agent name draft lost"
+            page.on(name, "function() { return this.value; }").await? == "Project Chief",
+            "chief of staff name draft lost"
         );
         ensure!(
             page.evaluate("document.querySelector('[aria-current=step]').textContent")
                 .await?
-                == "2Agent",
+                == "2Chief of Staff",
             "wrong active setup step"
         );
-        page.click("button", "Create agent").await?;
-        page.find("heading", "Set up a project").await?;
-        page.wait_text("Project Agent").await?;
-        fits(page, "project step").await?;
-        page.fill("textbox", "Project name", "First project")
+        page.click("button", "Start chatting with Project Chief")
             .await?;
-        page.click("button", "Create project").await?;
-        until("project opened", || async {
-            Ok(page.url().await?.contains("/rooms/").then_some(()))
+        until("left onboarding", || async {
+            Ok((!page.url().await?.contains("/welcome")).then_some(()))
         })
         .await?;
-        let projects = app.get("/api/projects").await?;
-        let project = projects["projects"]
-            .as_array()
-            .and_then(|rows| rows.first())
-            .ok_or("project missing")?;
-        ensure!(project["name"] == "First project", "project: {project}");
         let agents = app.get("/api/agents").await?;
-        let agents = agents["agents"].as_array().ok_or("agents missing")?;
-        ensure!(agents.len() == 1, "duplicate agents: {agents:?}");
+        let guide = &agents["guide"];
         ensure!(
-            agents[0]["name"] == "Project Agent" && agents[0]["role"] == "Researcher",
-            "agent draft changed: {agents:?}"
+            guide["name"] == "Project Chief"
+                && guide["providerInstance"] == "second-provider"
+                && guide["runnable"] == true,
+            "chief of staff setup mismatch: {guide}"
         );
         Ok(())
     })
