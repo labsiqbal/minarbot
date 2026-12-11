@@ -182,6 +182,7 @@ pub(crate) struct Router {
     background: RwSignal<Option<String>>,
     setup: RwSignal<bool>,
     phone: RwSignal<bool>,
+    history_tick: RwSignal<u32>,
 }
 
 impl Router {
@@ -194,11 +195,13 @@ impl Router {
             background: RwSignal::new(None),
             setup: RwSignal::new(setup),
             phone: RwSignal::new(query.as_ref().is_some_and(web_sys::MediaQueryList::matches)),
+            history_tick: RwSignal::new(0),
         };
         ROUTER.with(|cell| cell.set(Some(router)));
         record(depth(), current(), false);
         let pop = window_event_listener(leptos::ev::popstate, move |_| {
             record(depth(), current(), false);
+            router.history_tick.update(|n| *n = n.wrapping_add(1));
             router.set(current());
         });
         let click = window_event_listener(leptos::ev::click, move |event| {
@@ -365,12 +368,29 @@ impl Router {
 
     /// Whether the previous history entry belongs to this document.
     pub(crate) fn can_go_back(self) -> bool {
-        window()
-            .history()
-            .and_then(|history| history.state())
-            .ok()
-            .and_then(|state| state.as_f64())
-            .is_some_and(|depth| depth >= 1.0)
+        self.history_tick.track();
+        self.location.track();
+        depth() >= 1
+    }
+
+    /// Whether a forward history entry exists in this document.
+    pub(crate) fn can_go_forward(self) -> bool {
+        self.history_tick.track();
+        self.location.track();
+        let next = depth() + 1;
+        ENTRIES.with_borrow(|entries| entries.get(next).is_some_and(Option::is_some))
+    }
+
+    pub(crate) fn go_back(self) {
+        if self.can_go_back() {
+            let _ = window().history().and_then(|history| history.back());
+        }
+    }
+
+    pub(crate) fn go_forward(self) {
+        if self.can_go_forward() {
+            let _ = window().history().and_then(|history| history.forward());
+        }
     }
 
     fn go(self, url: &str, replace: bool) {
@@ -399,6 +419,7 @@ impl Router {
                 depth as usize + 1
             };
             record(depth, current(), !replace);
+            self.history_tick.update(|n| *n = n.wrapping_add(1));
             self.set(current());
         } else {
             let _ = window().location().assign(url);
