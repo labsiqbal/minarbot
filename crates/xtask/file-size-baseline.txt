@@ -20,7 +20,7 @@
 1767 crates/minarbot-codegraph/src/tsjs/extractors.rs
 1218 crates/minarbot-codegraph/src/tsjs/mod.rs
 1079 crates/minarbot-e2e/tests/e2e/agent_create.rs
-1311 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
+1295 crates/minarbot-e2e/tests/e2e/browser_smokes.rs
 2037 crates/minarbot-e2e/tests/e2e/cli.rs
 1477 crates/minarbot-e2e/tests/e2e/fx_composio.rs
 1402 crates/minarbot-e2e/tests/e2e/fx_delegation.rs
