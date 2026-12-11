@@ -286,8 +286,9 @@ pub(super) fn vulp_nav_item(
                         aria-current=move || is_selected.get().then_some("page")
                         on:click=move |_| on_navigate()>
                         <span class="sidebar__vulp-avatar" aria-hidden="true">{avatar_view}</span>
-                        <span class="sidebar__vulp-text">
+                        <span class="sidebar__vulp-inline">
                             <span class="sidebar__vulp-name">{name}</span>
+                            <span class="sidebar__vulp-sep" aria-hidden="true">"·"</span>
                             <span class="sidebar__vulp-role">{role}</span>
                         </span>
                         {move || status_dot().map(|cls| view! {

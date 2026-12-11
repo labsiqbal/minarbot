@@ -245,6 +245,14 @@ pub fn overlay(config: Config, section: Memo<Option<SettingsRoute>>) -> impl Int
     view! {
         <dialog id="appearance-dialog" class="app-settings bs-root" node_ref=dialog
             aria-labelledby="settings-title" data-phone-page=phone_page
+            on:click=move |event: web_sys::MouseEvent| {
+                if let Some(dlg) = dialog.get_untracked() {
+                    let dlg_target: &web_sys::EventTarget = dlg.as_ref();
+                    if event.target().as_ref() == Some(dlg_target) {
+                        close(&return_to());
+                    }
+                }
+            }
             on:cancel=move |event: web_sys::Event| {
                 event.prevent_default();
                 close(&return_to());

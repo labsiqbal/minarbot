@@ -317,7 +317,7 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
         }
     });
 
-    let local_guide_href = Signal::derive(move || {
+    let local_guide = Signal::derive(move || {
         if matches!(active_mode.get(), DeviceFilter::Remote(_)) {
             return None;
         }
@@ -325,12 +325,14 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
             .and_then(|d| d.get())
             .and_then(Result::ok)
             .and_then(|d| d.guide)
-            .filter(|g| !g.hidden)
-            .map(|g| g.id);
+            .filter(|g| !g.hidden);
+        if let Some(g) = from_dir {
+            let href = crate::workspace_route::agent_path(&g.id, Some(&g.name));
+            return Some((href, g.name));
+        }
         guide_id
             .get()
-            .or(from_dir)
-            .map(|id| format!("/agents/{id}"))
+            .map(|id| (crate::workspace_route::agent_path(&id, Some("Vulp")), "Vulp".to_owned()))
     });
 
     let restore_busy = RwSignal::new(String::new());
@@ -380,12 +382,11 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                             {grid}
                             <footer class="agents-board__footer">
                                 <div class="agents-board__footer-guide">
-                                    {move || local_guide_href.get().map(|href| view! {
+                                    {move || local_guide.get().map(|(href, name)| view! {
                                         <a class="agents-board__guide-pill" href=href>
-                                            <span class="agents-board__guide-dot" aria-hidden="true"></span>
-                                            <strong>"Guide"</strong><span class="agents-board__guide-sep" aria-hidden="true">"·"</span>
-                                            <span>"Workspace helper"</span><span class="agents-board__guide-sep" aria-hidden="true">"·"</span>
-                                            <span class="agents-board__guide-cta">"Ask Guide →"</span>
+                                            <span class="agents-board__guide-avatar" aria-hidden="true">{crate::mascot::face(&name)}</span>
+                                            <span>"Ask "<strong>{name}</strong></span>
+                                            <span class="agents-board__guide-cta" aria-hidden="true">"→"</span>
                                         </a>
                                     })}
                                 </div>
