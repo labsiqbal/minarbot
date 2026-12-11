@@ -328,11 +328,12 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
             .filter(|g| !g.hidden);
         if let Some(g) = from_dir {
             let href = crate::workspace_route::agent_path(&g.id, Some(&g.name));
-            return Some((href, g.name));
+            return Some((href, g.id, g.name, g.avatar_revision));
         }
-        guide_id
-            .get()
-            .map(|id| (crate::workspace_route::agent_path(&id, Some("Vulp")), "Vulp".to_owned()))
+        guide_id.get().map(|id| {
+            let href = crate::workspace_route::agent_path(&id, Some("Vulp"));
+            (href, id, "Vulp".to_owned(), 0)
+        })
     });
 
     let restore_busy = RwSignal::new(String::new());
@@ -382,12 +383,20 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                             {grid}
                             <footer class="agents-board__footer">
                                 <div class="agents-board__footer-guide">
-                                    {move || local_guide.get().map(|(href, name)| view! {
-                                        <a class="agents-board__guide-pill" href=href>
-                                            <span class="agents-board__guide-avatar" aria-hidden="true">{crate::mascot::face(&name)}</span>
-                                            <span>"Ask "<strong>{name}</strong></span>
-                                            <span class="agents-board__guide-cta" aria-hidden="true">"→"</span>
-                                        </a>
+                                    {move || local_guide.get().map(|(href, id, name, avatar_rev)| {
+                                        let avatar_view = if avatar_rev > 0 {
+                                            let src = format!("/api/agents/{id}/avatar/image?v={avatar_rev}");
+                                            view! { <img src=src alt="" /> }.into_any()
+                                        } else {
+                                            crate::mascot::face(&name)
+                                        };
+                                        view! {
+                                            <a class="agents-board__guide-pill" href=href>
+                                                <span class="agents-board__guide-avatar" aria-hidden="true">{avatar_view}</span>
+                                                <span>"Ask "<strong>{name}</strong></span>
+                                                <span class="agents-board__guide-cta" aria-hidden="true">"→"</span>
+                                            </a>
+                                        }
                                     })}
                                 </div>
                                 {(hidden_count > 0).then(|| view! {

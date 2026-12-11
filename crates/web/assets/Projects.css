@@ -367,6 +367,7 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 }
 .agents-board__guide-pill:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
 .agents-board__guide-avatar { width: 18px; height: 18px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.agents-board__guide-avatar img, .agents-board__guide-avatar svg { width: 100%; height: 100%; object-fit: cover; display: block; }
 .agents-board__guide-cta { color: var(--color-text-tertiary); font-weight: 500; transition: transform 140ms var(--ease-out), color 140ms var(--ease-out); }
 .agents-board__guide-pill:hover .agents-board__guide-cta { color: var(--color-brand-text); transform: translateX(2px); }
 
