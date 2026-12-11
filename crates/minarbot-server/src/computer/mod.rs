@@ -14,6 +14,7 @@ pub mod hub_config;
 pub mod machines;
 pub(crate) use machines::{agent_access_gate, Forwarded};
 pub mod options;
+pub(crate) mod project_mounts;
 pub mod remote;
 pub mod resources;
 mod runtime;
@@ -298,7 +299,18 @@ async fn device_setup(state: &AppState, request: Request) -> Result<Response> {
         }
         _ => return Err(error(405, "Method not allowed.")),
     };
-    Ok(crate::json_response(status, state.computer.setup.status()?))
+    let mut payload = state.computer.setup.status()?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "activeDesktops".into(),
+            serde_json::json!(state.computer.active_count()),
+        );
+        obj.insert(
+            "maxDesktops".into(),
+            serde_json::json!(state.computer.max_desktops()),
+        );
+    }
+    Ok(crate::json_response(status, payload))
 }
 
 async fn handle_computer(state: &AppState, request: Request) -> Result<Response> {
@@ -378,6 +390,7 @@ async fn handle_computer(state: &AppState, request: Request) -> Result<Response>
             let _guard = gate.lock().await;
             if operation == "start" {
                 control::assert_enabled(state, agent)?;
+                control::sync_project_mounts(state, agent)?;
                 state.computer.start(agent, state.config.now()).await?;
             } else {
                 state.computer.viewers.revoke(agent)?;

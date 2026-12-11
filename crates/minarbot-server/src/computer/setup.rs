@@ -82,7 +82,7 @@ fn applications_value(fixture_ready: bool) -> Value {
     json!([
         {
             "id": "browser",
-            "name": "Chromium / Chrome",
+            "name": "Google Chrome",
             "description": "Web browser with live DevTools inspection",
             "installed": browser_installed,
             "detail": Value::Null,
@@ -500,7 +500,7 @@ mod tests {
             .ok_or_else(|| error(500, "applications array"))?;
         assert_eq!(apps.len(), 4);
         assert_eq!(apps[0]["id"], "browser");
-        assert_eq!(apps[0]["name"], "Chromium / Chrome");
+        assert_eq!(apps[0]["name"], "Google Chrome");
         assert_eq!(apps[0]["installed"], true);
         assert_eq!(apps[1]["id"], "terminal");
         assert_eq!(apps[1]["name"], "Terminal");
