@@ -12,6 +12,7 @@ pub(crate) mod server;
 pub(crate) use server::{offers, rpc as peer_rpc};
 mod stdio;
 pub use stdio::run as stdio;
+pub(crate) mod stdio_client;
 mod template;
 pub(crate) mod validate;
 pub(crate) mod vulp_diagnostics;
@@ -63,7 +64,8 @@ pub fn handles(path: &str) -> bool {
     path == "/mcp"
         || path.starts_with("/api/mcp")
         || path.contains("/mcp/")
-        || path.starts_with("/api/projects/") && path.ends_with("/mcp")
+        || path.starts_with("/api/projects/")
+            && (path.ends_with("/mcp") || path.ends_with("/capability-scopes"))
         || guide::handles(path)
 }
 pub async fn local(state: &AppState, request: Request) -> Result<Response> {
@@ -142,11 +144,16 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/mcp", any(crate::dispatch))
         .route("/api/mcp", any(crate::dispatch))
+        .route("/api/mcp/inherited", any(crate::dispatch))
         .route("/api/mcp/test", any(crate::dispatch))
         .route("/api/mcp/{id}", any(crate::dispatch))
         .route("/api/mcp/{id}/remove", any(crate::dispatch))
         .route("/api/agents/{agent}/mcp/{id}", any(crate::dispatch))
         .route("/api/projects/{project}/mcp", any(crate::dispatch))
+        .route(
+            "/api/projects/{project}/capability-scopes",
+            any(crate::dispatch),
+        )
         .route("/api/projects/{project}/mcp/test", any(crate::dispatch))
         .route("/api/projects/{project}/mcp/{id}", any(crate::dispatch))
         .route(

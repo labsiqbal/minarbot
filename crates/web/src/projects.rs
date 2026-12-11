@@ -185,6 +185,7 @@ const TABS: &[(&str, &str)] = &[
     ("apps", "Connected apps"),
     ("environment", "Environment"),
     ("mcp", "MCP"),
+    ("skills", "Skills"),
 ];
 
 fn overview(project: Project) -> impl IntoView {
@@ -489,6 +490,7 @@ fn overview(project: Project) -> impl IntoView {
                             })).into_any(),
                             "environment" => crate::project_integrations::environment::panel(project_id(), archived, environment_data).into_any(),
                             "mcp" => crate::mcp_connections::scoped_panel(Some(project_id()), Some(members()), Some(mcp_first_page)).into_any(),
+                            "skills" => crate::skills_extras::project_skills_panel(project_id()).into_any(),
                             _ => return ().into_any(),
                         };
                         view! { <div id=format!("project-{id}-panel") class="k-tabs__panel" role="tabpanel" aria-labelledby=format!("project-{id}-tab")>{panel}</div> }.into_any()

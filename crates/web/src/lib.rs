@@ -52,6 +52,7 @@ mod shell;
 mod skill_files;
 mod skill_import;
 mod skills;
+mod skills_extras;
 mod speech;
 mod surface;
 mod system;

@@ -1,6 +1,12 @@
 use super::*;
 fn visible(row: &Value) -> Value {
-    json!({"id":row["id"],"name":row["name"],"url":row["url"],"enabled":row["enabled"],"revision":row["revision"],"hasToken":!string(row,"token").is_empty()})
+    let url = string(row, "url");
+    let transport = if super::stdio_client::is_stdio_url(url) {
+        "stdio"
+    } else {
+        "http"
+    };
+    json!({"id":row["id"],"name":row["name"],"url":row["url"],"transport":transport,"enabled":row["enabled"],"revision":row["revision"],"hasToken":!string(row,"token").is_empty()})
 }
 fn scoped(db: &Connection, id: &str, project: &str) -> Result<Value> {
     one(db,"SELECT c.* FROM mcp_connections c LEFT JOIN mcp_projects p ON p.connection=c.id WHERE c.id=? AND coalesce(p.project,'')=?",[id,project])?.ok_or_else(||error(404,"MCP connection not found."))
@@ -87,6 +93,11 @@ fn collision(v: &Value, token: &str, dictionary: bool) -> bool {
 }
 fn config(v: &Value) -> Result<(String, String, String)> {
     let name = field(v, "name", 80)?;
+    let address = string(v, "url");
+    if super::stdio_client::is_stdio_url(address) {
+        let canonical = super::stdio_client::canonical_stdio_url(address)?;
+        return Ok((name, canonical, String::new()));
+    }
     let token = v["token"]
         .as_str()
         .filter(|t| {
@@ -95,7 +106,6 @@ fn config(v: &Value) -> Result<(String, String, String)> {
                     .all(|b| b.is_ascii_alphanumeric() || b"._~+/-=".contains(&b))
         })
         .ok_or_else(|| error(400, "Invalid MCP name, URL, or Bearer token."))?;
-    let address = string(v, "url");
     let url = url::Url::parse(address).map_err(|_| error(400, "Invalid MCP URL."))?;
     if address.len() > 2000
         || !url.username().is_empty()
@@ -106,7 +116,7 @@ fn config(v: &Value) -> Result<(String, String, String)> {
             || url.scheme() == "http"
                 && ["127.0.0.1", "[::1]", "localhost"].contains(&url.host_str().unwrap_or("")))
     {
-        return Err(error(400,"Use HTTPS or loopback HTTP without userinfo, a query, or a fragment. Enter the token separately."));
+        return Err(error(400,"Use HTTPS, loopback HTTP, or a local stdio:// command without userinfo, a query, or a fragment. Enter the token separately."));
     }
     Ok((name, url.to_string(), token.into()))
 }
@@ -143,6 +153,12 @@ pub async fn route(state: &AppState, request: Request) -> Result<Response> {
             .strip_prefix(&["api"])
             .ok_or_else(|| error(404, "Route not found."))?;
     }
+    if p == ["mcp", "inherited"] && get && project.is_empty() {
+        return Ok(crate::json_response(
+            200,
+            crate::files::starter_skills::inherited_cli_mcp(),
+        ));
+    }
     if p == ["mcp", "test"] && !get {
         return test(state, &v, project)
             .await
@@ -164,6 +180,63 @@ pub async fn route(state: &AppState, request: Request) -> Result<Response> {
             }
         }
         let result = match p {
+            ["capability-scopes"] if get && !project.is_empty() => {
+                let row = one(
+                    db,
+                    "SELECT mcp_scope, skills_scope, revision FROM project_capability_scopes WHERE project=?",
+                    [project],
+                )?;
+                match row {
+                    Some(r) => json!({
+                        "project": project,
+                        "mcpScope": r["mcp_scope"],
+                        "skillsScope": r["skills_scope"],
+                        "revision": r["revision"],
+                    }),
+                    None => json!({
+                        "project": project,
+                        "mcpScope": "project",
+                        "skillsScope": "global",
+                        "revision": 0,
+                    }),
+                }
+            }
+            ["capability-scopes"] if !project.is_empty() => {
+                if !closed(&v, &["id", "revision", "mcpScope", "skillsScope"]) {
+                    return Err(error(400, "Unknown capability scope field."));
+                }
+                let mcp_scope = v["mcpScope"].as_str().unwrap_or("project");
+                let skills_scope = v["skillsScope"].as_str().unwrap_or("global");
+                if !matches!(mcp_scope, "global" | "project" | "both")
+                    || !matches!(skills_scope, "global" | "project" | "both")
+                {
+                    return Err(error(400, "Scope must be global, project, or both."));
+                }
+                let current = one(
+                    db,
+                    "SELECT revision FROM project_capability_scopes WHERE project=?",
+                    [project],
+                )?;
+                let current_rev = current
+                    .as_ref()
+                    .and_then(|r| r["revision"].as_i64())
+                    .unwrap_or(0);
+                if v["revision"].as_i64() != Some(current_rev) {
+                    return Err(error(409, "Project capability scope changed. Reload."));
+                }
+                let next_rev = current_rev + 1;
+                db.execute(
+                    "INSERT INTO project_capability_scopes(project,mcp_scope,skills_scope,revision) VALUES(?,?,?,?) \
+                     ON CONFLICT(project) DO UPDATE SET mcp_scope=excluded.mcp_scope,skills_scope=excluded.skills_scope,revision=excluded.revision",
+                    params![project, mcp_scope, skills_scope, next_rev],
+                )?;
+                json!({
+                    "project": project,
+                    "mcpScope": mcp_scope,
+                    "skillsScope": skills_scope,
+                    "revision": next_rev,
+                })
+            }
             ["mcp"] if get => {
                 let after = data::param(&query, "after").unwrap_or("");
                 if !after.is_empty() && !uuid(after) {

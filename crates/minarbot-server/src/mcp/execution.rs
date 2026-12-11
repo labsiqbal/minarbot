@@ -4,6 +4,28 @@ const UNCERTAIN:&str="MCP result is uncertain. Check effects on the target serve
 fn project(db: &Connection, turn: &Value) -> Result<String> {
     Ok(one(db,"SELECT project FROM local_project_threads WHERE thread=? UNION SELECT project FROM channels WHERE id=?",params![turn["thread"].as_str(),turn["channel"].as_str()])?.map(|v|string(&v,"project").to_owned()).unwrap_or_default())
 }
+fn project_mcp_scope(db: &Connection, scope: &str) -> Result<String> {
+    if scope.is_empty() {
+        return Ok("global".to_owned());
+    }
+    Ok(one(
+        db,
+        "SELECT mcp_scope FROM project_capability_scopes WHERE project=?",
+        [scope],
+    )?
+    .and_then(|r| r["mcp_scope"].as_str().map(str::to_owned))
+    .unwrap_or_else(|| "project".to_owned()))
+}
+fn scope_allows_connection(scope: &str, mode: &str, conn_project: &str) -> bool {
+    if scope.is_empty() {
+        return conn_project.is_empty();
+    }
+    match mode {
+        "global" => conn_project.is_empty(),
+        "both" => conn_project == scope || conn_project.is_empty(),
+        _ => conn_project == scope,
+    }
+}
 pub fn specs() -> Result<Vec<Value>> {
     serde_json::from_str(include_str!("client-tools.json")).map_err(|_| Failure::storage())
 }
@@ -20,7 +42,18 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
         if !after.is_empty() && !uuid(after) {
             return Err(error(400, "Invalid MCP position."));
         }
-        let rows=all(db,"SELECT c.*,g.tools AS permitted FROM mcp_connections c JOIN mcp_grants g ON g.connection=c.id WHERE c.enabled=1 AND g.agent=? AND coalesce((SELECT project FROM mcp_projects WHERE connection=c.id),'')=? AND c.id>? AND g.tools<>'[]' ORDER BY c.id LIMIT 2",[string(turn,"agent"),&project,after])?;
+        let mode = project_mcp_scope(db, &project)?;
+        let rows: Vec<Value> = all(
+            db,
+            "SELECT c.*,g.tools AS permitted,coalesce((SELECT project FROM mcp_projects WHERE connection=c.id),'') AS conn_project \
+             FROM mcp_connections c JOIN mcp_grants g ON g.connection=c.id \
+             WHERE c.enabled=1 AND g.agent=? AND c.id>? AND g.tools<>'[]' ORDER BY c.id",
+            [string(turn, "agent"), after],
+        )?
+        .into_iter()
+        .filter(|r| scope_allows_connection(&project, &mode, string(r, "conn_project")))
+        .take(2)
+        .collect();
         let mut out = vec![];
         for row in rows.iter().take(1) {
             let grant = data::json(&row["permitted"])?;
@@ -226,7 +259,22 @@ fn permitted(db: &Connection, turn: &Value, args: &Value) -> Result<Value> {
 pub(super) fn granted(db: &Connection, turn: &Value, id: &str, name: &str) -> Result<Value> {
     let scope = project(db, turn)?;
     connections::member(db, &scope, string(turn, "agent"))?;
-    let row=one(db,"SELECT c.*,g.revision grant_revision,g.tools permitted FROM mcp_connections c JOIN mcp_grants g ON g.connection=c.id WHERE c.id=? AND g.agent=? AND c.enabled=1 AND coalesce((SELECT project FROM mcp_projects WHERE connection=c.id),'')=?",[id,string(turn,"agent"),&scope])?.filter(|v|data::json(&v["permitted"]).ok().and_then(|v|v.as_array().cloned()).is_some_and(|a|a.iter().any(|v| v == name))).ok_or_else(||error(403,"MCP tool is not authorized for this agent yet."))?;
+    let mode = project_mcp_scope(db, &scope)?;
+    let row = one(
+        db,
+        "SELECT c.*,g.revision grant_revision,g.tools permitted,coalesce((SELECT project FROM mcp_projects WHERE connection=c.id),'') AS conn_project \
+         FROM mcp_connections c JOIN mcp_grants g ON g.connection=c.id \
+         WHERE c.id=? AND g.agent=? AND c.enabled=1",
+        params![id, string(turn, "agent")],
+    )?
+    .filter(|v| scope_allows_connection(&scope, &mode, string(v, "conn_project")))
+    .filter(|v| {
+        data::json(&v["permitted"])
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .is_some_and(|a| a.iter().any(|v| v == name))
+    })
+    .ok_or_else(|| error(403, "MCP tool is not authorized for this agent yet."))?;
     Ok(row)
 }
 type File = (usize, Vec<u8>, String, String, Option<String>);

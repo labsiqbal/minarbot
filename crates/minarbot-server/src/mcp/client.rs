@@ -20,6 +20,7 @@ pub struct Session {
     id: Option<String>,
     seq: i64,
     bytes: usize,
+    stdio: Option<super::stdio_client::StdioSession>,
     pub capabilities: Value,
     _permit: OwnedSemaphorePermit,
 }
@@ -35,6 +36,11 @@ impl Session {
                     "Four MCP connections are in use. Try again after they finish.",
                 )
             })?;
+        let stdio = if super::stdio_client::is_stdio_url(url) {
+            Some(super::stdio_client::StdioSession::open(url).await?)
+        } else {
+            None
+        };
         let mut s = Self {
             client: reqwest::Client::builder()
                 .no_proxy()
@@ -47,6 +53,7 @@ impl Session {
             id: None,
             seq: 0,
             bytes: 0,
+            stdio,
             capabilities: Value::Null,
             _permit: permit,
         };
@@ -69,7 +76,10 @@ impl Session {
         }
         r
     }
-    async fn notify(&self, method: &str) -> Result<()> {
+    async fn notify(&mut self, method: &str) -> Result<()> {
+        if let Some(stdio) = self.stdio.as_mut() {
+            return stdio.notify(method).await;
+        }
         let r = self
             .request(reqwest::Method::POST)
             .json(&json!({"jsonrpc":"2.0","method":method}))
@@ -94,6 +104,9 @@ impl Session {
         params: Value,
         document_limit: Option<usize>,
     ) -> Result<Value> {
+        if let Some(stdio) = self.stdio.as_mut() {
+            return stdio.rpc_with_limit(method, params, document_limit).await;
+        }
         self.seq += 1;
         let id = self.seq;
         let mut response = self
@@ -158,6 +171,10 @@ impl Session {
         Ok(body["result"].clone())
     }
     pub async fn close(&mut self) {
+        if let Some(stdio) = self.stdio.take() {
+            stdio.close().await;
+            return;
+        }
         if self.id.is_some() {
             let _ = self
                 .request(reqwest::Method::DELETE)
