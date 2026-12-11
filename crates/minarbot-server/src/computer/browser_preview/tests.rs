@@ -221,3 +221,44 @@ fn tab_cap_and_create_context_fallback_and_screencast_filter() -> Result<()> {
     let _: Value = state.tabs_snapshot();
     Ok(())
 }
+
+#[test]
+fn remember_login_query_defaults_off_and_capture_collects_text_and_screenshot() {
+    assert!(!super::wants_remember_login(None));
+    assert!(!super::wants_remember_login(Some("remember=0")));
+    assert!(!super::wants_remember_login(Some("remember=false")));
+    assert!(super::wants_remember_login(Some("remember=1")));
+    assert!(super::wants_remember_login(Some("foo=bar&remember=true")));
+    assert!(!super::CAPTURE_PAGE_JS.contains("cookie"));
+    assert!(!super::CAPTURE_PAGE_JS.contains("localStorage"));
+
+    let mut cap = super::PendingCapture {
+        eval_id: Some(10),
+        shot_id: Some(11),
+        url: "https://example.com".into(),
+        title: "Old".into(),
+        text: String::new(),
+        screenshot: None,
+    };
+    assert!(!cap.is_ready());
+    assert!(cap.handle_cdp(&json!({
+        "id": 10,
+        "result": {
+            "result": {
+                "value": r#"{"url":"https://example.com/docs","title":"Docs","text":"Hello world"}"#
+            }
+        }
+    })));
+    assert!(!cap.is_ready());
+    assert!(cap.handle_cdp(&json!({
+        "id": 11,
+        "result": { "data": "ZmFrZWpwZWc=" }
+    })));
+    assert!(cap.is_ready());
+    let out = cap.payload();
+    assert_eq!(out["type"], "captured");
+    assert_eq!(out["url"], "https://example.com/docs");
+    assert_eq!(out["title"], "Docs");
+    assert_eq!(out["text"], "Hello world");
+    assert_eq!(out["screenshot"], "ZmFrZWpwZWc=");
+}

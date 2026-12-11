@@ -1,10 +1,7 @@
 mod live;
+mod send_to_agent;
 
-use super::{
-    panels::{computer_panel, ComputerStatus},
-    *,
-};
-use serde_json::json;
+use super::{panels::ComputerStatus, *};
 use std::{cell::RefCell, rc::Rc};
 
 fn is_ipv4_loopback(host: &str) -> bool {
@@ -215,6 +212,9 @@ pub(super) enum BrowserCmd {
     Reload,
     Back,
     Forward,
+    CapturePage {
+        include_screenshot: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -226,7 +226,10 @@ pub(super) struct BrowserTabs {
     pub address: RwSignal<String>,
     pub editing_address: RwSignal<bool>,
     pub error: RwSignal<Option<String>>,
-    live_mounted: RwSignal<bool>,
+    pub notice: RwSignal<Option<String>>,
+    pub sending: RwSignal<bool>,
+    pub remember_login: RwSignal<bool>,
+    pub live_mounted: RwSignal<bool>,
     cmd_queue: StoredValue<Rc<RefCell<Vec<BrowserCmd>>>, LocalStorage>,
     pub cmd_seq: RwSignal<u64>,
 }
@@ -250,6 +253,9 @@ impl BrowserTabs {
             address: RwSignal::new(initial_url),
             editing_address: RwSignal::new(false),
             error: RwSignal::new(None),
+            notice: RwSignal::new(None),
+            sending: RwSignal::new(false),
+            remember_login: RwSignal::new(false),
             live_mounted: RwSignal::new(false),
             cmd_queue: StoredValue::new_local(Rc::new(RefCell::new(Vec::new()))),
             cmd_seq: RwSignal::new(0),
@@ -669,6 +675,13 @@ pub(super) fn panel(
                     view! {
                         <button type="button" class="k-icon-btn" aria-label="Reload" title="Reload"
                             on:click=move |_| tabs.push_cmd(BrowserCmd::Reload)>"↻"</button>
+                        <button type="button" class="k-btn k-btn--sm k-btn--secondary"
+                            aria-label="Send to agent"
+                            title="Send URL, visible page text & screenshot to chat (no cookies or login session shared)"
+                            disabled=move || tabs.sending.get()
+                            on:click=move |_| send_to_agent::trigger_send_to_agent(chat, tabs)>
+                            {move || if tabs.sending.get() { "Capturing…" } else { "Send to agent" }}
+                        </button>
                         <a class="k-icon-btn" aria-label="Open in external browser" title="Open in external browser"
                             href=move || valid_href().unwrap_or_else(|| "#".to_owned())
                             aria-disabled=move || valid_href().is_none().then_some("true")
@@ -684,66 +697,30 @@ pub(super) fn panel(
                     }
                 })}
             </form>
+            <div class="right-panel__browser-opts">
+                <label class="k-inline" title="Off (default): fresh private browser profile each session. On: reuse your isolated owner profile to keep logins across sessions.">
+                    <input type="checkbox"
+                        prop:checked=move || tabs.remember_login.get()
+                        on:change=move |ev| {
+                            tabs.notice.set(None);
+                            tabs.remember_login.set(event_target_checked(&ev));
+                        } />
+                    <span>"Remember login"</span>
+                </label>
+                <span class="k-field__hint">{move || if tabs.remember_login.get() {
+                    "Persistent owner profile (isolated from agents)"
+                } else {
+                    "Fresh private profile per session"
+                }}</span>
+            </div>
+            {move || tabs.notice.get().map(|msg| view! { <p class="k-field__hint" role="status">{msg}</p> })}
             {move || tabs.error.get().map(|msg| view! { <p class="right-panel__browser-notice" role="alert">{msg}</p> })}
             {live::viewport(chat, tabs, computer, status)}
         </div>
     }
 }
 
-pub(super) fn result_preview(
-    chat: Chat,
-    target: results::ResultTarget,
-    computer: Memo<Option<String>>,
-    status: RwSignal<Option<Result<ComputerStatus, String>>>,
-) -> impl IntoView {
-    let title = if target.name.is_empty() {
-        target.path.clone()
-    } else {
-        target.name.clone()
-    };
-    let agent = available_computer(computer, status);
-    let opened = RwSignal::new(None::<Result<(), String>>);
-    let comp_url = StoredValue::new(target.path);
-    Effect::new(move |_| {
-        let Some(agent) = agent.get() else {
-            return;
-        };
-        let path = comp_url.get_value();
-        let endpoint = format!("/api/agents/{agent}/computer/open-url");
-        opened.set(None);
-        leptos::task::spawn_local(async move {
-            let result = post::<Value>(&endpoint, &json!({"url":path}).to_string()).await;
-            opened.try_set(Some(result.map(|_| ()).map_err(|error| error.message)));
-        });
-    });
-
-    view! {
-        <div class="right-panel__body k-stack">
-            <div class="right-panel__preview-head">
-                {files::back(chat, "Back to files")}
-                <span class="right-panel__path">{title}</span>
-            </div>
-            <div class="k-stack">
-                {move || match (agent.get(), opened.get()) {
-                    (None, _) if computer.get().is_some() && status.with(Option::is_none) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
-                    (None, _) => {
-                        let settings_href = crate::settings::section_url("/settings/computer", &crate::router::current());
-                        view! {
-                            <div class="k-empty">
-                                <div class="k-empty__title">"Computer unavailable"</div>
-                                <p class="k-empty__text">"Agent computer isn't set up on this host yet."</p>
-                                <a class="k-btn k-btn--sm k-btn--secondary" href=settings_href>"Open Computer settings"</a>
-                            </div>
-                        }.into_any()
-                    }
-                    (Some(_), None) => view! { <p role="status">"Opening page in Computer..."</p> }.into_any(),
-                    (Some(_), Some(Err(message))) => view! { <p role="status">{message}</p> }.into_any(),
-                    (Some(agent), Some(Ok(()))) => computer_panel(agent, chat.config.with_value(|config| config.agent.as_ref().map_or_else(|| config.name.clone(), |agent| agent.name.clone())), false, Some(comp_url.get_value())).into_any(),
-                }}
-            </div>
-        </div>
-    }
-}
+pub(super) use send_to_agent::result_preview;
 
 #[cfg(test)]
 mod tests {

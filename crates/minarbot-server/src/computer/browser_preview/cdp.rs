@@ -43,6 +43,31 @@ impl Drop for TempProfile {
     }
 }
 
+pub(super) enum ProfileDir {
+    Ephemeral(TempProfile),
+    Persistent(PathBuf),
+}
+
+impl ProfileDir {
+    fn create(persistent: Option<&Path>) -> std::io::Result<Self> {
+        if let Some(dir) = persistent {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(dir)?;
+            Ok(Self::Persistent(dir.to_path_buf()))
+        } else {
+            Ok(Self::Ephemeral(TempProfile::create()?))
+        }
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Ephemeral(temp) => &temp.0,
+            Self::Persistent(path) => path,
+        }
+    }
+}
+
 pub(super) fn find_browser() -> Option<PathBuf> {
     if let Some(bin) = program(&[
         "google-chrome",
@@ -206,7 +231,7 @@ pub(super) async fn read_packet(reader: &mut PipeReader, buf: &mut Vec<u8>) -> O
 }
 
 pub(super) struct BootedBrowser {
-    pub(super) _profile: TempProfile,
+    pub(super) _profile: ProfileDir,
     pub(super) child: Child,
     pub(super) pipe: Arc<CdpPipe>,
     pub(super) reader: PipeReader,
@@ -265,14 +290,17 @@ async fn init_cdp(
     Some((target_id, session_id, browser_context_id))
 }
 
-pub(super) async fn boot_browser(binary: &str) -> Option<BootedBrowser> {
+pub(super) async fn boot_browser(
+    binary: &str,
+    persistent_profile: Option<&Path>,
+) -> Option<BootedBrowser> {
     let root = rustix::process::geteuid().is_root();
     for no_sandbox in if root { vec![true] } else { vec![false, true] } {
-        let Ok(profile) = TempProfile::create() else {
+        let Ok(profile) = ProfileDir::create(persistent_profile) else {
             continue;
         };
         let Some((mut child, pipe, mut reader)) =
-            spawn_headless(binary, &profile.0, no_sandbox).await
+            spawn_headless(binary, profile.path(), no_sandbox).await
         else {
             continue;
         };
