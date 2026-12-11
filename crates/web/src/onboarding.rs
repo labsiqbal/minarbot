@@ -173,7 +173,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
     let selected_model = RwSignal::new(String::new());
     let saving = RwSignal::new(false);
     let save_error = RwSignal::new(String::new());
-    let active_hint: RwSignal<Option<HintTopic>> = RwSignal::new(None);
+    let active_hint = video_hints::HintPopup::new();
 
     let heading = NodeRef::<leptos::html::H2>::new();
     Effect::watch(
@@ -423,7 +423,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
                             <div class="first-run__caps-head">
                                 <span>"What "<strong>{move || live_name.get()}</strong>" can do · click any card to preview"</span>
                                 <button type="button" class="first-run__tour-btn"
-                                    on:click=move |_| active_hint.set(Some(HintTopic::Tour))>
+                                    on:click=move |_| active_hint.open(HintTopic::Tour)>
                                     <span aria-hidden="true">"▶"</span><span>"2-min tour"</span>
                                 </button>
                             </div>
@@ -431,7 +431,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
                                 {video_hints::CAPABILITY_HINTS.iter().copied().map(|item| {
                                     view! {
                                         <button type="button" class="first-run__cap-card"
-                                            on:click=move |_| active_hint.set(Some(item.topic))>
+                                            on:click=move |_| active_hint.open(item.topic)>
                                             <span class="first-run__cap-play" aria-hidden="true">"▶"</span>
                                             <span class="first-run__cap-text">
                                                 <strong>{item.card_title}</strong>
@@ -467,7 +467,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
                     </section>
                 </Show>
             </div>
-            {video_hints::modal(active_hint)}
+            {active_hint.modal()}
         </div></main>
     }
 }

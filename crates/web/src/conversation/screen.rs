@@ -338,7 +338,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                                 <div class="empty-chat__sub section-memory-hint">"Section memory is separate from direct agent DMs."</div>
                             })}
                             {(config.agent.as_ref().is_some_and(|a| a.id == crate::workspace_route::VULP_AGENT_ID) && !config.channel).then(|| {
-                                let active_hint = RwSignal::new(None::<crate::video_hints::HintTopic>);
+                                let active_hint = crate::video_hints::HintPopup::new();
                                 view! {
                                     <div class="empty-chat__starters" role="group" aria-label="Starter prompts">
                                         {[
@@ -354,11 +354,11 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                                     </div>
                                     <div class="empty-chat__tour">
                                         <button type="button" class="first-run__tour-btn"
-                                            on:click=move |_| active_hint.set(Some(crate::video_hints::HintTopic::Tour))>
+                                            on:click=move |_| active_hint.open(crate::video_hints::HintTopic::Tour)>
                                             <span aria-hidden="true">"▶"</span><span>"Watch the 2-min tour"</span>
                                         </button>
                                     </div>
-                                    {crate::video_hints::modal(active_hint)}
+                                    {active_hint.modal()}
                                 }
                             })}
                         </div>

@@ -38,7 +38,7 @@ web-sys = { version = "=0.3.107", features = [
     "EventSource", "File", "FileList", "FilePropertyBag", "FocusOptions", "FormData", "History",
     "HtmlAnchorElement", "HtmlButtonElement", "HtmlCanvasElement", "HtmlDetailsElement", "HtmlDialogElement",
     "HtmlDocument", "HtmlFormElement", "HtmlIFrameElement", "HtmlImageElement", "HtmlInputElement",
-    "HtmlTextAreaElement", "Location", "MediaDevices", "MediaQueryList", "MediaRecorder",
+    "HtmlMediaElement", "HtmlTextAreaElement", "HtmlVideoElement", "Location", "MediaDevices", "MediaQueryList", "MediaRecorder",
     "MediaRecorderOptions", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MessageEvent",
     "MutationObserver", "MutationObserverInit", "MutationRecord", "Navigator", "NodeList", "Notification",
     "NotificationOptions", "NotificationPermission", "Performance", "PointerEvent", "PopStateEvent", "Range",
