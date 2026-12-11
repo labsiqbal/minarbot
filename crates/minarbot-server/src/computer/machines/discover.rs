@@ -182,6 +182,9 @@ pub(super) fn parse_tailscale_status(raw: &Value) -> Option<TsSnap> {
         ips_of(&raw["Self"]["TailscaleIPs"]).into_iter().collect();
     let self_dns = sv(&raw["Self"]["DNSName"]);
     if !self_dns.is_empty() {
+        if let Some(short) = self_dns.split('.').next().filter(|s| !s.is_empty()) {
+            self_addrs.insert(short.to_owned());
+        }
         self_addrs.insert(self_dns);
     }
     let self_host = sv(&raw["Self"]["HostName"]);
@@ -369,9 +372,19 @@ pub(super) fn build_candidates(
             ..Default::default()
         });
     }
+    let local_short = local_ts
+        .and_then(|h| h.split('.').next())
+        .filter(|s| !s.is_empty());
+    let is_self_name = |raw: &str| {
+        let n = norm(raw);
+        !n.is_empty()
+            && (ts.is_some_and(|t| t.0.contains(&n))
+                || local_ts == Some(n.as_str())
+                || local_short == Some(n.as_str()))
+    };
     for e in ssh_hosts {
         let low = e.host.to_ascii_lowercase();
-        if ts.is_some_and(|t| t.0.contains(&low)) || local_ts == Some(low.as_str()) {
+        if is_self_name(&low) || e.aliases.iter().any(|a| is_self_name(a)) {
             continue;
         }
         if let Some(d) = out.iter_mut().find(|d| {
@@ -605,6 +618,27 @@ mod tests {
             ),
             ("macmini", true, Some("macmini.tailnet.ts.net"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn ssh_self_alias_matching_tailscale_dns_label_is_excluded(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let raw: Value = serde_json::from_str(
+            r#"{"BackendState":"Running","Self":{"HostName":"LINC","DNSName":"nuc.tailcf7779.ts.net.","TailscaleIPs":["100.105.150.35"]},"Peer":{"n1":{"HostName":"omarchy","DNSName":"omarchy.tailcf7779.ts.net.","TailscaleIPs":["100.105.150.40"],"Online":true,"OS":"linux"}}}"#,
+        )?;
+        let ts = parse_tailscale_status(&raw).ok_or("missing")?;
+        let ssh = parse_ssh_config(
+            "Host nuc nuc.tailcf7779.ts.net\n  StrictHostKeyChecking accept-new\nHost omarchy\n  HostName omarchy.tailcf7779.ts.net\n",
+        );
+        let devs = build_candidates(
+            Some(&ts),
+            &ssh,
+            &HashSet::new(),
+            Some("nuc.tailcf7779.ts.net"),
+        );
+        assert_eq!(devs.len(), 1);
+        assert_eq!(devs[0].name, "omarchy");
         Ok(())
     }
 }
