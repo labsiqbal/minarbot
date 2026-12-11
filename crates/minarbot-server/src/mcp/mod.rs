@@ -6,6 +6,7 @@ pub(crate) mod execution;
 mod features;
 pub(crate) mod guide;
 pub(crate) mod guide_infra;
+mod project_lookup;
 mod registry;
 pub(crate) mod secrets;
 pub(crate) mod server;

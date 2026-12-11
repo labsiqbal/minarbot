@@ -197,10 +197,7 @@ pub fn authorize(
             member(db, c, string(a, "project"))?;
             own(db, c, string(a, "agent"))?;
         }
-        "rename_project_section"
-        | "archive_project_section"
-        | "restore_project_section"
-        | "send_section_message" => {
+        "rename_project_section" | "archive_project_section" | "restore_project_section" => {
             let p = member(db, c, string(a, "project"))?;
             if !p["sections"]
                 .as_array()
@@ -208,10 +205,10 @@ pub fn authorize(
             {
                 return Err(deny());
             }
-            if name == "send_section_message"
-                && c["kind"] == "session"
-                && !messaging::allowed(db, string(c, "turn"))?
-            {
+        }
+        "send_section_message" => {
+            super::project_lookup::resolve_section_message_target(db, c, a)?;
+            if c["kind"] == "session" && !messaging::allowed(db, string(c, "turn"))? {
                 return Err(deny());
             }
         }
@@ -465,11 +462,12 @@ pub(crate) fn plan(db: &Connection, c: &Value, name: &str, a: &Value, id: &str) 
             format!("/api/projects/{}/edit", string(a, "project"))
         }
         "send_section_message" => {
+            let (_, section_id) = super::project_lookup::resolve_section_message_target(db, c, a)?;
             b = json!({"id":id,"text":a["text"]});
-            if a["recipient"].is_string() {
-                b["recipient"] = a["recipient"].clone();
+            if let Some(recipient) = a["recipient"].as_str().filter(|s| !s.trim().is_empty()) {
+                b["recipient"] = json!(super::project_lookup::resolve_recipient_id(db, recipient)?);
             }
-            format!("/api/channels/{}/turns", string(a, "section"))
+            format!("/api/channels/{section_id}/turns")
         }
         "create_routine" => format!(
             "/api/agents/{}/routines",

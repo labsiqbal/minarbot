@@ -762,7 +762,7 @@
   },
   {
     "name": "send_section_message",
-    "description": "Send a message through project group chat.",
+    "description": "Send a message through project group chat. Accepts project/section UUIDs or names/slugs, or omit them when already running inside a project section.",
     "scope": "projects:write",
     "inputSchema": {
       "type": "object",
@@ -774,13 +774,13 @@
         },
         "project": {
           "type": "string",
-          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
-          "maxLength": 36
+          "minLength": 1,
+          "maxLength": 200
         },
         "section": {
           "type": "string",
-          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
-          "maxLength": 36
+          "minLength": 1,
+          "maxLength": 200
         },
         "text": {
           "type": "string",
@@ -789,14 +789,12 @@
         },
         "recipient": {
           "type": "string",
-          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$",
-          "maxLength": 36
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
         "requestId",
-        "project",
-        "section",
         "text"
       ],
       "additionalProperties": false
