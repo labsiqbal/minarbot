@@ -422,6 +422,7 @@ pub fn panel() -> impl IntoView {
                     <div class="k-tabs__panel" id="skill-panel-packs" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-packs">{move || packs(agent)}</div>
                 </Show>
             </div>
+            {(!state.pack).then(|| crate::skills_extras::settings_extras(state.page.reload))}
             {dialogs(state)}
         </div>
     }
@@ -429,21 +430,9 @@ pub fn panel() -> impl IntoView {
 
 fn asset_list(state: Library) -> impl IntoView {
     let (empty, icon, label, back, next) = if state.pack {
-        (
-            "No packs",
-            "package",
-            "Loading packs...",
-            "Previous packs",
-            "Next packs",
-        )
+        ("No packs", "package", "Loading packs...", "Previous packs", "Next packs")
     } else {
-        (
-            "No skills",
-            "file",
-            "Loading skills...",
-            "Skill previous",
-            "Skill next",
-        )
+        ("No skills", "file", "Loading skills...", "Skill previous", "Skill next")
     };
     let reload = UiAction::new(move |()| {
         state.page.reload.run(());

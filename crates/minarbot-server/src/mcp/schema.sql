@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS mcp_server_messages(caller TEXT NOT NULL REFERENCES m
 CREATE TABLE IF NOT EXISTS mcp_apps(id TEXT PRIMARY KEY,turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,connection TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,revision INTEGER NOT NULL,title TEXT NOT NULL,html TEXT NOT NULL,bootstrap TEXT NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS mcp_apps_turn ON mcp_apps(turn);
 CREATE TABLE IF NOT EXISTS mcp_app_approvals(app TEXT PRIMARY KEY REFERENCES mcp_apps(id) ON DELETE CASCADE,id TEXT NOT NULL,digest TEXT NOT NULL,expires INTEGER NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS project_capability_scopes(project TEXT PRIMARY KEY REFERENCES local_projects(id) ON DELETE CASCADE,mcp_scope TEXT NOT NULL DEFAULT 'project' CHECK(mcp_scope IN ('global','project','both')),skills_scope TEXT NOT NULL DEFAULT 'global' CHECK(skills_scope IN ('global','project','both')),revision INTEGER NOT NULL DEFAULT 1) STRICT;
 DELETE FROM mcp_app_approvals;
 UPDATE mcp_server_tokens SET revoked=unixepoch('subsec')*1000 WHERE kind='session' AND revoked IS NULL;
 DELETE FROM mcp_tests;

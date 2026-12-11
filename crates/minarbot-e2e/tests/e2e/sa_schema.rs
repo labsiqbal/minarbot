@@ -218,6 +218,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         "CREATE TABLE agent_fallback( agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}' ) STRICT;
          CREATE TABLE agent_fallback_turns( turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, provider_instance TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '' ) STRICT;",
     )?;
+    // Unified project capability scopes (#146).
+    db.execute_batch(
+        "CREATE TABLE project_capability_scopes(project TEXT PRIMARY KEY REFERENCES local_projects(id) ON DELETE CASCADE,mcp_scope TEXT NOT NULL DEFAULT 'project' CHECK(mcp_scope IN ('global','project','both')),skills_scope TEXT NOT NULL DEFAULT 'global' CHECK(skills_scope IN ('global','project','both')),revision INTEGER NOT NULL DEFAULT 1) STRICT;",
+    )?;
     if mode == Mode::Local {
         // Vulp visible handoff threads (#149, #151).
         db.execute_batch(

@@ -9,6 +9,7 @@ pub(crate) mod rich_html;
 pub(crate) mod shared;
 pub(crate) mod sites;
 pub(crate) mod skills;
+pub(crate) mod starter_skills;
 pub(crate) mod surfaces;
 pub(crate) mod workspace;
 pub(crate) mod workspace_preview;
@@ -320,6 +321,12 @@ pub(crate) async fn entry(State(state): State<AppState>, req: Request) -> Respon
                 return git::project(&state, req, &parts).await;
             }
             return git::handle(&state, req, &parts).await;
+        }
+        if parts.as_slice() == ["api", "skills", "starters"] && req.method() == Method::GET {
+            return Ok(json_response(200, starter_skills::starter_skills()));
+        }
+        if parts.as_slice() == ["api", "skills", "inherited"] && req.method() == Method::GET {
+            return Ok(json_response(200, starter_skills::inherited_cli_skills()));
         }
         skills::handle(&state, req, &parts).await
     }

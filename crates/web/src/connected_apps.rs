@@ -9,7 +9,7 @@ use serde_json::json;
 
 const PATH: &str = "/api/connected-apps";
 const KEY: &str = "/api/connected-apps/key";
-const KEY_WARNING: &str = "Connected accounts, agent access, pending approvals, and saved \"Always allow\" choices will be reset. Existing accounts remain in the old Composio project.";
+const KEY_WARNING: &str = "Changing or removing this Composio API key resets connected accounts, agent access, pending approvals, and saved \"Always allow\" choices across Global AND all Projects. Existing accounts remain in the old Composio project.";
 
 #[derive(Clone, Deserialize, PartialEq)]
 struct KeyStatus {
@@ -428,7 +428,9 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
                 needs_key=move || apps.needs_key() && apps.secret.with(|value| value.trim().is_empty()) />
             {project.map(|project| view! {
                 <Show when=move || apps.selected.with(String::is_empty)>
-                    <div class="k-card"><Row title="Allow global apps" trailing=Box::new(move || view! {
+                    <div class="k-card"><Row title=if project.inherited { "Scope: Both (Global + This project)" } else { "Scope: This project only" }
+                        meta=Box::new(|| "Allow member agents in this project to also use Global apps granted in Settings.".into_any())
+                        trailing=Box::new(move || view! {
                         <span title="Member agents may also use apps granted to them in Settings. Project accounts take priority for the same toolkit.">
                             <Switch label="Allow global apps" checked=project.inherited disabled=move || apps.journal.locked() || project.locked.get()
                                 change=Callback::new(move |enabled| {
@@ -453,7 +455,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
                     {if project.is_none() { view! {
                         <Button label="Set up" disabled=move || apps.journal.locked() || apps.key.data.with(Option::is_none)
                             click=UiAction::new(move |()| apps.open_setup()) />
-                    }.into_any() } else { view! { <div class="k-empty__text">"Set up Composio in Settings > Connected apps."</div> }.into_any() }}
+                    }.into_any() } else { view! { <div class="k-stack"><div class="k-empty__text">"Set up Composio in Settings → Connected apps first."</div><a class="k-btn k-btn--sm k-btn--secondary" href="/settings/connected-apps">"Open Settings → Connected apps"</a></div> }.into_any() }}
                 </Empty>
             </Show>
             <Show when=move || apps.setup.get()>{move || setup(apps, error, refresh, retry)}</Show>

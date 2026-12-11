@@ -85,7 +85,7 @@
 978 crates/web/src/connection_ui.rs
 829 crates/web/src/conversation/files.rs
 847 crates/web/src/hub.rs
-886 crates/web/src/skills.rs
+875 crates/web/src/skills.rs
 889 crates/web/src/system/machines.rs
 1318 crates/web/src/system/updates.rs
 825 crates/xtask/src/github.rs

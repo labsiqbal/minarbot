@@ -227,6 +227,7 @@ pub(crate) fn scoped_panel(
     first_page: Option<StoredValue<Option<Page>>>,
 ) -> impl IntoView {
     let agents = scoped_agents(false, members.map(StoredValue::new));
+    let project_for_scope = project.clone();
     let journal = Journal::new(
         project.as_ref().map_or_else(
             || "minarbot:mcp-command".into(),
@@ -411,6 +412,7 @@ pub(crate) fn scoped_panel(
             <Recovery journal=state.journal retry=retry confirmation=state.confirmation refresh=reload />
             <Show when=move || selected.with(String::is_empty) fallback=move || permissions(state, connection)>
                 <div id="mcp-connections" class="k-stack">
+                    {project_for_scope.clone().map(|pid| crate::skills_extras::project_scope_card(pid, "mcp", "/settings/mcp", "Global MCP settings"))}
                     <Show when=move || state.page.data.with(Option::is_none) && state.page.error.with(String::is_empty)>
                         <Loading label="Loading connections..." />
                     </Show>
@@ -423,17 +425,23 @@ pub(crate) fn scoped_panel(
                                 key=|row| (row.id.clone(), row.revision, row.enabled, row.name.clone())
                                 children=move |row| {
                                     let id = StoredValue::new(row.id.clone());
-                                    let address = host(&row.url);
+                                    let is_stdio = row.url.starts_with("stdio://");
+                                    let address = if is_stdio {
+                                        row.url.strip_prefix("stdio://").unwrap_or(&row.url).split('?').next().unwrap_or("stdio").to_owned()
+                                    } else {
+                                        host(&row.url)
+                                    };
                                     let enabled = row.enabled != 0;
                                     view! { <Row title=row.name.clone() icon="plug" disabled=move || state.locked()
                                         click=UiAction::new(move |()| selected.set(id.get_value()))
-                                        meta=Box::new(move || view! { <span>{address}</span>{status(enabled)} }.into_any())
+                                        meta=Box::new(move || view! { <span>{address}</span>{is_stdio.then(|| view! { <Badge>"stdio"</Badge> })}{status(enabled)} }.into_any())
                                         trailing=Box::new(move || menu(state, row).into_any()) /> }
                                 } />
                         </div>
                     </Show>
                     <Pager cursor=cursor next=Signal::derive(move || state.page.data.get().and_then(|page| page.next_after))
                         previous_label="Previous connections" next_label="Next connections" refresh=reload disabled=move || state.locked() />
+                    {project_for_scope.is_none().then(crate::skills_extras::inherited_mcp_card)}
                 </div>
             </Show>
             <Show when=move || state.open.get()>{move || editor(state, error, reload, retry, time)}</Show>
@@ -553,6 +561,10 @@ fn editor(
 ) -> impl IntoView {
     let row = state.editing.get_untracked();
     let edit = row.is_some();
+    let is_initial_stdio = state.url.with_untracked(|u| u.starts_with("stdio://"));
+    let transport = RwSignal::new(if is_initial_stdio { "stdio".to_owned() } else { "http".to_owned() });
+    let stdio_cmd = RwSignal::new(String::new());
+    let stdio_args = RwSignal::new(String::new());
     let title = row.map_or_else(
         || "New connection".into(),
         |row| format!("Edit {}", row.name),
@@ -607,13 +619,54 @@ fn editor(
                 <fieldset class="k-fieldset" disabled=move || state.locked()>
                     <Field label="Name" name="mcp-name"><input class="k-input" id="mcp-name" name="name" required maxlength="80" prop:value=state.name
                         on:input=move |event| { state.name.set(event_target_value(&event)); state.tested.set(None); } /></Field>
-                    <Field label="URL" name="mcp-url"
-                        hint=if edit { "Streamable HTTP endpoint. Saved URLs cannot be changed." } else { "Streamable HTTP endpoint. Testing contacts this service before saving." }>
-                        <input class="k-input" id="mcp-url" name="url" type="url" required readonly=edit maxlength="2000" prop:value=state.url
-                            on:input=move |event| { state.url.set(event_target_value(&event)); state.tested.set(None); } />
-                    </Field>
-                    {edit.then(|| view! { <Check label="Replace token" checked=state.rotate change=Callback::new(move |value| { state.rotate.set(value); state.token.set(String::new()); state.tested.set(None); }) /> })}
-                    <Show when=move || !edit || state.rotate.get()>
+                    {(!edit).then(|| view! {
+                        <Select name="mcp-transport" label="Transport" value=transport.into()
+                            options=Signal::stored(vec![
+                                ("http".into(), "Streamable HTTP / HTTPS".into()),
+                                ("stdio".into(), "Local command (stdio)".into()),
+                            ])
+                            change=Callback::new(move |mode: String| {
+                                transport.set(mode.clone());
+                                state.tested.set(None);
+                                if mode == "stdio" {
+                                    state.token.set(String::new());
+                                    state.url.set(crate::skills_extras::build_stdio_url(&stdio_cmd.get_untracked(), &stdio_args.get_untracked()));
+                                } else if state.url.with_untracked(|u| u.starts_with("stdio://")) {
+                                    state.url.set(String::new());
+                                }
+                            }) />
+                    })}
+                    <Show when=move || !edit && transport.with(|t| t == "stdio")
+                        fallback=move || view! {
+                            <Field label="URL" name="mcp-url"
+                                hint=if edit { "Saved endpoint cannot be changed." } else { "Streamable HTTP endpoint or stdio:// command. Testing contacts this server before saving." }>
+                                <input class="k-input" id="mcp-url" name="url" type="text" required readonly=edit maxlength="2000" prop:value=state.url
+                                    on:input=move |event| { state.url.set(event_target_value(&event)); state.tested.set(None); } />
+                            </Field>
+                        }>
+                        <Field label="Command" name="mcp-stdio-cmd" hint="Local executable name or absolute path (e.g. npx, uvx, node).">
+                            <input class="k-input" id="mcp-stdio-cmd" name="stdio_cmd" required maxlength="512" placeholder="npx"
+                                prop:value=stdio_cmd
+                                on:input=move |event| {
+                                    let val = event_target_value(&event);
+                                    stdio_cmd.set(val.clone());
+                                    state.url.set(crate::skills_extras::build_stdio_url(&val, &stdio_args.get_untracked()));
+                                    state.tested.set(None);
+                                } />
+                        </Field>
+                        <Field label="Arguments" name="mcp-stdio-args" optional=true hint="One argument per line (e.g. -y on line 1, package name on line 2).">
+                            <textarea class="k-input k-textarea" id="mcp-stdio-args" name="stdio_args" rows="3" placeholder="-y&#10;@modelcontextprotocol/server-memory"
+                                prop:value=stdio_args
+                                on:input=move |event| {
+                                    let val = event_target_value(&event);
+                                    stdio_args.set(val.clone());
+                                    state.url.set(crate::skills_extras::build_stdio_url(&stdio_cmd.get_untracked(), &val));
+                                    state.tested.set(None);
+                                }></textarea>
+                        </Field>
+                    </Show>
+                    {edit.then(|| view! { <Show when=move || !is_initial_stdio><Check label="Replace token" checked=state.rotate change=Callback::new(move |value| { state.rotate.set(value); state.token.set(String::new()); state.tested.set(None); }) /></Show> })}
+                    <Show when=move || transport.with(|t| t != "stdio") && (!edit || state.rotate.get())>
                         <Field label="Token" name="mcp-token" optional=true
                             hint=if edit { "Bearer authentication token. Leave blank when replacing to remove authentication." } else { "Sent as a Bearer token when contacting the MCP server." }>
                             <input class="k-input" id="mcp-token" name="token" type="password" autocomplete="off" maxlength="4096" prop:value=state.token
