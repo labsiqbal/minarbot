@@ -182,7 +182,14 @@ impl Runtime {
                 .is_some_and(|ids| ids.is_empty())
     }
 
-    pub fn launch(&self, name: &str, dir: &Path, profile: &Path, proxy: &Path) -> Result<Command> {
+    pub fn launch(
+        &self,
+        name: &str,
+        dir: &Path,
+        profile: &Path,
+        proxy: &Path,
+        mounts: &[super::project_mounts::ProjectMount],
+    ) -> Result<Command> {
         let mut command = self.command();
         command.args([
             "run",
@@ -250,6 +257,7 @@ impl Runtime {
             // SELinux needs private labels on agent mounts and a shared label on the proxy.
             command.args(["--volume", &format!("{path}:{target}")]);
         }
+        super::project_mounts::apply_container_mounts(&mut command, mounts)?;
         Ok(command)
     }
 }

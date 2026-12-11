@@ -134,6 +134,12 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         (has_swarm, badge)
     });
 
+    let section_computer_member = RwSignal::new(chat.config.with_value(|config| {
+        config
+            .channel
+            .then(|| config.members.first().map(|member| member.id.clone()))
+            .flatten()
+    }));
     let computer = Memo::new(move |_| {
         chat.result
             .with(|result| result.as_ref().and_then(|target| target.agent.clone()))
@@ -145,6 +151,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                         .and_then(|value| value.computer.clone())
                 })
             })
+            .or_else(|| section_computer_member.get())
             .filter(|id| protocol::id(id) && chat.machine().is_none())
     });
     let status = RwSignal::new(None::<Result<ComputerStatus, String>>);
@@ -451,6 +458,42 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                             "computer" => {
                                 if let Some(target) = chat.result.get().filter(|target| target.view == results::Kind::Computer) {
                                     browser_panel::result_preview(chat, target, computer, status).into_any()
+                                } else if channel {
+                                    let members = chat.config.with_value(|c| c.members.clone());
+                                    view! {
+                                        <div class="right-panel__computer k-stack">
+                                            <div class="right-panel__body">
+                                                <label class="k-field">
+                                                    <span class="k-field__label">"Member computer"</span>
+                                                    <span class="connection-select">
+                                                        <select class="k-input k-select" aria-label="Choose member computer"
+                                                            prop:value=move || section_computer_member.get().unwrap_or_default()
+                                                            on:change=move |ev| {
+                                                                let id = event_target_value(&ev);
+                                                                if !id.is_empty() {
+                                                                    section_computer_member.set(Some(id));
+                                                                }
+                                                            }>
+                                                            {members.iter().map(|m| view! {
+                                                                <option value=m.id.clone()>{m.name.clone()}</option>
+                                                            }).collect_view()}
+                                                        </select>
+                                                        <span class="k-select__chev"><crate::connection_ui::Icon name="chevron-down" /></span>
+                                                    </span>
+                                                    <span class="k-field__hint">"Each agent keeps an isolated desktop; bound project folders mount under ~/Project."</span>
+                                                </label>
+                                            </div>
+                                            {move || computer.get().map(|agent_id| {
+                                                let member_name = chat.config.with_value(|c| {
+                                                    c.members
+                                                        .iter()
+                                                        .find(|m| m.id == agent_id)
+                                                        .map_or_else(|| "Agent".to_owned(), |m| m.name.clone())
+                                                });
+                                                computer_panel(agent_id, member_name, false, None)
+                                            })}
+                                        </div>
+                                    }.into_any()
                                 } else {
                                     computer.get().map(|agent| view! { <div class="right-panel__computer">{computer_panel(agent, chat.config.with_value(|config| config.agent.as_ref().map_or_else(|| config.name.clone(), |agent| agent.name.clone())), false, None)}</div> }).into_any()
                                 }

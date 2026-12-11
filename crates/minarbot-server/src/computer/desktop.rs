@@ -58,76 +58,8 @@ fn safe_read(path: &Path) -> Result<Vec<u8>> {
 fn birth(pid: u32) -> Option<String> {
     crate::platform::process_identity(pid).map(|(_, start)| start)
 }
-pub fn sandbox(profile: &Path, dir: &Path, proxy: &Path, executable: &Path) -> Vec<String> {
-    use super::desktop_supervisor::{BINARY, PROXY};
-    let mut a = [
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-user",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--unshare-net",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--ro-bind",
-        "/etc",
-        "/etc",
-        "--ro-bind",
-        "/opt",
-        "/opt",
-        "--symlink",
-        "usr/bin",
-        "/bin",
-        "--symlink",
-        "usr/sbin",
-        "/sbin",
-        "--symlink",
-        "usr/lib",
-        "/lib",
-        "--symlink",
-        "usr/lib64",
-        "/lib64",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--tmpfs",
-        "/home",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    for (flag, from, to) in [
-        ("--bind", dir.join("home"), "/home/desktop"),
-        ("--bind", profile.to_owned(), "/home/desktop/chrome"),
-    ] {
-        a.extend([flag.into(), from.to_string_lossy().into(), to.into()]);
-    }
-    a.extend(["--dir".into(), "/run/minarbot".into()]);
-    for (flag, from, to) in [
-        ("--bind", dir.join("x11"), "/run/minarbot"),
-        ("--bind", dir.join("x11"), "/tmp/.X11-unix"),
-        ("--ro-bind", proxy.to_owned(), PROXY),
-        ("--ro-bind", executable.to_owned(), BINARY),
-    ] {
-        a.extend([flag.into(), from.to_string_lossy().into(), to.into()]);
-    }
-    a.extend(
-        [
-            "--chdir",
-            "/home/desktop",
-            "--",
-            BINARY,
-            "--desktop-supervisor",
-            PROXY,
-        ]
-        .map(str::to_owned),
-    );
-    a
-}
+#[cfg(test)]
+pub use super::project_mounts::sandbox;
 struct Busy<'a>(&'a AtomicUsize);
 impl<'a> Busy<'a> {
     fn new(value: &'a AtomicUsize) -> Self {
@@ -200,23 +132,9 @@ pub struct Manager {
     input_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     starts: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     shared_profiles: Mutex<std::collections::HashSet<String>>,
+    project_mounts: Mutex<HashMap<String, Vec<super::project_mounts::ProjectMount>>>,
     #[cfg(test)]
     launcher: Option<PathBuf>,
-}
-fn env_fingerprint(environment: &HashMap<String, String>) -> Option<[u8; 32]> {
-    if environment.is_empty() {
-        return None;
-    }
-    let mut pairs: Vec<_> = environment.iter().collect();
-    pairs.sort_unstable();
-    let mut hasher = Sha256::new();
-    for (k, v) in pairs {
-        for part in [k.as_bytes(), v.as_bytes()] {
-            hasher.update((part.len() as u64).to_le_bytes());
-            hasher.update(part);
-        }
-    }
-    Some(hasher.finalize().into())
 }
 impl Manager {
     pub fn new(config: &Config) -> crate::db::Result<Self> {
@@ -270,9 +188,32 @@ impl Manager {
             input_slots: Mutex::new(HashMap::new()),
             starts: Mutex::new(HashMap::new()),
             shared_profiles: Mutex::new(std::collections::HashSet::new()),
+            project_mounts: Mutex::new(HashMap::new()),
             #[cfg(test)]
             launcher: None,
         })
+    }
+    pub(crate) fn set_project_mounts(
+        &self,
+        agent: &str,
+        mounts: Vec<super::project_mounts::ProjectMount>,
+    ) {
+        if let Ok(mut map) = self.project_mounts.lock() {
+            map.insert(agent.to_owned(), mounts);
+        }
+    }
+    pub(crate) fn active_count(&self) -> usize {
+        self.desktops
+            .lock()
+            .map(|m| {
+                m.values()
+                    .filter(|d| !d.stopped.load(Ordering::SeqCst))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+    pub(crate) fn max_desktops(&self) -> usize {
+        self.max
     }
     pub fn enabled(&self) -> bool {
         self.setup.backend().is_some()
@@ -611,7 +552,13 @@ impl Manager {
             .entry(agent.to_owned())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
-        let want = env_fingerprint(environment);
+        let mounts = self
+            .project_mounts
+            .lock()
+            .ok()
+            .and_then(|m| m.get(agent).cloned())
+            .unwrap_or_default();
+        let want = super::project_mounts::fingerprint(environment, &mounts);
         let _starting = gate.lock().await;
         if let Some(d) = self.get(agent)? {
             if d.stopped.load(Ordering::SeqCst) {
@@ -663,7 +610,7 @@ impl Manager {
         let mut command = if let (Backend::Container { image, .. }, Some((runtime, name))) =
             (backend, &container)
         {
-            let mut command = runtime.launch(name, &dir, &profile, proxy)?;
+            let mut command = runtime.launch(name, &dir, &profile, proxy, &mounts)?;
             command.args([
                 "--env",
                 &format!("DISPLAY={display_env}"),
@@ -677,7 +624,13 @@ impl Manager {
                 .map_err(|_| error(503, "Desktop supervisor is unavailable."))?;
             let mut command = Command::new(launcher);
             command
-                .args(sandbox(&profile, &dir, proxy, &executable))
+                .args(super::project_mounts::sandbox_with_mounts(
+                    &profile,
+                    &dir,
+                    proxy,
+                    &executable,
+                    &mounts,
+                ))
                 .env_clear()
                 .envs(environment)
                 .envs([

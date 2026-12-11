@@ -33,6 +33,11 @@ fn at_capacity(s: &AppState, c: &Connection, agent: &str) -> Result<bool> {
     let pinned = c.query_row("SELECT count(*) FROM computer_always_on", [], |r| r.get(0))?;
     s.computer.at_capacity(agent, pinned)
 }
+pub(super) fn sync_project_mounts(s: &AppState, agent: &str) -> Result<()> {
+    let mounts = db(s, |c| super::project_mounts::for_agent(c, agent))?;
+    s.computer.set_project_mounts(agent, mounts);
+    Ok(())
+}
 pub(super) async fn restore_always_on(s: &AppState) {
     let Ok(agents) = db(s, |c| {
         rows(c, "SELECT agent FROM computer_always_on ORDER BY agent", [])
@@ -45,6 +50,7 @@ pub(super) async fn restore_always_on(s: &AppState) {
             let gate = s.computer.control_gate(agent)?;
             let _guard = gate.lock().await;
             if always_on(s, agent)? && enabled(s, agent)? {
+                sync_project_mounts(s, agent)?;
                 s.computer.start(agent, s.config.now()).await?;
             }
             Ok::<_, Failure>(())
@@ -258,6 +264,7 @@ async fn configure_always_on(s: &AppState, agent: &str, v: &Value) -> Result<Val
         Ok(())
     })?;
     if pin {
+        sync_project_mounts(s, agent)?;
         s.computer.start(agent, s.config.now()).await?;
     }
     tx(s, |c| {
@@ -438,6 +445,7 @@ pub async fn action(
     let gate = s.computer.control_gate(agent)?;
     let guard = gate.lock_owned().await;
     assert_enabled(s, agent)?;
+    let _ = sync_project_mounts(s, agent);
     db(s, |c| assert_recoverable(c, turn))?;
     let name = text(&call["function"], "name");
     let (command, browser) = if name.starts_with("browser_") {

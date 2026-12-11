@@ -26,6 +26,14 @@ struct Status {
     message: Option<String>,
     #[serde(default)]
     applications: Vec<ComputerApp>,
+    #[serde(default)]
+    active_desktops: usize,
+    #[serde(default = "default_max_desktops")]
+    max_desktops: usize,
+}
+
+fn default_max_desktops() -> usize {
+    2
 }
 
 fn app_icon(id: &str) -> &'static str {
@@ -162,6 +170,9 @@ pub fn panel() -> impl IntoView {
               <Row title=text("This device") leading=icons().monitor
                 meta=content(move || view! {
                   <span role="status">{move || status.value.with(|value| value.as_ref().map(Status::label))}</span>
+                  <span class="k-row__meta" hidden=move || status.value.with(|value| value.as_ref().is_none_or(|status| status.state != State::Ready))>
+                    {move || status.value.with(|value| value.as_ref().map(|status| format!("{} / {} active desktops · auto-stops after 15m idle", status.active_desktops, status.max_desktops)))}
+                  </span>
                   <span class="k-row__meta" hidden=move || status.value.with(|value| value.as_ref().is_none_or(|status| status.missing_programs.is_empty()))>
                     {move || status.value.with(|value| value.as_ref().map(|status| format!("Missing programs - {}", status.missing_programs.join(", "))))}
                   </span>
@@ -170,6 +181,13 @@ pub fn panel() -> impl IntoView {
                   <Show when=move || status.value.with(|value| value.as_ref().is_some_and(|status| status.can_setup))>
                     <Button label=text("Set up Computer") variant="primary" on_click=setup busy=Signal::derive(move || busy.get() || downloading()) />
                   </Show>
+                }) />
+              <Row title=text("Per-agent Computer access")
+                meta=content(|| view! {
+                  <span>"Turn Computer on or pin always-on per agent in Edit profile, or open the Computer tab in any agent DM or Project Section. Bound project folders mount automatically under ~/Project."</span>
+                })
+                trailing=content(|| view! {
+                  <a class="k-btn k-btn--sm k-btn--secondary" href="/agents">"Manage agents"</a>
                 }) />
             </Card>
             <Show when=move || status.value.with(|value| value.as_ref().is_some_and(|status| !status.applications.is_empty()))>
