@@ -403,7 +403,7 @@ pub fn panel() -> impl IntoView {
             <Recovery journal=state.journal retry=state.retry() confirmation=state.confirm refresh=state.refresh_action() />
             <div class="k-tabs">
                 <div class="k-tabs__list" role="tablist" aria-label="Skills" on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
-                    {[( "library", "Library"), ("installed", "Installed"), ("packs", "Packs")].into_iter().map(|(id, label)| {
+                    {[("library", "Library"), ("installed", "Installed"), ("packs", "Packs"), ("learning", "Learning")].into_iter().map(|(id, label)| {
                         let active = move || tab.get() == id;
                         view! { <button type="button" role="tab" class="k-tabs__tab" id=format!("skill-tab-{id}") aria-controls=format!("skill-panel-{id}")
                             aria-selected=move || active().to_string() tabindex=move || if active() { 0 } else { -1 }
@@ -412,15 +412,10 @@ pub fn panel() -> impl IntoView {
                             on:click=move |_| tab.set(id)>{label}</button> }
                     }).collect_view()}
                 </div>
-                <Show when=move || tab.get() == "library">
-                    <div class="k-tabs__panel k-stack" id="skill-panel-library" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-library">{asset_list(state)}</div>
-                </Show>
-                <Show when=move || tab.get() == "installed">
-                    <div class="k-tabs__panel" id="skill-panel-installed" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-installed">{installed(state)}</div>
-                </Show>
-                <Show when=move || tab.get() == "packs">
-                    <div class="k-tabs__panel" id="skill-panel-packs" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-packs">{move || packs(agent)}</div>
-                </Show>
+                <Show when=move || tab.get() == "library"><div class="k-tabs__panel k-stack" id="skill-panel-library" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-library">{asset_list(state)}</div></Show>
+                <Show when=move || tab.get() == "installed"><div class="k-tabs__panel" id="skill-panel-installed" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-installed">{installed(state)}</div></Show>
+                <Show when=move || tab.get() == "packs"><div class="k-tabs__panel" id="skill-panel-packs" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-packs">{move || packs(agent)}</div></Show>
+                <Show when=move || tab.get() == "learning"><div class="k-tabs__panel" id="skill-panel-learning" role="tabpanel" tabindex="-1" aria-labelledby="skill-tab-learning">{move || crate::learning::panel(agent, state.page.reload)}</div></Show>
             </div>
             {(!state.pack).then(|| crate::skills_extras::settings_extras(state.page.reload))}
             {dialogs(state)}

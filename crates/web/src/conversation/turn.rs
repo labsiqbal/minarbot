@@ -152,10 +152,66 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
     }
 }
 
+fn feedback_actions(turn_id: String, error: RwSignal<String>) -> impl IntoView {
+    let rating: RwSignal<Option<i64>> = RwSignal::new(None);
+    let sending = RwSignal::new(false);
+    let submit = Callback::new(move |value: i64| {
+        if sending.get_untracked() {
+            return;
+        }
+        let endpoint = format!("/api/turns/{turn_id}/feedback");
+        sending.set(true);
+        error.set(String::new());
+        leptos::task::spawn_local(async move {
+            match post::<serde_json::Value>(
+                &endpoint,
+                &serde_json::json!({"rating": value}).to_string(),
+            )
+            .await
+            {
+                Ok(_) => {
+                    rating.try_set(Some(value));
+                }
+                Err(reason) => {
+                    error.try_set(reason.message);
+                }
+            }
+            sending.try_set(false);
+        });
+    });
+    let up_icon = r#"<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>"#;
+    let down_icon = r#"<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>"#;
+    view! {
+        <span class="chat-action-tooltip">
+            <button type="button" class="k-icon-btn"
+                aria-label="Thumbs up"
+                aria-pressed=move || (rating.get() == Some(1)).to_string()
+                class:is-active=move || rating.get() == Some(1)
+                disabled=sending
+                on:click=move |_| submit.run(1)>
+                <span class="appearance-icon" inner_html=up_icon></span>
+            </button>
+            <span class="k-tooltip" role="tooltip">"Helpful run"</span>
+        </span>
+        <span class="chat-action-tooltip">
+            <button type="button" class="k-icon-btn"
+                aria-label="Thumbs down"
+                aria-pressed=move || (rating.get() == Some(-1)).to_string()
+                class:is-active=move || rating.get() == Some(-1)
+                disabled=sending
+                on:click=move |_| submit.run(-1)>
+                <span class="appearance-icon" inner_html=down_icon></span>
+            </button>
+            <span class="k-tooltip" role="tooltip">"Needs improvement"</span>
+        </span>
+    }
+}
+
 pub(super) fn answer_actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
     let turn_id = row.with_untracked(|turn| turn.id.clone());
     let inspect_turn = turn_id.clone();
+    let feedback_turn = turn_id.clone();
     let endpoint = format!("{}/turns/{turn_id}/fork", chat.base());
     let key = format!("minarbot:fork:{turn_id}");
     let finished = move || {
@@ -201,6 +257,7 @@ pub(super) fn answer_actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             </button>
             <span class="k-tooltip" role="tooltip">"Inspect run"</span>
             </span>
+            {feedback_actions(feedback_turn, error)}
             <time class="message-time" datetime=finished>{move || message_time(&finished())}</time>
             {move || (!error.with(String::is_empty)).then(|| view! { <span class="message-error" role="alert">{error}</span> })}
         </div>

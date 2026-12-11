@@ -183,6 +183,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         specs.extend(crate::files::components::specs());
     }
     specs.extend(crate::computer::craft::specs(state));
+    specs.extend(super::learning::tool_specs());
     crate::swarm::tools::adjust_offered_specs(db, turn, &mut specs)?;
     if turn["profile_setup"] == 1 {
         specs.retain(|t| ["edit_profile", "ask_user"].contains(&string(&t["function"], "name")));
@@ -235,6 +236,9 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     }
     if crate::swarm::tools::is_tool(name) {
         return crate::swarm::tools::run(state, turn, call, &args).await;
+    }
+    if super::learning::is_tool(name) {
+        return super::learning::run_tool(state, turn, &args);
     }
     if crate::files::components::TOOLS.contains(&name) {
         return crate::files::components::call(state, turn, call, name, &args).await;
@@ -764,22 +768,13 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    struct Scratch(std::path::PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn channel_without_project_uses_agent_managed_workspace() -> crate::db::Result<()> {
-        let scratch = Scratch(
-            std::env::temp_dir().join(format!("minarbot-tools-test-{}", uuid::Uuid::new_v4())),
-        );
-        std::fs::create_dir(&scratch.0)?;
+        let scratch =
+            std::env::temp_dir().join(format!("minarbot-tools-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&scratch)?;
         let config: crate::config::Config =
-            serde_json::from_value(json!({"database": scratch.0.join("data/minarbot.sqlite")}))?;
+            serde_json::from_value(json!({"database": scratch.join("data/minarbot.sqlite")}))?;
         let database = crate::db::open(&config.database, false, 0)?;
         crate::files::init(&database.connection)?;
         crate::data::initialize(&database)?;
@@ -825,10 +820,10 @@ mod tests {
             .ok_or("Workspace missing")?;
         assert_eq!(
             binding.directory,
-            scratch.0.join("data/agent-workspaces").join(&agent)
+            scratch.join("data/agent-workspaces").join(&agent)
         );
-        assert!(binding.write);
-        assert!(binding.managed);
+        assert!(binding.write && binding.managed);
+        let _ = std::fs::remove_dir_all(&scratch);
         Ok(())
     }
 }
