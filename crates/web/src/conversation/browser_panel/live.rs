@@ -11,6 +11,19 @@ use web_sys::{KeyboardEvent, MessageEvent, MouseEvent, WebSocket, WheelEvent};
 
 const LIVE_W: f64 = 1280.0;
 const LIVE_H: f64 = 800.0;
+const MIN_STAGE_PX: f64 = 100.0;
+const RESIZE_DEBOUNCE_MS: i32 = 140;
+
+fn measure_stage(stage_ref: NodeRef<leptos::html::Div>) -> Option<(u32, u32)> {
+    let el = stage_ref.get_untracked()?;
+    let rect = el.get_bounding_client_rect();
+    let w = rect.width().round();
+    let h = rect.height().round();
+    if !w.is_finite() || !h.is_finite() || w < MIN_STAGE_PX || h < MIN_STAGE_PX {
+        return None;
+    }
+    Some(((w as u32).clamp(320, 2560), (h as u32).clamp(240, 1600)))
+}
 
 fn key_modifiers(alt: bool, ctrl: bool, meta: bool, shift: bool) -> i64 {
     (if alt { 1 } else { 0 })
@@ -48,6 +61,9 @@ type JsHandler<T> = RefCell<Option<Closure<dyn FnMut(T)>>>;
 pub(super) struct LiveBrowser {
     socket: RefCell<Option<WebSocket>>,
     ready: Cell<bool>,
+    viewport_w: Cell<f64>,
+    viewport_h: Cell<f64>,
+    last_sent_size: Cell<Option<(u32, u32)>>,
     last_move_ms: Cell<f64>,
     last_server_active: RefCell<Option<String>>,
     _on_msg: JsHandler<MessageEvent>,
@@ -60,12 +76,16 @@ impl LiveBrowser {
         chat: Chat,
         tabs: BrowserTabs,
         remember_login: bool,
+        stage_ref: NodeRef<leptos::html::Div>,
         frame_src: RwSignal<Option<String>>,
         unavailable: RwSignal<bool>,
     ) -> Rc<Self> {
         let client = Rc::new(Self {
             socket: RefCell::new(None),
             ready: Cell::new(false),
+            viewport_w: Cell::new(LIVE_W),
+            viewport_h: Cell::new(LIVE_H),
+            last_sent_size: Cell::new(None),
             last_move_ms: Cell::new(0.0),
             last_server_active: RefCell::new(None),
             _on_msg: RefCell::new(None),
@@ -106,6 +126,12 @@ impl LiveBrowser {
             match msg["type"].as_str() {
                 Some("ready") => {
                     c.ready.set(true);
+                    if let (Some(w), Some(h)) = (msg["width"].as_f64(), msg["height"].as_f64()) {
+                        if w > 0.0 && h > 0.0 {
+                            c.viewport_w.set(w);
+                            c.viewport_h.set(h);
+                        }
+                    }
                     let active_key = tabs.active_key.get_untracked();
                     let specs: Vec<Value> = tabs.tabs.with_untracked(|items| {
                         items
@@ -113,11 +139,25 @@ impl LiveBrowser {
                             .map(|t| json!({ "clientKey": t.key, "url": t.url }))
                             .collect()
                     });
-                    c.send(&json!({
+                    let mut init = json!({
                         "type": "init",
                         "tabs": specs,
                         "activeClientKey": active_key,
-                    }));
+                    });
+                    if let Some((w, h)) = measure_stage(stage_ref) {
+                        init["width"] = json!(w);
+                        init["height"] = json!(h);
+                        c.last_sent_size.set(Some((w, h)));
+                    }
+                    c.send(&init);
+                }
+                Some("viewport") => {
+                    if let (Some(w), Some(h)) = (msg["width"].as_f64(), msg["height"].as_f64()) {
+                        if w > 0.0 && h > 0.0 {
+                            c.viewport_w.set(w);
+                            c.viewport_h.set(h);
+                        }
+                    }
                 }
                 Some("tabs") => {
                     c.reconcile_tabs(tabs, &msg);
@@ -329,6 +369,21 @@ impl LiveBrowser {
         }
     }
 
+    pub(super) fn sync_viewport(&self, w: u32, h: u32) {
+        if !self.ready.get() {
+            return;
+        }
+        if self
+            .last_sent_size
+            .get()
+            .is_some_and(|(pw, ph)| pw.abs_diff(w) < 4 && ph.abs_diff(h) < 4)
+        {
+            return;
+        }
+        self.last_sent_size.set(Some((w, h)));
+        self.send(&json!({ "type": "resize", "width": w, "height": h }));
+    }
+
     pub(super) fn close(&self) {
         if let Some(ws) = self.socket.borrow_mut().take() {
             ws.set_onmessage(None);
@@ -359,6 +414,7 @@ pub(super) fn viewport(
         chat,
         tabs,
         initial_remember,
+        stage_ref,
         frame_src,
         unavailable,
     ));
@@ -375,8 +431,46 @@ pub(super) fn viewport(
         tabs.error.set(None);
         client.update_value(|prev| {
             prev.close();
-            *prev = LiveBrowser::connect(chat, tabs, remember, frame_src, unavailable);
+            *prev = LiveBrowser::connect(chat, tabs, remember, stage_ref, frame_src, unavailable);
         });
+    });
+
+    Effect::new(move |_| {
+        let Some(el) = stage_ref.get() else {
+            return;
+        };
+        let timer: Rc<RefCell<Option<(i32, Closure<dyn FnMut()>)>>> = Rc::new(RefCell::new(None));
+        let timer_for_cb = Rc::clone(&timer);
+        let on_resize = Closure::<dyn FnMut()>::new(move || {
+            if let Some((id, _)) = timer_for_cb.borrow_mut().take() {
+                window().clear_timeout_with_handle(id);
+            }
+            let timer_clear = Rc::clone(&timer_for_cb);
+            let fire = Closure::<dyn FnMut()>::new(move || {
+                *timer_clear.borrow_mut() = None;
+                if let Some((w, h)) = measure_stage(stage_ref) {
+                    let _ = client.try_with_value(|c| c.sync_viewport(w, h));
+                }
+            });
+            if let Ok(id) = window().set_timeout_with_callback_and_timeout_and_arguments_0(
+                fire.as_ref().unchecked_ref(),
+                RESIZE_DEBOUNCE_MS,
+            ) {
+                *timer_for_cb.borrow_mut() = Some((id, fire));
+            }
+        });
+        if let Ok(observer) = web_sys::ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
+            observer.observe(&el);
+            let handle = StoredValue::new_local((observer, on_resize, timer));
+            on_cleanup(move || {
+                let _ = handle.try_with_value(|(observer, _, timer)| {
+                    observer.disconnect();
+                    if let Some((id, _)) = timer.borrow_mut().take() {
+                        window().clear_timeout_with_handle(id);
+                    }
+                });
+            });
+        }
     });
 
     Effect::new(move |_| {
@@ -400,16 +494,18 @@ pub(super) fn viewport(
 
     let map_coords = move |cx: i32, cy: i32| -> Option<(f64, f64)> {
         let el = stage_ref.get_untracked()?;
+        let (vw, vh) =
+            client.with_value(|c| (c.viewport_w.get().max(1.0), c.viewport_h.get().max(1.0)));
         let rect = el.get_bounding_client_rect();
         let w = rect.width().max(1.0);
         let h = rect.height().max(1.0);
-        let scale = (w / LIVE_W).min(h / LIVE_H);
-        let rw = (LIVE_W * scale).max(1.0);
-        let rh = (LIVE_H * scale).max(1.0);
+        let scale = (w / vw).min(h / vh);
+        let rw = (vw * scale).max(1.0);
+        let rh = (vh * scale).max(1.0);
         let ox = (w - rw) / 2.0;
         let oy = (h - rh) / 2.0;
-        let x = ((f64::from(cx) - rect.left() - ox) * LIVE_W / rw).clamp(0.0, LIVE_W);
-        let y = ((f64::from(cy) - rect.top() - oy) * LIVE_H / rh).clamp(0.0, LIVE_H);
+        let x = ((f64::from(cx) - rect.left() - ox) * vw / rw).clamp(0.0, vw);
+        let y = ((f64::from(cy) - rect.top() - oy) * vh / rh).clamp(0.0, vh);
         Some((x, y))
     };
 

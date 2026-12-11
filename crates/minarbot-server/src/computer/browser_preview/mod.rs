@@ -13,7 +13,7 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use cdp::{boot_browser, find_browser, read_packet, CdpPipe, VIEWPORT_H, VIEWPORT_W};
+use cdp::{boot_browser, find_browser, read_packet, CdpPipe};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -21,7 +21,7 @@ use std::{
 };
 use tabs::SessionState;
 use tokio::sync::mpsc;
-use types::{Out, Track};
+use types::{Out, Track, ViewportSize, VIEWPORT_H, VIEWPORT_W};
 
 const MAX_SESSIONS: usize = 4;
 static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
@@ -143,7 +143,7 @@ async fn execute_outputs(
                 navigate,
                 make_active: _,
             } => {
-                pipe.configure_session(&session_id).await;
+                pipe.configure_session(&session_id, state.viewport).await;
                 if let Some(url) = navigate {
                     let _ = pipe
                         .send(Some(&session_id), "Page.navigate", json!({ "url": url }))
@@ -165,9 +165,25 @@ async fn execute_outputs(
                         json!({ "targetId": next_target }),
                     )
                     .await;
-                pipe.start_screencast(&next_session).await;
+                pipe.start_screencast(&next_session, state.viewport).await;
                 if let Some(id) = pipe.request_screenshot(&next_session).await {
                     state.record_sent(Track::Screenshot, id);
+                }
+            }
+            Out::ApplyViewport(viewport) => {
+                let sessions: Vec<String> =
+                    state.tabs.iter().map(|t| t.session_id.clone()).collect();
+                for sid in &sessions {
+                    pipe.set_viewport(sid, viewport).await;
+                }
+                if let Some(active_session) = state.active_session().map(str::to_owned) {
+                    pipe.stop_screencast(&active_session).await;
+                    pipe.start_screencast(&active_session, viewport).await;
+                    if let Some(id) = pipe.request_screenshot(&active_session).await {
+                        state
+                            .pending_screenshots
+                            .insert(id, state.active_target.clone());
+                    }
                 }
             }
             Out::Ws(value) => {
@@ -180,7 +196,7 @@ async fn execute_outputs(
     true
 }
 
-async fn handle_input_cmd(pipe: &CdpPipe, session: &str, cmd: &Value) {
+async fn handle_input_cmd(pipe: &CdpPipe, session: &str, viewport: ViewportSize, cmd: &Value) {
     match cmd["type"].as_str() {
         Some("mouse") => {
             let Some(kind) = cmd["kind"]
@@ -192,11 +208,11 @@ async fn handle_input_cmd(pipe: &CdpPipe, session: &str, cmd: &Value) {
             let x = cmd["x"]
                 .as_f64()
                 .unwrap_or(0.0)
-                .clamp(0.0, f64::from(VIEWPORT_W));
+                .clamp(0.0, f64::from(viewport.width));
             let y = cmd["y"]
                 .as_f64()
                 .unwrap_or(0.0)
-                .clamp(0.0, f64::from(VIEWPORT_H));
+                .clamp(0.0, f64::from(viewport.height));
             let button = match cmd["button"].as_str() {
                 Some("right") => "right",
                 Some("middle") => "middle",
@@ -226,11 +242,11 @@ async fn handle_input_cmd(pipe: &CdpPipe, session: &str, cmd: &Value) {
             let x = cmd["x"]
                 .as_f64()
                 .unwrap_or(0.0)
-                .clamp(0.0, f64::from(VIEWPORT_W));
+                .clamp(0.0, f64::from(viewport.width));
             let y = cmd["y"]
                 .as_f64()
                 .unwrap_or(0.0)
-                .clamp(0.0, f64::from(VIEWPORT_H));
+                .clamp(0.0, f64::from(viewport.height));
             let dx = cmd["deltaX"].as_f64().unwrap_or(0.0).clamp(-2400.0, 2400.0);
             let dy = cmd["deltaY"].as_f64().unwrap_or(0.0).clamp(-2400.0, 2400.0);
             let _ = pipe
@@ -392,7 +408,10 @@ async fn run_ws(
         return;
     };
 
-    booted.pipe.start_screencast(&booted.session_id).await;
+    booted
+        .pipe
+        .start_screencast(&booted.session_id, ViewportSize::default())
+        .await;
     let mut state = SessionState::new(
         booted.target_id.clone(),
         booted.session_id,
@@ -497,7 +516,8 @@ async fn run_ws(
                                 Some("mouse" | "wheel" | "key" | "insertText")
                             ) {
                                 if let Some(session) = state.active_session() {
-                                    handle_input_cmd(&booted.pipe, session, &cmd).await;
+                                    handle_input_cmd(&booted.pipe, session, state.viewport, &cmd)
+                                        .await;
                                 }
                             } else {
                                 let outputs = state.handle_client_cmd(&cmd);
