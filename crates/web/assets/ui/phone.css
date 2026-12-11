@@ -1,6 +1,6 @@
 /* Phone layout (below 768 px): bottom tabs, one page at a time, sheets for
    menus and dialogs. Every rule sits in this query, so wider screens are untouched. */
-.phone-tabs, .phone-segments, .phone-back, .phone-quick-switcher, .app-settings__top { display: none; }
+.phone-tabs, .phone-segments, .phone-back, .app-settings__top { display: none; }
 
 @media (max-width: 767px) {
   :root { --phone-tabs-height: 56px; --phone-sheet-radius: 16px; }
@@ -17,8 +17,8 @@
   .leptos-workspace[data-phone-page="list"] > .leptos-workspace__outlet { display: none; }
   .leptos-workspace[data-phone-page] .sidebar__footer,
   .leptos-workspace[data-phone-page] .sidebar__automation,
+  .leptos-workspace[data-phone-page] .sidebar-nav-arrow,
   .leptos-workspace[data-phone-page] .sidebar__controls > .k-icon-btn[aria-label="Collapse sidebar"] { display: none; }
-  .leptos-workspace[data-phone-page] .phone-quick-switcher { display: inline-flex; }
   .leptos-workspace[data-phone-page] .sidebar__titlebar { height: 56px; min-width: 0; padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }
   .leptos-workspace[data-phone-page] .sidebar__bots-label { font-size: 20px; font-weight: 600; color: var(--color-ink); }
   .leptos-workspace[data-phone-page] .sidebar__controls :is(.k-icon-btn, summary.k-icon-btn) { width: 44px; height: 44px; }

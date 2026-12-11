@@ -742,48 +742,33 @@ async fn phone_layout_pages_sheets_and_back() -> Result<()> {
         page.phone(390, 844).await?;
         page.goto(&app.url("/")).await?;
         mark_document(page).await?;
+        page.find("navigation", "Projects").await?;
+        let tabs = page.find("navigation", "Main").await?;
+        fits(page, "projects list").await?;
+        page.click_element(page.find_in("link", "Agents", Some(tabs)).await?).await?;
         let agents = page.find("navigation", "Choose agent").await?;
-        page.find("navigation", "Main").await?;
         fits(page, "agent list").await?;
-
         let rows = page.query("link", None, Some(agents)).await?;
-        let (row, _) = rows
-            .iter()
-            .find(|(_, name)| name.contains("Smoke Agent"))
-            .ok_or_else(|| format!("agent rows: {rows:?}"))?;
+        let (row, _) = rows.iter().find(|(_, name)| name.contains("Smoke Agent")).ok_or_else(|| format!("agent rows: {rows:?}"))?;
         page.click_element(*row).await?;
         page.find("textbox", "Message Smoke Agent").await?;
         page.gone("navigation", "Main").await?;
-        page.find("button", "Back to agents").await?;
+        page.find("button", "Back").await?;
         fits(page, "chat").await?;
-
         page.click("button", "Show details").await?;
         let panel = page.find("dialog", "Conversation panel").await?;
         full_screen(page, panel, "details sheet").await?;
         page.click("button", "Close details").await?;
         page.gone("dialog", "Conversation panel").await?;
-
-        page.evaluate("document.querySelector('.chat__pill').click()")
-            .await?;
+        page.evaluate("document.querySelector('.chat__pill').click()").await?;
         let menu = page.find("navigation", "Menu Smoke Agent").await?;
-        until_value(
-            "agent menu as a bottom sheet",
-            || async {
-                page.on(
-                    menu,
-                    "function() { const box = this.getBoundingClientRect(); \
-                     return [box.left, Math.round(box.right), Math.round(box.bottom)]; }",
-                )
-                .await
-            },
-            |sheet| sheet == &json!([0, 390, 844]),
-        )
-        .await?;
+        until_value("agent menu as a bottom sheet", || async {
+            page.on(menu, "function() { const box = this.getBoundingClientRect(); return [box.left, Math.round(box.right), Math.round(box.bottom)]; }").await
+        }, |sheet| sheet == &json!([0, 390, 844])).await?;
         ensure!(phone_back(page).await?, "Back did not close the agent menu");
         page.gone("navigation", "Menu Smoke Agent").await?;
         fits(page, "chat after the menu").await?;
-
-        page.click("button", "Back to agents").await?;
+        page.click("button", "Back").await?;
         page.find("navigation", "Choose agent").await?;
         page.find("navigation", "Main").await?;
 
