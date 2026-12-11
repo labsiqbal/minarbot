@@ -119,24 +119,22 @@ async fn setup_signs_in_a_detected_provider_and_opens_the_agent_form() -> Result
         finish_claude_sign_in(page, "Sign in to Claude").await?;
         page.wait_text("Signed in").await?;
         continue_setup(page).await?;
-        page.find("heading", "Create your agent").await?;
+        page.find("heading", "Meet your Chief of Staff").await?;
         // The model list comes from the signed-in Claude.
         let offered = wait_models(page).await?;
         ensure!(offered == CLAUDE_MODELS, "offered models: {offered:?}");
-        page.fill("textbox", "Name", "Setup Agent").await?;
-        page.click("button", "Create agent").await?;
-        page.find("heading", "Set up a project").await?;
-        page.gone("textbox", "Name").await?;
-        page.click("button", "Skip").await?;
+        page.fill("textbox", "Chief of Staff name", "Alpha").await?;
+        page.click("button", "Start chatting with Alpha").await?;
         until("agent page", || async {
-            Ok(page.url().await?.contains("/agents/").then_some(()))
+            let url = page.url().await?;
+            Ok((!url.contains("/welcome")).then_some(()))
         })
         .await?;
-        page.find("textbox", "Message Setup Agent").await?;
+        page.find("textbox", "Message Alpha").await?;
         page.find("complementary", "Workspace navigation").await?;
-        // Once an agent can chat, `/welcome` leads back to the app.
+        // Once the Chief of Staff can chat, `/welcome` leads back to the app.
         page.goto(&app.url("/welcome")).await?;
-        page.find("textbox", "Message Setup Agent").await?;
+        page.find("textbox", "Message Alpha").await?;
         let url = page.url().await?;
         ensure!(!url.contains("/welcome"), "first run after setup at {url}");
         Ok(())

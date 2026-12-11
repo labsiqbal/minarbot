@@ -109,12 +109,15 @@ fn outlet(router: Router, error_icon: StoredValue<String>) -> impl IntoView {
         Effect::new(move |_| {
             directory.with(|data| {
                 if let Some(Ok(directory)) = data {
-                    router.set_setup(
-                        !directory
-                            .agents
-                            .iter()
-                            .any(|agent| agent.runnable && !agent.hidden),
-                    );
+                    let any_agent = directory
+                        .agents
+                        .iter()
+                        .any(|agent| agent.runnable && !agent.hidden);
+                    let guide_ready = directory
+                        .guide
+                        .as_ref()
+                        .is_some_and(|guide| guide.runnable && !guide.hidden);
+                    router.set_setup(!(any_agent || guide_ready));
                 }
             });
         });

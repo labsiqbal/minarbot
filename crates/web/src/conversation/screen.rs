@@ -337,6 +337,30 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                             {config.channel.then(|| view! {
                                 <div class="empty-chat__sub section-memory-hint">"Section memory is separate from direct agent DMs."</div>
                             })}
+                            {(config.agent.as_ref().is_some_and(|a| a.id == crate::workspace_route::VULP_AGENT_ID) && !config.channel).then(|| {
+                                let active_hint = RwSignal::new(None::<crate::video_hints::HintTopic>);
+                                view! {
+                                    <div class="empty-chat__starters" role="group" aria-label="Starter prompts">
+                                        {[
+                                            "Create a new project and set up a coding agent for it",
+                                            "Check my provider health and Minarbot settings",
+                                            "Show me what agents or swarms are active right now",
+                                        ].into_iter().map(|prompt| {
+                                            view! {
+                                                <button type="button" class="empty-chat__starter"
+                                                    on:click=move |_| chat.draft(prompt.to_owned())>{prompt}</button>
+                                            }
+                                        }).collect_view()}
+                                    </div>
+                                    <div class="empty-chat__tour">
+                                        <button type="button" class="first-run__tour-btn"
+                                            on:click=move |_| active_hint.set(Some(crate::video_hints::HintTopic::Tour))>
+                                            <span aria-hidden="true">"▶"</span><span>"Watch 60s tour"</span>
+                                        </button>
+                                    </div>
+                                    {crate::video_hints::modal(active_hint)}
+                                }
+                            })}
                         </div>
                         <For each=move || visible.get() key=|id| id.clone()
                             children=move |id| {
