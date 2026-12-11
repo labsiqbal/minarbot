@@ -175,6 +175,7 @@ pub(super) async fn load(
             let agent = agents
                 .iter()
                 .find(|agent| !agent.hidden && !agent.builtin && agent.runnable)
+                .or_else(|| agents.iter().find(|agent| !agent.hidden && agent.runnable))
                 .cloned()
                 .ok_or_else(|| load_error("Set up an agent before opening chat."))?;
             let id = agent.id.clone();

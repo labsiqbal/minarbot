@@ -486,15 +486,15 @@ impl HintPopup {
                                 format_time(self.current_time.get()),
                                 format_time(self.duration.get()),
                             )
-                            style=move || {
+                            style=("--seek-pct", move || {
                                 let dur = self.duration.get();
                                 let pct = if dur > 0.0 {
                                     (self.current_time.get() / dur * 100.0).clamp(0.0, 100.0)
                                 } else {
                                     0.0
                                 };
-                                format!("--seek-pct: {pct:.2}%;")
-                            }
+                                format!("{pct:.2}%")
+                            })
                             on:input=on_seek
                         />
                         <span class="video-hint-time" aria-hidden="true">

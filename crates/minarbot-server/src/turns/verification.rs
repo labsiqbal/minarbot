@@ -232,7 +232,7 @@ pub fn nudge(db: &Connection, id: &str, turn: &Value, profile: &Value) -> Result
     if data::table(db, "skill_proposals")?
         && exists(
             db,
-            "SELECT 1 FROM skill_proposals WHERE turn=? AND status='pending'",
+            "SELECT 1 FROM skill_proposals sp, json_each(sp.evidence_turns) ev WHERE ev.value=? AND sp.status='pending' LIMIT 1",
             [id],
         )?
     {
@@ -403,10 +403,13 @@ mod tests {
              CREATE TABLE turn_verification(turn TEXT PRIMARY KEY, review TEXT, kind TEXT, stamp TEXT, nudged INTEGER);
              CREATE TABLE verification_artifacts(turn TEXT, source TEXT, file TEXT, kind TEXT, stamp TEXT, PRIMARY KEY(turn,source));
              CREATE TABLE guide_changes(id TEXT PRIMARY KEY, turn TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending');
+             CREATE TABLE skill_proposals(id TEXT PRIMARY KEY, evidence_turns TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending');
              INSERT INTO turns VALUES('vulp-turn', '00000000-0000-4000-8000-000000000005', NULL, NULL, 0);
              INSERT INTO turns VALUES('proposal-turn', 'agent-1', NULL, NULL, 0);
+             INSERT INTO turns VALUES('skill-turn', 'agent-1', NULL, NULL, 0);
              INSERT INTO turns VALUES('normal-turn', 'agent-1', NULL, NULL, 0);
-             INSERT INTO guide_changes VALUES('change-1', 'proposal-turn', 'pending');",
+             INSERT INTO guide_changes VALUES('change-1', 'proposal-turn', 'pending');
+             INSERT INTO skill_proposals VALUES('skill-1', '[\"skill-turn\"]', 'pending');",
         )?;
         let prompt = "Create a Landing Page project with a frontend agent and a QA reviewer.";
         let profile = json!({});
@@ -421,6 +424,9 @@ mod tests {
 
         let proposal_turn = json!({"id": "proposal-turn", "agent": "agent-1", "text": prompt});
         assert!(!nudge(&db, "proposal-turn", &proposal_turn, &profile)?);
+
+        let skill_turn = json!({"id": "skill-turn", "agent": "agent-1", "text": prompt});
+        assert!(!nudge(&db, "skill-turn", &skill_turn, &profile)?);
 
         let normal_turn = json!({"id": "normal-turn", "agent": "agent-1", "text": prompt});
         assert!(nudge(&db, "normal-turn", &normal_turn, &profile)?);
