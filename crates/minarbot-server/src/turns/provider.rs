@@ -153,6 +153,28 @@ fn can_fallback_and_load(
     }))
 }
 
+fn primary_provider_instance(state: &AppState, turn: &str) -> Option<String> {
+    let guard = state.database.lock().ok()?;
+    let db = &guard.connection;
+    let turn_row = one(db, "SELECT agent FROM turns WHERE id=?", [turn]).ok()??;
+    let profile = data::agents::read(db, string(&turn_row, "agent")).ok()?;
+    let id = string(&profile, "provider_instance").trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn record_provider_auth_outcome(instance_id: Option<&str>, result: &Result<Option<String>>) {
+    let Some(id) = instance_id.filter(|id| !id.is_empty()) else {
+        return;
+    };
+    match result {
+        Ok(Some(_)) => data::provider_instances::clear_auth_expired(id),
+        Err(err) if data::provider_instances::is_auth_failure(err) => {
+            data::provider_instances::mark_auth_expired(id, &err.message);
+        }
+        _ => {}
+    }
+}
+
 /// Run every model request through its configured provider-instance CLI and
 /// return the answer text. The harness runs tools itself, inside the call.
 pub async fn call(
@@ -165,7 +187,8 @@ pub async fn call(
     let messages = with_awareness(state, turn, messages)?;
     if let Some(ov) = active_fallback_override(state, turn)? {
         let ov_model = ov.model.clone();
-        return crate::harness::run_with_override(
+        let ov_instance = ov.provider_instance.clone();
+        let result = crate::harness::run_with_override(
             state,
             turn,
             &ov_model,
@@ -174,10 +197,14 @@ pub async fn call(
             false,
             Some(ov),
         )
-        .await?
-        .ok_or_else(Failure::storage);
+        .await;
+        record_provider_auth_outcome(Some(&ov_instance), &result);
+        return result?.ok_or_else(Failure::storage);
     }
-    match crate::harness::run(state, turn, model, &messages, phase, false).await {
+    let primary_instance = primary_provider_instance(state, turn);
+    let primary_result = crate::harness::run(state, turn, model, &messages, phase, false).await;
+    record_provider_auth_outcome(primary_instance.as_deref(), &primary_result);
+    match primary_result {
         Ok(Some(text)) => Ok(text),
         Ok(None) => Err(Failure::storage()),
         Err(primary_err) if phase == "answer" => {
@@ -185,7 +212,8 @@ pub async fn call(
                 return Err(primary_err);
             };
             let ov_model = ov.model.clone();
-            crate::harness::run_with_override(
+            let ov_instance = ov.provider_instance.clone();
+            let fallback_result = crate::harness::run_with_override(
                 state,
                 turn,
                 &ov_model,
@@ -194,8 +222,9 @@ pub async fn call(
                 false,
                 Some(ov),
             )
-            .await?
-            .ok_or_else(Failure::storage)
+            .await;
+            record_provider_auth_outcome(Some(&ov_instance), &fallback_result);
+            fallback_result?.ok_or_else(Failure::storage)
         }
         Err(err) => Err(err),
     }

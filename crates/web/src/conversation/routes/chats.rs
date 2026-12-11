@@ -93,6 +93,7 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         let lead = config.room.as_ref().and_then(|room| room.lead.as_deref());
         return view! {
             <div class="right-panel__body">
+                <p class="k-field__hint section-memory-hint" role="note">"Memory here stays scoped to this section — agents do not carry over private DM memory."</p>
                 <ul class="right-panel__members" aria-label="Section members">
                     {config.members.into_iter().map(|member| {
                         let role = if lead == Some(member.id.as_str()) { "Lead" } else { member.role.as_deref().unwrap_or_default() };

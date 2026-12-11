@@ -294,6 +294,7 @@ pub(super) fn section(
                     </button>
                 </div>
             </div>
+            <p class="k-field__hint">"1-on-1 project threads with a single agent using this project's folders and apps (unlike multi-agent Sections above)."</p>
             <Show when=move || !error.with(String::is_empty)>
                 <ui::Alert>{error}</ui::Alert>
             </Show>

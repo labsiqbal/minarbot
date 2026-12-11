@@ -142,7 +142,7 @@ pub(super) fn home_path_label(kind: &str) -> &'static str {
 }
 
 fn ready(provider: &Instance) -> bool {
-    if !provider.enabled || !provider.installed {
+    if !provider.enabled || !provider.installed || provider.auth.status == "expired" {
         return false;
     }
     match provider.kind.as_str() {
@@ -158,6 +158,9 @@ fn status_line(provider: &Instance) -> String {
     if !provider.installed {
         return "Not installed".into();
     }
+    if provider.auth.status == "expired" {
+        return "Sign-in expired".into();
+    }
     if provider.auth.status == "authenticated" {
         return format!(
             "Authenticated · {}",
@@ -170,14 +173,7 @@ fn status_line(provider: &Instance) -> String {
     }
     if matches!(provider.kind.as_str(), "pi" | "opencode" | "qwen") {
         return if provider.auth.status == "unauthenticated" {
-            format!(
-                "Not authenticated · {}",
-                provider
-                    .auth
-                    .reason
-                    .clone()
-                    .unwrap_or_else(|| "Configure credentials".into())
-            )
+            "Not authenticated".into()
         } else {
             format!("Installed · {}", kind_label(&provider.kind))
         };
@@ -186,17 +182,10 @@ fn status_line(provider: &Instance) -> String {
         return if provider.auth.status == "unauthenticated" {
             "Installed · Not signed in".into()
         } else {
-            "Installed · Sign-in status unknown".into()
+            "Installed · Sign-in unknown".into()
         };
     }
-    format!(
-        "Not authenticated · {}",
-        provider
-            .auth
-            .reason
-            .clone()
-            .unwrap_or_else(|| "Sign in required".into())
-    )
+    "Not signed in".into()
 }
 
 pub fn panel() -> impl IntoView {
@@ -313,6 +302,9 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                 let active_for_button = active.clone();
                                 let toggle_id = id.clone();
                                 let toggle_provider = provider.clone();
+                                let row_expired = provider.auth.status == "expired";
+                                let row_status = status_line(&provider);
+                                let row_tip = provider.auth.reason.clone().unwrap_or_else(|| row_status.clone());
                                 view! {
                                     <div class="provider-instance-row" class:is-active=active>
                                         <button type="button" class="provider-instance-row__select" aria-label=format!("Select {}", provider.display_name) aria-current=move || active_for_button().then_some("true")
@@ -321,7 +313,7 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                             <span class="provider-instance-row__main">
                                                 <strong>{provider.display_name.clone()}</strong>
                                                 <small>{provider.version.clone().unwrap_or_else(|| kind_label(&provider.kind).into())}</small>
-                                                <small>{status_line(&provider)}</small>
+                                                <small class:is-expired=row_expired title=row_tip>{row_status}</small>
                                             </span>
                                         </button>
                                         <Switch label=format!("Enable {}", provider.display_name) checked=Signal::stored(provider.enabled)
@@ -514,8 +506,11 @@ fn detail(
         });
     });
     let delete = UiAction::new(move |()| confirm_open.set(true));
+    let is_expired = provider.auth.status == "expired";
     let auth_reason = provider.auth.reason.clone().unwrap_or_default();
-    let status = if !auth_reason.is_empty()
+    let status = if is_expired {
+        "Sign-in expired".into()
+    } else if !auth_reason.is_empty()
         && provider.enabled
         && provider.installed
         && !is_ready
@@ -536,6 +531,8 @@ fn detail(
                 .any(|entry| entry.name == "GEMINI_API_KEY"));
     let detail_sign_in_label = if provider.kind == "antigravity" {
         "Sign in with Google"
+    } else if is_expired {
+        "Sign in again"
     } else {
         "Sign in"
     };
@@ -546,7 +543,7 @@ fn detail(
                 <Badge success=provider_enabled>{if provider_enabled { "Enabled" } else { "Disabled" }}</Badge>
             </div>
             <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=test_conn /> })}{can_sign_in.then(|| view! { <Button label=detail_sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
-                <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
+                <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready class:is-expired=is_expired></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
                 <Section title="Configuration">

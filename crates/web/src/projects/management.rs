@@ -642,7 +642,9 @@ fn create_project(
                                         <span class="k-row__text"><span class="k-row__title">{name.clone()}</span></span></div>
                                     <div class="k-row__trailing">
                                         <span class="connection-select">
-                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}") prop:value=initial disabled=locked
+                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}") prop:value=initial
+                                                disabled=move || locked() || folders.with(Vec::is_empty)
+                                                title=move || folders.with(|f| f.is_empty()).then_some("Add a project folder first to configure file access")
                                                 on:change=move |event| members.update(|members| {
                                                     if let Some(row) = members.iter_mut().find(|row| id.with_value(|id| id == &row.agent)) {
                                                         row.write = event_target_value(&event) == "write";
@@ -662,7 +664,11 @@ fn create_project(
                                     if !agent.is_empty() { members.update(|rows| rows.push(super::Member {agent, write:true})); }
                                 }) />
                         </Show>
-                        <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."</p>
+                        <p class="k-field__hint">{move || if folders.with(Vec::is_empty) {
+                            "Add a project folder above to enable Read only / Can edit file permissions. Without a folder, access settings have no effect yet."
+                        } else {
+                            "Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."
+                        }}</p>
                     </div>
                 </Section>
                 {commands.recovery()}

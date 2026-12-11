@@ -228,3 +228,46 @@ fn default_instance_prefers_authenticated_provider_over_unauthenticated_codex(
     fs::remove_dir_all(directory)?;
     Ok(())
 }
+
+#[test]
+fn auth_expiry_marks_and_clears_provider_status(
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let id = format!("expired-test-{}", uuid::Uuid::new_v4());
+    let directory = std::env::temp_dir().join(format!("minarbot-expired-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join(".credentials.json"), r#"{"token":"ok"}"#)?;
+    let row = json!({
+        "id": id,
+        "kind": "claude",
+        "home_path": directory.to_string_lossy(),
+    });
+    assert_eq!(auth::local_status(&row)["status"], "authenticated");
+    assert!(is_auth_failure(&crate::web::Failure::new(
+        401,
+        "provider_error",
+        "HTTP 401 unauthorized"
+    )));
+    assert!(is_auth_failure(&crate::web::Failure::new(
+        502,
+        "provider_error",
+        "OAuth token expired; please sign in again."
+    )));
+    assert!(!is_auth_failure(&crate::web::Failure::new(
+        503,
+        "provider_error",
+        "Upstream temporarily overloaded"
+    )));
+
+    mark_auth_expired(&id, "OAuth token expired; please sign in again.");
+    let expired = auth::local_status(&row);
+    assert_eq!(expired["status"], "expired");
+    assert_eq!(
+        expired["reason"],
+        "OAuth token expired; please sign in again."
+    );
+
+    clear_auth_expired(&id);
+    assert_eq!(auth::local_status(&row)["status"], "authenticated");
+    fs::remove_dir_all(directory)?;
+    Ok(())
+}

@@ -524,7 +524,9 @@ fn overview(project: Project) -> impl IntoView {
                                     </div>
                                     <div class="k-row__trailing">
                                         <span class="connection-select">
-                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}") disabled=locked
+                                            <select id=select_id.clone() name=select_id class="k-input k-select" aria-label=format!("Access for {name}")
+                                                disabled=move || locked() || edit_folders.with(Vec::is_empty)
+                                                title=move || edit_folders.with(|f| f.is_empty()).then_some("Add a project folder first to configure file access")
                                                 on:change=move |event| edit_members.update(|members| {
                                                     if let Some(member) = members.iter_mut().find(|entry| agent.with_value(|id| id == &entry.agent)) {
                                                         member.write = event_target_value(&event) == "write";
@@ -546,7 +548,11 @@ fn overview(project: Project) -> impl IntoView {
                         <Select name="edit-project-member" label="Add project member" value=Signal::stored(String::new()) options=addable disabled=Signal::derive(locked)
                             change=Callback::new(move |agent: String| if !agent.is_empty() { edit_members.update(|members| members.push(Member { agent, write: true })); }) />
                     </Show>
-                    <p class="k-field__hint">"Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."</p>
+                    <p class="k-field__hint">{move || if edit_folders.with(Vec::is_empty) {
+                        "Add a project folder below to enable Read only / Can edit file permissions. Without a folder, access settings have no effect yet."
+                    } else {
+                        "Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."
+                    }}</p>
                 </section>
                 <section class="k-section">
                     <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2></div>
@@ -599,13 +605,24 @@ fn overview(project: Project) -> impl IntoView {
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| edit(false)>"Manage members & folders"</button></div>
                 <div class="k-card">{move || project.with_value(|project| {
                     if project.members.is_empty() { return view! { <div class="k-empty"><div class="k-empty__title">"No members yet"</div></div> }.into_any(); }
+                    let has_folders = !project.folders.is_empty();
                     project.members.iter().map(|member| {
                         let agent = agents().into_iter().find(|agent| agent.id == member.agent);
                         let name = agent.as_ref().map_or_else(|| "Agent".into(), |agent| agent.name.clone());
+                        let (badge, tip) = if !has_folders {
+                            (
+                                if member.write { "Can edit · no folder" } else { "Read only · no folder" },
+                                Some("Add a project folder so this permission applies to project files."),
+                            )
+                        } else if member.write {
+                            ("Can edit", None)
+                        } else {
+                            ("Read only", None)
+                        };
                         view! { <div class="k-row"><div class="k-row__main">
                             {agent.map(|agent| view! { <span class="k-row__leading">{avatar(agent)}</span> })}
                             <span class="k-row__text"><span class="k-row__title">{name}</span></span>
-                        </div><span class="k-row__trailing"><span class="k-badge is-neutral">{if member.write { "Can edit" } else { "Read only" }}</span></span></div> }
+                        </div><span class="k-row__trailing"><span class="k-badge is-neutral" title=tip>{badge}</span></span></div> }
                     }).collect_view().into_any()
                 })}</div>
             </section>
@@ -645,6 +662,7 @@ fn overview(project: Project) -> impl IntoView {
                 <div class="k-section__head"><h2 class="k-section__title">"Sections"</h2>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| show("sections")>
                         <crate::connection_ui::Icon name="plus" />"New section"</button></div>
+                <p class="k-field__hint">"Shared rooms where project agents collaborate together. Each section keeps its own memory separate from direct agent DMs."</p>
                 <div class="k-card">{project.with_value(|project| project.sections.iter().map(|section| {
                     let room_href = crate::machine_scope::page_on(
                         machine.get_value().as_deref(),
