@@ -7,6 +7,8 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 const MAX_EXCERPT_CHARS: usize = 420;
+const MAX_WAKE_CHAIN: i64 = 6;
+const WAKE_ORIGIN: &str = "vulp-handoff";
 
 fn excerpt(raw: &str) -> String {
     let trimmed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -115,13 +117,44 @@ pub(crate) fn recent_completed(db: &Connection) -> Result<Vec<Value>> {
 }
 
 /// Post a zero-token status report back into Vulp's main chat when a dispatched
-/// handoff finishes (`done`) or fails (`failed`). Idempotent via `reported=0 -> 1`
-/// and immune to loops because the report turn is inserted already `done`.
+/// handoff finishes (`done`) or fails (`failed`), or queue a wake follow-up turn
+/// when the handoff opted into `wake_on_complete=1` and the parent turn already ended.
+/// Idempotent via `reported=0 -> 1` and bounded by `MAX_WAKE_CHAIN`.
 pub(crate) fn notify_outcome(state: &AppState, target_turn_id: &str) {
     let Ok(guard) = state.database.lock() else {
         return;
     };
     let _ = notify_outcome_in_db(&guard.connection, state.config.now(), target_turn_id);
+}
+
+fn should_wake_vulp(db: &Connection, parent_turn: &str, wake_on_complete: bool) -> Result<bool> {
+    if !wake_on_complete || parent_turn.is_empty() {
+        return Ok(false);
+    }
+    let Some(parent) = one(
+        db,
+        "SELECT status,paused FROM turns WHERE id=?",
+        [parent_turn],
+    )?
+    else {
+        return Ok(false);
+    };
+    if parent["paused"] == 1
+        || !matches!(string(&parent, "status"), "done" | "failed" | "cancelled")
+    {
+        return Ok(false);
+    }
+    let wake_depth: i64 = db.query_row(
+        "WITH RECURSIVE chain(id,parent,origin) AS (
+             SELECT id,parent,origin FROM turns WHERE id=?
+             UNION ALL
+             SELECT t.id,t.parent,t.origin FROM turns t JOIN chain c ON t.id=c.parent
+         )
+         SELECT count(*) FROM chain WHERE origin=?",
+        params![parent_turn, WAKE_ORIGIN],
+        |r| r.get(0),
+    )?;
+    Ok(wake_depth < MAX_WAKE_CHAIN)
 }
 
 pub(crate) fn notify_outcome_in_db(
@@ -135,7 +168,7 @@ pub(crate) fn notify_outcome_in_db(
     let mut lookup_turn = target_turn_id.to_owned();
     let handoff = match one(
         db,
-        "SELECT id,kind,project_name,section_name,agent_name,summary,url
+        "SELECT id,turn,kind,project_name,section_name,agent_name,summary,url,wake_on_complete
          FROM vulp_handoffs WHERE target_turn=? AND reported=0",
         [&lookup_turn],
     )? {
@@ -154,7 +187,7 @@ pub(crate) fn notify_outcome_in_db(
             }
             let Some(row) = one(
                 db,
-                "SELECT id,kind,project_name,section_name,agent_name,summary,url
+                "SELECT id,turn,kind,project_name,section_name,agent_name,summary,url,wake_on_complete
                  FROM vulp_handoffs WHERE target_turn=? AND reported=0",
                 [&lookup_turn],
             )?
@@ -180,6 +213,8 @@ pub(crate) fn notify_outcome_in_db(
         return Ok(false);
     }
     let handoff_id = string(&handoff, "id").to_owned();
+    let parent_turn = string(&handoff, "turn").to_owned();
+    let wake_requested = handoff["wake_on_complete"] == 1;
     let project_name = string(&handoff, "project_name");
     let section_name = string(&handoff, "section_name");
     let agent_name = string(&handoff, "agent_name");
@@ -241,11 +276,29 @@ pub(crate) fn notify_outcome_in_db(
         if !data::exists(db, "SELECT 1 FROM agents WHERE id=?", [guide::ID])? {
             return Ok(false);
         }
-        db.execute(
-            "INSERT INTO turns(id,agent,text,reply,status,created,stopped_at)
-             VALUES(?,?,'',?,'done',?,?)",
-            params![report_id, guide::ID, report, timestamp, timestamp],
-        )?;
+        if should_wake_vulp(db, &parent_turn, wake_requested)? {
+            let wake_text = format!(
+                "{report}\n\nContinue any remaining follow-up steps you promised the owner (such as handing off to QA), or give the owner a concise final summary if no further handoffs are needed."
+            );
+            db.execute(
+                "INSERT INTO turns(id,agent,parent,origin,text,status,created)
+                 VALUES(?,?,?,?,?,'queued',?)",
+                params![
+                    report_id,
+                    guide::ID,
+                    parent_turn,
+                    WAKE_ORIGIN,
+                    wake_text,
+                    timestamp
+                ],
+            )?;
+        } else {
+            db.execute(
+                "INSERT INTO turns(id,agent,text,reply,status,created,stopped_at)
+                 VALUES(?,?,'',?,'done',?,?)",
+                params![report_id, guide::ID, report, timestamp, timestamp],
+            )?;
+        }
         Ok(true)
     })?;
     Ok(inserted)
@@ -260,7 +313,7 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
             "CREATE TABLE agents(id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', provider_instance TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}', web_access INTEGER NOT NULL DEFAULT 1) STRICT;
-             CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, agent TEXT NOT NULL, text TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, error TEXT, created TEXT NOT NULL, stopped_at TEXT, paused INTEGER NOT NULL DEFAULT 0) STRICT;
+             CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, agent TEXT NOT NULL, parent TEXT, origin TEXT, text TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, error TEXT, created TEXT NOT NULL, stopped_at TEXT, paused INTEGER NOT NULL DEFAULT 0) STRICT;
              INSERT INTO agents(id,name) VALUES ('00000000-0000-4000-8000-000000000005','Vulp'),('agent-1','Arka');
              INSERT INTO turns(id,agent,text,status,created) VALUES ('vulp-turn','00000000-0000-4000-8000-000000000005','Build hero','done','2026-12-11T00:00:00Z');
              INSERT INTO turns(id,agent,text,reply,status,created,stopped_at) VALUES ('child-done','agent-1','Build hero','Created index.html with Three.js scene.','done','2026-12-11T00:00:01Z','2026-12-11T00:00:05Z');
@@ -310,6 +363,74 @@ mod tests {
         assert!(completed
             .iter()
             .any(|r| r["targetTurn"] == "child-fail" && r["status"] == "failed"));
+        Ok(())
+    }
+
+    #[test]
+    fn wake_on_complete_queues_vulp_followup_and_enforces_chain_limit() -> Result<()> {
+        let db = fixture_db()?;
+        db.execute(
+            "INSERT INTO turns(id,agent,text,reply,status,created,stopped_at)
+             VALUES ('child-wake','agent-1','Build hero','Hero ready for QA.','done','2026-12-11T00:00:03Z','2026-12-11T00:00:09Z')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO vulp_handoffs(id,turn,request,kind,project,project_name,section,section_name,agent,agent_name,target_turn,summary,url,created,wake_on_complete)
+             VALUES ('h-wake','vulp-turn','req-3','project_section','p1','Landing Page','s1','Hero','agent-1','Frontend','child-wake','Build hero','/rooms/s1',1002,1)",
+            [],
+        )?;
+        assert!(notify_outcome_in_db(&db, 1_700_000_000_002, "child-wake")?);
+        assert!(!notify_outcome_in_db(&db, 1_700_000_000_002, "child-wake")?);
+
+        let woke = one(
+            &db,
+            "SELECT parent,origin,status,text,reply FROM turns WHERE agent=? AND origin=?",
+            [guide::ID, WAKE_ORIGIN],
+        )?
+        .ok_or_else(crate::web::Failure::storage)?;
+        assert_eq!(woke["status"], "queued");
+        assert_eq!(woke["parent"], "vulp-turn");
+        assert!(woke["reply"].is_null());
+        assert!(string(&woke, "text").contains("Hero ready for QA."));
+
+        // If the parent turn is still running, fall back to the 0-token done report.
+        db.execute(
+            "INSERT INTO turns(id,agent,text,status,created) VALUES ('vulp-running',?,'Build','running','2026-12-11T00:01:00Z')",
+            [guide::ID],
+        )?;
+        db.execute(
+            "INSERT INTO turns(id,agent,text,reply,status,created,stopped_at) VALUES ('child-running-parent','agent-1','Build','Done.','done','2026-12-11T00:01:01Z','2026-12-11T00:01:05Z')",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO vulp_handoffs(id,turn,request,kind,project,project_name,section,section_name,agent,agent_name,target_turn,summary,url,created,wake_on_complete)
+             VALUES ('h-running','vulp-running','req-4','project_section','p1','Landing Page','s1','Hero','agent-1','Frontend','child-running-parent','Build','/rooms/s1',1003,1)",
+            [],
+        )?;
+        assert!(notify_outcome_in_db(
+            &db,
+            1_700_000_000_003,
+            "child-running-parent"
+        )?);
+        let static_rows = all(
+            &db,
+            "SELECT status,reply FROM turns WHERE agent=? AND origin IS NULL AND text=''",
+            [guide::ID],
+        )?;
+        assert_eq!(static_rows.len(), 1);
+        assert_eq!(static_rows[0]["status"], "done");
+
+        // Chain limit: after MAX_WAKE_CHAIN wake turns, fall back to a 0-token done report.
+        let mut prev = "vulp-turn".to_owned();
+        for idx in 0..MAX_WAKE_CHAIN {
+            let next = format!("wake-chain-{idx}");
+            db.execute(
+                "INSERT INTO turns(id,agent,parent,origin,text,status,created) VALUES (?,?,?,?,?,'done','2026-12-11T00:02:00Z')",
+                params![next, guide::ID, prev, WAKE_ORIGIN, "continue"],
+            )?;
+            prev = next;
+        }
+        assert!(!should_wake_vulp(&db, &prev, true)?);
         Ok(())
     }
 }
