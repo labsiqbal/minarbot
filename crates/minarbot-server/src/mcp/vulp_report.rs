@@ -6,15 +6,227 @@ use crate::{
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
-const MAX_EXCERPT_CHARS: usize = 420;
+const MAX_EXCERPT_CHARS: usize = 640;
+const MIN_LINE_STOP_CHARS: usize = 180;
 const MAX_WAKE_CHAIN: i64 = 6;
 const WAKE_ORIGIN: &str = "vulp-handoff";
 
+/// Demotes ATX markdown headings (`# ...` through `###### ...`) to bold lines so
+/// handoff reports keep visual hierarchy without giant headings or literal `###`.
+fn normalize_line(line: &str) -> String {
+    let trimmed = line.trim_end();
+    let indent_len = trimmed.len() - trimmed.trim_start().len();
+    let rest = &trimmed[indent_len..];
+    let hashes = rest.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) {
+        let after = &rest[hashes..];
+        if after.is_empty() || after.starts_with(' ') || after.starts_with('\t') {
+            let heading = after.trim().trim_end_matches('#').trim();
+            if heading.is_empty() {
+                return String::new();
+            }
+            if heading.starts_with("**") && heading.ends_with("**") && heading.len() > 4 {
+                return heading.to_owned();
+            }
+            return format!("**{heading}**");
+        }
+    }
+    trimmed.to_owned()
+}
+
+/// Splits a single line into atomic inline chunks so truncation never slices
+/// through a markdown link `[label](url)` or inline code `` `code` ``.
+fn inline_chunks(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut chunks = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            chunks.push(&line[start..i]);
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            if bytes[i] == b'[' {
+                if let Some(end_link) = scan_markdown_link(line, i) {
+                    i = end_link;
+                    continue;
+                }
+            } else if bytes[i] == b'`' {
+                if let Some(end_code) = scan_inline_code(line, i) {
+                    i = end_code;
+                    continue;
+                }
+            }
+            let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
+            i += ch_len;
+        }
+        chunks.push(&line[start..i]);
+    }
+    chunks
+}
+
+fn scan_markdown_link(s: &str, start: usize) -> Option<usize> {
+    let rest = &s[start + 1..];
+    let close_bracket = rest.find(']')?;
+    let after_bracket = start + 1 + close_bracket + 1;
+    if s.as_bytes().get(after_bracket) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (offset, ch) in s[after_bracket..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(after_bracket + offset + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn scan_inline_code(s: &str, start: usize) -> Option<usize> {
+    let ticks = s[start..].bytes().take_while(|&b| b == b'`').count();
+    let body_start = start + ticks;
+    let marker = &s[start..body_start];
+    let pos = s[body_start..].find(marker)?;
+    Some(body_start + pos + ticks)
+}
+
+fn link_label_only(chunk: &str) -> Option<&str> {
+    if !chunk.starts_with('[') || !chunk.ends_with(')') {
+        return None;
+    }
+    let end = scan_markdown_link(chunk, 0)?;
+    if end != chunk.len() {
+        return None;
+    }
+    let close_bracket = chunk[1..].find(']')?;
+    let label = chunk[1..1 + close_bracket].trim();
+    (!label.is_empty()).then_some(label)
+}
+
+fn close_unbalanced_bold(text: &mut String) {
+    if text.matches("**").count() % 2 == 1 {
+        if let Some(trimmed) = text.strip_suffix("**") {
+            *text = trimmed.trim_end().to_owned();
+        } else {
+            text.push_str("**");
+        }
+    }
+}
+
+fn truncate_line_markdown(line: &str, budget: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0usize;
+    let limit = budget.saturating_sub(1);
+    for chunk in inline_chunks(line) {
+        let chunk_chars = chunk.chars().count();
+        if count + chunk_chars <= limit {
+            out.push_str(chunk);
+            count += chunk_chars;
+            continue;
+        }
+        if let Some(label) = link_label_only(chunk) {
+            if count + label.chars().count() <= limit {
+                out.push_str(label);
+            }
+        }
+        break;
+    }
+    let mut trimmed = out.trim_end().to_owned();
+    if trimmed.is_empty() && limit > 0 {
+        // Single indivisible non-link token longer than budget: trim cleanly by char.
+        let fallback = link_label_only(line.trim()).unwrap_or_else(|| line.trim());
+        trimmed = fallback.chars().take(limit).collect();
+    }
+    close_unbalanced_bold(&mut trimmed);
+    trimmed.push('…');
+    trimmed
+}
+
 fn excerpt(raw: &str) -> String {
-    let trimmed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out: String = trimmed.chars().take(MAX_EXCERPT_CHARS).collect();
-    if trimmed.chars().count() > MAX_EXCERPT_CHARS {
-        out.push('…');
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    let mut blank_run = 0usize;
+    for raw_line in normalized.lines() {
+        if raw_line.trim().is_empty() {
+            if !lines.is_empty() && blank_run == 0 {
+                lines.push(String::new());
+            }
+            blank_run += 1;
+        } else {
+            blank_run = 0;
+            lines.push(normalize_line(raw_line));
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    let mut chars_used = 0usize;
+    let mut truncated = false;
+    let mut in_fence = false;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let is_fence = line.trim_start().starts_with("```");
+        let sep = if idx == 0 { 0 } else { 1 };
+        let line_chars = line.chars().count();
+        if chars_used + sep + line_chars <= MAX_EXCERPT_CHARS {
+            if idx > 0 {
+                out.push('\n');
+                chars_used += 1;
+            }
+            out.push_str(line);
+            chars_used += line_chars;
+            if is_fence {
+                in_fence = !in_fence;
+            }
+            continue;
+        }
+
+        truncated = true;
+        if is_fence {
+            break;
+        }
+        let remaining = MAX_EXCERPT_CHARS.saturating_sub(chars_used + sep);
+        if chars_used < MIN_LINE_STOP_CHARS && remaining >= 24 && !line.is_empty() {
+            if idx > 0 {
+                out.push('\n');
+            }
+            out.push_str(&truncate_line_markdown(line, remaining));
+            if in_fence {
+                out.push_str("\n```");
+            }
+            return out;
+        }
+        break;
+    }
+
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    if in_fence {
+        out.push_str("\n```");
+    }
+    if truncated {
+        if out.is_empty() {
+            out = truncate_line_markdown(&lines[0], MAX_EXCERPT_CHARS);
+        } else if !out.ends_with('…') {
+            out.push_str("\n\n…");
+        }
     }
     out
 }
@@ -432,5 +644,50 @@ mod tests {
         }
         assert!(!should_wake_vulp(&db, &prev, true)?);
         Ok(())
+    }
+
+    #[test]
+    fn excerpt_preserves_markdown_structure_demotes_headings_and_never_cuts_links() {
+        let sample = "\
+### Hero Summary\n\n\
+Implemented the hero section. Preview: [http://localhost:3000](http://localhost:3000).\n\n\
+- **Responsive:** Passed checks at 320, 390, 768 and 1440px.\n\
+- **Accessibility:** Keyboard focus and labels verified.\n\
+- **Artifacts:** See [Handoff QA and complete file listing](/api/channels/16e38765-82ea-463b-a5fc-2331a1fdde5e/files/022bff4a-45da-47fa-889a-b31e6d8474fc) for details.\n";
+
+        let rendered = excerpt(sample);
+        assert!(rendered.starts_with("**Hero Summary**\n\n"), "{rendered}");
+        assert!(!rendered.contains("###"), "leaked raw heading: {rendered}");
+        assert!(
+            rendered.contains("\n- **Responsive:**"),
+            "bullets flattened: {rendered}"
+        );
+        assert!(
+            rendered.contains("\n- **Accessibility:**"),
+            "bullets flattened: {rendered}"
+        );
+        assert!(
+            rendered.contains("[Handoff QA and complete file listing](/api/channels/16e38765-82ea-463b-a5fc-2331a1fdde5e/files/022bff4a-45da-47fa-889a-b31e6d8474fc)"),
+            "link lost: {rendered}"
+        );
+
+        // Very long single paragraph ending with a long markdown link must not slice mid-URL.
+        let long_intro =
+            "Verified every breakpoint and control state across the hero section. ".repeat(9);
+        let long_with_link = format!(
+            "{long_intro}[Full QA report](/api/channels/16e38765-82ea-463b-a5fc-2331a1fdde5e/files/022bff4a-45da-47fa-889a-b31e6d8474fc)"
+        );
+        let truncated = excerpt(&long_with_link);
+        assert!(truncated.ends_with('…'), "{truncated}");
+        assert!(
+            !truncated.contains("](/api/channels/")
+                || truncated.contains("022bff4a-45da-47fa-889a-b31e6d8474fc)"),
+            "sliced inside markdown link URL: {truncated}"
+        );
+        assert_eq!(
+            truncated.matches('[').count(),
+            truncated.matches(']').count(),
+            "unbalanced brackets: {truncated}"
+        );
     }
 }
