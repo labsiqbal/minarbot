@@ -57,7 +57,9 @@ pub(super) struct LiveBrowser {
 
 impl LiveBrowser {
     pub(super) fn connect(
+        chat: Chat,
         tabs: BrowserTabs,
+        remember_login: bool,
         frame_src: RwSignal<Option<String>>,
         unavailable: RwSignal<bool>,
     ) -> Rc<Self> {
@@ -74,7 +76,12 @@ impl LiveBrowser {
         let ws_opt = (|| {
             let loc = window().location();
             let href = loc.href().ok()?;
-            let ws_url = web_sys::Url::new_with_base("/api/browser-preview/ws", &href).ok()?;
+            let path = if remember_login {
+                "/api/browser-preview/ws?remember=1"
+            } else {
+                "/api/browser-preview/ws"
+            };
+            let ws_url = web_sys::Url::new_with_base(path, &href).ok()?;
             let secure = loc.protocol().is_ok_and(|p| p == "https:");
             ws_url.set_protocol(if secure { "wss:" } else { "ws:" });
             WebSocket::new(&ws_url.href()).ok()
@@ -138,7 +145,22 @@ impl LiveBrowser {
                     let t = msg["title"].as_str().map(str::to_owned);
                     tabs.sync_active_meta(u, t);
                 }
+                Some("captured") => {
+                    super::send_to_agent::apply_capture(
+                        chat,
+                        tabs,
+                        super::send_to_agent::CapturedPage {
+                            url: msg["url"].as_str().unwrap_or("").to_owned(),
+                            title: msg["title"].as_str().unwrap_or("").to_owned(),
+                            text: msg["text"].as_str().unwrap_or("").to_owned(),
+                            screenshot_b64: msg["screenshot"].as_str().map(str::to_owned),
+                        },
+                    );
+                }
                 Some("unavailable") => {
+                    if let Some(reason) = msg["message"].as_str().filter(|m| !m.is_empty()) {
+                        let _ = tabs.error.try_set(Some(reason.to_owned()));
+                    }
                     let _ = unavailable.try_set(true);
                 }
                 _ => {}
@@ -300,6 +322,10 @@ impl LiveBrowser {
             BrowserCmd::Reload => self.send(&json!({ "type": "reload" })),
             BrowserCmd::Back => self.send(&json!({ "type": "history", "delta": -1 })),
             BrowserCmd::Forward => self.send(&json!({ "type": "history", "delta": 1 })),
+            BrowserCmd::CapturePage { include_screenshot } => self.send(&json!({
+                "type": "capturePage",
+                "includeScreenshot": include_screenshot,
+            })),
         }
     }
 
@@ -328,7 +354,30 @@ pub(super) fn viewport(
     let stage_ref = NodeRef::<leptos::html::Div>::new();
 
     tabs.set_live_mounted(true);
-    let client = StoredValue::new_local(LiveBrowser::connect(tabs, frame_src, unavailable));
+    let initial_remember = tabs.remember_login.get_untracked();
+    let client = StoredValue::new_local(LiveBrowser::connect(
+        chat,
+        tabs,
+        initial_remember,
+        frame_src,
+        unavailable,
+    ));
+    let last_remember = StoredValue::new(initial_remember);
+
+    Effect::new(move |_| {
+        let remember = tabs.remember_login.get();
+        if remember == last_remember.get_value() {
+            return;
+        }
+        last_remember.set_value(remember);
+        frame_src.set(None);
+        unavailable.set(false);
+        tabs.error.set(None);
+        client.update_value(|prev| {
+            prev.close();
+            *prev = LiveBrowser::connect(chat, tabs, remember, frame_src, unavailable);
+        });
+    });
 
     Effect::new(move |_| {
         tabs.cmd_seq.track();

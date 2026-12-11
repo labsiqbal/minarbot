@@ -17,7 +17,7 @@ use cdp::{boot_browser, find_browser, read_packet, CdpPipe, VIEWPORT_H, VIEWPORT
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tabs::SessionState;
 use tokio::sync::mpsc;
@@ -25,24 +25,60 @@ use types::{Out, Track};
 
 const MAX_SESSIONS: usize = 4;
 static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+static PERSISTENT_IN_USE: AtomicBool = AtomicBool::new(false);
 
-struct SessionSlot;
+struct SessionSlot {
+    persistent: bool,
+}
 
 impl SessionSlot {
-    fn acquire() -> Option<Self> {
-        ACTIVE_SESSIONS
+    fn acquire(persistent: bool) -> Option<Self> {
+        if persistent && PERSISTENT_IN_USE.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let ok = ACTIVE_SESSIONS
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 (n < MAX_SESSIONS).then_some(n + 1)
             })
-            .ok()
-            .map(|_| Self)
+            .is_ok();
+        if !ok {
+            if persistent {
+                PERSISTENT_IN_USE.store(false, Ordering::SeqCst);
+            }
+            return None;
+        }
+        Some(Self { persistent })
     }
 }
 
 impl Drop for SessionSlot {
     fn drop(&mut self) {
         ACTIVE_SESSIONS.fetch_sub(1, Ordering::SeqCst);
+        if self.persistent {
+            PERSISTENT_IN_USE.store(false, Ordering::SeqCst);
+        }
     }
+}
+
+fn wants_remember_login(query: Option<&str>) -> bool {
+    query.is_some_and(|raw| {
+        raw.split('&').any(|pair| {
+            matches!(
+                pair.split_once('='),
+                Some(("remember", "1" | "true")) | Some(("persist", "1" | "true"))
+            )
+        })
+    })
+}
+
+fn persistent_profile_path(state: &AppState) -> PathBuf {
+    state
+        .config
+        .database
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("browser-preview-profile")
 }
 
 pub async fn upgrade(state: AppState, request: Request) -> Result<Response> {
@@ -52,8 +88,15 @@ pub async fn upgrade(state: AppState, request: Request) -> Result<Response> {
     if request.headers().contains_key("authorization") || !crate::allowed(&state, Some(&origin)) {
         return Err(error(403, "Forbidden"));
     }
-    let Some(slot) = SessionSlot::acquire() else {
-        return Err(error(429, "Too many active browser preview tabs."));
+    let remember = wants_remember_login(request.uri().query());
+    let persistent_profile = remember.then(|| persistent_profile_path(&state));
+    let Some(slot) = SessionSlot::acquire(remember) else {
+        let msg = if remember && PERSISTENT_IN_USE.load(Ordering::SeqCst) {
+            "Another Remember-login browser tab is already active. Close it or turn off Remember login."
+        } else {
+            "Too many active browser preview tabs."
+        };
+        return Err(error(429, msg));
     };
     let browser_bin = find_browser();
     let (mut parts, _) = request.into_parts();
@@ -65,7 +108,7 @@ pub async fn upgrade(state: AppState, request: Request) -> Result<Response> {
         .max_frame_size(64 * 1024)
         .on_upgrade(move |ws| async move {
             let _slot = slot;
-            run_ws(ws, browser_bin).await;
+            run_ws(ws, browser_bin, persistent_profile).await;
         })
         .into_response())
 }
@@ -253,7 +296,79 @@ async fn handle_input_cmd(pipe: &CdpPipe, session: &str, cmd: &Value) {
     }
 }
 
-async fn run_ws(mut ws: WebSocket, browser_bin: Option<PathBuf>) {
+/// Extracts ONLY public visible page metadata and text (no cookies, localStorage, or session tokens).
+const CAPTURE_PAGE_JS: &str = r#"(() => {
+  const raw = (document.body && document.body.innerText) ? document.body.innerText : "";
+  const cleaned = raw.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 6000);
+  return JSON.stringify({
+    url: String(location.href || ""),
+    title: String(document.title || "").trim().slice(0, 200),
+    text: cleaned
+  });
+})()"#;
+
+struct PendingCapture {
+    eval_id: Option<u64>,
+    shot_id: Option<u64>,
+    url: String,
+    title: String,
+    text: String,
+    screenshot: Option<String>,
+}
+
+impl PendingCapture {
+    fn is_ready(&self) -> bool {
+        self.eval_id.is_none() && self.shot_id.is_none()
+    }
+
+    fn handle_cdp(&mut self, msg: &Value) -> bool {
+        let Some(id) = msg["id"].as_u64() else {
+            return false;
+        };
+        if self.eval_id == Some(id) {
+            self.eval_id = None;
+            if let Some(raw) = msg["result"]["result"]["value"].as_str() {
+                if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                    if let Some(u) = parsed["url"].as_str().filter(|u| !u.is_empty()) {
+                        self.url = u.to_owned();
+                    }
+                    if let Some(t) = parsed["title"].as_str().filter(|t| !t.is_empty()) {
+                        self.title = t.to_owned();
+                    }
+                    if let Some(txt) = parsed["text"].as_str() {
+                        self.text = txt.to_owned();
+                    }
+                }
+            }
+            return true;
+        }
+        if self.shot_id == Some(id) {
+            self.shot_id = None;
+            if let Some(data) = msg["result"]["data"].as_str().filter(|d| !d.is_empty()) {
+                self.screenshot = Some(data.to_owned());
+            }
+            return true;
+        }
+        false
+    }
+
+    fn payload(self) -> Value {
+        json!({
+            "type": "captured",
+            "url": self.url,
+            "title": self.title,
+            "text": self.text,
+            "screenshot": self.screenshot,
+        })
+    }
+}
+
+async fn run_ws(
+    mut ws: WebSocket,
+    browser_bin: Option<PathBuf>,
+    persistent_profile: Option<PathBuf>,
+) {
+    let remember_login = persistent_profile.is_some();
     let Some(bin_str) = browser_bin.as_ref().and_then(|p| p.to_str()) else {
         let _ = send_ws(
             &mut ws,
@@ -265,7 +380,7 @@ async fn run_ws(mut ws: WebSocket, browser_bin: Option<PathBuf>) {
         .await;
         return;
     };
-    let Some(mut booted) = boot_browser(bin_str).await else {
+    let Some(mut booted) = boot_browser(bin_str, persistent_profile.as_deref()).await else {
         let _ = send_ws(
             &mut ws,
             &json!({
@@ -290,6 +405,7 @@ async fn run_ws(mut ws: WebSocket, browser_bin: Option<PathBuf>) {
             "type": "ready",
             "width": VIEWPORT_W,
             "height": VIEWPORT_H,
+            "rememberLogin": remember_login,
             "tabs": ready_tabs["tabs"],
             "activeTabId": ready_tabs["activeTabId"],
         }),
@@ -310,12 +426,26 @@ async fn run_ws(mut ws: WebSocket, browser_bin: Option<PathBuf>) {
         }
     });
 
+    let mut pending_capture: Option<PendingCapture> = None;
+
     loop {
         tokio::select! {
             cdp_msg = cdp_rx.recv() => {
                 let Some(msg) = cdp_msg else {
                     break;
                 };
+                if let Some(cap) = pending_capture.as_mut() {
+                    if cap.handle_cdp(&msg) {
+                        if cap.is_ready() {
+                            if let Some(finished) = pending_capture.take() {
+                                if !send_ws(&mut ws, &finished.payload()).await {
+                                    break;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
                 let outputs = state.handle_cdp_msg(&msg);
                 if !execute_outputs(&booted.pipe, &mut ws, &mut state, outputs).await {
                     break;
@@ -325,7 +455,44 @@ async fn run_ws(mut ws: WebSocket, browser_bin: Option<PathBuf>) {
                 match incoming {
                     Some(Ok(Message::Text(raw))) => {
                         if let Ok(cmd) = serde_json::from_str::<Value>(&raw) {
-                            if matches!(
+                            if cmd["type"].as_str() == Some("capturePage") {
+                                let include_shot = cmd["includeScreenshot"].as_bool().unwrap_or(true);
+                                let active_tab = state.tabs.iter().find(|t| t.target_id == state.active_target).cloned();
+                                if let Some(tab) = active_tab {
+                                    let eval_id = booted.pipe.send(
+                                        Some(&tab.session_id),
+                                        "Runtime.evaluate",
+                                        json!({
+                                            "expression": CAPTURE_PAGE_JS,
+                                            "returnByValue": true,
+                                        }),
+                                    ).await;
+                                    let shot_id = if include_shot {
+                                        booted.pipe.send(
+                                            Some(&tab.session_id),
+                                            "Page.captureScreenshot",
+                                            json!({ "format": "jpeg", "quality": 75 }),
+                                        ).await
+                                    } else {
+                                        None
+                                    };
+                                    let cap = PendingCapture {
+                                        eval_id,
+                                        shot_id,
+                                        url: tab.url,
+                                        title: tab.title,
+                                        text: String::new(),
+                                        screenshot: None,
+                                    };
+                                    if cap.is_ready() {
+                                        if !send_ws(&mut ws, &cap.payload()).await {
+                                            break;
+                                        }
+                                    } else {
+                                        pending_capture = Some(cap);
+                                    }
+                                }
+                            } else if matches!(
                                 cmd["type"].as_str(),
                                 Some("mouse" | "wheel" | "key" | "insertText")
                             ) {
