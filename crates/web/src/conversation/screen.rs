@@ -334,6 +334,9 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                             {avatar(config.agent.clone(), &config.name, config.channel, 64)}
                             <div class="empty-chat__title">{empty_name}</div>
                             {subtitle.map(|role| view! { <div class="empty-chat__sub">{role}</div> })}
+                            {config.channel.then(|| view! {
+                                <div class="empty-chat__sub section-memory-hint">"Section memory is separate from direct agent DMs."</div>
+                            })}
                         </div>
                         <For each=move || visible.get() key=|id| id.clone()
                             children=move |id| {

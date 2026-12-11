@@ -9,7 +9,7 @@ pub(crate) mod background;
 mod discovery;
 mod legacy;
 pub(crate) mod openai;
-pub(crate) use auth::default_instance;
+pub(crate) use auth::{clear_auth_expired, default_instance, is_auth_failure, mark_auth_expired};
 pub(crate) use background::background_target;
 pub(crate) use legacy::migrate_legacy;
 
@@ -660,6 +660,7 @@ pub async fn route(
         ["api", "provider-instances"] if previous.is_none() => save(state, body, &id, None).await,
         ["api", "provider-instances", instance, action] if *instance == id => match *action {
             "edit" | "update" => {
+                clear_auth_expired(&id);
                 save(
                     state,
                     body,
@@ -668,12 +669,28 @@ pub async fn route(
                 )
                 .await
             }
-            "delete" if closed(body, &["id", "instanceId", "revision"]) => remove(state, &id),
-            "sign-in-code" => auth::sign_in_code(state, &id, body).await,
-            "test" => openai::test_connection(state, &id, body)
-                .await
-                .map(|v| json_response(200, v)),
+            "delete" if closed(body, &["id", "instanceId", "revision"]) => {
+                clear_auth_expired(&id);
+                remove(state, &id)
+            }
+            "sign-in-code" => {
+                clear_auth_expired(&id);
+                auth::sign_in_code(state, &id, body).await
+            }
+            "test" => match openai::test_connection(state, &id, body).await {
+                Ok(v) => {
+                    clear_auth_expired(&id);
+                    Ok(json_response(200, v))
+                }
+                Err(err) => {
+                    if is_auth_failure(&err) {
+                        mark_auth_expired(&id, &err.message);
+                    }
+                    Err(err)
+                }
+            },
             "refresh" | "sign-in" | "signin" => {
+                clear_auth_expired(&id);
                 if *action == "sign-in" || *action == "signin" {
                     return auth::sign_in(state, &id).await;
                 }

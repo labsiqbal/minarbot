@@ -175,6 +175,8 @@ pub fn panel() -> impl IntoView {
             <header class="k-page-head"><div class="k-page-head__text">
                 <h1 tabindex="-1">"Decision model"</h1>
                 <p>"A small model that answers yes/no and pick-one questions in a fraction of a second, so Minarbot can skip a full model call. Whatever it is unsure of goes the usual way."</p>
+            </div><div class="k-page-head__actions">
+                <a class="k-btn k-btn--sm k-btn--secondary" href="/settings/providers">"Background model settings"</a>
             </div></header>
             <ErrorNotice error=settings.error.into() retry=reload label="Reload settings" />
             // A save error shows in the key dialog while it is open.

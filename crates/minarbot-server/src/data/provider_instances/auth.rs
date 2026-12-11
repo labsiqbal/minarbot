@@ -14,12 +14,77 @@ use std::{
     collections::HashMap,
     fs,
     path::PathBuf,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{process::Command, time::timeout};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const STATUS_TTL: Duration = Duration::from_secs(30);
+
+static EXPIRED_AUTH: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn is_auth_failure(err: &crate::web::Failure) -> bool {
+    if err.status == 401 {
+        return true;
+    }
+    let msg = err.message.to_ascii_lowercase();
+    [
+        "sign in again",
+        "signed out",
+        "re-authenticate",
+        "reauthenticate",
+        "token expired",
+        "session expired",
+        "auth expired",
+        "authentication expired",
+        "authentication failed",
+        "invalid api key",
+        "invalid_api_key",
+        "invalid_token",
+        "unauthorized",
+        "not logged in",
+        "login required",
+        "refresh token",
+        "oauth token",
+        "http 401",
+        "returned 401",
+    ]
+    .iter()
+    .any(|needle| msg.contains(needle))
+}
+
+pub(crate) fn mark_auth_expired(id: &str, reason: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let trimmed = reason.trim();
+    let note = if trimmed.is_empty() {
+        "Sign-in expired. Re-authenticate this provider instance.".to_owned()
+    } else {
+        trimmed.chars().take(240).collect()
+    };
+    if let Ok(mut map) = EXPIRED_AUTH.lock() {
+        map.insert(id.to_owned(), note);
+    }
+}
+
+pub(crate) fn clear_auth_expired(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = EXPIRED_AUTH.lock() {
+        map.remove(id);
+    }
+}
+
+pub(super) fn auth_expired_reason(id: &str) -> Option<String> {
+    EXPIRED_AUTH
+        .lock()
+        .ok()
+        .and_then(|map| map.get(id).cloned())
+}
 
 pub(super) async fn hydrate_list(
     state: &AppState,
@@ -53,6 +118,12 @@ pub(super) async fn hydrate(
             continue;
         }
         let id = string(provider, "id");
+        if refresh == Some(id) {
+            clear_auth_expired(id);
+        } else if let Some(reason) = auth_expired_reason(id) {
+            provider["auth"] = json!({"status":"expired","reason":reason});
+            continue;
+        }
         let key = (
             id.to_owned(),
             provider["revision"].as_u64().unwrap_or_default(),
@@ -225,6 +296,10 @@ fn third_party_cli_status(kind: &str, row: &Value) -> Value {
 }
 
 pub(super) fn local_status(row: &Value) -> Value {
+    let id = string(row, "id");
+    if let Some(reason) = auth_expired_reason(id) {
+        return json!({"status":"expired","reason":reason});
+    }
     let kind = string(row, "kind");
     if kind == super::openai::KIND {
         return super::openai::local_status(row);
@@ -266,6 +341,7 @@ pub(super) fn local_status(row: &Value) -> Value {
 }
 
 pub(super) async fn sign_in(state: &AppState, id: &str) -> Result<Response> {
+    clear_auth_expired(id);
     let row = instance(state, id)?.ok_or_else(|| error(404, "Provider instance not found."))?;
     let kind = string(&row, "kind");
     if !matches!(kind, "codex" | "claude" | "antigravity") {

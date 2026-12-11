@@ -282,13 +282,15 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
     });
 
     view! {
-        <Section title="Background model">
+        <Section title="Background model" actions=Box::new(|| view! {
+            <a class="k-btn k-btn--sm k-btn--secondary" href="/settings/decisions">"Decision model settings"</a>
+        }.into_any())>
             <div class="k-card">
                 <div class="k-row provider-bg-row">
                     <div class="k-row__main">
                         <span class="k-row__text">
                             <span class="k-row__title">"Use a dedicated background model"</span>
-                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota."</span>
+                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota. For sub-second yes/no and routing checks, see Decision model."</span>
                         </span>
                     </div>
                     <span class="k-row__trailing">
