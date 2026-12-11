@@ -120,8 +120,20 @@ pub(super) fn header(
     };
     let main_chat = config.thread.is_none();
     let direct_main = !channel && !named && !embedded && config.agent.is_some();
+    let project_href = project.as_ref().map(|id| chat.page(&format!("/projects/{id}")));
+    let has_project = project.is_some();
     view! {
         <header class="chat__header">
+            <div class="chat__header-center">
+            {project_href.map(|href| view! {
+                <nav class="chat__breadcrumb" aria-label="Project breadcrumb">
+                    <a class="chat__crumb-link" href=href title="Open project overview">
+                        <crate::connection_ui::Icon name="folder" />
+                        <span>{move || project_name.get().unwrap_or_else(|| "Project".to_owned())}</span>
+                    </a>
+                    <span class="chat__crumb-sep" aria-hidden="true">"/"</span>
+                </nav>
+            })}
             <details class="chat__pill-anchor chat-pilot-menu" node_ref=menu on:keydown=move |event| {
                 if event.key() == "Escape" && menu.get_untracked().is_some_and(|menu| menu.open()) {
                     event.prevent_default();
@@ -140,7 +152,13 @@ pub(super) fn header(
                     {avatar(config.agent, &config.name, config.channel, 24)}
                     <span class="chat__pill-name">{
                         let title = title.clone();
-                        move || project_name.get().map_or_else(|| title.clone(), |project| format!("{project} / {title}"))
+                        move || {
+                            if has_project {
+                                title.clone()
+                            } else {
+                                project_name.get().map_or_else(|| title.clone(), |project| format!("{project} / {title}"))
+                            }
+                        }
                     }</span>
                     <span class="appearance-icon chat__pill-chev" inner_html=icons.chevron></span>
                 </summary>
@@ -239,6 +257,7 @@ pub(super) fn header(
                     })}
                 </nav>
             </details>
+            </div>
             <div class="chat__header-right">
                 {header_actions}
                 <button type="button" class="icon-btn icon-btn--bordered" aria-label="Show details"

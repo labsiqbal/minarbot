@@ -302,6 +302,24 @@ pub(super) fn vulp_nav_item(
     }
 }
 
+/// Back/Forward history navigation arrows for the sidebar topbar.
+pub(super) fn history_nav_arrows(router: Option<crate::router::Router>) -> impl IntoView {
+    view! {
+        <button type="button" class="k-icon-btn sidebar-nav-arrow"
+            aria-label="Back" title="Back"
+            disabled=move || !router.is_some_and(crate::router::Router::can_go_back)
+            on:click=move |_| { if let Some(r) = router { r.go_back(); } }>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+        </button>
+        <button type="button" class="k-icon-btn sidebar-nav-arrow"
+            aria-label="Forward" title="Forward"
+            disabled=move || !router.is_some_and(crate::router::Router::can_go_forward)
+            on:click=move |_| { if let Some(r) = router { r.go_forward(); } }>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        </button>
+    }
+}
+
 /// `Agents` navigation row placed first inside the bottom `Workspace` section.
 pub(super) fn agents_nav_item(
     selected_device: RwSignal<DeviceFilter>,

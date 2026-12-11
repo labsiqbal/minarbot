@@ -606,6 +606,7 @@ pub(crate) fn WorkspaceShell(
                             on:click=move |_| open_switcher()>
                             <span class="appearance-icon" inner_html=phone_search_icon></span>
                         </button>
+                        {sidebar_rows::history_nav_arrows(router)}
                         <button type="button" class="k-icon-btn sidebar-search-toggle"
                             class:is-active=search_visible
                             aria-label="Search projects" title="Search projects"
