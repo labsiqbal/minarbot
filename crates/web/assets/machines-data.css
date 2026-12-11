@@ -3,7 +3,8 @@
 .bs-root.set4-page .k-section__head { padding-left: 0; }
 .bs-root.machines-page .k-card > .k-row { align-items: center; flex-wrap: nowrap; padding: 0; }
 .bs-root.machines-page .k-card > .k-row > .k-row__main { flex-basis: 0; }
-.bs-root.machines-page .k-row__trailing { width: auto; padding: 0 8px 0 0; }
+.bs-root.machines-page .k-row__trailing { display: flex; align-items: center; width: auto; padding: 0 12px 0 0; }
+.bs-root.machines-page .k-row__trailing .k-btn--sm { height: 30px; min-height: 30px; min-width: 0; padding: 0 14px; border-radius: 8px; }
 .bs-root .set4-detail .k-row__trailing { max-width: 65%; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .bs-root.set4-page .k-row__title, .bs-root .set4-detail .k-row__title { white-space: normal; overflow-wrap: anywhere; }
 .bs-root.set4-page .k-section { min-width: 0; max-width: 100%; }
@@ -28,7 +29,8 @@
 
 .bs-root.set4-tooltip { display: block; max-width: min(320px, calc(100vw - 40px)); white-space: normal; overflow-wrap: anywhere; }
 
-.bs-root.set4-page :is(.k-btn, .k-icon-btn), .bs-root.set4-transcription :is(.k-btn, .k-icon-btn), .bs-root.k-dialog:has(.set4-detail, .updates-table) :is(.k-btn, .k-icon-btn) { min-height: 40px; min-width: 40px; }
+.bs-root.set4-page :is(.k-btn:not(.k-btn--sm), .k-icon-btn), .bs-root.set4-transcription :is(.k-btn:not(.k-btn--sm), .k-icon-btn), .bs-root.k-dialog:has(.set4-detail, .updates-table) :is(.k-btn:not(.k-btn--sm), .k-icon-btn) { min-height: 40px; min-width: 40px; }
+.bs-root.set4-page .k-btn--sm { height: 30px; min-height: 30px; min-width: 0; padding: 0 13px; border-radius: 8px; }
 .bs-root .set4-detail .k-switch::after { content: ''; position: absolute; inset: -10px -3px; }
 
 .bs-root.set4-page .usage-calls { min-width: 720px; width: 100%; table-layout: fixed; }

@@ -8,13 +8,28 @@
 .cfg-nav__item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .cfg-nav__item.is-active { background: var(--color-bg-active); color: var(--color-text-primary); font-weight: 500; }
 
-/* ---------- App settings page ---------- */
-.app-settings { position: fixed; inset: 0; z-index: 90; display: flex; background: var(--color-bg-chrome); animation: fade 140ms ease-out; }
-.app-settings__nav { display: flex; flex-direction: column; gap: 2px; width: 260px; flex-shrink: 0; padding: 16px 12px; background: var(--color-bg-sidebar); border-right: 0.5px solid var(--color-border-tertiary); }
+/* ---------- App settings floating modal ---------- */
+.app-settings {
+  position: fixed; inset: 0; margin: auto; z-index: 90; display: flex;
+  width: min(960px, calc(100vw - 48px));
+  height: min(740px, calc(100vh - 56px));
+  max-width: none; max-height: none; padding: 0;
+  border-radius: 16px;
+  border: 1px solid var(--color-border-secondary);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.5), 0 8px 24px -6px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  background: var(--color-bg-chrome);
+  animation: fade 140ms ease-out;
+}
+.app-settings::backdrop {
+  background: rgba(8, 8, 12, 0.52);
+  backdrop-filter: blur(4px);
+}
+.app-settings__nav { display: flex; flex-direction: column; gap: 2px; width: 220px; flex-shrink: 0; padding: 14px 10px; background: var(--color-bg-sidebar); border-right: 0.5px solid var(--color-border-tertiary); }
 .app-settings__heading { padding: 0 10px 8px; font-size: 13px; font-weight: 600; line-height: 18px; color: var(--color-text-tertiary); }
 .app-settings__main { position: relative; flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--color-bg-pane); }
-.app-settings__close { position: absolute; top: 14px; right: 16px; }
-.app-settings__page { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: var(--settings-content-max, 1080px); margin: 0 auto; padding: 48px 32px 64px; }
+.app-settings__close { position: absolute; top: 10px; right: 12px; }
+.app-settings__page { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: var(--settings-content-max, 1080px); margin: 0 auto; padding: 28px 28px 48px; }
 .app-settings__page:focus { outline: none; }
 
 @media (max-width: 760px) {
@@ -37,14 +52,14 @@
 .color-theme-card__name { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; line-height: 18px; font-weight: 500; }
 
 /* SET1: grouped settings shell and preference pages. Other panels keep their layout. */
-.app-settings__nav { width: 240px; padding: 0 12px 16px; overflow-y: auto; gap: 0; }
-.app-settings__heading { display: flex; align-items: center; min-height: 72px; padding: 0 10px; }
+.app-settings__nav { width: 216px; padding: 0 10px 14px; overflow-y: auto; gap: 0; }
+.app-settings__heading { display: flex; align-items: center; min-height: 52px; padding: 0 10px; }
 .app-settings__groups { display: flex; flex-direction: column; gap: 8px; }
 .app-settings__group { display: flex; flex-direction: column; }
 .app-settings__group h2 { margin: 0; padding: 8px 10px 4px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--color-text-tertiary); }
 .app-settings__group .cfg-nav__item { width: 100%; height: 32px; min-height: 32px; margin: 0; padding: 0 10px; text-align: left; }
-.app-settings .app-settings__close { position: absolute; z-index: 1; top: 12px; right: 16px; width: 40px; height: 40px; }
-.app-settings__page { width: 100%; margin: 0 auto; max-width: var(--settings-content-max, 1080px); padding: 40px 32px 64px; }
+.app-settings .app-settings__close { position: absolute; z-index: 1; top: 10px; right: 12px; width: 34px; height: 34px; }
+.app-settings__page { width: 100%; margin: 0 auto; max-width: var(--settings-content-max, 1080px); padding: 28px 28px 48px; }
 .app-settings__page .machines-page { max-width: 100%; }
 .app-settings__page--preferences .k-page { gap: 24px; }
 .app-settings__page--preferences .k-page-head { padding-right: 0; }

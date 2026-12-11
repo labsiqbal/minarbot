@@ -541,8 +541,27 @@ pub(crate) fn WorkspaceShell(
                 })
     });
     let plus = icons.plus.clone();
+    let search_icon_btn = icons.search.clone();
     let message_icon = icons.message.clone();
     let phone_search_icon = icons.quick_search.clone();
+    let search_open = RwSignal::new(false);
+    let search_input = NodeRef::<leptos::html::Input>::new();
+    let search_visible = move || {
+        search_open.get() || !search.with(String::is_empty) || online.get() || attention.get()
+    };
+    let toggle_search = move || {
+        let next = !search_open.get_untracked();
+        search_open.set(next);
+        if next {
+            request_animation_frame(move || {
+                if let Some(el) = search_input.get_untracked() {
+                    let _ = el.focus();
+                }
+            });
+        } else {
+            search.set(String::new());
+        }
+    };
     let switcher_icons = icons.clone();
     let switcher_data = switcher::Data {
         directory,
@@ -587,6 +606,13 @@ pub(crate) fn WorkspaceShell(
                             on:click=move |_| open_switcher()>
                             <span class="appearance-icon" inner_html=phone_search_icon></span>
                         </button>
+                        <button type="button" class="k-icon-btn sidebar-search-toggle"
+                            class:is-active=search_visible
+                            aria-label="Search projects" title="Search projects"
+                            aria-expanded=move || search_visible().to_string()
+                            on:click=move |_| toggle_search()>
+                            <span class="appearance-icon" inner_html=search_icon_btn></span>
+                        </button>
                         <details class="sidebar-create" node_ref=create_menu>
                             <summary class="k-icon-btn" node_ref=create_trigger aria-label="Create new" title="Create new"><span class="appearance-icon" inner_html=plus></span></summary>
                             <div class="k-pop k-menu">
@@ -611,13 +637,21 @@ pub(crate) fn WorkspaceShell(
                 </div>
                 {device_switcher(selected_device, machines, route_path, add_machine_href)}
                 <div class="sidebar__tabs"><div class="k-tabs">
-                    <div class="sidebar__search">
+                    <div class="sidebar__search" hidden=move || !search_visible()>
                         <span class="appearance-icon" inner_html=icons.search></span>
                         <input class="k-input" type="search"
+                            node_ref=search_input
                             aria-label="Search projects"
                             placeholder="Search projects…"
                             prop:value=move || search.get()
-                            on:input=move |event| search.set(event_target_value(&event)) />
+                            on:input=move |event| search.set(event_target_value(&event))
+                            on:keydown=move |event: web_sys::KeyboardEvent| {
+                                if event.key() == "Escape" {
+                                    event.prevent_default();
+                                    search.set(String::new());
+                                    search_open.set(false);
+                                }
+                            } />
                         <button type="button" class="k-icon-btn" aria-label="Filter sidebar" popovertarget="workspace-filters" node_ref=filters_trigger
                             aria-pressed=move || if online.get() || attention.get() { "true" } else { "false" }
                             on:click=move |event| {
@@ -637,14 +671,24 @@ pub(crate) fn WorkspaceShell(
                             phone_projects.set(false);
                         })}
                         <details id="workspace-panel-projects" class="sidebar__section" open>
-                            <summary class="sidebar__section-head">"Projects"<span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span></summary>
+                            <summary class="sidebar__section-head">
+                                <span>"Projects"</span>
+                                <span class="sidebar__section-actions">
+                                    <button type="button" class="k-icon-btn sidebar__section-add"
+                                        aria-label="New project" title="New project"
+                                        disabled=move || !can_manage_selected_projects.get()
+                                        on:click=move |event: web_sys::MouseEvent| {
+                                            event.prevent_default();
+                                            event.stop_propagation();
+                                            new_project();
+                                        }>
+                                        <crate::connection_ui::Icon name="plus" />
+                                    </button>
+                                    <span class="sidebar__section-chev" aria-hidden="true"><crate::connection_ui::Icon name="chevron-down" /></span>
+                                </span>
+                            </summary>
                             <nav class="project-navigation" aria-label="Projects">
                                 {project_rows}
-                                <button type="button" class="project-navigation__new"
-                                    disabled=move || !can_manage_selected_projects.get()
-                                    on:click=move |_| new_project()>
-                                    <crate::connection_ui::Icon name="plus" /><span>"New project"</span>
-                                </button>
                                 {project_commands.recovery()}
                                 <div hidden=move || {
                                     let p = route_path();
