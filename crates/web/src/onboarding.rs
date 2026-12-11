@@ -424,7 +424,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
                                 <span>"What "<strong>{move || live_name.get()}</strong>" can do · click any card to preview"</span>
                                 <button type="button" class="first-run__tour-btn"
                                     on:click=move |_| active_hint.set(Some(HintTopic::Tour))>
-                                    <span aria-hidden="true">"▶"</span><span>"60s Overview"</span>
+                                    <span aria-hidden="true">"▶"</span><span>"2-min tour"</span>
                                 </button>
                             </div>
                             <div class="first-run__caps-grid">

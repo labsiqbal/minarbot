@@ -355,7 +355,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                                     <div class="empty-chat__tour">
                                         <button type="button" class="first-run__tour-btn"
                                             on:click=move |_| active_hint.set(Some(crate::video_hints::HintTopic::Tour))>
-                                            <span aria-hidden="true">"▶"</span><span>"Watch 60s tour"</span>
+                                            <span aria-hidden="true">"▶"</span><span>"Watch the 2-min tour"</span>
                                         </button>
                                     </div>
                                     {crate::video_hints::modal(active_hint)}
