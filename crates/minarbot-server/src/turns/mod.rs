@@ -17,6 +17,7 @@ pub(crate) mod harness;
 mod history;
 pub(crate) use crate::media::images as media;
 pub(crate) use memory::scoped as canonical_memory;
+pub(crate) mod learning;
 pub(crate) mod library_docs;
 pub(crate) mod memory;
 pub(crate) mod memory_worker;
@@ -142,6 +143,7 @@ pub fn initialize(db: &Connection) -> Result<()> {
     db.execute("UPDATE turns SET status='queued',paused=0,error=NULL WHERE status='interrupted' AND (EXISTS(SELECT 1 FROM agent_requests WHERE turn=turns.id AND expects_reply=1 AND settled=1) OR EXISTS(SELECT 1 FROM delegation_tasks d JOIN turns child ON child.id=d.delivery WHERE d.creator_turn=turns.id AND child.status='done' AND d.wake_delivered=0))", [])?;
     db.execute("UPDATE provider_calls SET status='interrupted',finished=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'", [])?;
     goals::initialize(db)?;
+    learning::initialize(db)?;
     Ok(())
 }
 
@@ -228,6 +230,7 @@ fn maintain(state: &AppState) -> Result<()> {
     messaging::settle(state, db)?;
     coordination::settle(db)?;
     goals::maintain(state, db)?;
+    learning::loop_runner::maintain_daily(state, db)?;
     Ok(())
 }
 
@@ -401,6 +404,7 @@ fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: Stri
         }
         crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);
         crate::mcp::vulp_report::notify_outcome(&task_state, &id);
+        learning::scoring::score_turn_best_effort(&task_state, &id);
         if let Ok(mut active) = task_state.turns.active.lock() {
             active.remove(&id);
         }
@@ -496,6 +500,9 @@ pub(crate) fn refresh_routing(db: &Connection) -> Result<()> {
 }
 
 pub fn handles(path: &str, method: &Method) -> bool {
+    if learning::handles(path, method) {
+        return true;
+    }
     let p: Vec<_> = path.split('/').skip(1).collect();
     matches!(p.as_slice(), ["api", "turn-waits", _])
         || matches!(
@@ -538,6 +545,9 @@ pub fn handles(path: &str, method: &Method) -> bool {
         )
 }
 pub async fn local(state: &AppState, request: Request) -> Result<Response> {
+    if learning::handles(request.uri().path(), request.method()) {
+        return learning::local(state, request).await;
+    }
     if request.uri().path().starts_with("/api/turn-waits/") {
         return waits::local(state, request).await;
     }
@@ -642,6 +652,7 @@ pub fn routes() -> Router<AppState> {
         }
     }
     routes
+        .merge(learning::routes())
         .route("/api/turn-waits/{id}", any(crate::dispatch))
         .route("/api/turn-waits/{id}/events", any(crate::dispatch))
         .route("/api/agents/{id}/compaction", any(crate::dispatch))
