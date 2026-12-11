@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, collections::HashMap, path::PathBuf};
 mod auth;
-mod background;
+pub(crate) mod background;
 mod discovery;
 mod legacy;
 pub(crate) mod openai;

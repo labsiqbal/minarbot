@@ -396,7 +396,7 @@ pub(super) fn turn_view(
                 let _ = actions[next].focus();
             }>
             <div class="human-message" tabindex="-1" aria-label="Your message"
-                hidden=move || row.with(|turn| turn.goal_continuation)>
+                hidden=move || row.with(|turn| turn.goal_continuation || (turn.text.trim().is_empty() && turn.files.is_empty()))>
                 <div class="human-bubble message-plain" hidden=move || prompt.with(|text| text.trim().is_empty())>{prompt}</div>
                 {move || row.with(|turn| turn.files.iter().filter(|file| !file.deleted).cloned().map(|file| attachment(file, base.clone())).collect_view())}
                 <div class="turn-meta human-meta">

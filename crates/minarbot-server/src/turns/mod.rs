@@ -400,6 +400,7 @@ fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: Stri
             }
         }
         crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);
+        crate::mcp::vulp_report::notify_outcome(&task_state, &id);
         if let Ok(mut active) = task_state.turns.active.lock() {
             active.remove(&id);
         }

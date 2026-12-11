@@ -14,7 +14,9 @@ fn journal(db: &Connection) -> Result<()> {
 pub fn expire(db: &Connection, now: i64) -> Result<()> {
     for wait in all(db,"SELECT w.id,w.turn FROM turn_waits w JOIN turns t ON t.id=w.turn WHERE w.status='waiting' AND w.deadline<=? AND t.status='queued'",[now])? {
         db.execute("UPDATE turn_waits SET status='expired' WHERE id=?",[string(&wait,"id")])?;
-        db.execute("UPDATE turns SET status='failed',revision=revision+1,error='Event wait timed out.' WHERE id=?",[string(&wait,"turn")])?;
+        let turn_id = string(&wait, "turn").to_owned();
+        db.execute("UPDATE turns SET status='failed',revision=revision+1,error='Event wait timed out.' WHERE id=?",[&turn_id])?;
+        let _ = crate::mcp::vulp_report::notify_outcome_in_db(db, now, &turn_id);
     }
     journal(db)
 }

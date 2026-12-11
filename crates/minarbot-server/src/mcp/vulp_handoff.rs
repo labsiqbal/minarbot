@@ -1,4 +1,4 @@
-use super::{features, guide, Result};
+use super::{features, guide, vulp_report, Result};
 use crate::{
     data::{self, all, error, one, string, transaction},
     web::Failure,
@@ -27,9 +27,17 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             summary TEXT NOT NULL,
             url TEXT NOT NULL,
             created INTEGER NOT NULL,
+            reported INTEGER NOT NULL DEFAULT 0,
             UNIQUE(turn, request)
         ) STRICT;",
     )?;
+    let cols = all(db, "PRAGMA table_info(vulp_handoffs)", [])?;
+    if !cols.iter().any(|c| c["name"] == "reported") {
+        db.execute(
+            "ALTER TABLE vulp_handoffs ADD COLUMN reported INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -40,13 +48,15 @@ pub(crate) fn declarations() -> Vec<Value> {
     vec![
         json!({
             "name": "handoff_to_project_section",
-            "description": "Default handoff for Project work whenever the Project has an active section (channel), so the brief, progress, and files live visibly inside the Project room. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
+            "description": "Default handoff for Project work so brief, progress, and files live visibly inside a Project Section. By default (when `section` is omitted), automatically creates a fresh named Section using `sectionTitle` (or a title derived from `task`). Pass an existing `section` ID only when continuing work in an existing Section, or set `newSection: false` to reuse the first active Section. Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "requestId": uuid,
                     "project": uuid,
                     "section": uuid,
+                    "sectionTitle": {"type":"string","minLength":1,"maxLength":80},
+                    "newSection": {"type":"boolean"},
                     "agent": uuid,
                     "swarm": swarm,
                     "task": task
@@ -90,7 +100,7 @@ pub(crate) fn declarations() -> Vec<Value> {
         }),
         json!({
             "name": "list_workspace_activity",
-            "description": "Read live workspace overview: active agent turns, active projects with sections and members, active swarms, running desktop count, and recent failed turns.",
+            "description": "Read live workspace overview: active agent turns, recent completed/failed handoffs (recentCompleted), active projects with sections and members, active swarms, running desktop count, and recent failed turns.",
             "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
         }),
     ]
@@ -165,7 +175,7 @@ pub(crate) async fn call(
 ) -> Result<Value> {
     if name == "list_workspace_activity" {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
-        let data = workspace_activity(state, &lock.connection)?;
+        let data = vulp_report::workspace_activity(state, &lock.connection)?;
         return features::clean(state, &lock.connection, &data);
     }
     let turn_id = string(turn, "id");
@@ -177,7 +187,7 @@ pub(crate) async fn call(
         "handoff_to_project_section" => dispatch_section(state, turn_id, request, args).await,
         "handoff_to_project_thread" => dispatch_project_thread(state, turn_id, request, args).await,
         "handoff_to_agent_thread" => dispatch_agent_thread(state, turn_id, request, args).await,
-        _ => Err(error(403, "Guide tool is unavailable.")),
+        _ => Err(error(403, "Vulp handoff tool is unavailable.")),
     }
 }
 
@@ -307,6 +317,60 @@ fn summarize(text: &str) -> String {
     out
 }
 
+fn section_title_for(args: &Value, clean_task: &str) -> String {
+    let raw = args["sectionTitle"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let line = clean_task
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("New task");
+            let words = line
+                .split_whitespace()
+                .take(6)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut title: String = words.chars().take(56).collect();
+            while title.ends_with(['.', ',', ':', ';', '-', ' ']) {
+                title.pop();
+            }
+            if title.is_empty() {
+                "New task".into()
+            } else {
+                title
+            }
+        });
+    raw.chars().take(72).collect()
+}
+
+fn unique_section_name(existing: &[String], base: &str) -> String {
+    let taken = |candidate: &str| {
+        existing
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(candidate))
+    };
+    if !taken(base) {
+        return base.to_owned();
+    }
+    for n in 2..=99 {
+        let suffix = format!(" {n}");
+        let trimmed: String = base.chars().take(80 - suffix.len()).collect();
+        let candidate = format!("{trimmed}{suffix}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+    }
+    format!(
+        "{} {}",
+        base.chars().take(68).collect::<String>(),
+        &::uuid::Uuid::new_v4().to_string()[..8]
+    )
+}
+
 async fn dispatch_section(
     state: &AppState,
     turn_id: &str,
@@ -318,30 +382,56 @@ async fn dispatch_section(
     let swarm = wants_swarm(args, task);
     let clean_task = strip_swarm_prefix(task);
     let requested_section = args["section"].as_str().filter(|s| !s.is_empty());
+    let create_new_section = requested_section.is_none() && args["newSection"] != false;
     let requested_agent = args["agent"].as_str().filter(|s| !s.is_empty());
 
-    let (project_name, section_id, section_name, agent_id, agent_name) = {
+    let (project_name, project_revision, existing_section, existing_names, agent_id, agent_name) = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
         let project = active_project(db, project_id)?;
-        let section = if let Some(sec) = requested_section {
-            one(
+        let project_revision = one(
+            db,
+            "SELECT revision FROM local_projects WHERE id=?",
+            [project_id],
+        )?
+        .and_then(|r| r["revision"].as_i64())
+        .unwrap_or(1);
+        let existing_names = all(
+            db,
+            "SELECT name FROM local_project_sections WHERE project=?",
+            [project_id],
+        )?
+        .into_iter()
+        .map(|row| string(&row, "name").to_owned())
+        .collect::<Vec<_>>();
+        let existing_section = if let Some(sec) = requested_section {
+            let row = one(
                 db,
                 "SELECT channel AS id,name,archived FROM local_project_sections WHERE project=? AND channel=?",
                 [project_id, sec],
             )?
-            .ok_or_else(|| error(404, "Project section not found."))?
-        } else {
-            one(
+            .ok_or_else(|| error(404, "Project section not found."))?;
+            if row["archived"] == 1 {
+                return Err(error(409, "Project section is archived."));
+            }
+            Some((
+                string(&row, "id").to_owned(),
+                string(&row, "name").to_owned(),
+            ))
+        } else if !create_new_section {
+            let row = one(
                 db,
                 "SELECT channel AS id,name,archived FROM local_project_sections WHERE project=? AND archived=0 ORDER BY position,channel LIMIT 1",
                 [project_id],
             )?
-            .ok_or_else(|| error(404, "Project has no active sections."))?
+            .ok_or_else(|| error(404, "Project has no active sections."))?;
+            Some((
+                string(&row, "id").to_owned(),
+                string(&row, "name").to_owned(),
+            ))
+        } else {
+            None
         };
-        if section["archived"] == 1 {
-            return Err(error(409, "Project section is archived."));
-        }
         let (agent_id, agent_name) = if let Some(agent) = requested_agent {
             let row = require_project_member(db, project_id, agent)?;
             let name = string(&row, "name").to_owned();
@@ -359,10 +449,42 @@ async fn dispatch_section(
         };
         (
             string(&project, "name").to_owned(),
-            string(&section, "id").to_owned(),
-            string(&section, "name").to_owned(),
+            project_revision,
+            existing_section,
+            existing_names,
             agent_id,
             agent_name,
+        )
+    };
+
+    let (section_id, section_name) = if let Some(found) = existing_section {
+        found
+    } else {
+        let base_title = section_title_for(args, clean_task);
+        let title = unique_section_name(&existing_names, &base_title);
+        let created = features::api(
+            state,
+            &format!("/api/projects/{project_id}/sections"),
+            Some(&json!({
+                "id": ::uuid::Uuid::new_v4().to_string(),
+                "revision": project_revision,
+                "name": title,
+            })),
+        )
+        .await?;
+        let created_section = created["sections"]
+            .as_array()
+            .and_then(|sections| {
+                sections
+                    .iter()
+                    .rev()
+                    .find(|s| string(s, "name").eq_ignore_ascii_case(&title))
+                    .or_else(|| sections.last())
+            })
+            .ok_or_else(Failure::storage)?;
+        (
+            string(created_section, "id").to_owned(),
+            string(created_section, "name").to_owned(),
         )
     };
 
@@ -627,70 +749,5 @@ fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
             "url": rec.url,
             "created": created,
         }
-    }))
-}
-
-fn workspace_activity(state: &AppState, db: &Connection) -> Result<Value> {
-    let active_turns = all(
-        db,
-        "SELECT t.id,t.agent,a.name AS agentName,t.status,t.paused,t.channel,t.thread,t.created
-         FROM turns t JOIN agents a ON a.id=t.agent
-         WHERE t.agent<>? AND (t.status IN ('queued','running') OR t.paused=1)
-         ORDER BY t.rowid DESC LIMIT 30",
-        [guide::ID],
-    )?;
-    let projects = all(
-        db,
-        "SELECT id,name,description FROM local_projects WHERE deleted=0 AND archived=0 ORDER BY updated DESC,rowid DESC LIMIT 20",
-        [],
-    )?
-    .into_iter()
-    .map(|mut p| {
-        let pid = string(&p, "id").to_owned();
-        p["sections"] = json!(all(
-            db,
-            "SELECT channel AS id,name FROM local_project_sections WHERE project=? AND archived=0 ORDER BY position,channel",
-            [&pid],
-        )?);
-        p["members"] = json!(all(
-            db,
-            "SELECT m.agent,a.name,m.write FROM local_project_members m JOIN agents a ON a.id=m.agent WHERE m.project=? ORDER BY m.rowid",
-            [&pid],
-        )?);
-        Ok(p)
-    })
-    .collect::<Result<Vec<_>>>()?;
-
-    let active_swarms = if data::table(db, "swarm_runs")? {
-        all(
-            db,
-            "SELECT id,agent,title,goal,state FROM swarm_runs ORDER BY updated_at DESC LIMIT 10",
-            [],
-        )?
-    } else {
-        Vec::new()
-    };
-    let recent_errors = all(
-        db,
-        "SELECT t.id,t.agent,a.name AS agentName,t.error,t.created
-         FROM turns t JOIN agents a ON a.id=t.agent
-         WHERE t.status='failed' ORDER BY t.rowid DESC LIMIT 10",
-        [],
-    )?;
-    let visible_agents = all(
-        db,
-        "SELECT a.id FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id WHERE a.id<>? AND coalesce(v.hidden,0)=0",
-        [guide::ID],
-    )?;
-    let running_computers = visible_agents
-        .iter()
-        .filter(|a| state.computer.get(string(a, "id")).ok().flatten().is_some())
-        .count();
-    Ok(json!({
-        "activeTurns": active_turns,
-        "projects": projects,
-        "activeSwarms": active_swarms,
-        "runningComputersCount": running_computers,
-        "recentErrors": recent_errors,
     }))
 }

@@ -2,7 +2,7 @@
 
 Open **New agent** from the Create new menu. Choose **Manual** or **Draft with AI**. Draft with AI turns the instructions into a brief: **Create and draft** creates the agent, and its first turn writes its own name, role and instructions. Fields: Name, Role (shown under the name), Instructions (up to 8,000 characters), Machine (when machines are paired), **Provider**, **Model** and model options such as reasoning effort. Advanced: **Parallel chats** (1-32) and **Tool step limit** (10-200).
 
-An agent's sidebar menu has **Edit**, **Inbox**, **Hide** or **Restore**, and **Delete**. The Guide's menu has **AI connection** instead. Hiding pauses the agent's queue and rejects new messages. **Restore**, in the Hidden group or the quick switcher, resumes it, and missed schedules do not run again. **Delete agent** permanently removes its data and access.
+An agent's sidebar menu has **Edit**, **Inbox**, **Hide** or **Restore**, and **Delete**. Vulp's menu has **Edit profile** and **Hide** (cannot be deleted). Hiding pauses the agent's queue and rejects new messages. **Restore**, in the Hidden group or the quick switcher, resumes it, and missed schedules do not run again. **Delete agent** permanently removes its data and access.
 
 ## Profile
 

@@ -42,6 +42,7 @@ mod pd_skill_tools;
 mod pd_vulp_core;
 mod pd_vulp_diagnostics;
 mod pd_vulp_monitor;
+mod pd_vulp_settings_batch;
 mod pd_webhooks;
 mod pd_workflow_parallel;
 mod pd_workspace_shell;
