@@ -485,9 +485,9 @@ fn desktop_tile(
     let aid_busy = d.agent_id.clone();
     let meta = format_idle_remaining(d.stops_in_ms, d.always_on);
     let ctrl_tag = if d.control_mode == "user" {
-        "you control"
+        "you control".to_owned()
     } else {
-        d.state.as_str()
+        d.state.clone()
     };
     let shot_base = d.screenshot_url.clone();
     let alt = format!("{}'s live desktop", d.agent_name);

@@ -117,10 +117,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
-        let vulp_direct =
-            turn["agent"] == crate::mcp::guide::ID && crate::mcp::guide::eligible(&turn);
-        let mut system = if vulp_direct {
-            crate::mcp::guide::instructions()
+        let vulp_direct = crate::mcp::guide::eligible(&turn);
+        let mut system = if crate::mcp::guide::can_route(&turn) {
+            crate::mcp::guide::instructions(&turn)
         } else {
             base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
         };

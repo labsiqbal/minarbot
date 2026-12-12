@@ -60,3 +60,12 @@ CREATE TABLE IF NOT EXISTS learning_runs(
     scored_count INTEGER NOT NULL DEFAULT 0,
     proposals_created INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS skill_proposal_installations(
+    proposal TEXT PRIMARY KEY REFERENCES skill_proposals(id) ON DELETE CASCADE,
+    library_revision INTEGER NOT NULL,
+    install_revision INTEGER NOT NULL,
+    prior_version INTEGER,
+    prior_enabled INTEGER,
+    applied_install_revision INTEGER
+) STRICT;

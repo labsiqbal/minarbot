@@ -1,3 +1,5 @@
+pub(crate) mod followup;
+mod section;
 use super::{features, guide, vulp_report, Result};
 use crate::{
     data::{self, all, error, one, string, transaction},
@@ -30,6 +32,11 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             reported INTEGER NOT NULL DEFAULT 0,
             wake_on_complete INTEGER NOT NULL DEFAULT 0,
             UNIQUE(turn, request)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS vulp_followups(
+            handoff TEXT PRIMARY KEY REFERENCES vulp_handoffs(id) ON DELETE CASCADE,
+            members TEXT NOT NULL,
+            wake TEXT UNIQUE REFERENCES turns(id) ON DELETE CASCADE
         ) STRICT;",
     )?;
     let cols = all(db, "PRAGMA table_info(vulp_handoffs)", [])?;
@@ -63,6 +70,7 @@ pub(crate) fn declarations() -> Vec<Value> {
                     "requestId": uuid,
                     "project": uuid,
                     "section": uuid,
+                    "followUpAgent": {"description":"When wakeOnComplete is true, lock the next step to the existing section member the owner chose.", "type":"string", "pattern":uuid["pattern"]},
                     "sectionTitle": {"type":"string","minLength":1,"maxLength":80},
                     "newSection": {"type":"boolean"},
                     "agent": uuid,
@@ -195,7 +203,7 @@ pub(crate) async fn call(
         return Ok(json!({"status": "dispatched", "handoff": existing}));
     }
     match name {
-        "handoff_to_project_section" => dispatch_section(state, turn_id, request, args).await,
+        "handoff_to_project_section" => section::dispatch(state, turn, request, args).await,
         "handoff_to_project_thread" => dispatch_project_thread(state, turn_id, request, args).await,
         "handoff_to_agent_thread" => dispatch_agent_thread(state, turn_id, request, args).await,
         _ => Err(error(403, "Vulp handoff tool is unavailable.")),
@@ -235,8 +243,12 @@ pub(crate) fn for_turn(db: &Connection, turn_id: &str) -> Result<Vec<Value>> {
 
 fn existing_handoff(state: &AppState, turn_id: &str, request: &str) -> Result<Option<Value>> {
     let lock = state.database.lock().map_err(|_| Failure::storage())?;
+    existing_handoff_in_db(&lock.connection, turn_id, request)
+}
+
+fn existing_handoff_in_db(db: &Connection, turn_id: &str, request: &str) -> Result<Option<Value>> {
     let row = one(
-        &lock.connection,
+        db,
         "SELECT id,kind,project,project_name AS projectName,section,section_name AS sectionName,thread,agent,agent_name AS agentName,target_turn AS targetTurn,summary,url,created
          FROM vulp_handoffs WHERE turn=? AND request=?",
         [turn_id, request],
@@ -379,165 +391,6 @@ fn unique_section_name(existing: &[String], base: &str) -> String {
         "{} {}",
         base.chars().take(68).collect::<String>(),
         &::uuid::Uuid::new_v4().to_string()[..8]
-    )
-}
-
-async fn dispatch_section(
-    state: &AppState,
-    turn_id: &str,
-    request: &str,
-    args: &Value,
-) -> Result<Value> {
-    let project_id = string(args, "project");
-    let task = string(args, "task").trim();
-    let swarm = wants_swarm(args, task);
-    let clean_task = strip_swarm_prefix(task);
-    let requested_section = args["section"].as_str().filter(|s| !s.is_empty());
-    let create_new_section = requested_section.is_none() && args["newSection"] != false;
-    let requested_agent = args["agent"].as_str().filter(|s| !s.is_empty());
-
-    let (project_name, project_revision, existing_section, existing_names, agent_id, agent_name) = {
-        let lock = state.database.lock().map_err(|_| Failure::storage())?;
-        let db = &lock.connection;
-        let project = active_project(db, project_id)?;
-        let project_revision = one(
-            db,
-            "SELECT revision FROM local_projects WHERE id=?",
-            [project_id],
-        )?
-        .and_then(|r| r["revision"].as_i64())
-        .unwrap_or(1);
-        let existing_names = all(
-            db,
-            "SELECT name FROM local_project_sections WHERE project=?",
-            [project_id],
-        )?
-        .into_iter()
-        .map(|row| string(&row, "name").to_owned())
-        .collect::<Vec<_>>();
-        let existing_section = if let Some(sec) = requested_section {
-            let row = one(
-                db,
-                "SELECT channel AS id,name,archived FROM local_project_sections WHERE project=? AND channel=?",
-                [project_id, sec],
-            )?
-            .ok_or_else(|| error(404, "Project section not found."))?;
-            if row["archived"] == 1 {
-                return Err(error(409, "Project section is archived."));
-            }
-            Some((
-                string(&row, "id").to_owned(),
-                string(&row, "name").to_owned(),
-            ))
-        } else if !create_new_section {
-            let row = one(
-                db,
-                "SELECT channel AS id,name,archived FROM local_project_sections WHERE project=? AND archived=0 ORDER BY position,channel LIMIT 1",
-                [project_id],
-            )?
-            .ok_or_else(|| error(404, "Project has no active sections."))?;
-            Some((
-                string(&row, "id").to_owned(),
-                string(&row, "name").to_owned(),
-            ))
-        } else {
-            None
-        };
-        let (agent_id, agent_name) = if let Some(agent) = requested_agent {
-            let row = require_project_member(db, project_id, agent)?;
-            let name = string(&row, "name").to_owned();
-            if swarm {
-                require_swarm_enabled(db, agent, &name)?;
-            }
-            (string(&row, "id").to_owned(), name)
-        } else if swarm {
-            return Err(error(
-                400,
-                "Specify a target agent when dispatching a swarm handoff.",
-            ));
-        } else {
-            (String::new(), String::new())
-        };
-        (
-            string(&project, "name").to_owned(),
-            project_revision,
-            existing_section,
-            existing_names,
-            agent_id,
-            agent_name,
-        )
-    };
-
-    let (section_id, section_name) = if let Some(found) = existing_section {
-        found
-    } else {
-        let base_title = section_title_for(args, clean_task);
-        let title = unique_section_name(&existing_names, &base_title);
-        let created = features::api(
-            state,
-            &format!("/api/projects/{project_id}/sections"),
-            Some(&json!({
-                "id": ::uuid::Uuid::new_v4().to_string(),
-                "revision": project_revision,
-                "name": title,
-            })),
-        )
-        .await?;
-        let created_section = created["sections"]
-            .as_array()
-            .and_then(|sections| {
-                sections
-                    .iter()
-                    .rev()
-                    .find(|s| string(s, "name").eq_ignore_ascii_case(&title))
-                    .or_else(|| sections.last())
-            })
-            .ok_or_else(Failure::storage)?;
-        (
-            string(created_section, "id").to_owned(),
-            string(created_section, "name").to_owned(),
-        )
-    };
-
-    let target_turn = ::uuid::Uuid::new_v4().to_string();
-    let prefix = if swarm { "/swarm " } else { "" };
-    let message_text = if agent_name.is_empty() {
-        format!("{prefix}[Handoff from Vulp]\n{clean_task}")
-    } else {
-        format!("{prefix}[Handoff from Vulp → @{agent_name}]\n{clean_task}")
-    };
-    let mut body = json!({"id": target_turn, "text": message_text});
-    if agent_id.is_empty() {
-        body["automatic"] = json!(true);
-    } else {
-        body["recipient"] = json!(agent_id);
-    }
-    features::api(
-        state,
-        &format!("/api/channels/{section_id}/turns"),
-        Some(&body),
-    )
-    .await?;
-
-    let url = format!("/rooms/{section_id}");
-    save_handoff(
-        state,
-        HandoffRecord {
-            turn_id,
-            request,
-            kind: "project_section",
-            project: Some(project_id),
-            project_name: &project_name,
-            section: Some(&section_id),
-            section_name: &section_name,
-            thread: None,
-            agent: &agent_id,
-            agent_name: &agent_name,
-            target_turn: &target_turn,
-            summary: &summarize(clean_task),
-            url: &url,
-            wake_on_complete: args["wakeOnComplete"] == true,
-        },
     )
 }
 
@@ -722,10 +575,13 @@ struct HandoffRecord<'a> {
 }
 
 fn save_handoff(state: &AppState, rec: HandoffRecord<'_>) -> Result<Value> {
-    let id = ::uuid::Uuid::new_v4().to_string();
-    let created = state.config.now();
     let lock = state.database.lock().map_err(|_| Failure::storage())?;
-    lock.connection.execute(
+    save_in_db(&lock.connection, state.config.now(), rec)
+}
+
+fn save_in_db(db: &Connection, created: i64, rec: HandoffRecord<'_>) -> Result<Value> {
+    let id = ::uuid::Uuid::new_v4().to_string();
+    db.execute(
         "INSERT INTO vulp_handoffs(id,turn,request,kind,project,project_name,section,section_name,thread,agent,agent_name,target_turn,summary,url,created,wake_on_complete)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         params![

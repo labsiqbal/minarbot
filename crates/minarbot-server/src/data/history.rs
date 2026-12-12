@@ -332,7 +332,7 @@ fn decorate(
         question["choices"] = json(&question["choices"])?;
     }
     turn["questions"] = json!(questions);
-    if crate::mcp::guide::eligible(turn) {
+    if crate::mcp::guide::can_route(turn) {
         turn["guide"] = crate::mcp::guide::actions(db, &id, state.config.now())?;
     }
     turn["agentMessages"] = json!(message_rows_with_workspace(db, &id, workspace_root)?);

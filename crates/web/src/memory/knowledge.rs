@@ -408,6 +408,9 @@ pub(super) fn panel(path: String, questions: bool, archived: bool) -> impl IntoV
                 {questions.then(|| view! { <button type="button" node_ref=changes.add class="k-btn k-btn--primary k-btn--md" disabled=locked
                     on:click=move |_| changes.open(None)>"Add question"</button> })}
             </form>
+            {(!questions).then(|| view! {
+                <p class="k-field__hint">"Forget removes one entry and observations derived from it. Search for other matches and check Sources. The original conversation stays in history."</p>
+            })}
             {retry(read.error, read.reload)}
             {move || match read.data.get() {
                 Some(page) => {

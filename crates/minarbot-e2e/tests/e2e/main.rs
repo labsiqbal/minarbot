@@ -25,6 +25,7 @@ mod pd_agent_reply_capture;
 mod pd_channel_context;
 mod pd_files;
 mod pd_flows_http;
+mod pd_followups;
 mod pd_guide_infra;
 mod pd_guide_projects;
 mod pd_guide_updates;

@@ -488,29 +488,23 @@ mod tests {
         )?;
 
         let mut commentary = running.clone();
-        commentary.activity.stream.push(Segment {
-            seq: 1,
-            id: "seg-1".into(),
-            kind: "text".into(),
-            text: "Checking endpoints first.".into(),
-            state: None,
-            finished: 1,
-            started: None,
-            finished_at: None,
-        });
-        commentary.activity.stream.push(Segment {
-            seq: 2,
-            id: "tool-1".into(),
-            kind: "tool".into(),
-            text: "read_file".into(),
-            state: Some("running".into()),
-            finished: 0,
-            started: None,
-            finished_at: None,
-        });
+        // The wire field "finished" is a timestamp. Only the reply has final=1.
+        commentary.activity.stream = serde_json::from_value(json!([
+            {"seq":1, "id":"seg-1", "kind":"text", "text":"Checking endpoints first.",
+             "final":0, "finished":"2026-12-12T00:00:01Z"},
+            {"seq":2, "id":"tool-1", "kind":"tool", "text":"read_file",
+             "state":"running", "final":0}
+        ]))
+        .map_err(|err| err.to_string())?;
         ensure(
             !is_pending_in_stack(&row, Some(&commentary)),
             "interleaved commentary must graduate turn out of stack",
+        )?;
+
+        commentary.activity.stream[0].finished = 1;
+        ensure(
+            is_pending_in_stack(&row, Some(&commentary)),
+            "a final segment must not appear as inline commentary",
         )?;
 
         let mut approval = running.clone();

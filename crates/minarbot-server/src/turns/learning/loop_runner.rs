@@ -10,15 +10,27 @@ pub const COMPARISON_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 fn unified_diff(old_label: &str, new_label: &str, old_text: &str, new_text: &str) -> String {
     let mut out = format!("--- {old_label}\n+++ {new_label}\n");
-    for line in old_text.lines() {
-        if !new_text.lines().any(|n| n == line) {
-            out.push_str(&format!("-{line}\n"));
-        }
+    let old = old_text.split_terminator('\n').collect::<Vec<_>>();
+    let new = new_text.split_terminator('\n').collect::<Vec<_>>();
+    let start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let end = old[start..]
+        .iter()
+        .rev()
+        .zip(new[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    for line in &old[start..old.len() - end] {
+        out.push_str(&format!("-{line}\n"));
     }
-    for line in new_text.lines() {
-        if !old_text.lines().any(|o| o == line) {
-            out.push_str(&format!("+{line}\n"));
-        }
+    for line in &new[start..new.len() - end] {
+        out.push_str(&format!("+{line}\n"));
+    }
+    if old_text.ends_with('\n') != new_text.ends_with('\n') && !old.is_empty() && !new.is_empty() {
+        out.push_str(if old_text.ends_with('\n') {
+            "-[trailing newline]\n"
+        } else {
+            "+[trailing newline]\n"
+        });
     }
     out
 }
@@ -45,6 +57,12 @@ pub fn create_proposal(
     source: &str,
     now_ms: i64,
 ) -> Result<Value> {
+    if (kind == "update_skill") != skill_id.is_some() {
+        return Err(error(
+            400,
+            "Supply a skill ID only when updating an existing skill.",
+        ));
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let evidence_json = json!(evidence_turns).to_string();
     let count = evidence_turns.len().max(1) as i64;
@@ -66,6 +84,11 @@ pub fn create_proposal(
             now_ms
         ],
     )?;
+    if kind == "instruction_diff" {
+        db.execute("UPDATE skill_proposals SET previous_instructions=(SELECT instructions FROM agents WHERE id=?) WHERE id=?", [agent,&id])?;
+    } else {
+        skills::capture(db, &id, agent, skill_id)?;
+    }
     Ok(json!({
         "id": id,
         "agent": agent,
@@ -260,7 +283,7 @@ pub fn maintain_daily(state: &AppState, db: &Connection) -> Result<()> {
         params![cutoff, MIN_PATTERN_RUNS as i64],
     )?;
     for row in due_agents {
-        let _ = run_for_agent(db, string(&row, "id"), now_ms);
+        let _ = transaction(db, || run_for_agent(db, string(&row, "id"), now_ms));
     }
     Ok(())
 }
@@ -274,70 +297,55 @@ pub fn agent_average_score(db: &Connection, agent: &str) -> Result<Option<i64>> 
     Ok(avg.map(|v| v.round() as i64))
 }
 
+fn instructions(db: &Connection, row: &Value) -> Result<String> {
+    Ok(db.query_row(
+        "SELECT instructions FROM agents WHERE id=?",
+        [string(row, "agent")],
+        |r| r.get(0),
+    )?)
+}
+
+fn conflict(db: &Connection, row: &Value) -> Result<Option<String>> {
+    if !matches!(string(row, "status"), "pending" | "approved") {
+        return Ok(None);
+    }
+    if row["kind"] != "instruction_diff" {
+        return skills::conflict(db, row);
+    }
+    let current = instructions(db, row)?;
+    if row["status"] == "pending" && row["previous_instructions"] != current {
+        return Ok(Some("These instructions have changed or their original text is unavailable. Reject this proposal and request a new one.".into()));
+    }
+    if row["status"] == "approved"
+        && (row["proposed_content"] != current || !row["previous_instructions"].is_string())
+    {
+        return Ok(Some("The instructions changed after approval. Review the differences and edit the profile to keep your changes.".into()));
+    }
+    Ok(None)
+}
+
 pub fn approve_proposal(db: &Connection, id: &str, now_ms: i64) -> Result<Value> {
     let row = one(db, "SELECT * FROM skill_proposals WHERE id=?", [id])?
         .ok_or_else(|| error(404, "Proposal not found."))?;
     if string(&row, "status") != "pending" {
         return Err(error(409, "Only pending proposals can be approved."));
     }
+    if let Some(reason) = conflict(db, &row)? {
+        return Err(error(409, reason));
+    }
     let agent = string(&row, "agent");
     let kind = string(&row, "kind");
-    let title = string(&row, "title");
-    let description = string(&row, "description");
     let content = string(&row, "proposed_content");
     let baseline = agent_average_score(db, agent)?;
-
-    let mut applied_skill_id: Option<String> = None;
-    let mut applied_revision: Option<i64> = None;
-    let mut previous_instructions: Option<String> = None;
-
+    let mut applied_skill_id = None;
+    let mut applied_revision = None;
     match kind {
         "new_skill" | "update_skill" => {
-            let sid = row["skill_id"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let current_rev = one(db, "SELECT revision FROM skills WHERE id=?", [&sid])?
-                .and_then(|r| r["revision"].as_i64())
-                .unwrap_or(0);
-            let saved = crate::files::skills::save_skill(
-                db,
-                &sid,
-                &json!({
-                    "id": sid,
-                    "revision": current_rev,
-                    "name": title.chars().take(80).collect::<String>(),
-                    "description": description.chars().take(1024).collect::<String>(),
-                    "content": content.chars().take(16000).collect::<String>()
-                }),
-            )?;
-            let new_rev = saved["revision"].as_i64().unwrap_or(1);
-            let install_rev = one(
-                db,
-                "SELECT revision FROM agent_skills WHERE agent=? AND skill=?",
-                [agent, &sid],
-            )?
-            .and_then(|r| r["revision"].as_i64())
-            .unwrap_or(0);
-            let _ = crate::files::skills::install_skill(
-                db,
-                agent,
-                &sid,
-                &json!({
-                    "id": sid,
-                    "revision": install_rev,
-                    "version": new_rev,
-                    "enabled": true
-                }),
-            )?;
+            let (sid, version) = skills::apply(db, &row)?;
             applied_skill_id = Some(sid);
-            applied_revision = Some(new_rev);
+            applied_revision = Some(version);
         }
         "instruction_diff" => {
-            let agent_row = one(db, "SELECT instructions FROM agents WHERE id=?", [agent])?
-                .ok_or_else(|| error(404, "Agent not found."))?;
-            previous_instructions = Some(string(&agent_row, "instructions").to_owned());
             db.execute(
                 "UPDATE agents SET instructions=?,revision=revision+1 WHERE id=?",
                 params![content, agent],
@@ -348,13 +356,12 @@ pub fn approve_proposal(db: &Connection, id: &str, now_ms: i64) -> Result<Value>
 
     db.execute(
         "UPDATE skill_proposals
-         SET status='approved', baseline_score=?, applied_skill_id=?, applied_revision=?, previous_instructions=?, resolved_at=?
+         SET status='approved', baseline_score=?, applied_skill_id=?, applied_revision=?, resolved_at=?
          WHERE id=?",
         params![
             baseline,
             applied_skill_id,
             applied_revision,
-            previous_instructions,
             now_ms,
             id
         ],
@@ -390,43 +397,15 @@ pub fn revert_proposal(db: &Connection, id: &str, now_ms: i64) -> Result<Value> 
         return Err(error(409, "Only approved proposals can be reverted."));
     }
     let agent = string(&row, "agent");
-    if let Some(sid) = row["applied_skill_id"].as_str().filter(|s| !s.is_empty()) {
-        let applied_rev = row["applied_revision"].as_i64().unwrap_or(1);
-        if let Some(inst) = one(
-            db,
-            "SELECT revision FROM agent_skills WHERE agent=? AND skill=?",
-            [agent, sid],
-        )? {
-            let install_rev = inst["revision"].as_i64().unwrap_or(1);
-            if applied_rev > 1 {
-                let _ = crate::files::skills::install_skill(
-                    db,
-                    agent,
-                    sid,
-                    &json!({
-                        "id": sid,
-                        "revision": install_rev,
-                        "version": applied_rev - 1,
-                        "enabled": true
-                    }),
-                );
-            } else {
-                let _ = crate::files::skills::install_skill(
-                    db,
-                    agent,
-                    sid,
-                    &json!({
-                        "id": sid,
-                        "revision": install_rev,
-                        "version": applied_rev,
-                        "enabled": false,
-                        "remove": true
-                    }),
-                );
-            }
-        }
+    if let Some(reason) = conflict(db, &row)? {
+        return Err(error(409, reason));
     }
-    if let Some(prev) = row["previous_instructions"].as_str() {
+    if row["kind"] != "instruction_diff" {
+        skills::revert(db, &row)?;
+    } else {
+        let prev = row["previous_instructions"]
+            .as_str()
+            .ok_or_else(Failure::storage)?;
         db.execute(
             "UPDATE agents SET instructions=?,revision=revision+1 WHERE id=?",
             params![prev, agent],
@@ -470,6 +449,23 @@ pub fn proposal_comparison(db: &Connection, row: &Value, now_ms: i64) -> Result<
         }
     }
 
+    let conflict = conflict(db, row)?;
+    let mut diff = row["diff_preview"].clone();
+    if row["kind"] == "instruction_diff"
+        && (status == "pending" || (status == "approved" && conflict.is_some()))
+    {
+        let (label, target) = if status == "pending" {
+            ("proposed", "proposed_content")
+        } else {
+            ("before approval", "previous_instructions")
+        };
+        diff = json!(unified_diff(
+            "current",
+            label,
+            &instructions(db, row)?,
+            string(row, target)
+        ));
+    }
     let evidence: Value =
         serde_json::from_str(string(row, "evidence_turns")).unwrap_or_else(|_| json!([]));
 
@@ -481,7 +477,9 @@ pub fn proposal_comparison(db: &Connection, row: &Value, now_ms: i64) -> Result<
         "title": row["title"],
         "description": row["description"],
         "proposedContent": row["proposed_content"],
-        "diffPreview": row["diff_preview"],
+        "diffPreview": diff,
+        "conflict": conflict,
+        "restoreText": if status=="approved" && conflict.is_some() && row["kind"]=="instruction_diff" { &row["previous_instructions"] } else { &Value::Null },
         "evidenceTurns": evidence,
         "patternCount": row["pattern_count"],
         "source": row["source"],

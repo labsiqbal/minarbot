@@ -50,7 +50,7 @@ pub fn instructions(
     offered: &[Value],
 ) -> Result<String> {
     if turn["agent"] == crate::mcp::guide::ID {
-        return Ok(crate::mcp::guide::instructions());
+        return Ok(crate::mcp::guide::instructions(turn));
     }
     let mut specs = specs(state, db, turn)?;
     if !state.computer.enabled()

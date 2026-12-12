@@ -7,10 +7,10 @@ Minarbot is one workspace for work done by AI agents. Each agent has a profile, 
 - The **Create new** (+) menu holds New conversation, New agent, Import template, New project and Add a machine.
 - The sidebar has **Agents** and **Projects** tabs, each with search. **Filter** shows **Only online** or **Needs you** agents. Agents are grouped by machine: "This device", then each paired machine. A row shows Needs you, Working, Queued or Idle. Right-click a row for its menu.
 - The **Automation** section links Routines, Workflows and the Automation calendar.
-- The footer has the quick switcher, **Help** (keyboard shortcuts) and Settings. Settings has a search box (`/`).
-- On a phone, the bottom tabs are Agents, Automations and Settings.
+- Use **Quick switcher** in the top bar to search across the workspace. The footer holds **Help** (keyboard shortcuts) and Settings. Settings has a search box (`/`).
+- On a phone, use the bottom tabs **Projects**, **Agents**, **Automations** and **Settings**. Tap **Agents**, then **Filter** to narrow the list. Tap **Projects** to return to your projects and sections.
 - Shortcuts: Ctrl/Cmd+K quick switcher, Ctrl/Cmd+Shift+O new conversation, Ctrl/Cmd+F find in conversation, Ctrl/Cmd+, Settings, Ctrl/Cmd+B sidebar, Ctrl/Cmd+Shift+B conversation panel, Ctrl/Cmd+1 or 2 Agents or Projects, F6 composer. Enter sends, Shift+Enter adds a line, Esc closes.
-- First run opens **Set up Minarbot**: Provider, Agent, then an optional Project.
+- On first run, choose a **Provider** and set up your **Chief of Staff** in **Set up Minarbot**. If you are finishing the older setup flow, choose an **Agent** and optionally create a **Project**.
 
 ## Apps
 

@@ -1,5 +1,6 @@
 pub(crate) mod loop_runner;
 pub(crate) mod scoring;
+mod skills;
 
 use crate::{
     data::{all, error, one, string, transaction, uuid},
@@ -290,19 +291,21 @@ pub fn run_tool(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let proposal = loop_runner::create_proposal(
-        db,
-        agent,
-        kind,
-        skill_id,
-        title,
-        description,
-        content,
-        &diff,
-        &[turn_id],
-        "agent_tool",
-        now_ms,
-    )?;
+    let proposal = transaction(db, || {
+        loop_runner::create_proposal(
+            db,
+            agent,
+            kind,
+            skill_id,
+            title,
+            description,
+            content,
+            &diff,
+            &[turn_id],
+            "agent_tool",
+            now_ms,
+        )
+    })?;
     Ok(json!({
         "status": "pending_approval",
         "message": "Skill proposal submitted for owner approval. Nothing was applied automatically.",

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 const MAX_EXCERPT_CHARS: usize = 640;
 const MIN_LINE_STOP_CHARS: usize = 180;
 const MAX_WAKE_CHAIN: i64 = 6;
-const WAKE_ORIGIN: &str = "vulp-handoff";
+pub(super) const WAKE_ORIGIN: &str = "vulp-handoff";
 
 /// Demotes ATX markdown headings (`# ...` through `###### ...`) to bold lines so
 /// handoff reports keep visual hierarchy without giant headings or literal `###`.
@@ -336,7 +336,19 @@ pub(crate) fn notify_outcome(state: &AppState, target_turn_id: &str) {
     let Ok(guard) = state.database.lock() else {
         return;
     };
-    let _ = notify_outcome_in_db(&guard.connection, state.config.now(), target_turn_id);
+    let db = &guard.connection;
+    let now = state.config.now();
+    let _ = notify_outcome_in_db(db, now, target_turn_id);
+    // A fast specialist may have returned before the dispatching turn finished.
+    if let Ok(pending) = all(
+        db,
+        "SELECT target_turn FROM vulp_handoffs WHERE turn=? AND wake_on_complete=1 AND reported=0",
+        [target_turn_id],
+    ) {
+        for row in pending {
+            let _ = notify_outcome_in_db(db, now, string(&row, "target_turn"));
+        }
+    }
 }
 
 fn should_wake_vulp(db: &Connection, parent_turn: &str, wake_on_complete: bool) -> Result<bool> {
@@ -427,6 +439,11 @@ pub(crate) fn notify_outcome_in_db(
     let handoff_id = string(&handoff, "id").to_owned();
     let parent_turn = string(&handoff, "turn").to_owned();
     let wake_requested = handoff["wake_on_complete"] == 1;
+    if wake_requested && data::exists(db,
+        "SELECT 1 FROM vulp_followups f JOIN turns p ON p.id=? WHERE f.handoff=? AND p.status='running'",
+        [&parent_turn, &handoff_id])? {
+        return Ok(false);
+    }
     let project_name = string(&handoff, "project_name");
     let section_name = string(&handoff, "section_name");
     let agent_name = string(&handoff, "agent_name");
@@ -503,6 +520,10 @@ pub(crate) fn notify_outcome_in_db(
                     wake_text,
                     timestamp
                 ],
+            )?;
+            db.execute(
+                "UPDATE vulp_followups SET wake=? WHERE handoff=?",
+                [&report_id, &handoff_id],
             )?;
         } else {
             db.execute(
