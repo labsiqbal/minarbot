@@ -4,6 +4,8 @@
 
 #[path = "../../../desktop/tauri/src/connection.rs"]
 mod connection;
+#[path = "../../../desktop/tauri/src/media.rs"]
+mod media;
 mod native;
 mod push;
 mod settings;
@@ -29,6 +31,8 @@ struct Phone {
     path: PathBuf,
     /// The server the webview may show. Navigation to any other origin is refused.
     server: Mutex<Option<Url>>,
+    /// The loaded top page; permission callbacks cannot block Android's UI thread for its URL.
+    page: Mutex<Option<Url>>,
     /// The server the owner picked, kept while the phone shows the connect form after a failure.
     saved: Mutex<Option<Url>>,
     /// Status and error the connect form shows next.
@@ -401,6 +405,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     app.manage(Phone {
         path,
         server: Mutex::new(None),
+        page: Mutex::new(None),
         saved: Mutex::new(saved.clone()),
         form: Mutex::default(),
         generation: AtomicU64::new(0),
@@ -418,8 +423,48 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         WINDOW,
         WebviewUrl::App(format!("index.html?{query}").into()),
     )
+    .initialization_script_for_all_frames(include_str!(
+        "../../../desktop/tauri/src/frame-permissions.js"
+    ))
+    .on_permission_request(|webview, kind| {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        match kind {
+            PermissionKind::Camera | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+            PermissionKind::Microphone => {
+                let server = webview
+                    .app_handle()
+                    .state::<Phone>()
+                    .server
+                    .lock()
+                    .ok()
+                    .and_then(|server| server.clone());
+                let current = webview
+                    .app_handle()
+                    .state::<Phone>()
+                    .page
+                    .lock()
+                    .ok()
+                    .and_then(|page| page.clone());
+                #[cfg(target_os = "android")]
+                let focused = native::foreground(webview.app_handle());
+                #[cfg(not(target_os = "android"))]
+                let focused = webview.window().is_focused().unwrap_or(false);
+                if media::trusted(current.as_ref(), server.as_ref(), focused) {
+                    // Wry keeps Android's runtime permission dialog and WebKit's native prompt.
+                    PermissionResponse::Default
+                } else {
+                    PermissionResponse::Deny
+                }
+            }
+            _ => PermissionResponse::Default,
+        }
+    })
     .on_navigation(move |target| navigation(&handle, target))
     .on_page_load(|window, payload| {
+        let state = window.app_handle().state::<Phone>();
+        if let Ok(mut page) = state.page.lock() {
+            *page = (payload.event() == PageLoadEvent::Finished).then(|| payload.url().clone());
+        }
         if payload.event() == PageLoadEvent::Finished {
             page_loaded(&window, payload.url());
         }

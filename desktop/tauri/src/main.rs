@@ -6,6 +6,7 @@ mod clipboard;
 mod connection;
 mod downloads;
 mod local;
+mod media;
 mod settings;
 mod updates;
 
@@ -202,6 +203,8 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     settings.select(&url, managed_local);
     let configured = url.clone();
     let download_origin = url.clone();
+    #[cfg(not(target_os = "linux"))]
+    let capture_origin = url.clone();
     #[cfg(target_os = "linux")]
     let notification_origin = url.clone();
     let data = app.path().app_data_dir()?.join("webview");
@@ -214,6 +217,7 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     .data_directory(data)
     .zoom_hotkeys_enabled(true)
     .initialization_script_for_all_frames(include_str!("top-level.js"))
+    .initialization_script_for_all_frames(include_str!("frame-permissions.js"))
     .on_navigation(move |target| same_origin(target, &configured))
     .on_download(move |webview, event| {
         downloads::handle(webview.app_handle(), event, &download_origin)
@@ -221,12 +225,16 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     .on_new_window(|target, _features| {
         open_external(target);
         NewWindowResponse::Deny
-    })
-    .build()?;
+    });
+    #[cfg(not(target_os = "linux"))]
+    let next = next.on_permission_request(move |webview, kind| {
+        channel::capture_response(webview, kind, &capture_origin)
+    });
+    let next = next.build()?;
     #[cfg(target_os = "linux")]
     {
         clipboard::install(&next, &notification_origin)?;
-        channel::linux_notifications(&next, notification_origin)?;
+        channel::linux_permissions(&next, notification_origin)?;
     }
     if let Err(error) = settings.save(&state.path) {
         let _ = next.destroy();

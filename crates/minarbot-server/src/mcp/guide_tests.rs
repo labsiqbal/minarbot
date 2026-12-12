@@ -24,6 +24,7 @@ fn settings_screen(route: crate::appearance::SettingsRoute) -> Option<&'static s
         // minarbot.com is not available yet.
         Hub => None,
         General => Some("settings.general"),
+        Voice => Some("settings.voice"),
         Appearance => Some("settings.appearance"),
         Machines => Some("settings.machines"),
         Devices => Some("settings.devices"),
@@ -50,6 +51,7 @@ fn guide_pages_cover_every_settings_section() -> Result<()> {
     let mut missing = Vec::new();
     for route in [
         General,
+        Voice,
         Appearance,
         Machines,
         Devices,

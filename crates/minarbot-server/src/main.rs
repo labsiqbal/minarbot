@@ -197,6 +197,9 @@ async fn local(state: &AppState, request: Request) -> Result<Response, Failure> 
             None => Ok(state.events.sidebar(&state.database)),
         };
     }
+    if media::voice::handles(path) {
+        return media::voice::handle(state, request).await;
+    }
     if updates::handles(path) {
         return updates::local(state, request).await;
     }
@@ -608,6 +611,7 @@ async fn async_main() -> db::Result<()> {
         .merge(mcp::routes())
         .merge(mcp::guide::routes())
         .merge(files::routes())
+        .merge(media::voice::routes())
         .merge(updates::routes())
         .merge(turns::routes())
         .merge(swarm::routes())

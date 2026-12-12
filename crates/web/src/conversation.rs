@@ -13,6 +13,7 @@ mod header;
 mod history;
 mod inbox;
 mod input;
+mod live_voice;
 mod message_actions;
 mod minimap;
 mod minimap_preview;
@@ -35,6 +36,7 @@ mod timeline;
 mod transfer;
 mod turn;
 mod vnc;
+mod voice;
 mod wheel;
 mod work_log;
 
@@ -556,7 +558,8 @@ mod tests {
 
     #[test]
     fn turn_deserializes_null_agent_from_deleted_sender() -> Result<(), serde_json::Error> {
-        let raw = r#"{"id":"turn-1","seq":2,"agent":null,"text":"Hi","status":"done","created":null}"#;
+        let raw =
+            r#"{"id":"turn-1","seq":2,"agent":null,"text":"Hi","status":"done","created":null}"#;
         let turn: Turn = serde_json::from_str(raw)?;
         assert_eq!(turn.agent, "");
         assert_eq!(turn.created, "");

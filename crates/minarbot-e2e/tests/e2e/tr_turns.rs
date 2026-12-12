@@ -140,7 +140,7 @@ async fn attachment_only_messages_validate_recover_and_retry_in_direct_chats_thr
         let raw = request.body.to_string();
         ensure!(
             raw.contains("Synthetic attachment")
-                || raw.contains("Its contents have not been transcribed"),
+                || raw.contains("Use any transcript provided in the message"),
             "request {} lacks the attachment: {raw}",
             request.index
         );

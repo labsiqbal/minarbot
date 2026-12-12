@@ -4,7 +4,9 @@ Open an agent from the sidebar to talk with it. **New conversation** starts a se
 
 ## Composer
 
-- Attach up to 4 files of 10 MiB each, or use **Record audio**.
+- Attach up to 4 files of 10 MiB each, or use **Record audio** for a voice note of up to five minutes. Enable transcription in [[settings.voice]] to include the words in your message.
+- **Dictate** adds speech to your draft when you stop recording. You can edit the text before sending. The audio does not become an attachment.
+- In an agent conversation, **Talk** starts a two-way voice session after you confirm. Spoken requests go to the selected agent with its usual tools and permissions. Check the conversation for any approvals. Ending the call stops the microphone and leaves submitted work running.
 - `/goal <target>` opens **Start goal**: the agent keeps working until a judge model finds the target met, or until a limit is reached. Limits are max turns, max minutes and a token budget. A goal chip shows Working, Judging, Met or the limit reached, and has **Stop**.
 - `/loop <interval> <prompt>` (1m to 365d) opens **Schedule loop**, with max runs and an end date. It creates a routine.
 - A message sent while the agent works is queued. In the queue, reorder, edit, **Send now** or remove it. Send now joins the running reply when the provider supports steering. Otherwise it stops the reply and sends.

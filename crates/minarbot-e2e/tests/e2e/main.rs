@@ -99,6 +99,7 @@ mod sa_support;
 mod sa_surfaces;
 mod sa_tool_budget;
 mod sa_transcription;
+mod sa_voice;
 mod sa_workflows;
 mod sa_workspace_git;
 mod sb_compaction;

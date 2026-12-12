@@ -120,6 +120,85 @@ pub(crate) fn destination(state: &AppState) -> Result<Value> {
     Ok(json!({"id":id,"origin":url.origin().ascii_serialization(),"model":config.model}))
 }
 
+pub(super) async fn upload(
+    config: &config::Provider,
+    format: &str,
+    bytes: &[u8],
+    language: &str,
+) -> Result<Vec<u8>> {
+    let boundary = format!("minarbot{}", uuid::Uuid::new_v4().simple());
+    let mut fields = String::new();
+    let language_field = if config.model.starts_with("gpt-transcribe") {
+        "languages[]"
+    } else {
+        "language"
+    };
+    for (field, value) in [
+        ("model", config.model.as_str()),
+        ("response_format", "json"),
+        (language_field, language),
+    ] {
+        if field != language_field || value != "auto" {
+            fields.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
+            ));
+        }
+    }
+    let mut body = format!(
+        "{fields}--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{format}\"\r\nContent-Type: audio/{format}\r\n\r\n"
+    ).into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|_| Failure::storage())?;
+    let mut req = client
+        .post(
+            config
+                .endpoint("/audio/transcriptions")
+                .map_err(|_| Failure::storage())?,
+        )
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body);
+    if let Some(key) = &config.api_key {
+        req = req.bearer_auth(key);
+    }
+    let response = req
+        .send()
+        .await
+        .map_err(|_| error(502, "Could not reach the transcription service."))?;
+    if matches!(response.status().as_u16(), 401 | 403) {
+        return Err(error(
+            502,
+            "The transcription service refused access. Check your key and model.",
+        ));
+    }
+    super::images::response(response, 512 * 1024).await
+}
+
+pub(super) fn transcript<'a>(config: &config::Provider, data: &'a Value) -> Result<&'a str> {
+    data["text"]
+        .as_str()
+        .filter(|s| {
+            !s.trim().is_empty()
+                && s.len() <= 256 * 1024
+                && !s.chars().any(|c| {
+                    c <= '\x08' || c == '\x0b' || c == '\x0c' || ('\x0e'..='\x1f').contains(&c)
+                })
+                && !config
+                    .api_key
+                    .as_ref()
+                    .is_some_and(|key| !key.is_empty() && s.contains(key))
+        })
+        .ok_or_else(|| error(502, "The transcription service returned no usable speech."))
+}
+
 pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Result<Response> {
     let kind = *parts.get(1).ok_or_else(Failure::storage)?;
     let owner = *parts.get(2).ok_or_else(Failure::storage)?;
@@ -260,33 +339,7 @@ pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Resul
     let config = config.ok_or_else(Failure::storage)?;
     let work = async {
         let format = audio(&bytes).ok_or_else(Failure::storage)?;
-        let boundary = format!("minarbot{}", uuid::Uuid::new_v4().simple());
-        let mut body=format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.{format}\"\r\nContent-Type: audio/{format}\r\n\r\n",config.model).into_bytes();
-        body.extend(&bytes);
-        body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Failure::storage())?;
-        let mut req = client
-            .post(
-                config
-                    .endpoint("/audio/transcriptions")
-                    .map_err(|_| Failure::storage())?,
-            )
-            .header(
-                "Content-Type",
-                format!("multipart/form-data; boundary={boundary}"),
-            )
-            .body(body);
-        if let Some(key) = &config.api_key {
-            req = req.bearer_auth(key);
-        }
-        let bytes = super::images::response(
-            req.send().await.map_err(|_| Failure::storage())?,
-            512 * 1024,
-        )
-        .await?;
+        let bytes = upload(&config, format, &bytes, "auto").await?;
         #[derive(serde::Deserialize)]
         struct Receipt {
             usage: Option<Value>,
@@ -300,20 +353,7 @@ pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Resul
             [usage.to_string(), id.into()],
         )?;
         let data: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::storage())?;
-        let text = data["text"]
-            .as_str()
-            .filter(|s| {
-                !s.trim().is_empty()
-                    && s.len() <= 256 * 1024
-                    && !s.chars().any(|c| {
-                        c <= '\x08' || c == '\x0b' || c == '\x0c' || ('\x0e'..='\x1f').contains(&c)
-                    })
-                    && !config
-                        .api_key
-                        .as_ref()
-                        .is_some_and(|key| !key.is_empty() && s.contains(key))
-            })
-            .ok_or_else(Failure::storage)?;
+        let text = transcript(&config, &data)?;
         transaction(db, || {
             writable(db, kind, owner)?;
             crate::files::attachments::file(db, file, &scope)?;

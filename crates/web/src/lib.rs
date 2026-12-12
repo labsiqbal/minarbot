@@ -48,6 +48,8 @@ mod select;
 mod session;
 mod settings;
 mod settings_recovery;
+#[cfg(feature = "workspace")]
+mod settings_voice;
 mod shell;
 #[path = "../../shared/skill_files.rs"]
 mod skill_files;

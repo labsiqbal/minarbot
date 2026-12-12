@@ -189,7 +189,7 @@ Minarbot is local-first and works offline with zero account required:
 
 ## Run from Source
 
-Requires Rust (pinned via `rust-toolchain.toml`), `curl`, `tar`, and `gzip`. `cargo xtask leptos` automatically fetches its pinned `wasm-bindgen` and Binaryen tools.
+Requires Rust (pinned via `rust-toolchain.toml`), `curl`, `tar`, and `gzip`. The server also needs CMake and a C++ compiler to build offline dictation. `cargo xtask leptos` automatically fetches its pinned `wasm-bindgen` and Binaryen tools.
 
 ```sh
 git clone https://github.com/labsiqbal/minarbot.git

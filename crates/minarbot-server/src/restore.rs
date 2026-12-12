@@ -105,6 +105,7 @@ pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Resu
             ),
             ("turn_waits", include_str!("restore-local-waits.sql")),
             ("browser_devices", "DELETE FROM browser_devices;"),
+            ("voice_settings", "DELETE FROM voice_settings;"),
             ("computer_always_on", "DELETE FROM computer_always_on;"),
             (
                 "guide_changes",
