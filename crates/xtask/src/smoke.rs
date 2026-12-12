@@ -12,7 +12,6 @@ use nix::{
     sys::signal::{kill, Signal},
     unistd::Pid,
 };
-use regex::Regex;
 use reqwest::blocking::Client;
 use ring::{
     rand::SystemRandom,
@@ -377,12 +376,7 @@ echo "$!" > "$HOME/launcher.pid"
     if !legacy_query.contains("id=\"leptos-root\"") {
         return Err("Installed UI did not ignore the retired query override".into());
     }
-    let pattern: Regex = release::pattern(r#"<script[^>]+src="([^"\s]+)""#);
-    let bundle = pattern
-        .captures(&html)
-        .ok_or("Missing installed UI bundle")?;
-    let url = reqwest::Url::parse(&origin)?.join(&bundle[1])?;
-    client.get(url).send()?.error_for_status()?;
+    served::command(std::slice::from_ref(&origin))?;
     // Turns run through a provider CLI (#87). The kit's fake Codex is signed
     // in when its home holds auth.json and replies "finished".
     let codex_home = scratch.join("codex-home");

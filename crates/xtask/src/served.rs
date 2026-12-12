@@ -1,6 +1,11 @@
 use super::*;
 use regex::Regex;
-use reqwest::{blocking::Client, header::CONTENT_TYPE, redirect::Policy, Url};
+use reqwest::{
+    blocking::Client,
+    header::{HeaderValue, CONTENT_TYPE, LOCATION},
+    redirect::Policy,
+    StatusCode, Url,
+};
 use serde_json::Value;
 use std::{sync::LazyLock, time::Duration};
 
@@ -12,6 +17,10 @@ static ATTRS: LazyLock<Regex> = LazyLock::new(|| {
 static SCRIPT: LazyLock<Regex> = LazyLock::new(|| {
     release::pattern(r"(?i)(?:text|application)/(?:javascript|ecmascript|x-javascript)")
 });
+
+fn first_run(origin: &Url, target: &Url, status: StatusCode, location: &HeaderValue) -> bool {
+    target == origin && status == StatusCode::SEE_OTHER && location == "/welcome"
+}
 
 fn get(
     client: &Client,
@@ -34,7 +43,22 @@ fn get(
         .send()
         .map_err(|error| format!("GET {target} failed: {error}"))?;
     let status = response.status();
-    if status.is_redirection() && response.headers().contains_key(reqwest::header::LOCATION) {
+    if let Some(location) = response
+        .headers()
+        .get(LOCATION)
+        .filter(|_| status.is_redirection())
+    {
+        // A fresh install opens the welcome page until an agent can chat.
+        if first_run(origin, target, status, location) {
+            report.push("GET /: 303".into());
+            return get(
+                client,
+                origin,
+                &origin.join("/welcome")?,
+                content_type,
+                report,
+            );
+        }
         return Err(format!("GET {target} failed: unexpected redirect").into());
     }
     if !status.is_success() {
@@ -224,4 +248,33 @@ pub fn command(args: &[String]) -> Result<()> {
         Ok(false) => Err("Served check FAILED.".into()),
         Err(error) => Err(format!("Served check FAILED: {error}").into()),
     }
+}
+
+#[test]
+fn only_the_first_run_page_can_redirect_a_served_check() -> Result<()> {
+    let origin = Url::parse("http://127.0.0.1:4318/")?;
+    let welcome = HeaderValue::from_static("/welcome");
+    assert!(first_run(&origin, &origin, StatusCode::SEE_OTHER, &welcome));
+    assert!(!first_run(&origin, &origin, StatusCode::FOUND, &welcome));
+    for path in ["/welcome", "/api/updates", "/_leptos/app.js", "/style.css"] {
+        assert!(!first_run(
+            &origin,
+            &origin.join(path)?,
+            StatusCode::SEE_OTHER,
+            &welcome
+        ));
+    }
+    for other in [
+        "/login",
+        "//elsewhere.invalid/welcome",
+        "https://elsewhere.invalid/",
+    ] {
+        assert!(!first_run(
+            &origin,
+            &origin,
+            StatusCode::SEE_OTHER,
+            &HeaderValue::from_static(other)
+        ));
+    }
+    Ok(())
 }
