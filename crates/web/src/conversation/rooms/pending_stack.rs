@@ -455,6 +455,7 @@ mod tests {
     ) -> TestResult {
         let row = pending_row("t1", "Alpha");
         let mut running = active_turn("t1", "running");
+        running.room = Some(json!({"root":"t1","round":1,"silent":null}));
         running.activity.tools.push(json!({
             "id": "call-1",
             "name": "list_agents",

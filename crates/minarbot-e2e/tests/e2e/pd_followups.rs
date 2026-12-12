@@ -39,6 +39,15 @@ async fn turn(app: &Server, id: &str, msg: &str) -> Result<String> {
 
 #[tokio::test]
 async fn vulp_dispatches_one_review_from_the_original_section() -> Result<()> {
+    check_review(false).await
+}
+
+#[tokio::test]
+async fn vulp_limits_the_follow_up_to_the_requested_reviewer() -> Result<()> {
+    check_review(true).await
+}
+
+async fn check_review(named: bool) -> Result<()> {
     let model = ScriptedModel::start().await?;
     let app = start(&model).await?;
     let db = Inspector::open(app.database())?;
@@ -69,31 +78,44 @@ async fn vulp_dispatches_one_review_from_the_original_section() -> Result<()> {
     let reviewer = qa.clone();
     let sid = section.clone();
     let tool = "handoff_to_project_section";
-    model.respond(move |r| {
-        let text=r.last_user_text();
-        let build=text=="Build then review";
-        let wake=text.contains("Continue any remaining follow-up");
-        if r.messages().last().is_some_and(|m|m["role"]=="tool") {
+    model.respond(move |request| {
+        let text = request.last_user_text();
+        let build = text == "Build then review";
+        let wake = text.contains("Continue any remaining follow-up");
+        if request
+            .messages()
+            .last()
+            .is_some_and(|m| m["role"] == "tool")
+        {
             let reply = Reply::text("Dispatched.");
-            return if build { reply.delay(Duration::from_millis(350)) } else { reply };
+            // Exercise both completion orders relative to the dispatching turn.
+            return if build && named {
+                reply.delay(Duration::from_millis(350))
+            } else {
+                reply
+            };
         }
         if build {
-            return Reply::tool(tool,json!({
+            let mut args = json!({
                 "requestId":new_id(), "project":project, "section":sid,
-                "agent":lead, "task":"Build item", "wakeOnComplete":true, "followUpAgent":reviewer
-            }));
+                "agent":lead, "task":"Build item", "wakeOnComplete":true
+            });
+            if named {
+                args["followUpAgent"] = json!(reviewer);
+            }
+            return Reply::tool(tool, args);
         }
-        if wake && r.tool_names() == [tool] {
-            let args=json!({
+        if wake && request.tool_names() == [tool] {
+            let args = json!({
                 "requestId":new_id(), "project":project, "section":sid,
                 "agent":reviewer, "task":"Review item"
             });
             let mut duplicate = args.clone();
-            duplicate["requestId"]=json!(new_id());
+            duplicate["requestId"] = json!(new_id());
             return Reply::tool_calls(vec![
-                ToolCall::new("review",tool,args.clone()),
-                ToolCall::new("retry",tool,args),
-                ToolCall::new("extra",tool,duplicate),
+                ToolCall::new("review", tool, args.clone()),
+                ToolCall::new("retry", tool, args),
+                ToolCall::new("extra", tool, duplicate),
             ]);
         }
         Reply::text("Work completed.")
@@ -128,8 +150,16 @@ async fn vulp_dispatches_one_review_from_the_original_section() -> Result<()> {
         request.tool_names()
     );
     let props = &request.body["tools"][0]["function"]["parameters"]["properties"];
+    let agents = props["agent"]["enum"]
+        .as_array()
+        .ok_or("missing allowed agents")?;
     ensure!(
-        props["section"]["enum"] == json!([section]) && props["agent"]["enum"] == json!([qa]),
+        props["section"]["enum"] == json!([section])
+            && agents.contains(&json!(qa))
+            && agents.len() == if named { 1 } else { 2 }
+            && props["newSection"]["enum"] == json!([false])
+            && props["swarm"]["enum"] == json!([false])
+            && props["followUpAgent"].is_null(),
         "scope {props}"
     );
     let wake_id = wake["id"].as_str().ok_or("wake id")?;

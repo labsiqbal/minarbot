@@ -294,6 +294,7 @@ dialog.k-dialog:modal { overflow: visible; }
   height: 15px;
 }
 .bs-set3-skills .k-row__title, .bs-set3-skills .k-row__meta { white-space: normal; overflow-wrap: anywhere; }
+.bs-set3-skills .learning-weights { padding: 12px 14px; }
 .bs-set3-skills .k-empty__icon > .appearance-icon > svg { width: 18px; height: 18px; }
 .hub-local .k-row__leading > .appearance-icon > svg { width: 17px; height: 17px; }
 .pack-create { justify-content: flex-end; }

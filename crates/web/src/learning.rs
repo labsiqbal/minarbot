@@ -315,7 +315,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
 
             <Section title="Scoring weights (sum to 100)">
                 <div class="k-card">
-                    <div class="k-stack" style="padding: 12px 14px;">
+                    <div class="k-stack learning-weights">
                         <div class="k-grid-2">
                             <Field label="Outcome (default 40)" name="weight-outcome">
                                 <input class="k-input" id="weight-outcome" type="number" min="0" max="100"
@@ -398,7 +398,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                                             <Badge>{evidence_badge.clone()}</Badge>
                                             <Badge>{source_badge}</Badge>
                                             {comparison.clone().map(|c| view! { <Badge>{c}</Badge> })}
-                                            {warn_revert.then(|| view! { <span class="k-badge" style="color: var(--danger, #e5534b);">"Score dropped — revert recommended"</span> })}
+                                            {warn_revert.then(|| view! { <span class="k-badge is-warn">"Score dropped - review this change"</span> })}
                                         }.into_any())
                                         trailing=Box::new(move || view! {
                                             <div class="k-inline">

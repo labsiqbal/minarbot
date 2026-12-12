@@ -188,29 +188,60 @@ async fn room_commentary_moves_a_pending_reply_into_the_timeline_before_the_fina
     let (app, agent) = streaming_agent(&root, &model).await?;
     let room = new_id();
     let turn = new_id();
-    app.post_expect("/api/channels",json!({"id":room,"name":"Team","instructions":"Collaborate.","members":[agent],"lead":null}),201).await?;
+    app.post_expect(
+        "/api/channels",
+        json!({"id": room, "name": "Team", "instructions": "Collaborate.",
+            "members": [agent], "lead": null}),
+        201,
+    )
+    .await?;
+    // Only a message to Everyone enters the room discussion.
     app.post_expect(
         &format!("/api/channels/{room}/turns"),
-        json!({"id":turn,"recipient":agent,"text":"Check the roster."}),
+        json!({"id": turn, "text": "Check the roster."}),
         202,
     )
     .await?;
-    browser::smoke("room-commentary",async |page:&Browser| {
+    browser::smoke("room-commentary", async |page: &Browser| {
         page.goto(&app.url(&format!("/rooms/{room}"))).await?;
         model.wait_calls(2).await?;
-        until("only the pending avatar is visible",||async{
-            Ok((page.evaluate("!!document.querySelector('.room-pending-stack:not([hidden]) .room-pending-stack__avatar') && !document.querySelector('.room-agent')").await? == true).then_some(()))
-        }).await?;
+        until("the tool-only reply is in the pending stack", || async {
+            let pending = page
+                .evaluate(
+                    "!!document.querySelector('.room-pending-stack__avatar') &&
+                 !document.querySelector('.room-agent')",
+                )
+                .await?;
+            Ok((pending == true).then_some(()))
+        })
+        .await?;
         comment.open();
         model.wait_calls(3).await?;
         page.wait_text("Checking the roster.").await?;
         let target = format!("#room-reply-{turn}");
-        let state = page.evaluate(&format!("document.querySelectorAll('.room-agent').length === 1 && document.querySelector('{target}')?.innerText.includes('Checking the roster.') && !document.querySelector('.room-pending-stack:not([hidden]) .room-pending-stack__avatar')")).await?;
-        ensure!(state==true,"commentary did not move the pending reply into the room");
+        let moved = page
+            .evaluate(&format!(
+                "document.querySelectorAll('.room-agent').length === 1 &&
+             document.querySelector('{target}')?.innerText.includes('Checking the roster.') &&
+             !document.querySelector('.room-pending-stack__avatar')"
+            ))
+            .await?;
+        ensure!(
+            moved == true,
+            "commentary did not move the pending reply into the room"
+        );
         finish.open();
         page.wait_text("Roster verified.").await?;
-        let count = page.evaluate(&format!("document.querySelector('{target}').innerText.split('Roster verified.').length - 1")).await?;
-        ensure!(count==1,"the final reply should appear once, got {count}");
+        let count = page
+            .evaluate(&format!(
+                "document.querySelector('{target}').innerText.split('Roster verified.').length - 1"
+            ))
+            .await?;
+        ensure!(
+            count == 1,
+            "the final reply should appear once, got {count}"
+        );
         Ok(())
-    }).await
+    })
+    .await
 }

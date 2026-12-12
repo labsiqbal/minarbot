@@ -5,6 +5,7 @@ use super::*;
 mod computer;
 mod copy;
 mod frames;
+mod learning;
 mod links;
 mod markdown;
 mod remote;
