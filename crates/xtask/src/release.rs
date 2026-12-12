@@ -9,6 +9,9 @@ use std::{collections::BTreeSet, sync::LazyLock};
 mod ancestry;
 use ancestry::ancestry;
 mod changed;
+mod ci;
+pub use ci::ci_identity;
+pub(crate) use ci::ci_metadata;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
@@ -37,7 +40,7 @@ pub struct Info {
     pub computer_image: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub version: String,
     pub id: String,
@@ -406,80 +409,6 @@ fn metadata(path: &Path, info: &Info) -> Result<()> {
     durable(path, &bytes, 0o644)
 }
 
-pub fn ci_identity(
-    root: &Path,
-    version: String,
-    commit: String,
-    notes: String,
-) -> Result<Identity> {
-    if !valid_version(&version)
-        || !hex(&commit, 40)
-        || notes.trim().is_empty()
-        || notes.encode_utf16().count() > 16000
-    {
-        return Err("Invalid CI release version, commit or notes.".into());
-    }
-    let time = git(root, &["show", "-s", "--format=%cI", &commit])?;
-    let created = DateTime::parse_from_rfc3339(&time)?
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Millis, true);
-    Ok(Identity {
-        id: format!("{version}-{}", &commit[..8]),
-        version,
-        commit,
-        notes,
-        created,
-    })
-}
-
-pub fn pack_ci(root: &Path, binaries: &Path, directory: &Path, notes: String) -> Result<()> {
-    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => "linux-x86_64",
-        ("linux", "aarch64") => "linux-aarch64",
-        ("macos", "x86_64") => "macos-x86_64",
-        ("macos", "aarch64") => "macos-aarch64",
-        _ => return Err("Unsupported native CI packaging target.".into()),
-    }
-    .to_owned();
-    if !github::TARGETS.contains(&target.as_str()) {
-        return Err("Unsupported native CI packaging target.".into());
-    }
-    let source = root.join("app");
-    let identity = ci_identity(
-        root,
-        version(&source)?,
-        git(root, &["rev-parse", "HEAD"])?,
-        notes,
-    )?;
-    leptos::require_build(&source)?;
-    let stage = scratch("minarbot-package-")?;
-    stage_runtime(&source, stage.path())?;
-    native_runtime(root, binaries, stage.path())?;
-    machine(root, stage.path(), true)?;
-    let value = ci_metadata(identity, files::manifest(stage.path())?)?;
-    let mut bytes = serde_json::to_vec(&value)?;
-    bytes.push(b'\n');
-    durable(&stage.path().join("release.json"), &bytes, 0o644)?;
-    fs::create_dir_all(directory)?;
-    let name = format!(
-        "minarbot-{}-{target}.tar.gz",
-        value["version"].as_str().ok_or("Missing version")?
-    );
-    let temporary = private_stage(".package-", directory)?;
-    archive(stage.path(), &temporary.path().join(&name))?;
-    fs::rename(temporary.path().join(&name), directory.join(&name))?;
-    println!("{}", directory.join(name).display());
-    Ok(())
-}
-
-/// The `release.json` of a CI archive: identity fields, then the file manifest.
-pub(crate) fn ci_metadata(identity: Identity, files: BTreeMap<String, String>) -> Result<Value> {
-    let mut value = serde_json::to_value(identity)?;
-    value["files"] = serde_json::to_value(files)?;
-    validate(&serde_json::from_value(value.clone())?)?;
-    Ok(value)
-}
-
 fn machine(root: &Path, stage: &Path, ci: bool) -> Result<()> {
     let directory = stage.join("machine");
     if ci {
@@ -616,6 +545,7 @@ const VALUES: &[&str] = &[
     "--pack-ci",
     "--draft-ci",
     "--sign-ci",
+    "--sign-nightly",
     "--output",
     "--changed-since",
 ];
@@ -641,6 +571,7 @@ pub(super) fn command_with_desktop(
         ("--pack-ci", &["--notes", "--output"][..]),
         ("--draft-ci", &["--notes"][..]),
         ("--sign-ci", &["--signing-key"][..]),
+        ("--sign-nightly", &["--signing-key", "--dry-run"][..]),
     ] {
         if let Some(value) = flags.get(mode) {
             if flags
@@ -651,7 +582,7 @@ pub(super) fn command_with_desktop(
             }
             let notes = || flags.get("--notes").cloned().unwrap_or_default();
             return match mode {
-                "--pack-ci" => pack_ci(
+                "--pack-ci" => ci::pack_ci(
                     root,
                     &files::absolute(Path::new(value))?,
                     &files::absolute(Path::new(
@@ -661,6 +592,16 @@ pub(super) fn command_with_desktop(
                 ),
                 "--draft-ci" => {
                     github::draft_ci(root, &files::absolute(Path::new(value))?, notes())
+                }
+                "--sign-nightly" => {
+                    check_clean(root)?;
+                    github::sign_nightly(
+                        root,
+                        &files::absolute(Path::new(value))?,
+                        &key,
+                        public_key,
+                        flags.contains_key("--dry-run"),
+                    )
                 }
                 _ => {
                     check_clean(root)?;

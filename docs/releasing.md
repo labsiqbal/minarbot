@@ -5,7 +5,7 @@ Minarbot ships two side-by-side release channels from a trunk-based `main` branc
 | Channel | Source | Default Port | Data Directory | Systemd Unit | Desktop App / Manifest |
 | --- | --- | --- | --- | --- | --- |
 | **Stable** | Tagged releases (`v*`) | `127.0.0.1:4317` | `~/.local/share/minarbot` | `minarbot.service` | `Minarbot` (Warm Ember) · `releases/latest/download/latest.json` & `tauri-latest-*.json` |
-| **Nightly** | Merged commits on `main` | `127.0.0.1:4318` | `~/.local/share/minarbot-nightly` | `minarbot-nightly.service` | `Minarbot Nightly` (Moonlight) · `releases/download/nightly/nightly.json` & `tauri-latest-nightly-*.json` |
+| **Nightly** | Merged commits on `main` | `127.0.0.1:4318` | `~/.local/share/minarbot-nightly` | `minarbot-nightly.service` | `Minarbot Nightly` (Moonlight) · `releases/download/nightly/nightly.json` & `tauri-latest-*.json` |
 
 Linux runtime and desktop builds target **Ubuntu 22.04 (`GLIBC 2.35`)** so binaries run cleanly across Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora, and rolling distributions such as Arch and Omarchy.
 
@@ -39,3 +39,21 @@ cargo xtask release --releases ~/.local/share/minarbot-build/releases \
   cargo xtask install-smoke target/debug
   cargo xtask check-served <origin> --present <text> --expect-version <version>
   ```
+
+## Sign a Nightly build
+
+Nightly publishes a signed update from `main`. When the release key stays on the maintainer’s machine, the workflow leaves the public release in place and records the run ID in its summary. A manual Nightly build from a branch also packages `main` and waits for local signing.
+
+Use a clean checkout containing the latest `main` commit. Choose a successful **Release channels** run you trust. When `read` waits for input, paste the number after `/actions/runs/` in the run URL and press Enter.
+
+```sh
+read -r run_id
+artifacts=$(mktemp -d)
+gh run download "$run_id" --pattern 'runtime-*' --pattern 'desktop-*' --dir "$artifacts"
+cargo xtask release --sign-nightly "$artifacts" --dry-run
+cargo xtask release --sign-nightly "$artifacts"
+```
+
+Both commands use the same Ed25519 key as `--sign-ci`. The dry run checks the four runtimes, their platform binaries, file hashes, version and commit, plus any desktop build. It signs in a temporary directory and checks the current release without uploading anything. Review the version, commit and notes before publishing.
+
+Publication verifies the uploaded archives before replacing `nightly.json` and `nightly.json.sig`. The previous archives stay available for clients that have already read the old feed. If interrupted, rerun the command with the same artifacts. An older build cannot replace a newer Nightly.
