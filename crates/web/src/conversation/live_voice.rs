@@ -409,6 +409,7 @@ pub(super) fn control(
     uploading: RwSignal<bool>,
     config: RwSignal<voice::Config>,
 ) -> (impl IntoView, impl IntoView, impl IntoView) {
+    let icons = use_context::<Icons>().unwrap_or_default();
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     let session = StoredValue::new_local(None::<Rc<Session>>);
     let caption = RwSignal::new(String::new());
@@ -454,18 +455,18 @@ pub(super) fn control(
     });
     let toolbar = view! {
         <span class="live-voice" hidden=move || !eligible || !config.get().realtime>
-            <button type="button" class="voice-input__action" aria-label="Start voice conversation" title="Talk to your agent"
+            <button type="button" class="k-icon-btn voice-action voice-action--talk" aria-label="Start voice conversation"
                 hidden=move || active() || recovery.get() disabled=move || recording.get() != "idle" || uploading.get() || chat.locked() || !chat.can_send() || recovery.get()
-                on:click=move |_| controls::dialog_open(dialog)>"Talk"</button>
+                on:click=move |_| controls::dialog_open(dialog)>{voice::icon(voice::TALK, "Talk to your agent")}</button>
             <span class="live-voice__active" hidden=move || !active()>
                 <span role="status">{move || match recording.get() { "live-active" => "Listening", "live-stopping" => "Ending…", _ => "Connecting…" }}</span>
-                <button type="button" class="voice-input__action" aria-label="Play voice audio" hidden=move || !playback.get()
-                    on:click=move |_| { if let Some(call) = session.with_value(Clone::clone) { call.play(); } }>"Play audio"</button>
-                <button type="button" class="voice-input__action" aria-label="End voice conversation" disabled=move || recording.get() == "live-stopping"
-                    on:click=move |_| stop()>"End"</button>
+                <button type="button" class="k-icon-btn voice-action" aria-label="Play voice audio" hidden=move || !playback.get()
+                    on:click=move |_| { if let Some(call) = session.with_value(Clone::clone) { call.play(); } }>{voice::icon(icons.listen, "Play voice audio")}</button>
+                <button type="button" class="k-icon-btn voice-action voice-action--hang-up" aria-label="End voice conversation" disabled=move || recording.get() == "live-stopping"
+                    on:click=move |_| stop()>{voice::icon(voice::HANG_UP, "End voice conversation")}</button>
             </span>
         </span>
-        <button type="button" class="voice-input__action" aria-label="Retry voice request" hidden=move || !recovery.get() || active()
+        <button type="button" class="k-btn k-btn--sm k-btn--ghost live-voice__retry" aria-label="Retry voice request" hidden=move || !recovery.get() || active()
             disabled=move || chat.locked() || !chat.can_send() on:click=move |_| bridge::retry(chat, recovery)>"Retry voice"</button>
     };
     let captions = view! {

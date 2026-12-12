@@ -1,7 +1,5 @@
-//! Voice notes: the composer's **Record audio** records the microphone with
-//! MediaRecorder and attaches the audio as a file.
+//! Dictation records microphone audio in memory and adds only text to the draft.
 
-use super::composer_files::{self, Picks};
 use super::*;
 use leptos::leptos_dom::helpers::{set_timeout_with_handle, TimeoutHandle};
 use std::{
@@ -11,8 +9,8 @@ use std::{
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Blob, BlobEvent, File, FilePropertyBag, MediaRecorder, MediaRecorderOptions, MediaStream,
-    MediaStreamConstraints, MediaStreamTrack, RecordingState,
+    Blob, BlobEvent, MediaRecorder, MediaRecorderOptions, MediaStream, MediaStreamConstraints,
+    MediaStreamTrack, RecordingState,
 };
 
 /// Recording formats in order of preference: Opus where the browser
@@ -34,28 +32,6 @@ fn choose(supported: impl Fn(&str) -> bool) -> Option<&'static str> {
     TYPES.into_iter().find(|type_| supported(type_))
 }
 
-/// The file extension for a recorded MIME type.
-fn extension(type_: &str) -> &'static str {
-    if type_.contains("webm") {
-        "webm"
-    } else if type_.contains("ogg") {
-        "ogg"
-    } else {
-        "m4a"
-    }
-}
-
-/// `Voice note M:SS.ext`, from the recording's length in milliseconds.
-/// A clock set back during the recording names it 0:00.
-fn file_name(elapsed: f64, extension: &str) -> String {
-    let seconds = elapsed.max(0.0) as u64 / 1000;
-    format!(
-        "Voice note {}:{:02}.{extension}",
-        seconds / 60,
-        seconds % 60
-    )
-}
-
 /// Recording state, as the control shows it.
 type OnState = Box<dyn Fn(&'static str)>;
 
@@ -66,12 +42,11 @@ type Handlers = (
     Closure<dyn Fn()>,
 );
 
-/// One recording, from the microphone request to the finished file.
+/// One recording, from the microphone request to the start of transcription.
 struct Session {
     on_state: OnState,
-    on_file: Box<dyn Fn(File)>,
+    on_audio: Box<dyn Fn(Blob)>,
     on_error: Box<dyn Fn(String)>,
-    started: Cell<f64>,
     cancelled: Cell<bool>,
     stream: RefCell<Option<MediaStream>>,
     recorder: RefCell<Option<Handlers>>,
@@ -188,7 +163,7 @@ impl Session {
         let session = Rc::downgrade(self);
         let stopped = Closure::<dyn Fn()>::new(move || {
             if let Some(session) = session.upgrade() {
-                session.finish(mime);
+                session.finish();
             }
         });
         recorder.set_ondataavailable(Some(data.as_ref().unchecked_ref()));
@@ -196,7 +171,6 @@ impl Session {
         recorder.set_onstop(Some(stopped.as_ref().unchecked_ref()));
         *self.recorder.borrow_mut() = Some((recorder.clone(), data, error, stopped));
         recorder.start_with_time_slice(SLICE_MS)?;
-        self.started.set(js_sys::Date::now());
         (self.on_state)("recording");
         let session = Rc::downgrade(self);
         self.timer.set(
@@ -228,7 +202,7 @@ impl Session {
         }
     }
 
-    fn finish(&self, mime: &str) {
+    fn finish(&self) {
         self.release();
         if self.cancelled.get() {
             return;
@@ -239,16 +213,10 @@ impl Session {
             (self.on_error)("Recording is empty. Check the microphone and try again.".into());
             return;
         }
-        let recorded = self.recorder().map(|recorder| recorder.mime_type());
-        let type_ = recorded
-            .filter(|type_| !type_.is_empty())
-            .unwrap_or_else(|| mime.into());
-        let name = file_name(js_sys::Date::now() - self.started.get(), extension(&type_));
         let parts: js_sys::Array = self.chunks.take().into_iter().collect();
-        let options = FilePropertyBag::new();
-        options.set_type(&type_);
-        if let Ok(file) = File::new_with_blob_sequence_and_options(&parts, &name, &options) {
-            (self.on_file)(file);
+        match Blob::new_with_blob_sequence(&parts) {
+            Ok(audio) => (self.on_audio)(audio),
+            Err(_) => (self.on_error)("Could not prepare the recording. Try again.".into()),
         }
     }
 }
@@ -268,14 +236,13 @@ impl Drop for Session {
 /// Starts a recording; the control stops or cancels it through the session.
 fn start(
     on_state: OnState,
-    on_file: Box<dyn Fn(File)>,
+    on_audio: Box<dyn Fn(Blob)>,
     on_error: Box<dyn Fn(String)>,
 ) -> Rc<Session> {
     let session = Rc::new(Session {
         on_state,
-        on_file,
+        on_audio,
         on_error,
-        started: Cell::new(0.0),
         cancelled: Cell::new(false),
         stream: RefCell::new(None),
         recorder: RefCell::new(None),
@@ -297,7 +264,6 @@ pub(super) fn recording_control(
     chat: Chat,
     recording: RwSignal<&'static str>,
     uploading: RwSignal<bool>,
-    file_names: Picks,
     config: RwSignal<voice::Config>,
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
@@ -356,12 +322,12 @@ pub(super) fn recording_control(
             cancel();
         }
     });
-    let begin = move |dictate: bool| {
+    let begin = move || {
         if recording.get_untracked() != "idle" || chat.locked() || uploading.get_untracked() {
             return;
         }
         let settings = config.get_untracked();
-        if dictate && !settings.ready {
+        if !settings.ready {
             return;
         }
         generation.update_value(|value| *value += 1);
@@ -373,14 +339,8 @@ pub(super) fn recording_control(
             }
             recording.try_set(state);
         });
-        let on_file = Box::new(move |file: File| {
-            if chat.files.is_disposed() {
-                return;
-            }
-            if !dictate {
-                composer_files::upload_files(chat, vec![file.clone()], uploading, file_names);
-            }
-            if !(settings.ready && (dictate || settings.auto_transcribe)) {
+        let on_audio = Box::new(move |audio: Blob| {
+            if recording.is_disposed() || generation.get_value() != revision {
                 return;
             }
             let Ok(abort) = web_sys::AbortController::new() else {
@@ -391,7 +351,7 @@ pub(super) fn recording_control(
             recording.set("transcribing");
             let version = settings.version.clone();
             leptos::task::spawn_local(async move {
-                let result = voice::transcribe(file, &version, &abort).await;
+                let result = voice::transcribe(audio, &version, &abort).await;
                 if recording.is_disposed() || generation.get_value() != revision {
                     return;
                 }
@@ -408,17 +368,14 @@ pub(super) fn recording_control(
         let on_error = Box::new(move |error: String| {
             chat.error.try_set(error);
         });
-        session.set_value(Some(start(on_state, on_file, on_error)));
+        session.set_value(Some(start(on_state, on_audio, on_error)));
     };
     view! {
         <span class="voice-input">
-            <button type="button" class="k-icon-btn" aria-label="Record audio" title="Record audio"
-                hidden=move || recording.get() != "idle" || chat.locked() || uploading.get() || chat.files.with(|files| files.len() >= MAX_FILES)
-                on:click=move |_| begin(false)><span class="appearance-icon" inner_html=icons.mic></span></button>
-            <button type="button" class="voice-input__action" aria-label="Dictate message" title="Dictate into your draft"
+            <button type="button" class="k-icon-btn voice-action voice-action--dictate" aria-label="Dictate message"
                 hidden=move || !config.get().ready || recording.get() != "idle"
                 disabled=move || chat.locked() || uploading.get()
-                on:click=move |_| begin(true)>"Dictate"</button>
+                on:click=move |_| begin()>{voice::icon(icons.mic, "Dictate message")}</button>
             <span class="voice-input__pill" role="group" aria-label="Audio recording" hidden=move || recording.get() == "idle" || recording.get().starts_with("live-")>
                 <span class="voice-input__dot" aria-hidden="true" hidden=move || recording.get() != "recording"></span>
                 <span class="voice-input__timer" role="timer" aria-label="Recording duration">
@@ -429,10 +386,10 @@ pub(super) fn recording_control(
                         _ => "Finishing…".into(),
                     }}
                 </span>
-                <button type="button" class="k-icon-btn" aria-label="Stop recording" hidden=move || recording.get() != "recording"
-                    on:click=move |_| stop()><span class="appearance-icon" inner_html=icons.stop></span></button>
-                <button type="button" class="k-icon-btn" aria-label="Cancel recording" on:click=move |_| cancel()>
-                    <span class="appearance-icon" inner_html=icons.close></span>
+                <button type="button" class="k-icon-btn voice-action voice-action--stop" aria-label="Stop recording" hidden=move || recording.get() != "recording"
+                    on:click=move |_| stop()>{voice::icon(icons.stop, "Stop recording")}</button>
+                <button type="button" class="k-icon-btn voice-action" aria-label="Cancel recording" on:click=move |_| cancel()>
+                    {voice::icon(icons.close, "Cancel recording")}
                 </button>
             </span>
         </span>
@@ -462,27 +419,5 @@ mod tests {
         )?;
         check(choose(|type_| type_ == "audio/mp4"), Some("audio/mp4"))?;
         check(choose(|_| false), None)
-    }
-
-    #[test]
-    fn extension_follows_the_recorded_type() -> Result {
-        check(extension("audio/webm;codecs=opus"), "webm")?;
-        check(extension("audio/webm"), "webm")?;
-        check(extension("audio/ogg;codecs=opus"), "ogg")?;
-        check(extension("audio/mp4"), "m4a")?;
-        check(extension("audio/mp4;codecs=mp4a.40.2"), "m4a")
-    }
-
-    // Expected names match the template literal
-    // `Voice note ${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${ext}`.
-    #[test]
-    fn file_name_shows_minutes_and_padded_seconds() -> Result {
-        check(file_name(0.0, "webm"), "Voice note 0:00.webm".into())?;
-        check(file_name(4_999.0, "webm"), "Voice note 0:04.webm".into())?;
-        check(file_name(59_999.0, "ogg"), "Voice note 0:59.ogg".into())?;
-        check(file_name(60_000.0, "m4a"), "Voice note 1:00.m4a".into())?;
-        check(file_name(300_250.0, "webm"), "Voice note 5:00.webm".into())?;
-        check(file_name(671_000.5, "webm"), "Voice note 11:11.webm".into())?;
-        check(file_name(-5.0, "webm"), "Voice note 0:00.webm".into())
     }
 }

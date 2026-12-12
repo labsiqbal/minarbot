@@ -369,20 +369,35 @@
 .queued-run__text { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; padding-top: 8px; }
 .queued-run__actions { display: flex; align-items: flex-start; gap: 4px; }
 .queued-run__status { color: var(--color-text-secondary); font-size: 12px; }
-.composer-stop, .queue-remove, .voice-input { display: inline-flex; align-items: center; }
-.composer-stop:has([role="alert"]), .voice-input:has([role="alert"]) { flex-wrap: wrap; }
+.composer-stop, .queue-remove { display: inline-flex; align-items: center; }
+.composer-stop:has([role="alert"]) { flex-wrap: wrap; }
 .composer__cta--stop { background: var(--color-text-primary); color: var(--color-bg-pane); }
-.voice-input__pill { display: flex; align-items: center; gap: 4px; height: 32px; }
+.voice-input, .live-voice { display: contents; }
+.voice-input__pill, .live-voice__active { display: inline-flex; align-items: center; gap: 4px; }
 .voice-input__timer { min-width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.voice-input__action { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 12px; cursor: pointer; transition: color 120ms, background-color 120ms; }
-.voice-input__action:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.voice-input__action:disabled { opacity: .45; cursor: default; }
-.voice-input__action:focus-visible { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
-.live-voice, .live-voice__active { display: inline-flex; align-items: center; gap: 4px; }
+.composer__right .voice-action { position: relative; border-radius: 50%; }
+.voice-action__icon { display: flex; }
+.voice-action__icon svg { width: 18px; height: 18px; }
+.voice-action--dictate svg, .voice-action--talk svg, .voice-action--hang-up svg { width: 20px; height: 20px; }
+.voice-action--stop svg { fill: currentColor; }
+.composer__right .voice-action--talk { color: var(--bot-action-text); background: var(--bot-action-soft); }
+.composer__right .voice-action--stop, .composer__right .voice-action--hang-up { color: var(--color-danger-text); background: var(--color-danger-bg); }
+.composer__right .voice-action--talk:hover:enabled { color: var(--bot-action-text); background: color-mix(in srgb, var(--bot-action) 20%, var(--bot-action-soft)); }
+.composer__right :is(.voice-action--stop, .voice-action--hang-up):hover:enabled { color: var(--color-danger-text); background: color-mix(in srgb, currentColor 14%, var(--color-danger-bg)); }
+.voice-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.voice-action > .k-tooltip { position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; display: none; white-space: nowrap; pointer-events: none; }
+.live-voice .k-tooltip { left: auto; right: 0; translate: none; }
+.voice-action:focus-visible > .k-tooltip { display: block; }
+@media (hover: hover) {
+  .voice-action:hover:enabled > .k-tooltip { display: block; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-action__icon { transition: transform 120ms var(--ease-out); }
+  .voice-action:active:enabled .voice-action__icon { transform: scale(.92); }
+}
 .live-voice__active { color: var(--color-text-secondary); font-size: 12px; }
 .live-voice__caption { max-height: 72px; overflow: auto; margin: 0 12px 8px; padding-top: 8px; border-top: 1px solid var(--color-border-tertiary); color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.voice-input [hidden], .live-voice[hidden], .live-voice [hidden], .voice-input__action[hidden], .live-voice__caption[hidden] { display: none !important; }
-@media (pointer: coarse) { .voice-input__action { min-height: 44px; } }
+.voice-input [hidden], .live-voice[hidden], .live-voice [hidden], .live-voice__retry[hidden], .live-voice__caption[hidden] { display: none !important; }
 .turn-activity { display: block; }
 .turn-activity__header { display: flex; align-items: center; border-bottom: 0; }
 .turn-activity:not(.timeline-work-row) > .turn-activity__header { min-height: 28px; padding: 0 30px 0 0; border-bottom: 0; }

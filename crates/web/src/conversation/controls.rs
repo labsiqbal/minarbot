@@ -491,7 +491,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         {channel.then(|| rooms::addressed_member(chat))}
                         <div class="composer__right">
                             <span class="composer__retry" hidden=move || chat.busy.get() || chat.pending.with(Option::is_none)>"Retry send"</span>
-                            {recording_control(chat, recording, uploading, file_names, voice_config)}
+                            {recording_control(chat, recording, uploading, voice_config)}
                             {live_control}
                             <button class="composer__cta" type="submit" aria-label=send_label title=move || if chat.target().is_some_and(|run| run.capabilities.steer) && !chat.busy.get() && chat.pending.with(Option::is_none) { "Queue message. Ctrl+Enter adds it to the current reply." } else { send_label() }
                                 hidden=move || active.with(Option::is_some) && value().trim().is_empty() && attachments.with(Vec::is_empty) && chat.pending.with(Option::is_none)

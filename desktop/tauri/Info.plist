@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Minarbot uses the microphone for voice notes and live conversations when you start recording.</string>
+  <string>Minarbot uses the microphone when you dictate a message or start a voice conversation.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

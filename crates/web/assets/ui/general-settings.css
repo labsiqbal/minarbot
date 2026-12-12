@@ -6,7 +6,6 @@
   .general-time-zone-row .k-row__main { flex-basis: 100%; }
 }
 
-.voice-settings__fields { margin-top: 16px; }
 .voice-settings .k-field > .connection-select { width: 100%; }
 .voice-settings__voice .connection-select { width: 12rem; max-width: 100%; }
 .voice-settings .k-inline { flex-wrap: wrap; }

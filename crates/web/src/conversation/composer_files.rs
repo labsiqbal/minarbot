@@ -23,25 +23,12 @@ pub(super) fn files(
     uploading: RwSignal<bool>,
     file_names: Picks,
 ) {
-    upload_files(
-        chat,
-        (0..selected.length())
-            .filter_map(|index| selected.get(index))
-            .collect(),
-        uploading,
-        file_names,
-    );
-}
-
-pub(super) fn upload_files(
-    chat: Chat,
-    selected: Vec<web_sys::File>,
-    uploading: RwSignal<bool>,
-    file_names: Picks,
-) {
     if chat.locked() || uploading.get_untracked() {
         return;
     }
+    let selected: Vec<_> = (0..selected.length())
+        .filter_map(|index| selected.get(index))
+        .collect();
     let length = selected.len();
     if length + chat.files.with_untracked(Vec::len) > MAX_FILES {
         chat.error.set("Attach up to four files.".into());

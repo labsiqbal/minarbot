@@ -10,7 +10,7 @@ const KEY: &str = "sk-test-voice-only-secret";
 const OFFER: &str = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 
 fn settings(status: &Value) -> Value {
-    json!({"provider":"off","language":"auto","autoTranscribe":false,
+    json!({"provider":"off","language":"auto",
         "model":"","version":status["version"],"realtime":false,"voice":"cedar"})
 }
 
@@ -120,10 +120,16 @@ async fn voice_requires_owner_consent_and_a_separate_encrypted_openai_key() -> R
         stored["api_key"].is_string() && !stored.to_string().contains(KEY),
         "key stored in plaintext"
     );
-    app.restart().await?;
+    // An existing install may still have the removed voice-note preference.
+    app.edit_database(|db| {
+        db.execute_batch(
+            "UPDATE voice_settings SET settings=json_set(settings,'$.autoTranscribe',json('true'))",
+        )
+    })
+    .await?;
     ensure!(
-        app.get("/api/voice").await? == live,
-        "settings did not persist"
+        app.get("/api/voice").await? == live && live.get("autoTranscribe").is_none(),
+        "legacy voice settings changed after restart"
     );
     app.post_expect("/api/voice/session", offer(&before), 409)
         .await?;
@@ -150,10 +156,9 @@ async fn voice_requires_owner_consent_and_a_separate_encrypted_openai_key() -> R
     input["provider"] = json!("openai");
     input["model"] = json!("gpt-transcribe");
     input["language"] = json!("id");
-    input["autoTranscribe"] = json!(true);
     let next = app.post("/api/voice", input).await?;
     ensure!(
-        next["ready"] == true && next["realtime"] == false && next["autoTranscribe"] == true,
+        next["ready"] == true && next["realtime"] == false,
         "dictation depends on live"
     );
     dictate(&app, &next, vec![0; 50], 400).await?;

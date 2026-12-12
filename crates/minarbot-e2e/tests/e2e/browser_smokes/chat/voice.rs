@@ -1,4 +1,4 @@
-//! Read aloud and voice notes in the conversation.
+//! Read aloud, dictation and live conversations.
 
 use super::*;
 
@@ -161,83 +161,6 @@ async fn microphone_stopped(page: &Browser, count: usize) -> Result<()> {
     Ok(())
 }
 
-/// **Record audio** records the microphone (Chrome's fake device) and
-/// attaches the voice note; **Cancel recording** discards one.
-#[tokio::test]
-async fn recording_a_voice_note_attaches_it_to_the_message() -> Result<()> {
-    let root = TestRoot::new()?;
-    let model = catalog_model().await?;
-    model.respond(|_| Reply::text("Got the voice note."));
-    let app = start(&root).await?;
-    seed_instance(&app, &root, &model).await?;
-    let agent = agent(&app).await?;
-    browser::smoke("voice-note", async |page: &Browser| {
-        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
-        page.find("textbox", "Message Smoke Agent").await?;
-        observe_microphone(page).await?;
-        page.click("button", "Record audio").await?;
-        page.find("group", "Audio recording").await?;
-        page.find("button", "Stop recording").await?;
-        page.click("button", "Cancel recording").await?;
-        page.find("button", "Record audio").await?;
-        page.gone("group", "Audio recording").await?;
-        microphone_stopped(page, 1).await?;
-
-        page.click("button", "Record audio").await?;
-        page.find("button", "Stop recording").await?;
-        until("a second of audio", || async {
-            let timer = page
-                .evaluate("document.querySelector('.voice-input__timer')?.textContent")
-                .await?;
-            Ok((timer == "0:01" || timer == "0:02").then_some(()))
-        })
-        .await?;
-        page.click("button", "Stop recording").await?;
-        let group = page.find("group", "Composer attachments").await?;
-        microphone_stopped(page, 2).await?;
-        let names = page
-            .on(
-                group,
-                "function() { return [...this.querySelectorAll('.composer-attachment__name')].map(node => node.textContent); }",
-            )
-            .await?;
-        let name = names[0].as_str().unwrap_or_default().to_owned();
-        ensure!(
-            names.as_array().map(Vec::len) == Some(1)
-                && name.starts_with("Voice note 0:0")
-                && name.ends_with(".webm"),
-            "attachments: {names}"
-        );
-        page.find("button", "Record audio").await?;
-        let composer = page.find("textbox", "Message Smoke Agent").await?;
-        page.fill_element(composer, "Listen to this").await?;
-        page.key("Enter").await?;
-        page.wait_text("Got the voice note.").await?;
-        let turns = app.get(&format!("/api/agents/{agent}/turns")).await?;
-        let sent = turns.to_string();
-        ensure!(
-            sent.contains(&format!("\"name\":\"{name}\"")),
-            "turns: {turns}"
-        );
-        Ok(())
-    })
-    .await
-}
-
-async fn record_second(page: &Browser, button: &str) -> Result<()> {
-    page.click("button", button).await?;
-    page.find("button", "Stop recording").await?;
-    until("one second of speech", || async {
-        let elapsed = page
-            .evaluate("document.querySelector('.voice-input__timer')?.textContent")
-            .await?;
-        Ok((elapsed != "0:00").then_some(()))
-    })
-    .await?;
-    page.click("button", "Stop recording").await?;
-    Ok(())
-}
-
 async fn draft_is(page: &Browser, expected: &str) -> Result<()> {
     until("editable transcript", || async {
         let draft = page
@@ -256,10 +179,34 @@ async fn capture(page: &Browser, name: &str) -> Result<()> {
     Ok(())
 }
 
+async fn voice_toolbar(page: &Browser, min_size: u32) -> Result<()> {
+    page.gone("button", "Record audio").await?;
+    for label in ["Dictate message", "Start voice conversation"] {
+        let button = page.find("button", label).await?;
+        let size = page
+            .on(
+                button,
+                r#"function() {
+                    const rect = this.getBoundingClientRect();
+                    const icon = this.querySelector('svg')?.getBoundingClientRect();
+                    if (!icon?.width || !icon.height || this.innerText.trim()) return 0;
+                    if (rect.left < 0 || rect.right > innerWidth) return 0;
+                    return Math.min(rect.width, rect.height);
+                }"#,
+            )
+            .await?;
+        ensure!(
+            size.as_f64().is_some_and(|n| n >= f64::from(min_size)),
+            "{label} should be an icon with a target of at least {min_size}px, got {size}"
+        );
+    }
+    Ok(())
+}
+
 /// The real microphone pipeline converts the browser recording into a WAV.
-/// Dictation stays in the draft. A voice note also keeps its audio attachment.
+/// Only the editable transcript reaches the agent, after an explicit send.
 #[tokio::test]
-async fn dictation_edits_a_draft_and_voice_notes_can_send_text_with_audio() -> Result<()> {
+async fn dictation_edits_a_draft_without_attaching_audio() -> Result<()> {
     use minarbot_testkit::stub::{Stub, StubReply};
     let service = Stub::start(|request| match request.path() {
         "/models" => StubReply::ok(json!({"data":[{"id":"whisper-test"}]})),
@@ -286,8 +233,15 @@ async fn dictation_edits_a_draft_and_voice_notes_can_send_text_with_audio() -> R
     seed_instance(&app, &root, &model).await?;
     let agent = agent(&app).await?;
     browser::smoke("voice-dictate", async |page: &Browser| {
+        let chat = app.url(&format!("/agents/{agent}"));
+        page.goto(&chat).await?;
+        page.find("textbox", "Message Smoke Agent").await?;
+        page.gone("button", "Record audio").await?;
+        page.gone("button", "Dictate message").await?;
+        page.gone("button", "Start voice conversation").await?;
         page.goto(&app.url("/settings/voice")).await?;
         page.find("switch", "GPT-Live").await?;
+        page.gone("switch", "Transcribe voice notes").await?;
         page.select("Transcription provider", "local").await?;
         page.find("combobox", "Local model").await?;
         capture(page, "voice-settings-local").await?;
@@ -301,28 +255,40 @@ async fn dictation_edits_a_draft_and_voice_notes_can_send_text_with_audio() -> R
         })
         .await?;
         page.select("Language", "id").await?;
-        page.click("switch", "Transcribe voice notes").await?;
         page.click("button", "Save voice settings").await?;
         page.wait_text("Voice settings saved.").await?;
-        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.goto(&chat).await?;
         page.find("button", "Dictate message").await?;
-        observe_microphone(page).await?;
+        page.gone("button", "Record audio").await?;
         page.gone("button", "Start voice conversation").await?;
+        observe_microphone(page).await?;
         page.fill("textbox", "Message Smoke Agent", "Besok").await?;
-        record_second(page, "Dictate message").await?;
-        draft_is(page, "Besok Cek kalender.").await?;
+        page.click("button", "Dictate message").await?;
+        page.find("button", "Stop recording").await?;
+        page.click("button", "Cancel recording").await?;
+        page.gone("group", "Audio recording").await?;
         microphone_stopped(page, 1).await?;
+        draft_is(page, "Besok").await?;
+        page.gone("group", "Composer attachments").await?;
+
+        page.click("button", "Dictate message").await?;
+        page.find("button", "Stop recording").await?;
+        until("one second of speech", || async {
+            let elapsed = page
+                .evaluate("document.querySelector('.voice-input__timer')?.textContent")
+                .await?;
+            Ok((elapsed != "0:00").then_some(()))
+        })
+        .await?;
+        capture(page, "voice-dictation-active").await?;
+        page.click("button", "Stop recording").await?;
+        draft_is(page, "Besok Cek kalender.").await?;
+        microphone_stopped(page, 2).await?;
         page.gone("group", "Composer attachments").await?;
         ensure!(model.requests().is_empty(), "dictation sent the draft");
-        page.fill("textbox", "Message Smoke Agent", "Tolong")
+        capture(page, "voice-dictation-draft").await?;
+        page.fill("textbox", "Message Smoke Agent", "Tolong Cek kalender.")
             .await?;
-        record_second(page, "Record audio").await?;
-        page.find("group", "Composer attachments").await?;
-        draft_is(page, "Tolong Cek kalender.").await?;
-        microphone_stopped(page, 2).await?;
-        capture(page, "voice-note-transcript").await?;
-        let composer = page.find("textbox", "Message Smoke Agent").await?;
-        page.click_element(composer).await?;
         page.key("Enter").await?;
         page.wait_text("I checked the calendar.").await?;
         ensure!(
@@ -338,11 +304,8 @@ async fn dictation_edits_a_draft_and_voice_notes_can_send_text_with_audio() -> R
             .filter(|r| r.path() == "/audio/transcriptions")
             .collect();
         ensure!(
-            audio.len() == 2
-                && audio
-                    .iter()
-                    .all(|r| r.body.windows(4).any(|b| b == b"RIFF")),
-            "expected two WAV recordings"
+            audio.len() == 1 && audio[0].body.windows(4).any(|b| b == b"RIFF"),
+            "only the completed dictation should reach the transcription service"
         );
         Ok(())
     })
@@ -423,6 +386,7 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         let switch = page.find("switch", "GPT-Live").await?;
         let disabled = "function(){return this.disabled || this.getAttribute('aria-disabled')==='true'}";
         ensure!(page.on(switch, disabled).await? == true, "enabled without key");
+        page.select("Transcription provider", "openai").await?;
         page.evaluate("document.querySelector('#voice-api-key').focus()").await?;
         page.call("Input.insertText", json!({"text":"sk-test-browser-key"})).await?;
         page.click("button", "Test OpenAI connection").await?;
@@ -432,11 +396,29 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         page.wait_text("Voice settings saved.").await?;
         let key = page.evaluate("document.querySelector('#voice-api-key').value").await?;
         ensure!(key == "", "key retained in field");
+        let chat = app.url(&format!("/agents/{agent}"));
+        page.goto(&chat).await?;
+        voice_toolbar(page, 32).await?;
+        capture(page, "voice-toolbar-desktop").await?;
+        let talk = page.find("button", "Start voice conversation").await?;
+        page.on(talk, "function(){ this.focus() }").await?;
+        page.key("Shift+Tab").await?;
+        let dictate = page.find("button", "Dictate message").await?;
+        ensure!(
+            page.on(dictate, "function(){ return this === document.activeElement && this.innerText.trim().length > 0 }").await? == true,
+            "missing keyboard hint for dictation"
+        );
+        capture(page, "voice-toolbar-focus").await?;
+
         page.phone(390, 844).await?;
+        page.goto(&app.url("/settings/voice")).await?;
+        page.find("switch", "GPT-Live").await?;
         capture(page, "voice-settings-phone").await?;
 
-        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.goto(&chat).await?;
         page.fill("textbox", "Message Smoke Agent", "Unsent draft").await?;
+        voice_toolbar(page, 44).await?;
+        capture(page, "voice-toolbar-phone").await?;
         observe_microphone(page).await?;
         page.click("button", "Start voice conversation").await?;
         page.find("dialog", "Talk to your agent").await?;
