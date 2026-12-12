@@ -160,7 +160,8 @@ pub(super) async fn accept(s: &AppState, v: &Value, header: Option<&str>) -> Res
     Ok(ok)
 }
 
-/// Keep pairing, trust changes, host networking, secrets and recovery local.
+/// The owner can answer a pending private card. Vault management, pairing,
+/// trust changes, host networking and recovery stay local.
 /// Never forward another forward route.
 pub(super) fn settings(method: &Method, path: &str) -> bool {
     if path.contains("..") || path.contains("//") || path.contains(['%', '\\']) {
@@ -174,7 +175,7 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["api", "environment"] => write,
+        ["api", "environment"] | ["api", "secret-requests", "respond"] => write,
         ["api", "usage" | "host-metrics"] => read,
         ["api", "settings", "time-zone"] | ["api", "conversations", "settings"] => read || write,
         ["api", "provider-instances"] => write,

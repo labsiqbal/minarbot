@@ -1,3 +1,4 @@
+pub(crate) mod requests;
 use super::{error, Result};
 use crate::{
     data::{closed, exists, one, string},
@@ -606,6 +607,7 @@ fn save(db: &Connection, key: &LessSafeKey, body: &Value) -> Result<()> {
 
 pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response> {
     let path = request.uri().path();
+    let peer = request.extensions().get::<super::Forwarded>().cloned();
     let headers = request.headers();
     if headers.contains_key("authorization")
         || headers.contains_key("origin") && !crate::data::origin(state, headers)
@@ -627,6 +629,10 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
         .await
         .map_err(|_| error(413, "Vault request is too large."))?;
     let body = crate::web::parse_json(&bytes).map_err(|_| error(400, "Invalid Vault JSON."))?;
+    if path == "/api/secret-requests/respond" {
+        let response = requests::respond(state, peer.as_ref(), &body).await?;
+        return Ok(crate::json_response(200, response));
+    }
     if path == "/api/vault/respond" {
         super::control::respond_secret(state, &body).await?;
         return Ok(crate::json_response(200, json!({"ok":true})));

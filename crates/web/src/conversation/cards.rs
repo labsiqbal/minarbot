@@ -1,6 +1,9 @@
 //! Native reply cards: components, and the forms and A2UI surfaces that
 //! wait for the user.
 
+mod private;
+pub(super) use private::private_input;
+
 use super::*;
 use serde_json::json;
 

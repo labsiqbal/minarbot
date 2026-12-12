@@ -48,6 +48,10 @@ impl Forwarded {
         &self.0
     }
 
+    pub(crate) fn owner_active(&self, db: &Connection, now: i64) -> Result<bool> {
+        Ok(self.active(db, now)? && super::owner::paired(db, &self.0)?)
+    }
+
     /// A stream can outlive the grant that opened it. Check again under the
     /// same database lock used to read each batch of conversation updates.
     pub(crate) fn active(&self, db: &Connection, now: i64) -> Result<bool> {

@@ -29,6 +29,12 @@ pub fn view(surface: &Value, press: Option<Press>, live: Signal<bool>) -> AnyVie
         .flatten()
         .filter_map(|c| Some((c["id"].as_str()?.to_owned(), c.clone())))
         .collect();
+    if components
+        .values()
+        .any(|c| c["component"] == "TextField" && c["variant"] == "obscured")
+    {
+        return view! { <p class="k-muted">"This form can’t collect private details. Ask for a private request in chat."</p> }.into_any();
+    }
     if !components.contains_key("root") {
         return ().into_any();
     }
@@ -280,7 +286,6 @@ fn node(ctx: Ctx, id: String, scope: String, depth: usize) -> AnyView {
             } else {
                 let kind = match variant {
                     "number" => "number",
-                    "obscured" => "password",
                     _ => "text",
                 };
                 view! { <input class="k-input" id=dom_id.clone() type=kind maxlength="1000" step="any" autocomplete="off"

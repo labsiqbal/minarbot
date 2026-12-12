@@ -20,6 +20,18 @@ Minarbot separates interactive coding sessions from background housekeeping so h
 
 When either setting is disabled or unreachable, Minarbot automatically falls back to its standard path.
 
+## Private sign-in requests in chat
+
+Ask your agent to sign in. If details are missing, it can use `request_secret` in a direct conversation. Check the agent, machine, site and reason on the card before entering anything. Keep passwords and one-time codes out of regular messages and forms.
+
+- **Use once** gives this task a reference. Each field allows one attempt on the exact site shown. If the site or field doesn’t match, Minarbot refuses to fill it. Unused fields expire after 15 minutes or when the task stops. One-time codes always use this option.
+- **Save to Vault** creates an encrypted entry on the machine running the agent and grants that agent access. Choose a public name and confirm **Save and use**. Your agent can suggest saving, but the box starts unchecked. Manage the grant in **Settings > Vault** on that machine.
+- **Decline** closes the request without giving the agent any details.
+
+You can answer from the agent's own machine or from another device paired under **My machines** with Agent access. A shared machine with Agent access alone cannot answer. The model receives the result and a reference. Chat history records your choice without the input values.
+
+For an offline workspace command, the card shows the exact command before you approve. The command receives temporary files in its sandbox and Minarbot withholds its output. Only approve commands you trust. A command can copy the files or their contents into the workspace.
+
 ## Optional Vault keys
 
 - **`context7-api-key`** (`https://context7.com`, no agents granted): raises Context7 documentation lookup limits.

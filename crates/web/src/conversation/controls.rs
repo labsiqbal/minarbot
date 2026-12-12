@@ -661,7 +661,9 @@ pub fn turn_controls(chat: Chat, row: RwSignal<Turn>, skip: bool) -> impl IntoVi
                 .into_iter()
                 .filter(|card| card["id"].as_str().is_some_and(protocol::id))
             {
-                if card["kind"] == "form" || card["kind"] == "surface" {
+                if card["kind"] == "secret" {
+                    interactive_and_pending.push(cards::private_input(chat, row, card).into_any());
+                } else if card["kind"] == "form" || card["kind"] == "surface" {
                     interactive_and_pending.push(
                         cards::input(chat, row, scope.get_value(), card).into_any(),
                     );

@@ -133,7 +133,10 @@ pub fn validate(name: &str, value: &Value, width: u32, height: u32) -> Result<Ve
         "computer_fill_secret" | "computer_request_secret" => {
             let entry = value["entry"]
                 .as_str()
-                .filter(|s| super::vault::valid_name(s))
+                .filter(|s| {
+                    super::vault::valid_name(s)
+                        || name == "computer_fill_secret" && super::vault::requests::is_reference(s)
+                })
                 .ok_or_else(|| error(400, "Invalid Vault entry name."))?;
             let target = if name == "computer_fill_secret" {
                 value["which"]
@@ -209,8 +212,8 @@ pub fn tools(width: u32, height: u32) -> Value {
         tool("computer_open_url","Navigate Chrome on your desktop to an http/https URL.".into(),json!({"url":{"type":"string","maxLength":2000}}),json!(["url"])),
         tool("computer_request_user","Ask the user to take control for a login, CAPTCHA, payment, or other human-only step.".into(),json!({"reason":{"type":"string","minLength":1,"maxLength":500}}),json!(["reason"])),
         tool("computer_list_vault","List the Vault entry names, site origins and fields granted to you.".into(),json!({}),json!([])),
-        tool("computer_fill_secret","Fill a granted Vault field on its saved origin. Pass a browser snapshot ref or focus the intended Chrome input. Browser reads and screenshots are hidden after a fill. Refer to the placeholder and keep values out of chat.".into(),json!({"entry":entry,"which":{"type":"string","enum":["username","password","totp","value"]},"ref":{"type":"string","maxLength":48}}),json!(["entry","which"])),
-        tool("computer_request_secret","Ask the owner for a missing value in a secure Minarbot form. First focus the intended Chrome input. If approved, save a new Vault entry and fill the value. Use an unused entry name and the site's HTTPS origin.".into(),json!({"entry":entry,"origin":{"type":"string","maxLength":2000}}),json!(["entry","origin"]))
+        tool("computer_fill_secret","Fill a granted Vault field or use a request_secret secretRef as entry. The site must match. Pass a browser snapshot ref or focus the intended Chrome input. Browser reads and screenshots are hidden after a fill. Use only the placeholder for saved fields. A one-time field allows one attempt. Keep values out of chat.".into(),json!({"entry":{"type":"string","pattern":"^([a-z0-9-]{1,64}|once:[a-f0-9-]{36})$"},"which":{"type":"string","enum":["username","password","totp","value"]},"ref":{"type":"string","maxLength":48}}),json!(["entry","which"])),
+        tool("computer_request_secret","For an owner who explicitly wants to save and fill a single focused Chrome input. Prefer request_secret to ask directly in chat. First focus the intended Chrome input. If approved, save a new Vault entry and fill the value. Use an unused entry name and the site's HTTPS origin.".into(),json!({"entry":entry,"origin":{"type":"string","maxLength":2000}}),json!(["entry","origin"]))
     ];
     tools.extend(super::browser_actions::tools());
     json!(tools)

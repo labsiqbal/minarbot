@@ -604,8 +604,8 @@ pub(super) fn turn_view(
                     {move || row.with(|turn| {
                         let subject = turn.approval_subject();
                         let user_card = matches!(subject, Some("form" | "surface"));
-                        let label = if turn.active() && subject == Some("surface") { "Waiting for your response" }
-                            else if turn.active() && subject == Some("form") { "Waiting for your input" }
+                        // The activity heading already announces the pending card.
+                        let label = if turn.active() && user_card { "" }
                             else if turn.active() && subject.is_some() { "Waiting for approval" }
                             else if turn.active() && turn.waiting_for_answer() { "Waiting for your answer" }
                             else if turn.active() && turn.waiting_for.is_some() { "Waiting for delegation" }

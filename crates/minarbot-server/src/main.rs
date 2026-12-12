@@ -155,7 +155,7 @@ async fn local(state: &AppState, request: Request) -> Result<Response, Failure> 
     }
     if matches!(
         path,
-        "/api/vault" | "/api/vault/delete" | "/api/vault/respond"
+        "/api/vault" | "/api/vault/delete" | "/api/vault/respond" | "/api/secret-requests/respond"
     ) {
         return computer::vault::local(state, request).await;
     }
@@ -636,6 +636,7 @@ async fn async_main() -> db::Result<()> {
         .route("/api/vault", any(dispatch))
         .route("/api/vault/delete", any(dispatch))
         .route("/api/vault/respond", any(dispatch))
+        .route("/api/secret-requests/respond", any(dispatch))
         .route("/api/agents", any(dispatch))
         .route("/api/sidebar/stream", any(dispatch))
         .route("/api/automation-calendar/stream", any(dispatch))

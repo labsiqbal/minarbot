@@ -17,7 +17,7 @@ const MAX_ANSWER_BYTES: usize = 16_000;
 pub fn spec() -> Value {
     json!({"type":"function","function":{
         "name":"show_surface",
-        "description":"Show an interactive A2UI v1.0 surface in the conversation. Send messages: a createSurface {surfaceId, components, dataModel?, sendDataModel?}, optionally followed by updateComponents and updateDataModel for the same surface; each message is {version:'1.0', <type>:{...}}. Components are a flat list of {id, component, ...props}: exactly one has id 'root', ids are letters, digits and underscores, and children are id lists or a {componentId, path} template over a data array. Bind a value with {'@path':'/a/b'} (relative inside templates) or {'@call':'formatString','args':{'value':'Hi ${/name}'}}. Components: Text{text,variant:h1|h2|h3|h4|h5|body|caption}; Image{url (https),description,fit,variant}; Icon{name}; Row and Column{children,justify,align}, whose children may set weight; List{children,direction}; Card{child}; Tabs{tabs:[{title,child}]}; Divider{axis}; Button{child,variant:default|primary|borderless,action:{event:{name,context}} or {functionCall:{'@call':'openUrl',args:{url}}}}; TextField{label,value,placeholder,variant:shortText|longText|number|obscured}; CheckBox{label,value}; ChoicePicker{label,options:[{label,value}],value (string list),variant:mutuallyExclusive|multipleSelection,displayStyle:checkbox|chips}; Slider{label,min,max,steps,value}; DateTimeInput{label,value,enableDate,enableTime}. Bind input values to paths so a button's context can read them. With an event button the tool waits for the user and returns {status:'action',action:{name,surfaceId,sourceComponentId,timestamp,context}} (plus dataModel when sendDataModel is true), or status 'dismissed' or 'expired'. Without one it returns status 'rendered'. Use a surface when choosing or filling something in is easier than typing. Never request secrets.",
+        "description":"Show an interactive A2UI v1.0 surface in the conversation. Send messages: a createSurface {surfaceId, components, dataModel?, sendDataModel?}, optionally followed by updateComponents and updateDataModel for the same surface; each message is {version:'1.0', <type>:{...}}. Components are a flat list of {id, component, ...props}: exactly one has id 'root', ids are letters, digits and underscores, and children are id lists or a {componentId, path} template over a data array. Bind a value with {'@path':'/a/b'} (relative inside templates) or {'@call':'formatString','args':{'value':'Hi ${/name}'}}. Components: Text{text,variant:h1|h2|h3|h4|h5|body|caption}; Image{url (https),description,fit,variant}; Icon{name}; Row and Column{children,justify,align}, whose children may set weight; List{children,direction}; Card{child}; Tabs{tabs:[{title,child}]}; Divider{axis}; Button{child,variant:default|primary|borderless,action:{event:{name,context}} or {functionCall:{'@call':'openUrl',args:{url}}}}; TextField{label,value,placeholder,variant:shortText|longText|number}; CheckBox{label,value}; ChoicePicker{label,options:[{label,value}],value (string list),variant:mutuallyExclusive|multipleSelection,displayStyle:checkbox|chips}; Slider{label,min,max,steps,value}; DateTimeInput{label,value,enableDate,enableTime}. Bind input values to paths so a button's context can read them. With an event button the tool waits for the user and returns {status:'action',action:{name,surfaceId,sourceComponentId,timestamp,context}} (plus dataModel when sendDataModel is true), or status 'dismissed' or 'expired'. Without one it returns status 'rendered'. Use a surface when choosing or filling something in is easier than typing. Never request secrets.",
         "parameters":{"type":"object","properties":{"messages":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object"}}},"required":["messages"],"additionalProperties":false}
     }})
 }
@@ -118,11 +118,7 @@ fn catalog(component: &str) -> Option<&'static [(&'static str, Prop, bool)]> {
             ("label", Text, true),
             ("value", Text, true),
             ("placeholder", Text, false),
-            (
-                "variant",
-                Enum(&["longText", "number", "shortText", "obscured"]),
-                false,
-            ),
+            ("variant", Enum(&["longText", "number", "shortText"]), false),
         ],
         "CheckBox" => &[("label", Text, true), ("value", Bool, true)],
         "ChoicePicker" => &[
@@ -459,6 +455,11 @@ fn verify(surface: &Surface) -> Result<()> {
     for component in &surface.components {
         let id = text(component, "id");
         let kind = text(component, "component");
+        if kind == "TextField" && component["variant"] == "obscured" {
+            return Err(invalid(
+                "Never collect private details in a surface. Use request_secret in a direct chat when available.",
+            ));
+        }
         let props = catalog(kind).ok_or_else(|| {
             invalid(format!(
                 "{id}: '{kind}' is not in the basic catalog subset."
@@ -607,6 +608,14 @@ pub fn decide(
             return Ok(json!({"status": "dismissed", "id": id}));
         }
         let components: Vec<Value> = shown["components"].as_array().cloned().unwrap_or_default();
+        if components
+            .iter()
+            .any(|c| c["component"] == "TextField" && c["variant"] == "obscured")
+        {
+            return Err(invalid(
+                "Dismiss this form and ask for a private request in chat.",
+            ));
+        }
         let source = text(action, "sourceComponentId");
         let event = components
             .iter()

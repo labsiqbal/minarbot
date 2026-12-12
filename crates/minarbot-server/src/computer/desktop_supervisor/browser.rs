@@ -1,3 +1,5 @@
+mod navigation;
+
 use super::cdp::{Connection, Error, Result};
 use crate::computer::{
     actions::http_url,
@@ -633,7 +635,6 @@ impl Browser {
                 "This Chrome page requires Computer pixel tools.",
             ));
         }
-        let session = Some(page.session.as_str());
         let mut result = json!({});
         let clear_hover =
             !request.action.read_only() && !matches!(request.action, Action::Hover { .. });
@@ -657,44 +658,8 @@ impl Browser {
             }
             Action::Hover { r#ref } => self.hover(&page, &r#ref).await?,
             Action::Press { key } => self.press(&page, &key).await?,
-            Action::Navigate { url } => {
-                self.invalidate();
-                let response = self
-                    .cdp
-                    .call(session, "Page.navigate", json!({"url":url}))
-                    .await?;
-                if response["errorText"].is_string() {
-                    result["message"] = "Chrome could not load the URL.".into();
-                }
-            }
-            Action::Back => {
-                let history = self
-                    .cdp
-                    .call(session, "Page.getNavigationHistory", json!({}))
-                    .await?;
-                let entry = history["currentIndex"]
-                    .as_u64()
-                    .and_then(|index| index.checked_sub(1))
-                    .and_then(|index| history["entries"].get(index as usize))
-                    .ok_or(Error::Rejected("No previous page."))?;
-                if entry["url"] != "about:blank"
-                    && entry["url"]
-                        .as_str()
-                        .is_none_or(|url| http_url(url).is_err())
-                {
-                    return Err(Error::Rejected(
-                        "Previous page requires Computer pixel tools.",
-                    ));
-                }
-                self.invalidate();
-                self.cdp
-                    .call(
-                        session,
-                        "Page.navigateToHistoryEntry",
-                        json!({"entryId":entry["id"]}),
-                    )
-                    .await?;
-            }
+            Action::Navigate { url } => result = self.navigate(&page, &url).await?,
+            Action::Back => self.back(&page).await?,
             Action::Extract { r#ref } => {
                 result = match r#ref {
                     Some(reference) => {

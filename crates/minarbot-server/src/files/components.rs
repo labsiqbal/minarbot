@@ -104,7 +104,7 @@ enum FieldKind {
 }
 
 /// The native reply tools and the calls that run them.
-pub const TOOLS: [&str; 2] = ["render_component", "show_surface"];
+pub const TOOLS: [&str; 3] = ["render_component", "show_surface", "request_secret"];
 
 pub async fn call(
     state: &AppState,
@@ -113,6 +113,9 @@ pub async fn call(
     name: &str,
     args: &Value,
 ) -> Result<Value> {
+    if name == "request_secret" {
+        return crate::computer::vault::requests::run(state, turn, call, args).await;
+    }
     if name == "show_surface" {
         return super::surfaces::run(state, turn, call, args).await;
     }
@@ -328,7 +331,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
 /// Stores a native reply for `call` and returns once it is shown. When
 /// `input` names a card kind and title, the call stays open until the user
 /// answers it through [`decide`] or the wait expires.
-pub(super) async fn deliver(
+pub(crate) async fn deliver(
     state: &AppState,
     turn: &Value,
     call: &Value,
@@ -371,7 +374,7 @@ pub(super) async fn deliver(
         if input.is_some()
             && exists(
                 db,
-                "SELECT 1 FROM harness_approvals WHERE turn=? AND kind IN('form','surface') AND state='approval'",
+                "SELECT 1 FROM harness_approvals WHERE turn=? AND kind IN('form','surface','secret') AND state='approval'",
                 [turn_id],
             )?
         {
@@ -562,6 +565,23 @@ pub(super) fn settle(
     tool: &str,
     result: impl FnOnce(&Value) -> Result<Value>,
 ) -> Result<Value> {
+    try_settle(db, turn, approval, v, tool, |payload| {
+        result(payload).map(Some)
+    })?
+    .ok_or_else(Failure::storage)
+}
+
+/// Returning None from the callback leaves the card open without a receipt.
+/// A private reply can then unlock Vault outside the database lock and retry
+/// all permission, revision and expiry checks before committing.
+pub(crate) fn try_settle(
+    db: &Connection,
+    turn: &Value,
+    approval: &Value,
+    v: &Value,
+    tool: &str,
+    result: impl FnOnce(&Value) -> Result<Option<Value>>,
+) -> Result<Option<Value>> {
     let turn_id = text(turn, "id");
     let id = text(approval, "id");
     let decision = text(v, "decision");
@@ -578,7 +598,7 @@ pub(super) fn settle(
         &request,
         "Request ID already used for another approval.",
     )? {
-        return Ok(prior);
+        return Ok(Some(prior));
     }
     if turn["status"] != "running" || approval["state"] != "approval" || approval["revision"] != v["revision"]
         || exists(db,"SELECT 1 FROM turns t LEFT JOIN threads th ON th.id=t.thread LEFT JOIN channels c ON c.id=t.channel WHERE t.id=? AND (th.archived=1 OR th.deleted=1 OR c.archived=1)",[turn_id])?
@@ -591,7 +611,9 @@ pub(super) fn settle(
         [id, turn_id],
     )?
     .ok_or_else(Failure::storage)?;
-    let result = result(&data::json(&row["payload"])?)?;
+    let Some(result) = result(&data::json(&row["payload"])?)? else {
+        return Ok(None);
+    };
     let call =
         json!({"id":row["call_id"],"type":"function","function":{"name":tool,"arguments":"{}"}});
     turns::harness::journal(db, turn, &call, &result)?;
@@ -601,7 +623,7 @@ pub(super) fn settle(
     )?;
     let response = json!({"state":"decided","decision":decision,"revision":approval["revision"].as_i64().unwrap_or(1)+1});
     data::save_receipt(db, "harness_decisions", text(v, "id"), &request, &response)?;
-    Ok(response)
+    Ok(Some(response))
 }
 
 pub fn references(db: &Connection, turn: &str) -> Result<Vec<Value>> {

@@ -393,7 +393,7 @@ impl Turn {
                 Some("file") => "file change",
                 Some("network") => "network access request",
                 Some("email") => "email draft",
-                Some("form") => "form",
+                Some("form" | "secret") => "form",
                 Some("surface") => "surface",
                 _ => "tool request",
             })

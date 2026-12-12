@@ -92,6 +92,7 @@ mod sa_memory;
 mod sa_memory_selection;
 mod sa_memory_tools;
 mod sa_models;
+mod sa_private_inputs;
 mod sa_restore_fence;
 mod sa_routines;
 mod sa_schema;

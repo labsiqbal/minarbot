@@ -146,6 +146,10 @@ impl DesktopFixture {
                         if fail {
                             return Err(BridgeError::new(500, "synthetic process failure"));
                         }
+                        if operation == "secret-fill" {
+                            // The supervisor replies with one byte on a successful fill.
+                            return Ok(json!(STANDARD.encode([1])));
+                        }
                         Ok(json!(""))
                     }
                 }
