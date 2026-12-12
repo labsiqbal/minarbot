@@ -585,9 +585,25 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         )
         .await?;
     let model = catalog_model().await?;
-    model.respond(|_| Reply::text("Tuesday is free."));
+    model.respond(|_| Reply::text("Gue cek, Selasa lu kosong."));
     seed_instance(&app, &root, &model).await?;
-    let agent = agent(&app).await?;
+    let profile = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("role", "Calendar planner")
+        .field(
+            "instructions",
+            "Private profile marker. Help me plan my week.",
+        )
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = profile["id"].as_str().ok_or("agent id")?;
+    let thread = new_id();
+    app.post(
+        &format!("/api/agents/{agent}/threads"),
+        json!({"id":thread,"name":"Private calendar title"}),
+    )
+    .await?;
     browser::smoke("voice-live", async |page: &Browser| {
         page.goto(&app.url("/settings/voice")).await?;
         let switch = page.find("switch", "GPT-Live").await?;
@@ -603,7 +619,7 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         page.wait_text("Voice settings saved.").await?;
         let key = page.evaluate("document.querySelector('#voice-api-key').value").await?;
         ensure!(key == "", "key retained in field");
-        let chat = app.url(&format!("/agents/{agent}"));
+        let chat = app.url(&format!("/agents/{agent}/conversations/{thread}"));
         page.goto(&chat).await?;
         voice_toolbar(page, 32).await?;
         capture(page, "voice-toolbar-desktop").await?;
@@ -632,7 +648,7 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         primary_action(page, "Start voice conversation").await?;
         observe_microphone(page).await?;
         page.click("button", "Start voice conversation").await?;
-        page.find("dialog", "Talk to your agent").await?;
+        page.find("dialog", "Talk to Smoke Agent").await?;
         capture(page, "voice-consent-phone").await?;
         ensure!(
             api.requests().iter().all(|r| r.path() == "/models")
@@ -640,12 +656,19 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
             "started a call before confirmation"
         );
         page.click("button", "Start conversation").await?;
-        page.gone("dialog", "Talk to your agent").await?;
-        let offer = until("SDP offer", || async {
+        page.gone("dialog", "Talk to Smoke Agent").await?;
+        let handshake = until("SDP offer", || async {
             Ok(api.requests().iter()
                 .find(|r| r.path() == "/live/sessions")
-                .map(|r| r.json()["transport"]["sdp"].clone()))
+                .map(|r| r.json()))
         }).await?;
+        let instructions = handshake["session"]["instructions"].as_str().ok_or("voice instructions")?;
+        ensure!(instructions.contains("Smoke Agent") && instructions.contains("Calendar planner"),
+            "voice session is missing the open agent's identity");
+        ensure!(!handshake.to_string().contains("Private profile marker")
+            && !handshake.to_string().contains("Private calendar title"),
+            "sent private instructions or the conversation title to voice");
+        let offer = &handshake["transport"]["sdp"];
         let sdp = page.evaluate(&format!("{ANSWER}({offer})")).await?;
         answer.send_replace(sdp.as_str().map(str::to_owned));
         page.wait_text("Listening").await?;
@@ -657,20 +680,21 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         );
         page.evaluate(r#"(() => {
             const send = e => voiceChannel.send(JSON.stringify(e));
-            send({type:'session.input_transcript.delta',event_id:'utterance',start_ms:1,end_ms:900,delta:'Check Tuesday.'});
-            send({type:'session.output_transcript.delta',event_id:'ack',start_ms:901,end_ms:950,delta:'Let me look.'});
+            send({type:'session.input_transcript.delta',event_id:'utterance',start_ms:1,end_ms:900,delta:'Selasa gue kosong nggak?'});
+            send({type:'session.output_transcript.delta',event_id:'ack',start_ms:901,end_ms:950,delta:'Gue cek dulu.'});
             for (let i=0; i<2; i++) send({type:'session.delegation.created',event_id:'request'+i,offset_ms:1000,delegation:{id:'task',target:'client'}});
         })()"#).await?;
-        page.wait_text("Tuesday is free.").await?;
-        let result = "voiceUpdates.some(e=>e.type==='session.commentary.append' && e.delegation_id==='task' && e.content.includes('Tuesday is free.'))";
+        page.wait_text("Smoke Agent: Gue cek dulu.").await?;
+        page.wait_text("Gue cek, Selasa lu kosong.").await?;
+        let result = "voiceUpdates.some(e=>e.type==='session.commentary.append' && e.delegation_id==='task' && e.content==='Gue cek, Selasa lu kosong.')";
         until("spoken agent result", || async {
             Ok((page.evaluate(result).await? == true).then_some(()))
         }).await?;
         let requests = model.requests();
         ensure!(
             requests.len() == 1
-                && requests[0].last_user_text().contains("Check Tuesday.")
-                && !requests[0].last_user_text().contains("Let me look."),
+                && requests[0].last_user_text().contains("Selasa gue kosong nggak?")
+                && !requests[0].last_user_text().contains("Gue cek dulu."),
             "wrong agent turn"
         );
         capture(page, "voice-live-phone").await?;

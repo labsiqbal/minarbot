@@ -24,8 +24,17 @@ struct Handlers {
     _channel: Closure<dyn Fn()>,
 }
 
+// The open agent may be on a paired machine. Only its display identity travels
+// with the call. Instructions and history remain in the normal chat turn.
+#[derive(Serialize)]
+struct VoiceIdentity {
+    name: String,
+    role: String,
+}
+
 struct Session {
     chat: Chat,
+    identity: VoiceIdentity,
     state: RwSignal<&'static str>,
     caption: RwSignal<String>,
     playback: RwSignal<bool>,
@@ -144,7 +153,7 @@ impl Session {
             "session.closed" => self.release(),
             "error" => self.fail("OpenAI could not continue the voice conversation. Check voice settings and try again."),
             "session.input_transcript.delta" | "session.output_transcript.delta" => {
-                if let Some(caption) = self.bridge.borrow_mut().transcript(&value) {
+                if let Some(caption) = self.bridge.borrow_mut().transcript(&value, &self.identity.name) {
                     self.caption.try_set(caption);
                 }
             }
@@ -297,7 +306,7 @@ impl Session {
         let request = Request::post("/api/voice/session")
             .header("Content-Type", "application/json")
             .abort_signal(Some(&self.abort.signal()))
-            .body(json!({"sdp":sdp,"version":version}).to_string())
+            .body(json!({"sdp":sdp,"version":version,"agent":self.identity}).to_string())
             .map_err(|_| "Voice conversation could not be started.")?;
         let result: Value = read(request.send().await)
             .await
@@ -353,12 +362,22 @@ fn start(
     recovery: RwSignal<bool>,
     version: String,
 ) -> Result<Rc<Session>, String> {
+    let identity = chat
+        .config
+        .with_value(|config| {
+            config.agent.as_ref().map(|agent| VoiceIdentity {
+                name: agent.name.clone(),
+                role: agent.role.clone().unwrap_or_default(),
+            })
+        })
+        .ok_or("Open an agent chat to start a voice conversation.")?;
     let peer = RtcPeerConnection::new().map_err(|_| "This browser does not support live voice.")?;
     let audio =
         HtmlAudioElement::new().map_err(|_| "This browser does not support voice playback.")?;
     audio.set_autoplay(true);
     let session = Rc::new(Session {
         chat,
+        identity,
         state,
         caption,
         playback,
@@ -475,9 +494,14 @@ pub(super) fn control(
     };
     let title = move || {
         if enabled() {
-            "Talk to your agent"
+            chat.config.with_value(|config| {
+                config.agent.as_ref().map_or_else(
+                    || "Talk to your agent".to_owned(),
+                    |agent| format!("Talk to {}", agent.name),
+                )
+            })
         } else {
-            "Set up voice conversations"
+            "Set up voice conversations".to_owned()
         }
     };
     let consent = view! {
@@ -491,7 +515,7 @@ pub(super) fn control(
                         None => "Check your OpenAI API key and GPT-Live in Voice settings.",
                     }}</span>
                 }>
-                    <span>"OpenAI receives your microphone audio and the agent’s replies during this call. Spoken requests go to this chat with the agent’s usual tools and approval settings."</span>
+                    <span>"OpenAI receives your microphone audio, the agent’s name and role, and replies to your spoken requests. This chat’s tools and approval settings still apply."</span>
                     <span>"Your draft stays here. Ending the call stops the microphone. Work already sent to the agent continues."</span>
                 </Show>
             </div>

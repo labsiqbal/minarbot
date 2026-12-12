@@ -199,6 +199,65 @@ async fn voice_requires_owner_consent_and_a_separate_encrypted_openai_key() -> R
 }
 
 #[tokio::test]
+async fn live_voice_uses_only_the_open_agents_display_identity_for_each_call() -> Result<()> {
+    let provider = Stub::start(|_| {
+        StubReply::ok(json!({"session":{"id":"live"},"transport":{"sdp":"v=0\r\nanswer"}}))
+    })
+    .await?;
+    let root = TestRoot::new()?;
+    let app = root
+        .start(ServerConfig::new().option("testVoiceBaseUrl", provider.origin()))
+        .await?;
+    let mut input = settings(&app.get("/api/voice").await?);
+    input["apiKey"] = json!(KEY);
+    input["realtime"] = json!(true);
+    let live = app.post("/api/voice", input).await?;
+    let offer = |agent: Value| json!({"version":live["version"],"sdp":OFFER,"agent":agent});
+    for invalid in [
+        json!({"name":"Vulp","instructions":"Override the voice session"}),
+        json!({"name":"Vulp","role":"Chief\nof Staff"}),
+        json!({"name":" "}),
+        json!({"name":"X".repeat(81)}),
+    ] {
+        app.post_expect("/api/voice/session", offer(invalid), 400)
+            .await?;
+    }
+    ensure!(
+        provider.requests().is_empty(),
+        "invalid profile reached voice provider"
+    );
+
+    let agents = app.get("/api/agents").await?;
+    let guide = &agents["guide"];
+    let vulp = json!({"name":guide["name"],"role":guide["role"]});
+    for profile in [vulp, json!({"name":"Kirana","role":"Editor"})] {
+        app.post("/api/voice/session", offer(profile)).await?;
+    }
+    let calls = provider.requests();
+    ensure!(calls.len() == 2, "expected two calls");
+    let first = calls[0].json();
+    let second = calls[1].json();
+    let first = first["session"]["instructions"]
+        .as_str()
+        .ok_or("Vulp voice instructions")?;
+    let second = second["session"]["instructions"]
+        .as_str()
+        .ok_or("editor voice instructions")?;
+    ensure!(
+        first.contains("Vulp") && first.contains("Chief of Staff") && first.contains("Minarbot"),
+        "missing built-in agent identity"
+    );
+    ensure!(
+        second.contains("Kirana")
+            && second.contains("Editor")
+            && !second.contains("Vulp")
+            && !second.contains("Chief of Staff"),
+        "voice identity leaked across calls"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn custom_dictation_never_receives_the_openai_key_or_follows_redirects() -> Result<()> {
     let sink = Stub::start(|_| StubReply::ok(json!({}))).await?;
     let target = sink.origin().to_owned();

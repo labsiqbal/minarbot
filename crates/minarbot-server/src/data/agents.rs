@@ -173,7 +173,7 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
         "defaultModel": state.config.data.default_model.as_deref().unwrap_or("")
     }))
 }
-pub(super) fn role(v: Option<&Value>) -> Result<String> {
+pub(crate) fn role(v: Option<&Value>) -> Result<String> {
     let invalid = || {
         error(
             400,

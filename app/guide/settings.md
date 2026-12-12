@@ -15,7 +15,7 @@
 
 - For offline dictation, choose **Local · Whisper**, download a multilingual model and save. Minarbot checks each model before using it. Recordings go to the machine running Minarbot. Once downloaded, the model works without an internet connection.
 - For cloud dictation, choose **OpenAI** and enter your API key. **Custom service** uses the server's configured transcription endpoint. Check the available models and choose a language or let the model detect it.
-- To talk to an agent, add an OpenAI API key, turn on **GPT-Live**, choose a voice and save. OpenAI bills API usage separately. A call shares your microphone audio and the agent's replies to spoken requests with OpenAI. Minarbot keeps your key encrypted on the server. Enter keys only in Settings, never in chat.
+- To talk to an agent, add an OpenAI API key, turn on **GPT-Live**, choose a voice and save. The voice you choose controls how the agent sounds. The agent in the open chat sets the name and style of the replies. OpenAI receives your microphone audio, the agent's name and role, and replies to spoken requests. OpenAI bills API usage separately. Minarbot keeps your key encrypted on the server. Enter keys only in Settings, never in chat.
 
 # Updates
 
