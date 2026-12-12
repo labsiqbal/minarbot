@@ -453,10 +453,11 @@ pub(super) fn control(
             bridge::pump(&call);
         }
     });
+    let enabled = move || config.with(|settings| settings.realtime);
     let toolbar = view! {
-        <span class="live-voice" hidden=move || !eligible || !config.get().realtime>
-            <button type="button" class="k-icon-btn voice-action voice-action--talk" aria-label="Start voice conversation"
-                hidden=move || active() || recovery.get() disabled=move || recording.get() != "idle" || uploading.get() || chat.locked() || !chat.can_send() || recovery.get()
+        <span class="live-voice" hidden=!eligible>
+            <button type="button" class="k-icon-btn voice-action voice-action--talk" aria-label="Start voice conversation" aria-haspopup="dialog"
+                hidden=move || active() || recovery.get() disabled=move || recording.get() != "idle" || uploading.get() || chat.locked() || (enabled() && !chat.can_send()) || recovery.get()
                 on:click=move |_| controls::dialog_open(dialog)>{voice::icon(voice::TALK, "Talk to your agent")}</button>
             <span class="live-voice__active" hidden=move || !active()>
                 <span role="status">{move || match recording.get() { "live-active" => "Listening", "live-stopping" => "Ending…", _ => "Connecting…" }}</span>
@@ -472,25 +473,45 @@ pub(super) fn control(
     let captions = view! {
         <div class="live-voice__caption" aria-label="Voice transcript" hidden=move || !active() || caption.with(String::is_empty)>{move || caption.get()}</div>
     };
+    let title = move || {
+        if enabled() {
+            "Talk to your agent"
+        } else {
+            "Set up voice conversations"
+        }
+    };
     let consent = view! {
-        <dialog node_ref=dialog class="k-dialog k-dialog--sm workspace-dialog" aria-label="Talk to your agent">
-            <div class="k-dialog__head"><h2 class="k-dialog__title">"Talk to your agent"</h2></div>
+        <dialog node_ref=dialog class="k-dialog k-dialog--sm workspace-dialog" aria-label=title>
+            <div class="k-dialog__head"><h2 class="k-dialog__title">{title}</h2></div>
             <div class="k-dialog__body">
-                <span>"OpenAI receives your microphone audio and the agent’s replies during this call. Spoken requests go to this chat with the agent’s usual tools and approval settings."</span>
-                <span>"Your draft stays here. Ending the call stops the microphone. Work already sent to the agent continues."</span>
+                <Show when=enabled fallback=move || view! {
+                    <span>{move || match config.with(|settings| settings.has_key) {
+                        Some(true) => "Your OpenAI API key is saved. Turn on GPT-Live and save your changes.",
+                        Some(false) => "Add your OpenAI API key, turn on GPT-Live, then save your changes.",
+                        None => "Check your OpenAI API key and GPT-Live in Voice settings.",
+                    }}</span>
+                }>
+                    <span>"OpenAI receives your microphone audio and the agent’s replies during this call. Spoken requests go to this chat with the agent’s usual tools and approval settings."</span>
+                    <span>"Your draft stays here. Ending the call stops the microphone. Work already sent to the agent continues."</span>
+                </Show>
             </div>
             <form method="dialog" class="k-dialog__foot">
                 <button class="k-btn k-btn--md k-btn--secondary" autofocus>"Cancel"</button>
-                <button type="button" class="k-btn k-btn--md k-btn--primary" disabled=move || recording.get() != "idle" || !config.get().realtime || chat.locked() || !chat.can_send()
-                    on:click=move |_| {
-                        let settings = config.get_untracked();
-                        if recording.get_untracked() != "idle" || !settings.realtime || chat.locked() || !chat.can_send() { return; }
-                        if let Some(dialog) = dialog.get_untracked() { dialog.close(); }
-                        match start(chat, recording, caption, playback, recovery, settings.version) {
-                            Ok(call) => session.set_value(Some(call)),
-                            Err(error) => { chat.error.set(error); }
-                        }
-                    }>"Start conversation"</button>
+                <Show when=enabled fallback=move || view! {
+                    <a class="k-btn k-btn--md k-btn--primary" href=crate::settings::section_url("/settings/voice", &crate::router::current())
+                        on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { dialog.close(); } }>"Open Voice settings"</a>
+                }>
+                    <button type="button" class="k-btn k-btn--md k-btn--primary" disabled=move || recording.get() != "idle" || chat.locked() || !chat.can_send()
+                        on:click=move |_| {
+                            let settings = config.get_untracked();
+                            if recording.get_untracked() != "idle" || !settings.realtime || chat.locked() || !chat.can_send() { return; }
+                            if let Some(dialog) = dialog.get_untracked() { dialog.close(); }
+                            match start(chat, recording, caption, playback, recovery, settings.version) {
+                                Ok(call) => session.set_value(Some(call)),
+                                Err(error) => { chat.error.set(error); }
+                            }
+                        }>"Start conversation"</button>
+                </Show>
             </form>
         </dialog>
     };

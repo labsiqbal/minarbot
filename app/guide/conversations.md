@@ -6,10 +6,11 @@ Open an agent from the sidebar to talk with it. **New conversation** starts a se
 
 - Type a message or attach up to 4 files of 10 MiB each. Select **Send message** or press Enter to send. Shift+Enter starts a new line.
 - Set up dictation in [[settings.voice]], then select the microphone to **Dictate** for up to five minutes. Stop recording to add the words to your draft. You can edit the text before sending. The audio stays out of the message.
-- With live conversations enabled, the waveform appears when the composer is empty. Select **Talk to your agent** and confirm to start the call. Spoken requests use the agent's usual tools and permissions. Check the conversation for any approvals. Ending the call stops the microphone and leaves submitted work running.
+- When the message box is empty, select the waveform to **Talk to your agent**. If you haven't set up live conversations, select **Open Voice settings**, add your OpenAI API key and enable **GPT-Live**. The microphone starts only after you confirm the call. Spoken requests use the agent's usual tools and permissions. Ending the call stops the microphone and leaves submitted work running.
 - `/goal <target>` opens **Start goal**: the agent keeps working until a judge model finds the target met, or until a limit is reached. Limits are max turns, max minutes and a token budget. A goal chip shows Working, Judging, Met or the limit reached, and has **Stop**.
 - `/loop <interval> <prompt>` (1m to 365d) opens **Schedule loop**, with max runs and an end date. It creates a routine.
-- While the agent works, the button changes to **Stop**. Press Enter to queue your next message. You can reorder, edit or remove queued messages. **Send now** joins the running reply when the provider supports steering. Otherwise it stops the reply and sends.
+- While the agent works, the empty composer shows **Stop**. Type a follow-up and press Enter to queue it. If the provider supports steering, select **Steer** or press Ctrl/Cmd+Enter to add it to the current reply.
+- You can reorder, edit or remove queued messages. **Send now** adds a queued message to the current reply when the provider supports steering. Otherwise it stops the reply and sends.
 
 ## Replies
 

@@ -6,6 +6,7 @@ use super::*;
 enum Action {
     Voice,
     Send,
+    Steer,
     Stop,
     Dictating,
 }
@@ -16,6 +17,7 @@ pub(super) fn control(
     recording: RwSignal<&'static str>,
     uploading: RwSignal<bool>,
     config: RwSignal<voice::Config>,
+    steer: impl Fn() + 'static,
 ) -> (impl IntoView, impl IntoView, impl IntoView) {
     let icons = use_context::<Icons>().unwrap_or_default();
     let (voice, dialog, captions) = live_voice::control(chat, rows, recording, uploading, config);
@@ -43,18 +45,23 @@ pub(super) fn control(
             stop.into_any(),
         )
     };
-    let action = Memo::new(move |_| match recording.get() {
-        "idle" if chat.pending.with(Option::is_some) || chat.busy.get() => Action::Send,
-        "idle" if running.get() => Action::Stop,
-        "idle"
-            if chat.draft.with(|text| !text.trim().is_empty())
-                || chat.files.with(|files| !files.is_empty()) =>
-        {
-            Action::Send
+    let action = Memo::new(move |_| {
+        match recording.get() {
+            "idle" => {}
+            state if state.starts_with("live-") => return Action::Voice,
+            _ => return Action::Dictating,
         }
-        "idle" => Action::Voice,
-        state if state.starts_with("live-") => Action::Voice,
-        _ => Action::Dictating,
+        if chat.pending.with(Option::is_some) || chat.busy.get() {
+            return Action::Send;
+        }
+        let draft = chat.draft.with(|text| !text.trim().is_empty())
+            || chat.files.with(|files| !files.is_empty());
+        match (running.get(), draft) {
+            (true, true) if chat.can_steer() => Action::Steer,
+            (true, _) => Action::Stop,
+            (false, true) => Action::Send,
+            (false, false) => Action::Voice,
+        }
     });
     let label = move || {
         if chat.busy.get() {
@@ -74,6 +81,13 @@ pub(super) fn control(
                 || chat.pending.with(Option::is_none) && !chat.can_send()>
             <span class="step__spin" aria-hidden="true" hidden=move || !chat.busy.get()></span>
             <span class="appearance-icon" aria-hidden="true" inner_html=icons.send hidden=chat.busy></span>
+        </button>
+        <button class="composer__cta composer__cta--steer" type="button" aria-label="Steer"
+            title="Add this message to the current reply (Ctrl/Cmd+Enter)"
+            hidden=move || action.get() != Action::Steer
+            disabled=move || chat.locked() || uploading.get() || !chat.can_send()
+            on:click=move |_| { if action.get_untracked() == Action::Steer { steer(); } }>
+            {queue::steer_icon()}
         </button>
         <span class="composer__primary" hidden=move || action.get() != Action::Stop>{stop}</span>
     };

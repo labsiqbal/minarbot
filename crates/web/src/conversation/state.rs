@@ -166,6 +166,11 @@ impl Chat {
         })
     }
 
+    pub(super) fn can_steer(self) -> bool {
+        self.context.with(Option::is_none)
+            && self.target().is_some_and(|run| run.capabilities.steer)
+    }
+
     pub(super) fn can_send(self) -> bool {
         if let Some(ready) = self.guide_ready.get() {
             return ready;

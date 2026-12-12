@@ -173,6 +173,7 @@ async fn draft_is(page: &Browser, expected: &str) -> Result<()> {
 
 async fn capture(page: &Browser, name: &str) -> Result<()> {
     if let Some(directory) = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS") {
+        page.evaluate("Promise.all(document.querySelector('dialog:modal')?.getAnimations().map(a => a.finished) ?? []).then(() => true)").await?;
         page.screenshot(&std::path::PathBuf::from(directory).join(format!("{name}.png")))
             .await?;
     }
@@ -220,8 +221,26 @@ async fn primary_action(page: &Browser, label: &str) -> Result<()> {
     Ok(())
 }
 
+async fn matches_accent(page: &Browser, label: &str) -> Result<()> {
+    let button = page.find("button", label).await?;
+    let colors = page.on(button, r#"async function() {
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--accent)';
+        this.append(probe);
+        await Promise.all(this.getAnimations().map(a => a.finished));
+        const result = [getComputedStyle(this).backgroundColor, getComputedStyle(probe).backgroundColor];
+        probe.remove();
+        return result;
+    }"#).await?;
+    ensure!(
+        colors[0] == colors[1],
+        "{label} background and accent: {colors}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
-async fn composer_switches_from_talk_to_send_to_stop_and_keeps_the_next_draft() -> Result<()> {
+async fn composer_switches_between_talk_send_stop_and_steer() -> Result<()> {
     let root = TestRoot::new()?;
     let model = catalog_model().await?;
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -233,12 +252,18 @@ async fn composer_switches_from_talk_to_send_to_stop_and_keeps_the_next_draft() 
     let config = app.get("/api/voice").await?;
     app.post("/api/voice", json!({
         "provider":"openai", "language":"auto", "model":"gpt-transcribe",
-        "version":config["version"], "realtime":true, "voice":"cedar", "apiKey":"sk-test-toolbar"
+        "version":config["version"], "realtime":false, "voice":"cedar", "apiKey":"sk-test-toolbar"
     })).await?;
     browser::smoke("composer-action", async |page: &Browser| {
         page.goto(&app.url(&format!("/agents/{agent}"))).await?;
         let editor = page.find("textbox", "Message Smoke Agent").await?;
+        page.find("button", "Dictate message").await?;
         primary_action(page, "Start voice conversation").await?;
+        page.click("button", "Start voice conversation").await?;
+        page.find("dialog", "Set up voice conversations").await?;
+        page.wait_text("Your OpenAI API key is saved.").await?;
+        page.gone("button", "Start conversation").await?;
+        page.click("button", "Cancel").await?;
         page.fill_element(editor, "   ").await?;
         primary_action(page, "Start voice conversation").await?;
         page.fill_element(editor, "/swa").await?;
@@ -250,7 +275,15 @@ async fn composer_switches_from_talk_to_send_to_stop_and_keeps_the_next_draft() 
         page.key("Backspace").await?;
         draft_is(page, "Cek kalender besok").await?;
         primary_action(page, "Send message").await?;
+        matches_accent(page, "Send message").await?;
         capture(page, "voice-send-desktop").await?;
+        page.evaluate("document.documentElement.dataset.colorTheme='github'")
+            .await?;
+        matches_accent(page, "Send message").await?;
+        capture(page, "voice-send-github").await?;
+        page.evaluate("document.documentElement.dataset.colorTheme='minarbot'")
+            .await?;
+        matches_accent(page, "Send message").await?;
         ensure!(
             model.requests().is_empty(),
             "editing a draft sent a message"
@@ -260,13 +293,17 @@ async fn composer_switches_from_talk_to_send_to_stop_and_keeps_the_next_draft() 
         primary_action(page, "Stop").await?;
         capture(page, "voice-stop-desktop").await?;
         page.fill_element(editor, "Next request").await?;
+        primary_action(page, "Steer").await?;
+        matches_accent(page, "Steer").await?;
+        capture(page, "voice-steer-desktop").await?;
+        page.fill_element(editor, "").await?;
         primary_action(page, "Stop").await?;
         page.click("button", "Stop").await?;
-        primary_action(page, "Send message").await?;
-        draft_is(page, "Next request").await?;
-        ensure!(model.requests().len() == 1, "Stop submitted the next draft");
-        page.fill_element(editor, "").await?;
         primary_action(page, "Start voice conversation").await?;
+        ensure!(
+            model.requests().len() == 1,
+            "Stop submitted another message"
+        );
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     })
@@ -306,7 +343,15 @@ async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
         page.wait_text("Phone message received.").await?;
         draft_is(page, "").await?;
         page.gone("button", "Send message").await?;
-        page.gone("button", "Start voice conversation").await?;
+        primary_action(page, "Start voice conversation").await?;
+        observe_microphone(page).await?;
+        page.click("button", "Start voice conversation").await?;
+        page.find("dialog", "Set up voice conversations").await?;
+        page.wait_text("Add your OpenAI API key").await?;
+        capture(page, "voice-setup-phone").await?;
+        page.key("Escape").await?;
+        page.gone("dialog", "Set up voice conversations").await?;
+        microphone_stopped(page, 0).await?;
         ensure!(model.requests().len() == 1, "keyboard sent twice");
         Ok(())
     })
@@ -348,9 +393,15 @@ async fn dictation_edits_a_draft_without_attaching_audio() -> Result<()> {
         page.find("textbox", "Message Smoke Agent").await?;
         page.gone("button", "Record audio").await?;
         page.gone("button", "Dictate message").await?;
-        page.gone("button", "Start voice conversation").await?;
-        page.goto(&app.url("/settings/voice")).await?;
+        primary_action(page, "Start voice conversation").await?;
+        page.click("button", "Start voice conversation").await?;
+        page.find("dialog", "Set up voice conversations").await?;
+        page.wait_text("Add your OpenAI API key").await?;
+        page.gone("button", "Start conversation").await?;
+        capture(page, "voice-setup-desktop").await?;
+        page.click("link", "Open Voice settings").await?;
         page.find("switch", "GPT-Live").await?;
+        page.gone("dialog", "Set up voice conversations").await?;
         page.gone("switch", "Transcribe voice notes").await?;
         page.select("Transcription provider", "local").await?;
         page.find("combobox", "Local model").await?;
@@ -367,10 +418,14 @@ async fn dictation_edits_a_draft_without_attaching_audio() -> Result<()> {
         page.select("Language", "id").await?;
         page.click("button", "Save voice settings").await?;
         page.wait_text("Voice settings saved.").await?;
-        page.goto(&chat).await?;
+        page.click("button", "Close settings").await?;
         page.find("button", "Dictate message").await?;
+        ensure!(
+            page.url().await? == chat,
+            "did not return to the open agent"
+        );
         page.gone("button", "Record audio").await?;
-        page.gone("button", "Start voice conversation").await?;
+        primary_action(page, "Start voice conversation").await?;
         observe_microphone(page).await?;
         page.fill("textbox", "Message Smoke Agent", "Besok").await?;
         page.click("button", "Dictate message").await?;

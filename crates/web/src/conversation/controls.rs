@@ -227,7 +227,9 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
     });
     let file_names = composer_files::names(chat, attachments);
     let (primary_action, live_dialog, live_captions) =
-        primary::control(chat, rows, recording, uploading, voice_config);
+        primary::control(chat, rows, recording, uploading, voice_config, move || {
+            submit(true)
+        });
     let channel = chat.config.with_value(|config| config.channel);
     let value = move || {
         chat.pending
@@ -350,7 +352,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                     <div class="composer__left">
                     <label class="sr-only" for="message">{label.clone()}</label>
                     <span class="sr-only" id="composer-shortcuts">{move || {
-                        if chat.target().is_some_and(|run| run.capabilities.steer) {
+                        if chat.can_steer() {
                             "Enter queues a message. Ctrl or Command + Enter adds it to the current reply. Shift + Enter starts a new line."
                         } else {
                             "Enter sends your message. Shift + Enter starts a new line."

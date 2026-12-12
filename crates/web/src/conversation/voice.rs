@@ -22,6 +22,8 @@ pub(super) fn icon(svg: impl Into<String>, hint: &'static str) -> impl IntoView 
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Config {
     pub ready: bool,
+    // An outstanding or failed settings request says nothing about the key.
+    pub has_key: Option<bool>,
     pub realtime: bool,
     pub version: String,
 }

@@ -163,7 +163,7 @@ body[data-view="conversation"] .automation-select .k-menu__item:is(:hover, :focu
 .conversation-layout .turn-controls .chat-control-dialog .k-icon-btn { width: 30px; height: 30px; }
 .conversation-layout .turn-controls .chat-control-dialog .k-icon-btn svg { width: 16px; height: 16px; }
 .message-find .k-icon-btn svg { width: 15px; height: 15px; }
-.queued-run__actions :is(.lucide-arrow-up, .lucide-x) { width: 14px; height: 14px; }
+.queued-run__actions :is(.lucide-arrow-up, .lucide-x, .steer-icon) { width: 14px; height: 14px; }
 .queue-order-row-actions .k-icon-btn svg { width: 16px; height: 16px; }
 :is(.jump-btn, .timeline-minimap__next) svg { width: 16px; height: 16px; }
 :is(.chat-control-dialog, .section-settings) .k-check__box svg { width: 12px; height: 12px; stroke-width: 3; translate: 0 -1px; }

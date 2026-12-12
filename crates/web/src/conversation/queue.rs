@@ -1,6 +1,15 @@
 use super::*;
 use serde_json::json;
 
+pub(super) fn steer_icon() -> impl IntoView {
+    view! {
+        <svg class="steer-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19v-4a6 6 0 0 1 6-6h10m-5-5 5 5-5 5" />
+        </svg>
+    }
+}
+
 pub(super) fn editor(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     let endpoint = StoredValue::new(format!(
         "{}/turns/{}/edit",
@@ -394,6 +403,7 @@ fn queued_run(chat: Chat, row: RwSignal<Turn>, turn: String) -> impl IntoView {
     };
     let special =
         move || row.with(|turn| matches!(turn.dispatch_mode.as_deref(), Some("steer" | "restart")));
+    let steer = move || chat.target().is_some_and(|run| run.capabilities.steer);
     view! {
         <li class="queued-run" aria-label=move || format!("Queued message: {}", text())>
             <div class="queued-run__line">
@@ -402,9 +412,14 @@ fn queued_run(chat: Chat, row: RwSignal<Turn>, turn: String) -> impl IntoView {
                     <div hidden=move || special() || archived>{editor(chat, row)}</div>
                     <button type="button" class="k-btn k-btn--sm k-btn--ghost" disabled=busy hidden=move || pending.with(Option::is_none) on:click=move |_| dispatch()>"Retry change"</button>
                     <button type="button" class="k-btn k-btn--sm k-btn--ghost"
-                        title=move || if chat.target().is_some_and(|run| run.capabilities.steer) { "Add this message to the current reply" } else { "Stop current reply and send this message" }
+                        title=move || if steer() { "Add this message to the current reply" } else { "Stop current reply and send this message" }
                         disabled=busy hidden=move || archived || special() || pending.with(Option::is_some) || row.with(|row| row.editing || row.revision == 0) || chat.target().is_none_or(|run| !run.capabilities.steer && !run.capabilities.restart)
-                        on:click=move |_| dispatch()><span class="appearance-icon" inner_html=icons.send></span>"Send now"</button>
+                        on:click=move |_| dispatch()>
+                        <Show when=steer fallback=move || view! { <span class="appearance-icon" inner_html=icons.send.clone()></span> }>
+                            {steer_icon()}
+                        </Show>
+                        "Send now"
+                    </button>
                     <span hidden=move || row.with(|turn| turn.revision == 0)>{cancel_button(chat, turn, false)}</span>
                 </div>
             </div>

@@ -204,6 +204,66 @@ async fn transcript_follows_each_new_message_to_the_end() -> Result<()> {
 /// agent answers it in the same turn, without stopping.
 #[tokio::test]
 async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
+    add_to_running_reply("send-now-steer", async |page| {
+        page.key("Enter").await?;
+        let queued = page
+            .find("listitem", "Queued message: Cover the edge case too")
+            .await?;
+        let send = page.find_in("button", "Send now", Some(queued)).await?;
+        let title = page.on(send, "function() { return this.title; }").await?;
+        ensure!(
+            title == "Add this message to the current reply",
+            "Send now title: {title}"
+        );
+        ensure!(
+            page.on(
+                send,
+                "function() { return !!this.querySelector('svg.steer-icon'); }"
+            )
+            .await?
+                == true,
+            "missing steer icon on the queued message"
+        );
+        if let Some(directory) = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS") {
+            page.screenshot(&std::path::PathBuf::from(directory).join("queue-steer.png"))
+                .await?;
+        }
+        page.click_element(send).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn steer_adds_a_draft_directly_to_the_running_reply() -> Result<()> {
+    add_to_running_reply("composer-steer", async |page| {
+        page.click("button", "Steer").await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn steer_shortcuts_add_a_draft_to_the_running_reply() -> Result<()> {
+    for (name, modifiers) in [("ctrl-enter-steer", 2), ("cmd-enter-steer", 4)] {
+        add_to_running_reply(name, async |page| {
+            for kind in ["keyDown", "keyUp"] {
+                page.call(
+                    "Input.dispatchKeyEvent",
+                    json!({"type":kind, "key":"Enter", "code":"Enter",
+                        "windowsVirtualKeyCode":13, "modifiers":modifiers}),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn add_to_running_reply(
+    name: &str,
+    submit: impl AsyncFnOnce(&Browser) -> Result<()>,
+) -> Result<()> {
     let root = TestRoot::new()?;
     let model = catalog_model().await?;
     // The first reply lasts until the steer joined it.
@@ -227,7 +287,7 @@ async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
     let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
         .map(std::path::PathBuf::from)
         .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
-    browser::smoke("send-now-steer", async |page: &Browser| {
+    browser::smoke(name, async |page: &Browser| {
         page.goto(&app.url(&format!("/agents/{agent}"))).await?;
         let composer = page.find("textbox", "Message Smoke Agent").await?;
         page.fill_element(composer, "Handle the main case").await?;
@@ -235,15 +295,10 @@ async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
         model.wait_calls(1).await?;
         let composer = page.find("textbox", "Message Smoke Agent").await?;
         page.fill_element(composer, "Cover the edge case too").await?;
-        page.key("Enter").await?;
-        let queued = page.find("listitem", "Queued message: Cover the edge case too").await?;
-        let send = page.find_in("button", "Send now", Some(queued)).await?;
-        let title = page.on(send, "function() { return this.title; }").await?;
-        ensure!(
-            title == "Add this message to the current reply",
-            "Send now title: {title}"
-        );
-        page.click_element(send).await?;
+        let steer = page.find("button", "Steer").await?;
+        ensure!(page.on(steer, "function() { return !!this.querySelector('svg.steer-icon'); }").await? == true,
+            "missing steer icon in composer");
+        submit(page).await?;
         page.gone("listitem", "Queued message: Cover the edge case too")
             .await?;
         joined.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -271,7 +326,7 @@ async fn send_now_adds_a_queued_message_to_the_running_reply() -> Result<()> {
             layout == json!({"turns": 1, "bubbles": ["Handle the main case", "Cover the edge case too"], "before": true}),
             "transcript layout: {layout}"
         );
-        capture_themes(page, &artifacts, "send-now-steer").await?;
+        capture_themes(page, &artifacts, name).await?;
         Ok(())
     })
     .await
