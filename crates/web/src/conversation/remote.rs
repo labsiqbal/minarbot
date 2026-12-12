@@ -61,6 +61,61 @@ struct History {
     messages: Vec<Message>,
 }
 
+fn transcript(rows: Vec<Message>, name: &str) -> impl IntoView {
+    let count = rows.len();
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, item)| turn(item, name, index + 1 == count))
+        .collect_view()
+}
+
+/// Each message sent without agent access is delivered in a separate thread
+/// on the host. Keep the sender's history readable without adding it to the
+/// agent's main chat or sending it a second time.
+pub(super) fn earlier(chat: Chat) -> (Signal<bool>, AnyView) {
+    let target = chat.config.with_value(|config| {
+        let agent = config.agent.as_ref()?;
+        let machine = config.machine.as_ref()?;
+        (!agent.builtin && config.thread.is_none()).then(|| {
+            (
+                format!("{MESSAGES}?machine={machine}&agent={}", agent.id),
+                agent.name.clone(),
+            )
+        })
+    });
+    let Some((url, name)) = target else {
+        return (Signal::stored(false), ().into_any());
+    };
+    let history = ui::query::<History>(move || url.clone());
+    history.poll(2000, move || {
+        history.data.with_untracked(|data| {
+            data.as_ref().is_some_and(|data| {
+                data.messages
+                    .iter()
+                    .any(|m| matches!(m.status.as_str(), "queued" | "running" | "waiting"))
+            })
+        })
+    });
+    let visible = Signal::derive(move || {
+        chat.before().is_none()
+            && chat.focus.with(String::is_empty)
+            && history
+                .data
+                .with(|data| data.as_ref().is_some_and(|data| !data.messages.is_empty()))
+    });
+    let view = view! {
+        <details class="remote-history" hidden=move || !visible.get()
+            open=move || chat.turns.with(|rows| rows.as_ref().is_some_and(Vec::is_empty))>
+            <summary>"Earlier messages from this device"</summary>
+            <div class="remote-history__messages">
+                {move || history.data.get().map(|data| transcript(data.messages, &name))}
+            </div>
+            <p class="message-muted">"New messages go to the main chat."</p>
+        </details>
+    };
+    (visible, view.into_any())
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Command {
@@ -127,7 +182,7 @@ fn disabled_reason(machine: Option<&Machine>, agent: Option<&PeerAgent>) -> Opti
     }
 }
 
-fn turn(item: Message, name: &str) -> impl IntoView {
+fn turn(item: Message, name: &str, latest: bool) -> impl IntoView {
     let date = date_at(item.created);
     let time = date_format(
         &date,
@@ -135,18 +190,8 @@ fn turn(item: Message, name: &str) -> impl IntoView {
         &[("hour", "2-digit"), ("minute", "2-digit")],
     );
     let uncertain = item.state == "uncertain" || item.status == "interrupted";
-    let (status, tone) = if uncertain {
-        ("Uncertain", "error")
-    } else {
-        match item.status.as_str() {
-            "done" => ("Done", "done"),
-            "running" => ("Replying", "working"),
-            "failed" => ("Failed", "error"),
-            "cancelled" => ("Cancelled", "done"),
-            "waiting" => ("Waiting", "attention"),
-            _ => ("Queued", "working"),
-        }
-    };
+    let prompt = item.text.clone();
+    let answer = item.reply.clone().filter(|reply| !reply.is_empty());
     let activity = match item.status.as_str() {
         _ if uncertain => "Interrupted",
         "done" => "Worked",
@@ -157,13 +202,17 @@ fn turn(item: Message, name: &str) -> impl IntoView {
         _ => "Queued",
     };
     let waiting = item.reply.as_deref().is_none_or(str::is_empty)
-        && !matches!(item.status.as_str(), "failed" | "interrupted" | "cancelled");
+        && matches!(item.status.as_str(), "queued" | "running" | "waiting")
+        && !uncertain;
     let waiting_text = format!("Waiting for {name}...");
     view! {
-        <article class="turn-block" id=format!("turn-{}", item.id) tabindex="-1">
+        <article class="turn-block" class:is-latest=latest id=format!("remote-turn-{}", item.id) tabindex="0">
             <div class="human-message" tabindex="-1" aria-label="Your message">
                 {(!item.text.trim().is_empty()).then(|| view! { <div class="human-bubble message-plain">{item.text}</div> })}
-                <div class="turn-meta human-meta"><time class="message-time" datetime=date.to_iso_string().as_string()>{time}</time></div>
+                <div class="turn-meta human-meta">
+                    <time class="message-time" datetime=date.to_iso_string().as_string()>{time.clone()}</time>
+                    {turn::copy_action(move || prompt.clone(), "Copy message")}
+                </div>
             </div>
             <div class="agent-message"><div class="message-column">
                 <div class="turn-activity"><div class="turn-activity__header"><span class="activity-label">
@@ -175,7 +224,12 @@ fn turn(item: Message, name: &str) -> impl IntoView {
                     {item.reply.filter(|reply| !reply.is_empty()).map(|reply| view! { <div class="legacy">{body(reply, String::new())}</div> })}
                     {waiting.then(|| view! { <p class="message-muted" role="status">{waiting_text}</p> })}
                 </div>
-                <div class="turn-meta agent-meta"><span class=format!("turn-status is-{tone}")><i aria-hidden="true"></i>{status}</span></div>
+                {answer.map(|reply| view! {
+                    <div class="turn-controls" role="group" aria-label="Reply actions">
+                        {turn::copy_action(move || reply.clone(), "Copy reply")}
+                        <time class="message-time" datetime=date.to_iso_string().as_string() title="Message sent">{time}</time>
+                    </div>
+                })}
             </div></div>
         </article>
     }
@@ -186,7 +240,18 @@ pub(super) fn page(machine: String, agent: String) -> impl IntoView {
     let recovery = restore(&key, &machine, &agent);
     let invalid = RwSignal::new(recovery.is_err());
     let pending = RwSignal::new(recovery.ok().flatten());
-    let draft = format!("{key}:draft");
+    // The full view and messaging view represent the same main chat. Keep the
+    // text draft across a permission change, but never replay a pending send.
+    let draft = format!("minarbot:draft:{machine}:{agent}");
+    let legacy = format!("{key}:draft");
+    if saved(&draft).is_none() {
+        if let Some(value) = saved(&legacy) {
+            if save(&draft, &value) {
+                remove(&legacy);
+            }
+        }
+    }
+    let access = crate::machine_scope::access_settings(&machine);
     let text = RwSignal::new(pending.with_untracked(|command| {
         command
             .as_ref()
@@ -292,7 +357,7 @@ pub(super) fn page(machine: String, agent: String) -> impl IntoView {
             let result = api::post::<Value>(MESSAGES, &command).await;
             let clear =
                 result.is_ok() && saved(&key).as_deref() == Some(raw.as_str()) && remove(&key);
-            if clear {
+            if clear && saved(&draft).is_some_and(|value| value.trim() == command.text.trim()) {
                 remove(&draft);
             }
             if busy.try_get_untracked().is_none() {
@@ -370,13 +435,6 @@ pub(super) fn page(machine: String, agent: String) -> impl IntoView {
             });
         }
     });
-    let online = move || {
-        machine.with(|machine| {
-            machine
-                .as_ref()
-                .is_some_and(|machine| machine.status == "online")
-        })
-    };
     let retry = move || pending.with(Option::is_some);
     let icons = use_context::<Icons>().unwrap_or_default();
     view! {
@@ -390,7 +448,14 @@ pub(super) fn page(machine: String, agent: String) -> impl IntoView {
                 </div>
             </span><div class="chat__header-right">
                 <span class="chat__remote-context">{move || machine.with(|machine| machine.as_ref().map_or_else(|| "on unknown machine".into(), |machine| format!("on {}", machine.name)))}</span>
-                <span class="activity-chip" class:is-working=online role="status">{move || machine.with(|machine| machine.as_ref().map_or("Unavailable", |machine| machine_status(&machine.status)).to_owned())}</span>
+                <a class="activity-chip chat__remote-access" href=access>
+                    {move || machine.with(|machine| match machine.as_ref() {
+                        Some(machine) if machine.status != "online" => machine_status(&machine.status),
+                        Some(machine) if machine.remote_agent_messaging == Some(false) => "Messaging off",
+                        Some(_) => "Messages only",
+                        None => "Unavailable",
+                    })}
+                </a>
             </div></header>
             <div class="transcript-wrap"><section class="transcript" aria-label="Conversation history" aria-busy=move || history.data.with(Option::is_none).to_string()>
                 <div class="transcript__col">
@@ -415,7 +480,7 @@ pub(super) fn page(machine: String, agent: String) -> impl IntoView {
                             let machine = machine.with(|machine| machine.as_ref().map_or_else(|| "its own machine".into(), |machine| machine.name.clone()));
                             empty(&agent.name, &format!("Message {}", agent.name), format!("Only your message is shared. The agent runs on {machine} and keeps its local approval rules.")).into_any()
                         } else {
-                            rows.into_iter().map(|item| turn(item, &agent.name)).collect_view().into_any()
+                            transcript(rows, &agent.name).into_any()
                         }
                     }}
                     <div node_ref=end></div>

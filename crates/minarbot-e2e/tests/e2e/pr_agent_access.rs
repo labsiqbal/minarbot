@@ -7,7 +7,7 @@ use minarbot_testkit::{
     model::{Reply, ScriptedModel},
     prelude::*,
     server::start_pair,
-    wait::until_value,
+    wait::{until_value, until_within},
 };
 
 const ACCESS: &str = "/api/machines/agent-access";
@@ -20,6 +20,32 @@ async fn grant(app: &Server, machine: &Value, allowed: bool) -> Result<Value> {
         200,
     )
     .await
+}
+
+#[tokio::test]
+async fn a_permission_change_reaches_the_other_machine_before_its_next_health_check() -> Result<()>
+{
+    let config = || ServerConfig::new().option("machines", json!({"healthIntervalMs": 300_000}));
+    let (a, b) = start_pair(&TestRoot::new()?, config(), &TestRoot::new()?, config()).await?;
+    pair(&a, &b).await?;
+    let back = first_machine(&b).await?;
+    for allowed in [true, false] {
+        grant(&b, &back["id"], allowed).await?;
+        until_within(
+            format!("host changed agent access to {allowed}"),
+            std::time::Duration::from_secs(8),
+            || async {
+                let machine = first_machine(&a).await?;
+                ensure!(
+                    machine["allowAgentAccess"] == false,
+                    "reverse grant changed"
+                );
+                Ok((machine["agentAccess"] == allowed).then_some(()))
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -116,7 +142,6 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
         stream.status(),
         stream.headers()
     );
-    drop(stream);
 
     // The full agent form works there: provider instances, then a new agent
     // that the roster lists at once.
@@ -226,12 +251,179 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
 
     // Revoking takes effect at once on the machine that runs the agents.
     grant(&b, &a_on_b["id"], false).await?;
+    tokio::time::timeout(std::time::Duration::from_secs(5), stream.bytes())
+        .await
+        .map_err(|_| "the open turn stream outlived its grant")??;
     let revoked = call(&a, &format!("{forward}/agents"), None, 403).await?;
     ensure!(
         revoked["error"]
             .as_str()
             .is_some_and(|e| e.starts_with("Agent access is off")),
         "revoked: {revoked}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_codes_work_both_ways_but_never_upgrade_a_shared_code() -> Result<()> {
+    let config = ServerConfig::new().option("machines", json!({"healthIntervalMs":300_000}));
+    let (a, b) = start_pair(&TestRoot::new()?, config.clone(), &TestRoot::new()?, config).await?;
+    let shared = call(&b, "/api/pairing-codes", Some(json!({"id":new_id()})), 200).await?;
+    call(
+        &a,
+        "/api/machines",
+        Some(json!({"id":new_id(),"origin":b.origin(),"code":shared["code"],"sameOwner":true})),
+        400,
+    )
+    .await?;
+    let peer = call(
+        &a,
+        "/api/machines",
+        Some(json!({"id":new_id(),"origin":b.origin(),"code":shared["code"]})),
+        200,
+    )
+    .await?;
+    let back = first_machine(&b).await?;
+    grant(&b, &back["id"], true).await?;
+    until_value(
+        "shared agent access",
+        || async { first_machine(&a).await },
+        |m| m["agentAccess"] == true,
+    )
+    .await?;
+    let settings = format!(
+        "/api/machines/{}/forward/conversations/settings",
+        peer["id"].as_str().ok_or("peer id")?
+    );
+    call(&a, &settings, None, 404).await?;
+    call(
+        &a,
+        "/api/machines/remove",
+        Some(json!({"id":new_id(),"environmentId":peer["id"]})),
+        200,
+    )
+    .await?;
+    let owner = call(
+        &b,
+        "/api/pairing-codes",
+        Some(json!({"id":new_id(),"sameOwner":true})),
+        200,
+    )
+    .await?;
+    call(
+        &a,
+        "/api/machines",
+        Some(json!({"id":new_id(),"origin":b.origin(),"code":owner["code"]})),
+        400,
+    )
+    .await?;
+    call(
+        &a,
+        "/api/machines",
+        Some(json!({"id":new_id(),"origin":b.origin(),"code":owner["code"],"sameOwner":true})),
+        200,
+    )
+    .await?;
+    for server in [&a, &b] {
+        let machine = first_machine(server).await?;
+        ensure!(
+            machine["sameOwner"] == true
+                && machine["agentAccess"] == true
+                && machine["allowAgentAccess"] == true,
+            "owner access did not work in both directions"
+        );
+        let base = format!(
+            "/api/machines/{}/forward",
+            machine["id"].as_str().ok_or("machine id")?
+        );
+        call(server, &format!("{base}/conversations/settings"), None, 200).await?;
+        call(
+            server,
+            &format!("{base}/provider-instances/detected"),
+            None,
+            200,
+        )
+        .await?;
+        call(server, &format!("{base}/machines"), None, 404).await?;
+        call(
+            server,
+            &format!("{base}/pairing-codes"),
+            Some(json!({"id":new_id()})),
+            404,
+        )
+        .await?;
+    }
+    grant(&b, &back["id"], false).await?;
+    call(&a, &settings, None, 403).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_pair_requires_a_fresh_owner_code_and_retries_never_regrant() -> Result<()> {
+    let config = ServerConfig::new().option("machines", json!({"healthIntervalMs":300_000}));
+    let (a, b) = start_pair(&TestRoot::new()?, config.clone(), &TestRoot::new()?, config).await?;
+    let (peer, ..) = pair(&a, &b).await?;
+    let back = first_machine(&b).await?;
+    let code = call(
+        &b,
+        "/api/pairing-codes",
+        Some(json!({"id":new_id(),"sameOwner":true})),
+        200,
+    )
+    .await?;
+    let shared = call(&b, "/api/pairing-codes", Some(json!({"id":new_id()})), 200).await?;
+    let request = |value: &Value| json!({"id": new_id(),"environmentId":peer["id"],"code":value,"sameOwner":true});
+    call(&a, "/api/machines", Some(request(&shared["code"])), 400).await?;
+    let wrong = if code["code"] == "2222222222222222" {
+        "3333333333333333"
+    } else {
+        "2222222222222222"
+    };
+    call(&a, "/api/machines", Some(request(&json!(wrong))), 400).await?;
+    for (server, before) in [(&a, &peer), (&b, &back)] {
+        let current = first_machine(server).await?;
+        ensure!(
+            current["id"] == before["id"]
+                && current["sameOwner"] != true
+                && current["agentAccess"] != true
+                && current["allowAgentAccess"] != true,
+            "failed conversion changed the pairing"
+        );
+    }
+    // A machine with an earlier grant must not get a duplicate access scope.
+    grant(&a, &peer["id"], true).await?;
+    let command = request(&code["code"]);
+    call(&a, "/api/machines", Some(command.clone()), 200).await?;
+    for (server, before) in [(&a, &peer), (&b, &back)] {
+        let m = first_machine(server).await?;
+        ensure!(
+            m["id"] == before["id"]
+                && m["sameOwner"] == true
+                && m["agentAccess"] == true
+                && m["allowAgentAccess"] == true,
+            "the original pair did not gain access both ways"
+        );
+        call(
+            server,
+            &format!(
+                "/api/machines/{}/forward/conversations/settings",
+                m["id"].as_str().ok_or("machine")?
+            ),
+            None,
+            200,
+        )
+        .await?;
+    }
+    grant(&a, &peer["id"], false).await?;
+    call(&a, "/api/machines", Some(command), 200).await?;
+    ensure!(
+        first_machine(&a).await?["allowAgentAccess"] == false,
+        "retry re-enabled access"
+    );
+    call(&a, "/api/machines", Some(request(&code["code"])), 409).await?;
+    ensure!(
+        first_machine(&a).await?["allowAgentAccess"] == false,
+        "used code re-enabled access"
     );
     Ok(())
 }

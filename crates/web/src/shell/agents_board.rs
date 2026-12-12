@@ -163,11 +163,12 @@ async fn fetch_machine_board(
 }
 
 pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
+    let visible = super::workspace_visible();
     let lifecycle = expect_context::<Lifecycle>();
     let directory = use_context::<ReadSignal<Option<Result<Directory, String>>>>();
     let machines = use_context::<ReadSignal<Option<Result<Machines, String>>>>();
     let selected_device = use_context::<SelectedDevice>().map(|d| d.0);
-    let pending = attention::subscribe();
+    let pending = expect_context::<ReadSignal<Option<Vec<attention::Notice>>>>();
 
     let cards = RwSignal::new(None::<Result<Vec<CardEntry>, String>>);
     let guide_id = RwSignal::new(None::<String>);
@@ -257,6 +258,9 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     });
 
     Effect::new(move |_| {
+        if !visible.get() {
+            return;
+        }
         let _ = active_mode.get();
         if let Some(dir) = directory {
             dir.track();
@@ -270,7 +274,9 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
 
     poll_with_backoff(
         4000,
-        move || (!loading.get_untracked()).then(|| failed.get_untracked()),
+        move || {
+            (visible.get_untracked() && !loading.get_untracked()).then(|| failed.get_untracked())
+        },
         move || reload.run(()),
     );
 
@@ -317,9 +323,12 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
         }
     });
 
-    let local_guide = Signal::derive(move || {
-        if matches!(active_mode.get(), DeviceFilter::Remote(_)) {
-            return None;
+    let remote = expect_context::<super::remote_guide::RemoteGuide>();
+    let guide_link = Signal::derive(move || {
+        if let DeviceFilter::Remote(id) = active_mode.get() {
+            let guide = remote.on(&id)?;
+            let href = crate::machine_scope::agent_on(Some(&id), &guide.id, &guide.name);
+            return Some((href, guide.id, guide.name, guide.avatar_revision, Some(id)));
         }
         let from_dir = directory
             .and_then(|d| d.get())
@@ -328,11 +337,11 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
             .filter(|g| !g.hidden);
         if let Some(g) = from_dir {
             let href = crate::workspace_route::agent_path(&g.id, Some(&g.name));
-            return Some((href, g.id, g.name, g.avatar_revision));
+            return Some((href, g.id, g.name, g.avatar_revision, None));
         }
         guide_id.get().map(|id| {
             let href = crate::workspace_route::agent_path(&id, Some("Vulp"));
-            (href, id, "Vulp".to_owned(), 0)
+            (href, id, "Vulp".to_owned(), 0, None)
         })
     });
 
@@ -383,9 +392,9 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                             {grid}
                             <footer class="agents-board__footer">
                                 <div class="agents-board__footer-guide">
-                                    {move || local_guide.get().map(|(href, id, name, avatar_rev)| {
+                                    {move || guide_link.get().map(|(href, id, name, avatar_rev, machine)| {
                                         let avatar_view = if avatar_rev > 0 {
-                                            let src = format!("/api/agents/{id}/avatar/image?v={avatar_rev}");
+                                            let src = api_on(machine.as_deref(), &format!("/api/agents/{id}/avatar/image?v={avatar_rev}"));
                                             view! { <img src=src alt="" /> }.into_any()
                                         } else {
                                             crate::mascot::face(&name)

@@ -127,9 +127,12 @@ pub(super) async fn load(
             .any(|item| item.id == *machine_id && item.agent_access);
         if !has_access {
             return match &route {
-                Route::Agent(_, agent, _) => {
+                Route::Agent(_, agent, None) if agent != crate::workspace_route::VULP_AGENT_ID => {
                     Ok(Loaded::Messaging(machine_id.clone(), agent.clone()))
                 }
+                Route::Agent(..) => Err(load_error(
+                    "The paired machine needs to grant Agent access to open this chat.",
+                )),
                 Route::Channel(_, _) => Err(load_error(
                     "Turn on agent access in Settings > Machines on the paired machine to open its project rooms.",
                 )),

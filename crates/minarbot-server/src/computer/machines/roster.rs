@@ -148,20 +148,25 @@ pub(super) fn cache_roster(
     let cached = agents(roster)?;
     let providers = provider_report(roster, &cached)?;
     no_secrets(&json!({"cached":cached,"providers":providers}), secrets)?;
-    tx(s, |db| {
+    let serialized = cached.to_string();
+    let mut access_changed = false;
+    let updated = tx(s, |db| {
         let id = text(r, "environment_id");
         let token_id = text(r, "local_token_id");
         // A roster read may have started before a concurrent create refreshed this cache.
         let changed = db.execute(
             "UPDATE paired_machines SET agents=?1 WHERE environment_id=?2 AND local_token_id=?3 AND (agents=?4 OR agents=?1)",
-            params![cached.to_string(), id, token_id, text(r, "agents")],
+            params![serialized, id, token_id, text(r, "agents")],
         )?;
         if changed == 0 {
             return Ok(false);
         }
         cache_provider_report(db, id, providers.as_ref())?;
         let access = roster["agentAccess"].as_bool().unwrap_or(false) as i64;
-        db.execute("INSERT INTO computer_peer_access VALUES(?,?) ON CONFLICT(token_id) DO UPDATE SET allowed=excluded.allowed",params![token_id,access])?;
+        access_changed = db.execute(
+            "INSERT INTO computer_peer_access VALUES(?,?) ON CONFLICT(token_id) DO UPDATE SET allowed=excluded.allowed WHERE allowed<>excluded.allowed",
+            params![token_id,access],
+        )? != 0;
         if let Some(allowed) = roster["messagingAllowed"].as_bool() {
             db.execute("INSERT INTO computer_peer_messaging VALUES(?,?) ON CONFLICT(token_id) DO UPDATE SET allowed=excluded.allowed",params![token_id,allowed as i64])?;
         } else {
@@ -171,7 +176,11 @@ pub(super) fn cache_roster(
             )?;
         }
         Ok(true)
-    })
+    })?;
+    if access_changed || (updated && serialized != text(r, "agents")) {
+        s.events.machines_changed();
+    }
+    Ok(updated)
 }
 
 pub(super) fn mark_online(s: &AppState, r: &Value, peer: &Value) -> Result<i64> {

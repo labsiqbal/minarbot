@@ -48,3 +48,16 @@
   .usage-call__compact { display: block; margin-top: 8px; }
   .usage-call__compact summary { cursor: pointer; margin-top: 8px; }
 }
+
+.machines-copy-address { display: flex; align-items: center; gap: 8px; }
+.machines-copy-address .k-input { flex: 1; min-width: 0; }
+.machines-page .k-alert__text { white-space: pre-line; overflow-wrap: anywhere; }
+.machines-page .machines-code .k-field__hint { flex-basis: 100%; }
+
+.machines-page .k-dialog__head:has(.k-dialog__desc[hidden]) { align-items: center; padding-top: 10px; padding-bottom: 0; }
+@media (max-width: 767px) {
+  .bs-root.machines-page .k-btn.k-btn--sm { min-height: 40px; }
+  .bs-root.machines-page .k-row__trailing:has(.k-row-actions) { max-width: 40%; }
+  .bs-root.machines-page .k-row-actions .k-btn { white-space: normal; }
+  .machines-page .k-input { font-size: max(1rem, var(--mobile-input-size)); }
+}

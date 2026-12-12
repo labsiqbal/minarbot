@@ -40,7 +40,10 @@ pub(super) fn agent_form(
     let original = StoredValue::new(agent.clone());
     let journal = Journal::new(
         if editing {
-            format!("minarbot:leptos-action:/api/agents/{}/edit", id.get_value())
+            lifecycle.key(&format!(
+                "minarbot:leptos-action:/api/agents/{}/edit",
+                id.get_value()
+            ))
         } else {
             lifecycle.key("minarbot-agent-creation")
         },
@@ -292,7 +295,7 @@ pub(super) fn agent_form(
     let revision = agent.as_ref().map(|agent| agent.revision);
     let refresh_machines = use_context::<RefreshMachines>();
     let created = move |updated: Value| {
-        if setup.get_untracked() && onboarding.is_none() {
+        if setup.get_untracked() && onboarding.is_none() && lifecycle.machine().is_none() {
             lifecycle.watch_draft(&updated);
         }
         if let Some(setup) = onboarding {
@@ -564,6 +567,7 @@ pub(super) fn agent_form(
     });
     let model_fields = model_section(ModelSectionProps {
         editing,
+        builtin,
         remote,
         locked,
         sandboxed,
@@ -732,8 +736,25 @@ pub(super) fn agent_form(
     let frame = if onboarding.is_some() {
         view! { {body}<footer class="first-run__actions">{actions()}</footer> }.into_any()
     } else {
+        let title = if editing {
+            "Agent profile"
+        } else {
+            "New agent"
+        };
+        let host = lifecycle.machine().and_then(|id| {
+            machines?.with_untracked(|value| {
+                value
+                    .as_ref()?
+                    .as_ref()
+                    .ok()?
+                    .machines
+                    .iter()
+                    .find(|machine| machine.id == id)
+                    .map(|machine| machine.name.clone())
+            })
+        });
         view! {
-            <Dialog id="agent-profile" title=text(if editing { "Agent profile" } else { "New agent" })
+            <Dialog id="agent-profile" title=text(host.map_or_else(|| title.to_owned(), |host| format!("{title} on {host}")))
                 open=Signal::stored(true) on_close=close select_input=editing size=if editing { "lg" } else { "md" } locked=journal.busy actions=content(move || menu.map(|menu| menu()))
                 footer=content(actions)>{body}</Dialog>
         }.into_any()

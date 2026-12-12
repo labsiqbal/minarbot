@@ -269,6 +269,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         .config
         .with_value(|config| (config.agent.clone(), config.thread.clone()));
     let is_vulp = agent.as_ref().is_some_and(|agent| agent.builtin);
+    let local = chat.machine().is_none();
     let tabs = [
         (
             "chats",
@@ -307,17 +308,42 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     let embedded = use_context::<EmbeddedStep>().is_some();
     // A workflow step's panel sits inside the step, not beside the chat.
     let widths = use_context::<crate::panel_resize::Widths>().filter(|_| !embedded);
+    let router = crate::router::get();
+    let restore_pane = RwSignal::new(false);
+    let dialog_open = move || {
+        lifecycle.is_some_and(crate::agent_profile::Lifecycle::dialog_open)
+            || router.is_some_and(|router| {
+                matches!(router.kind(), Some(crate::router::RouteKind::Settings(_)))
+            })
+    };
     let resize = window_event_listener(leptos::ev::resize, move |_| {
         let overlay = details_overlay();
-        if embedded && overlay && !narrow.get_untracked() {
+        // A side pane must never capture focus from Settings or an agent profile
+        // when switching between a drawer and a desktop panel.
+        if overlay != narrow.get_untracked() && ((embedded && overlay) || untrack(dialog_open)) {
+            if !embedded && chat.details.get_untracked() {
+                restore_pane.set(true);
+            }
             chat.details.set(false);
         }
         narrow.set(overlay);
     });
     on_cleanup(move || resize.remove());
+    // Even a non-modal dialog opened later can consume the first Escape.
+    Effect::new(move |_| {
+        if restore_pane.get() && !dialog_open() {
+            if narrow.get() && !chat.details.get() {
+                return;
+            }
+            restore_pane.set(false);
+            if !narrow.get() {
+                chat.details.set(true);
+            }
+        }
+    });
     Effect::new(move |previous: Option<bool>| {
         let overlay = narrow.get();
-        let open = chat.details.get();
+        let open = chat.details.get() && (!overlay || !dialog_open());
         if let Some(drawer) = drawer.get() {
             if drawer.open()
                 && (!open || previous.is_some_and(|was_overlay| was_overlay != overlay))
@@ -335,6 +361,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                     let connected = drawer.is_connected();
                     let show = move || {
                         if chat.details.try_get_untracked() != Some(true)
+                            || untrack(dialog_open)
                             || !drawer.is_connected()
                             || drawer.open()
                             || drawer.show_modal().is_err()
@@ -387,7 +414,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                 <div class="right-panel__header">
                     <div class="k-tabs__list" role="tablist" aria-label="Conversation panel" aria-orientation="horizontal"
                         on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
-                        {tabs.into_iter().map(|(tab, label, icon)| view! {
+                        {tabs.into_iter().filter(|(tab, _, _)| local || !matches!(*tab, "computer" | "monitor")).map(|(tab, label, icon)| view! {
                             <button type="button" role="tab" class="k-tabs__tab" title=label
                                 data-state=move || if selected_tab() == tab { "active" } else { "inactive" }
                                 aria-selected=move || (selected_tab() == tab).to_string() tabindex=move || if selected_tab() == tab { 0 } else { -1 }
@@ -452,7 +479,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                             "diff" => changes::panel(chat, git).into_any(),
                             "preview" => context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())
                                 .map_or_else(|| files::loading("Loading preview...").into_any(), |context| files::artifacts(chat, context).into_any()),
-                            "monitor" if is_vulp => {
+                            "monitor" if is_vulp && local => {
                                 vulp_monitor::panel(chat, computer_popup, profile).into_any()
                             }
                             "computer" => {

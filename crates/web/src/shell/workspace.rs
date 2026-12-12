@@ -28,6 +28,8 @@ pub(crate) fn WorkspaceShell(
     provide_context(confirm_agent);
     let projects = RwSignal::new(None::<Result<Projects, String>>);
     let remote_projects = RwSignal::new(RemoteProjectsMap::new());
+    provide_context(projects.read_only());
+    provide_context(remote_projects.read_only());
     let summaries = RwSignal::new(Vec::<Summary>::new());
     let machines = RwSignal::new(None::<Result<Machines, String>>);
     provide_context(machines.read_only());
@@ -77,16 +79,18 @@ pub(crate) fn WorkspaceShell(
         .map_or(DeviceFilter::All, DeviceFilter::Remote);
     let selected_device = RwSignal::new(initial_device);
     provide_context(SelectedDevice(selected_device));
+    remote_guide::provide(selected_device, machines.read_only());
     let phone_projects = RwSignal::new(false);
     provide_context(PhoneProjects(phone_projects));
 
-    // Automatically sync `selected_device` when navigating to `/machines/{m}/...`.
     Effect::new(move |_| {
         let path = route_path.get();
         if let Some(machine_id) = machine_from_path(&path) {
             if selected_device.get_untracked() != DeviceFilter::Remote(machine_id.clone()) {
                 selected_device.set(DeviceFilter::Remote(machine_id));
             }
+        } else if matches!(selected_device.get_untracked(), DeviceFilter::Remote(_)) {
+            selected_device.set(DeviceFilter::ThisDevice);
         }
     });
 
@@ -170,45 +174,24 @@ pub(crate) fn WorkspaceShell(
             save_preference(COLLAPSED, if collapsed.get_untracked() { "1" } else { "0" });
         }
     };
+    let directory_generation = RwSignal::new(0u32);
     let refresh_directory = move || {
+        let generation = directory_generation.get_untracked().wrapping_add(1);
+        directory_generation.set(generation);
         leptos::task::spawn_local(async move {
-            directory.try_set(Some(api::read("/api/agents").await));
+            let next = api::read("/api/agents").await;
+            if directory_generation.try_get_untracked() == Some(generation) {
+                directory.try_set(Some(next));
+            }
         });
     };
     provide_context(DirectoryRefresh(Callback::new(move |()| {
         refresh_directory()
     })));
-    let fetch_remote_projects = move || {
-        let targets: Vec<String> = machines.with_untracked(|res| {
-            res.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .map(|m| {
-                    m.machines
-                        .iter()
-                        .filter(|row| row.status == "online" && row.agent_access)
-                        .map(|row| row.id.clone())
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        for machine_id in targets {
-            leptos::task::spawn_local(async move {
-                let url = format!("/api/machines/{machine_id}/forward/projects");
-                let result = api::read::<Projects>(&url).await;
-                let _ = remote_projects.try_maybe_update(|map| {
-                    if map.get(&machine_id) == Some(&result) {
-                        return (false, ());
-                    }
-                    map.insert(machine_id, result);
-                    (true, ())
-                });
-            });
-        }
-    };
+    let fetch_remote_projects = remote_projects::watch(machines.read_only(), remote_projects);
     let projects_reading = RwSignal::new(false);
     let projects_failed = RwSignal::new(false);
-    let refresh_projects = crate::connection_ui::UiAction::new(move |()| {
-        fetch_remote_projects();
+    let refresh_local_projects = move || {
         if projects_reading.get_untracked() {
             return;
         }
@@ -226,20 +209,10 @@ pub(crate) fn WorkspaceShell(
                 (true, ())
             });
         });
-    });
-    Effect::new(move |_| {
-        let has_remote = machines.with(|res| {
-            res.as_ref()
-                .and_then(|r| r.as_ref().ok())
-                .is_some_and(|list| {
-                    list.machines
-                        .iter()
-                        .any(|m| m.status == "online" && m.agent_access)
-                })
-        });
-        if has_remote {
-            fetch_remote_projects();
-        }
+    };
+    let refresh_projects = crate::connection_ui::UiAction::new(move |()| {
+        refresh_local_projects();
+        fetch_remote_projects(true);
     });
     let project_commands = Commands::new(refresh_projects);
     provide_context(project_commands);
@@ -299,6 +272,7 @@ pub(crate) fn WorkspaceShell(
                 return;
             }
             machines_reading.try_set(false);
+            let available = next.as_ref().is_some_and(Result::is_ok);
             machines.try_maybe_update(|current| {
                 if *current == next {
                     return (false, ());
@@ -306,6 +280,10 @@ pub(crate) fn WorkspaceShell(
                 *current = next;
                 (true, ())
             });
+            // Recheck grants before polling a peer, including on window focus.
+            if available {
+                fetch_remote_projects(false);
+            }
         });
     };
     let refresh_machines = move || read_machines(false);
@@ -329,13 +307,21 @@ pub(crate) fn WorkspaceShell(
     crate::connection_ui::poll_with_backoff(
         10_000,
         move || (!projects_reading.get_untracked()).then(|| projects_failed.get_untracked()),
-        move || refresh_projects.run(()),
+        refresh_local_projects,
     );
     let projects_changed = window_event_listener(
         leptos::ev::Custom::<web_sys::Event>::new("minarbot:projects-changed"),
         move |_| refresh_projects.run(()),
     );
     on_cleanup(move || projects_changed.remove());
+    let machines_changed = window_event_listener(
+        leptos::ev::Custom::<web_sys::Event>::new("minarbot:machines-changed"),
+        move |_| {
+            read_machines(true);
+            refresh_directory();
+        },
+    );
+    on_cleanup(move || machines_changed.remove());
     crate::connection_ui::poll_with_backoff(
         5000,
         move || {
@@ -361,11 +347,12 @@ pub(crate) fn WorkspaceShell(
     };
     let help = NodeRef::<leptos::html::Dialog>::new();
     let pending = attention::subscribe();
+    provide_context(pending);
     Effect::new(move |seen: Option<bool>| {
         let has_data = pending.with(Option::is_some);
         if seen.is_some() && has_data {
             refresh_summaries();
-            refresh_projects.run(());
+            refresh_local_projects();
         }
         has_data
     });
@@ -429,7 +416,8 @@ pub(crate) fn WorkspaceShell(
         }),
         None => crate::router::current(),
     };
-    let settings_link = move |section| settings::section_url(section, &current_url());
+    let settings_link =
+        move |section| settings::workspace_url(section, &current_url(), Some(machines.read_only()));
     let automation_link = move |path: &'static str, label: &'static str, icon: String| {
         view! {
             <button type="button" class="sidebar__automation-item" aria-label=label title=label aria-current=move || (route_path() == path).then_some("page")
@@ -481,7 +469,12 @@ pub(crate) fn WorkspaceShell(
         open_icon,
         section_icon,
     );
+    let provider_machine =
+        move || settings::workspace_target(&current_url(), Some(machines.read_only()));
     let provider_ready = move || {
+        if provider_machine().is_some() {
+            return false;
+        }
         directory.with(|value| {
             value
                 .as_ref()
@@ -493,10 +486,20 @@ pub(crate) fn WorkspaceShell(
         })
     };
     let provider_status = move || {
-        if provider_ready() {
-            "Provider configured"
+        if let Some(id) = provider_machine() {
+            machines.with(|list| {
+                list.as_ref()
+                    .and_then(|list| list.as_ref().ok())
+                    .and_then(|list| list.machines.iter().find(|machine| machine.id == id))
+                    .map_or_else(
+                        || "Providers on the paired machine".to_owned(),
+                        |machine| format!("Providers on {}", machine.name),
+                    )
+            })
+        } else if provider_ready() {
+            "Provider configured".to_owned()
         } else {
-            "Provider not configured"
+            "Provider not configured".to_owned()
         }
     };
     let monitor = icons.monitor.clone();
@@ -545,6 +548,7 @@ pub(crate) fn WorkspaceShell(
     let switcher_data = switcher::Data {
         directory,
         machines,
+        remote_guide: expect_context(),
         projects,
         remote_projects,
         base_path: Signal::derive(current_url),
@@ -679,7 +683,7 @@ pub(crate) fn WorkspaceShell(
                 {update_capsule}
                 <div class="sidebar__footer">
                     <div class="sidebar__fade" aria-hidden="true"></div>
-                    <a class="provider-status" aria-label=provider_status title=provider_status href=move || settings_link("/settings/providers")><i class:is-on=provider_ready aria-hidden="true"></i></a>
+                    <a class="provider-status" aria-label=provider_status title=provider_status href=move || settings_link("/settings/providers")><i class:is-on=provider_ready class:is-remote=move || provider_machine().is_some() aria-hidden="true"></i></a>
                     <button type="button" class="k-icon-btn" aria-label="Help" title="Help" on:click=move |_| {
                         if let Some(dialog) = help.get_untracked() { let _ = dialog.show_modal(); }
                     }><span class="appearance-icon" inner_html=icons.book></span></button>

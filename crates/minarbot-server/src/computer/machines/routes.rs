@@ -5,7 +5,7 @@ use super::{
     environment, field, fields, hash,
     health::health,
     invalid, list,
-    pairing::{add, pairing_code, reciprocal, redeem, route_environment, unpair, unpair_remote},
+    pairing::{add, new_code, reciprocal, redeem, route_environment, unpair, unpair_remote},
     peer_agents::{
         create_peer_agent, peer_agent_models, peer_agents, remote_agent_setup, set_agent_setup,
     },
@@ -97,6 +97,8 @@ pub(in crate::computer) async fn handle_route(
                     crate::text_header(request.headers(), PEER_PROBE_HEADER) == Some("1"),
                     crate::text_header(request.headers(), super::access::ROSTER_HEADER)
                         == Some("2"),
+                    crate::text_header(request.headers(), super::access::CHANGED_HEADER)
+                        == Some("1"),
                 )
                 .await?
             }
@@ -216,12 +218,28 @@ pub(in crate::computer) async fn handle_route(
             }
         }
         "/api/pairing-codes" => {
-            fields(&value, &["id"])?;
+            fields(&value, &["id", "sameOwner"])?;
             let id = request_id(&value["id"])?;
             let now = now(s).await?;
-            with_db(s, |db| pairing_code(db, &id, now, |_| Ok(())))?
+            with_db(s, |db| {
+                new_code(db, &id, now, value["sameOwner"] == true, |_| Ok(()))
+            })?
+        }
+        "/api/machines" if auth.is_some() && value["sameOwner"] == true => return Err(invalid()),
+        "/api/machines" if value.get("environmentId").is_some() => {
+            fields(&value, &["id", "code", "environmentId", "sameOwner"])?;
+            if value["sameOwner"] != true {
+                return Err(invalid());
+            }
+            let id = request_id(&value["id"])?;
+            let peer = request_id(&value["environmentId"])?;
+            let code = super::checked_code(&value["code"], true)?;
+            super::owner::upgrade(s, &id, &peer, &code).await?
         }
         "/api/machines" => add(s, &value).await?,
+        "/api/pairing/redeem" if value.get("upgrade").is_some() => {
+            super::owner::accept(s, &value, auth.as_deref()).await?
+        }
         "/api/pairing/redeem" => redeem(s, &value, route, requested).await?,
         "/api/machines/reciprocal" => reciprocal(s, &value, auth.as_deref(), route).await?,
         "/api/machines/remove" => unpair(s, &value).await?,

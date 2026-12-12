@@ -95,14 +95,15 @@ fn call_row(call: Call) -> impl IntoView {
 }
 
 pub fn panel() -> impl IntoView {
+    let path = crate::settings::endpoint("/api/usage");
     let cursors = RwSignal::new(Vec::<u64>::new());
     let calls = RwSignal::new(true);
     let query = Query::<Report>::new(
         move || {
             cursors.with(|values| {
                 values.last().map_or_else(
-                    || "/api/usage".into(),
-                    |id| format!("/api/usage?before={id}"),
+                    || path.get_value(),
+                    |id| format!("{}?before={id}", path.get_value()),
                 )
             })
         },

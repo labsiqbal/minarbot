@@ -10,6 +10,7 @@ use super::{
 pub fn shell(config: ConversationConfig) -> impl IntoView {
     provide_context(crate::machine_scope::MachineScope(config.machine.clone()));
     let chat = Chat::new(config.clone());
+    let (has_earlier, earlier_messages) = remote::earlier(chat);
     let memory_open = RwSignal::new(false);
     let summary_open = RwSignal::new(false);
     let memory_path = StoredValue::new(if config.channel {
@@ -325,12 +326,13 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                             }>"Newer messages"</button>
                         </div>
                         {history::fork(chat)}
+                        {earlier_messages}
                         <p class="empty-chat__sub" role="status" hidden=move || chat.turns.with(Option::is_some)>"Loading conversation..."</p>
                         <p class="chat-notice is-error" role="alert" hidden=move || chat.read_error.with(String::is_empty)>{chat.read_error}" History will be retried."</p>
                         <p class="empty-chat__sub" role="status" hidden=move || chat.before().is_none() || chat.turns.with(|rows| rows.as_ref().is_none_or(|rows| !rows.is_empty()))>
                             "Start of history reached. Select Newer messages to return."
                         </p>
-                        <div class="empty-chat" hidden=move || chat.before().is_some() || chat.turns.with(|rows| rows.as_ref().is_none_or(|rows| !rows.is_empty())) || chat.config.with_value(|config| config.thread.as_ref().is_some_and(|thread| thread.fork.is_some()))>
+                        <div class="empty-chat" hidden=move || has_earlier.get() || chat.before().is_some() || chat.turns.with(|rows| rows.as_ref().is_none_or(|rows| !rows.is_empty())) || chat.config.with_value(|config| config.thread.as_ref().is_some_and(|thread| thread.fork.is_some()))>
                             {avatar(config.agent.clone(), &config.name, config.channel, 64)}
                             <div class="empty-chat__title">{empty_name}</div>
                             {subtitle.map(|role| view! { <div class="empty-chat__sub">{role}</div> })}
@@ -388,7 +390,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                     chat.optimistic.with(|pending| latest.extend(pending.iter().cloned()));
                     latest
                 }))}
-                {guide.map(|agent| guide::connection(agent, chat.guide_connection, move |agent| {
+                {guide.filter(|_| chat.machine().is_none()).map(|agent| guide::connection(agent, chat.guide_connection, move |agent| {
                     chat.guide_ready.try_set(Some(agent.runnable));
                     request_animation_frame(move || history::focus_element(".composer__input"));
                 }))}

@@ -193,9 +193,15 @@ pub fn panel() -> impl IntoView {
 }
 
 pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
-    let providers = query::<Envelope>(|| PATH.into());
+    let path = crate::settings::endpoint(PATH);
+    let providers = query::<Envelope>(move || path.get_value());
     // Agent CLIs installed here that have no instance yet.
-    let detected = query::<Envelope>(|| format!("{PATH}/detected"));
+    let installed = if crate::settings::remote() {
+        "On the selected machine"
+    } else {
+        "On this machine"
+    };
+    let detected = query::<Envelope>(move || format!("{}/detected", path.get_value()));
     let reload = UiAction::new(move |()| {
         providers.reload.run(());
         detected.reload.run(());
@@ -260,7 +266,11 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
         error.set(String::new());
         let body = json!({"instanceId":provider.id,"kind":provider.kind,"displayName":provider.display_name,"enabled":true});
         spawn_local(async move {
-            match api::command::<Instance>(PATH, body).await {
+            let result = api::command::<Instance>(&path.get_value(), body).await;
+            if adding_detected.is_disposed() {
+                return;
+            }
+            match result {
                 Ok(created) => {
                     saved.set(String::new());
                     selected.set(Some(created.id));
@@ -322,14 +332,18 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                                 let reload = providers.reload;
                                                 let error = error;
                                                 let id = toggle_provider.id.clone();
-                                                spawn_local(async move { if let Err(message) = api::command::<Value>(&format!("{PATH}/{id}/update"), body).await { error.set(message); } reload.run(()); });
+                                                let url = format!("{}/{id}/update", path.get_value());
+                                                spawn_local(async move {
+                                                    if let Err(message) = api::command::<Value>(&url, body).await { error.try_set(message); }
+                                                    reload.try_run(());
+                                                });
                                             }) />
                                     </div>
                                 }
                             } />
                         <Show when=move || detected.data.with(|data| data.as_ref().is_some_and(|data| !data.providers.is_empty()))>
-                            <div class="provider-instances-group" role="group" aria-label="On this machine">
-                                <h3>"On this machine"</h3>
+                            <div class="provider-instances-group" role="group" aria-label=installed>
+                                <h3>{installed}</h3>
                                 <For each=move || detected.data.with(|data| data.clone().unwrap_or_default().providers)
                                     key=|provider| (provider.id.clone(), status_line(provider))
                                     children=move |provider| {
@@ -388,6 +402,7 @@ fn detail(
     saved: RwSignal<String>,
     open_sign_in: Callback<Target>,
 ) -> AnyView {
+    let path = crate::settings::endpoint(PATH);
     let name = RwSignal::new(provider.display_name.clone());
     let binary = RwSignal::new(provider.binary_path.clone());
     let home = RwSignal::new(provider.home_path.clone());
@@ -451,7 +466,15 @@ fn detail(
         let error = error;
         let request_id = save_id.clone();
         spawn_local(async move {
-            match api::command::<Instance>(&format!("{PATH}/{request_id}/update"), body).await {
+            let result = api::command::<Instance>(
+                &format!("{}/{request_id}/update", path.get_value()),
+                body,
+            )
+            .await;
+            if busy.is_disposed() {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     saved.set("Saved".into());
                     reload.run(());
@@ -474,9 +497,14 @@ fn detail(
         let reload = reload;
         let error = error;
         spawn_local(async move {
-            let result =
-                api::command::<Value>(&format!("{PATH}/{id}/refresh"), json!({"instanceId":id}))
-                    .await;
+            let result = api::command::<Value>(
+                &format!("{}/{id}/refresh", path.get_value()),
+                json!({"instanceId":id}),
+            )
+            .await;
+            if busy.is_disposed() {
+                return;
+            }
             if let Err(message) = result {
                 error.set(message);
             } else {
@@ -494,12 +522,15 @@ fn detail(
         confirm_open.set(false);
         spawn_local(async move {
             let request_id = id;
-            match api::command::<Value>(
-                &format!("{PATH}/{request_id}/delete"),
+            let result = api::command::<Value>(
+                &format!("{}/{request_id}/delete", path.get_value()),
                 json!({"instanceId":request_id,"revision":provider_revision}),
             )
-            .await
-            {
+            .await;
+            if busy.is_disposed() {
+                return;
+            }
+            match result {
                 Ok(_) => reload.run(()),
                 Err(message) => error.set(message),
             }

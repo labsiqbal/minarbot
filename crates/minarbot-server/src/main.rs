@@ -127,9 +127,17 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
         security_headers(&mut response);
         return response;
     }
+    let roster_changed = computer::machines::roster_change(request.method(), request.uri().path());
+    let source = request.extensions().get::<computer::Forwarded>().cloned();
     let mut response = local(&state, request)
         .await
         .unwrap_or_else(|error| local_error(error.status, &error.message));
+    if roster_changed && response.status().is_success() {
+        computer::machines::roster_changed(
+            &state,
+            source.as_ref().map(computer::Forwarded::token_id),
+        );
+    }
     let cache = response.headers().get(header::CACHE_CONTROL).cloned();
     security_headers(&mut response);
     if let Some(cache) = cache {
@@ -192,7 +200,11 @@ async fn local(state: &AppState, request: Request) -> Result<Response, Failure> 
             ));
         }
         return match scope {
-            Some(scope) => state.events.response(scope, &state.database),
+            Some(scope) => state.events.response(
+                scope,
+                state,
+                request.extensions().get::<computer::Forwarded>().cloned(),
+            ),
             None if path == "/api/automation-calendar/stream" => Ok(state.events.calendar()),
             None => Ok(state.events.sidebar(&state.database)),
         };

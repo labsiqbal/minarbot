@@ -2,8 +2,11 @@
 .general-time-zone .connection-select { width: 18rem; max-width: 100%; }
 
 @media (max-width: 767px) {
-  .general-time-zone-row { flex-wrap: wrap; }
-  .general-time-zone-row .k-row__main { flex-basis: 100%; }
+  .app-settings__page--preferences .k-row.general-time-zone-row { flex-direction: column; align-items: stretch; }
+  .app-settings__page--preferences .general-time-zone-row .k-row__main { flex-basis: auto; }
+  .app-settings__page--preferences .general-time-zone-row .general-time-zone,
+  .general-time-zone .connection-select { width: 100%; }
+  .general-time-zone select.k-input { min-height: 44px; text-overflow: ellipsis; }
 }
 
 .voice-settings .k-field > .connection-select { width: 100%; }

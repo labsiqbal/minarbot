@@ -73,6 +73,7 @@ fn vault_revision(db: &Connection, entry: &str) -> Result<i64> {
 }
 
 pub fn plan(state: &AppState, db: &Connection, name: &str, args: &Value) -> Result<Value> {
+    let default_port = u64::from(state.config.channel.default_port());
     let (target, settings) = match name {
         "add_guide_machine" => {
             let origin = machines::machine_origin(string(args, "origin"))?;
@@ -91,7 +92,7 @@ pub fn plan(state: &AppState, db: &Connection, name: &str, args: &Value) -> Resu
             let fingerprint = args["fingerprint"].as_str();
             (
                 json!({"destination":destination,"fingerprint":fingerprint}),
-                json!({"servicePort":args["servicePort"].as_u64().unwrap_or(4317)}),
+                json!({"servicePort":args["servicePort"].as_u64().unwrap_or(default_port)}),
             )
         }
         "install_guide_vps" => {
@@ -115,7 +116,7 @@ pub fn plan(state: &AppState, db: &Connection, name: &str, args: &Value) -> Resu
             let origin = https_origin(string(args, "origin"))?;
             let source = https_origin(&machines::public_origin(state))?;
             let port = args["port"].as_u64().unwrap_or(22);
-            let service_port = args["servicePort"].as_u64().unwrap_or(4317);
+            let service_port = args["servicePort"].as_u64().unwrap_or(default_port);
             let revision = vault_revision(db, entry)?;
             (
                 json!({"host":host,"user":user,"port":port,"origin":origin}),
@@ -500,8 +501,9 @@ async fn install_vps(
         .as_u64()
         .ok_or_else(Failure::storage)?;
     let source = string(settings, "source");
+    let channel = state.config.channel.as_str();
     let remote = format!(
-        "sh -c {} guide {} {} {} {}",
+        "sh -c {} guide {} {} {} {} {channel}",
         quote(include_str!("guide_vps.sh")),
         quote(id),
         quote(source),
@@ -525,7 +527,7 @@ async fn install_vps(
         });
         if online && retired {
             let finalize = format!(
-                "sh -c {} guide {} commit",
+                "sh -c {} guide {} {channel} commit",
                 quote(include_str!("guide_vps_cleanup.sh")),
                 quote(id)
             );
@@ -536,7 +538,7 @@ async fn install_vps(
     }
 
     let rollback = format!(
-        "sh -c {} guide {} rollback",
+        "sh -c {} guide {} {channel} rollback",
         quote(include_str!("guide_vps_cleanup.sh")),
         quote(id)
     );

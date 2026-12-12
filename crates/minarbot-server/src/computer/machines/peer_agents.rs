@@ -44,10 +44,26 @@ pub(super) async fn peer_agents(
     report_providers: bool,
     probe: bool,
     extended: bool,
+    access_changed: bool,
 ) -> Result<Value> {
     let auth = authorize(s, header).await?;
     if with_db(s,|db|one(db,"SELECT 1 FROM paired_machines WHERE local_token_id=? UNION ALL SELECT 1 FROM peer_pairing_pending WHERE token_id=? AND expires>?",params![text(&auth,"id"),text(&auth,"id"),s.config.now()]))?.is_none(){return Err(error(401,"Unauthorized peer request."));}
     if probe {
+        if access_changed {
+            // A notification contains no grant. Verify the current roster
+            // using our own credentials for this paired machine.
+            let paired = with_db(s, |db| {
+                one(
+                    db,
+                    "SELECT * FROM paired_machines WHERE local_token_id=? AND state='paired'",
+                    [text(&auth, "id")],
+                )
+            })?;
+            if let Some(paired) = paired {
+                let client = peer_client()?;
+                super::health::check_machine(s, &paired, &client, RemoteRequest::Standard).await?;
+            }
+        }
         return Ok(json!({"reachable":true}));
     }
     // Read provider metadata before opening the roster connection. Calling the
@@ -210,7 +226,7 @@ pub(super) async fn create_peer_agent(
     header: Option<&str>,
 ) -> Result<(u16, Value)> {
     let auth = authorize(s, header).await?;
-    tx(s, |db| {
+    let created = tx(s, |db| {
         require_agent_setup(db, text(&auth, "id"))?;
         validate_agent_create(agent)?;
         no_secrets(agent, &[text(&auth, "token")])?;
@@ -224,7 +240,9 @@ pub(super) async fn create_peer_agent(
         let summary = agent_summary(summary, false);
         no_secrets(&summary, &[text(&auth, "token")])?;
         Ok((status, summary))
-    })
+    })?;
+    super::roster_changed(s, Some(text(&auth, "id")));
+    Ok(created)
 }
 
 pub(super) async fn peer_agent_models(

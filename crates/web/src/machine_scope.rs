@@ -40,6 +40,26 @@ pub fn page_on(machine: Option<&str>, path: &str) -> String {
     }
 }
 
+/// Chief of Staff handles always resolve locally. A remote link must keep
+/// both IDs even when the two machines use the same built-in agent ID.
+pub fn agent_on(machine: Option<&str>, id: &str, name: &str) -> String {
+    if machine.is_some() {
+        page_on(machine, &format!("/agents/{id}"))
+    } else {
+        crate::workspace_route::agent_path(id, Some(name))
+    }
+}
+
+pub fn access_settings(machine: &str) -> String {
+    access_settings_from(machine, &crate::router::current())
+}
+
+pub fn access_settings_from(machine: &str, from: &str) -> String {
+    let url = crate::settings::section_url("/settings/machines", from);
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}machine={machine}")
+}
+
 /// [`api_on`] for the current view.
 pub fn api(path: &str) -> String {
     api_on(current().as_deref(), path)

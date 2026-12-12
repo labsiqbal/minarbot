@@ -47,6 +47,8 @@
 .machine-group__count { min-width: 1.2em; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; color: var(--color-text-tertiary); }
 .machine-group__content { padding: 0 0 8px; }
 .machine-group__note { margin: 2px 10px 8px; color: var(--color-text-tertiary); font-size: 12px; line-height: 18px; }
+.machine-group__access { display: block; overflow-wrap: anywhere; text-underline-offset: 3px; }
+.machine-group__access:hover, .machine-group__access:focus-visible { color: var(--color-text-primary); }
 .bot-row__time { flex-shrink: 0; align-self: flex-start; padding-top: 1px; color: var(--color-text-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .needs-you-badge { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .sidebar-agent:is(:hover, :has(:focus-visible), :has(> .agent-actions[data-state="open"])) > .bot-row > .needs-you-badge { margin-right: 28px; }
@@ -57,6 +59,7 @@
 .provider-status { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; padding-left: 8px; font-size: 13px; line-height: 18px; color: var(--color-text-secondary); }
 .provider-status i { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--color-warn); }
 .provider-status i.is-on { background: var(--color-success); }
+.provider-status i.is-remote { background: var(--color-text-tertiary); }
 
 /* ---------- chat ---------- */
 .chat-row { display: flex; flex: 1 1 0; min-width: 0; height: 100%; }

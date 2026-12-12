@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs,
+    os::unix::fs::DirBuilderExt,
     path::PathBuf,
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
@@ -386,7 +387,21 @@ pub(super) async fn sign_in(state: &AppState, id: &str) -> Result<Response> {
         environment.insert(variable.into(), string(&row, "home_path").to_owned());
     }
     let working_directory = if !string(&row, "home_path").is_empty() {
-        PathBuf::from(string(&row, "home_path"))
+        let home = PathBuf::from(string(&row, "home_path"));
+        // The CLI starts in this folder and writes its credentials there.
+        // Only create folders for an explicit sign-in, never a status check.
+        if !home.is_absolute() {
+            return Err(error(
+                400,
+                "Use an absolute path for the provider home folder.",
+            ));
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&home)
+            .map_err(|_| error(400, "Minarbot couldn't open or create the provider home folder. Check the path and folder permissions on this machine."))?;
+        home
     } else {
         crate::data::logins::device_process_environment(kind, harness::path(state))
             .map(|(directory, _)| directory)

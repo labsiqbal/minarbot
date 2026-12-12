@@ -62,14 +62,18 @@ pub(crate) fn phone_tabs() -> impl IntoView {
         Some(DeviceFilter::Remote(machine)) => format!("/machines/{machine}/agents"),
         _ => "/agents".to_owned(),
     };
+    let machines = use_context::<ReadSignal<Option<Result<Machines, String>>>>();
     let settings_href = move || {
-        let from = router.map_or_else(crate::router::current, |router| {
-            router.with_url(|url| match RouteKind::parse(url) {
-                Some(RouteKind::Settings(_)) => crate::router::settings_return(url),
-                _ => url.clone(),
-            })
-        });
-        settings::section_url("/settings", &from)
+        let location = router.map_or_else(crate::router::current, crate::router::Router::url);
+        if matches!(RouteKind::parse(&location), Some(RouteKind::Settings(_))) {
+            settings::target_url(
+                "/settings",
+                &crate::router::settings_return(&location),
+                &settings::target(&location),
+            )
+        } else {
+            settings::workspace_url("/settings", &location, machines)
+        }
     };
     let tab = |name: &'static str, icon: String| {
         view! {

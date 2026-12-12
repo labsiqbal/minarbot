@@ -168,7 +168,7 @@ async fn issue_digest(
         )?;
     }
     tx.commit()?;
-    Ok(json!({"source":source,"expiresAt":now+1800000}))
+    Ok(json!({"source":source,"expiresAt":now+1800000,"channel":state.config.channel}))
 }
 
 pub(crate) fn retire(state: &AppState, id: &str) -> Result<()> {

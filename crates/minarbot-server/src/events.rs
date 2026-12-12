@@ -79,12 +79,21 @@ fn snapshots(db: &Database, scope: &Scope) -> Result<Vec<(String, String)>, Fail
 pub struct Hub {
     shutdown: watch::Sender<bool>,
     changes: broadcast::Sender<String>,
+    machines: watch::Sender<()>,
 }
 impl Hub {
     pub fn new() -> Self {
         let (shutdown, _) = watch::channel(false);
         let (changes, _) = broadcast::channel(256);
-        Self { shutdown, changes }
+        let (machines, _) = watch::channel(());
+        Self {
+            shutdown,
+            changes,
+            machines,
+        }
+    }
+    pub fn machines_changed(&self) {
+        self.machines.send_replace(());
     }
     pub fn watch(&self, db: &rusqlite::Connection) {
         let hub = self.clone();
@@ -144,6 +153,7 @@ impl Hub {
     }
     pub fn sidebar(&self, db: &Arc<crate::db::Shared>) -> Response {
         let mut changes = self.changes.subscribe();
+        let mut machines = self.machines.subscribe();
         let mut shutdown = self.shutdown.subscribe();
         let db = db.clone();
         let stream = async_stream::stream! {
@@ -162,6 +172,10 @@ impl Hub {
                 }
                 refresh = tokio::select! {
                     _ = shutdown.changed() => break,
+                    _ = machines.changed() => {
+                        yield Ok("event: machines\ndata: changed\n\n".to_owned());
+                        false
+                    }
                     _ = heartbeat.tick() => {
                         yield Ok(": keepalive\n\n".to_owned());
                         false
@@ -180,7 +194,14 @@ impl Hub {
         };
         stream_response(Body::from_stream(stream))
     }
-    pub fn response(&self, scope: Scope, db: &Arc<crate::db::Shared>) -> Result<Response, Failure> {
+    pub fn response(
+        &self,
+        scope: Scope,
+        state: &crate::AppState,
+        forwarded: Option<crate::computer::Forwarded>,
+    ) -> Result<Response, Failure> {
+        let db = &state.database;
+        let config = state.config.clone();
         {
             let guard = db.lock().map_err(|_| Failure::storage())?;
             if !exists(&guard, &scope)? {
@@ -203,10 +224,17 @@ impl Hub {
                     _ = shutdown.changed() => break,
                     _ = heartbeat.tick() => yield Ok::<_, Infallible>(": keepalive\n\n".to_owned()),
                     event = async { if initial { initial = false; None } else { changes.recv().await.ok() } } => {
-                        let result = db.lock().map_err(|_| Failure::storage()).and_then(|db| if exists(&db, &scope)? { snapshots(&db, &scope).map(Some) } else { Ok(None) });
-                        let current = match result { Ok(Some(frames)) => frames, _ => break };
                         let mut events=event.into_iter().collect::<Vec<_>>();
                         while let Ok(event)=changes.try_recv() {events.push(event);}
+                        let result = db.lock().map_err(|_| Failure::storage()).and_then(|db| {
+                            if let Some(grant) = &forwarded {
+                                if !grant.active(&db.connection, config.now())? {
+                                    return Ok(None);
+                                }
+                            }
+                            if exists(&db, &scope)? { snapshots(&db, &scope).map(Some) } else { Ok(None) }
+                        });
+                        let current = match result { Ok(Some(frames)) => frames, _ => break };
                         let mut frames=Vec::new();
                         for event in events {
                             if let Ok(turn)=serde_json::from_str::<serde_json::Value>(&event) {

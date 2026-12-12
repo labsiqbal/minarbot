@@ -43,6 +43,7 @@ type Validator = Box<dyn Fn(&Command) -> bool + Send + Sync>;
 pub struct Journal {
     key: StoredValue<String>,
     project: Option<StoredValue<String>>,
+    editable_on_rejection: bool,
     limit: usize,
     validate: StoredValue<Validator>,
     pub pending: RwSignal<Option<Command>>,
@@ -84,6 +85,7 @@ impl Journal {
         Self {
             key: StoredValue::new(key),
             project: None,
+            editable_on_rejection: false,
             limit,
             validate: StoredValue::new(Box::new(validate)),
             pending: RwSignal::new(restored.ok().flatten()),
@@ -92,6 +94,13 @@ impl Journal {
             error: RwSignal::new(String::new()),
         }
     }
+    /// Only for forms where HTTP 400 means the server rejected the edit.
+    /// An uncertain earlier attempt still needs its original recovery record.
+    pub fn editable_on_rejection(mut self) -> Self {
+        self.editable_on_rejection = true;
+        self
+    }
+
     // Journals keep the unscoped React command path for rollback.
     pub fn for_project(mut self, project: Option<StoredValue<String>>) -> Self {
         self.project = project;
@@ -171,6 +180,7 @@ impl Journal {
                 return;
             }
         };
+        let editable = self.editable_on_rejection && self.pending.with_untracked(Option::is_none);
         self.busy.set(true);
         self.pending.set(Some(command.clone()));
         self.error.set(String::new());
@@ -181,17 +191,17 @@ impl Journal {
             if let Some((field, key)) = &secret {
                 body[*field] = Value::String(key.clone());
             }
-            let result = api::post::<Value>(&path, &body).await;
-            let settled = result.and_then(|value| {
-                if storage.get_item(&storage_key).ok().flatten().as_deref() == Some(&raw) {
-                    storage
-                        .remove_item(&storage_key)
-                        .map_err(|_| "Browser recovery data could not be removed.")?;
+            let result = api::post_status::<Value>(&path, &body).await;
+            let complete = result.is_ok() || (editable && matches!(result, Err((400, _))));
+            let mut settled = result.map_err(|(_, message)| message);
+            if complete {
+                if storage.get_item(&storage_key).ok().flatten().as_deref() == Some(&raw)
+                    && storage.remove_item(&storage_key).is_err()
+                {
+                    settled = Err("Browser recovery data could not be removed.".into());
+                } else {
+                    let _ = self.pending.try_set(None);
                 }
-                Ok(value)
-            });
-            if settled.is_ok() {
-                let _ = self.pending.try_set(None);
             }
             if self.busy.try_set(false).is_some() {
                 finish(None);
@@ -202,7 +212,7 @@ impl Journal {
                     finish(Some(result));
                 }
                 Err(message) => {
-                    self.error.set(redact(
+                    self.error.try_set(redact(
                         message,
                         secret.as_ref().map_or("", |(_, value)| value.as_str()),
                     ));

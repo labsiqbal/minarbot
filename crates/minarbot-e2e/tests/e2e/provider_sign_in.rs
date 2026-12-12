@@ -193,7 +193,7 @@ fn message(body: &Value) -> String {
 async fn codex_sign_in_returns_the_device_link_and_code_and_signs_the_home_in() -> Result<()> {
     let root = TestRoot::new()?;
     let app = root.start(ServerConfig::new()).await?;
-    let home = root.dir("codex-home")?;
+    let home = root.path().join("profiles/codex-home");
     let created = instance(&app, "codex-device", Fake::Codex, &home).await?;
     ensure!(
         created["auth"]["status"] == "unauthenticated",
@@ -226,6 +226,35 @@ async fn codex_sign_in_returns_the_device_link_and_code_and_signs_the_home_in() 
         home.join("auth.json").is_file(),
         "auth.json not in the instance home"
     );
+    ensure!(
+        home.metadata()?.permissions().mode() & 0o077 == 0,
+        "new provider home is accessible to other users"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sign_in_explains_an_unusable_provider_home() -> Result<()> {
+    let root = TestRoot::new()?;
+    let app = root.start(ServerConfig::new()).await?;
+    let file = root.path().join("profile.txt");
+    std::fs::write(&file, "existing file")?;
+    instance(&app, "blocked", Fake::Codex, &file).await?;
+    let response = app
+        .post_expect(
+            "/api/provider-instances/blocked/sign-in",
+            json!({"id": new_id(), "instanceId": "blocked"}),
+            400,
+        )
+        .await?;
+    ensure!(
+        message(&response).contains("folder"),
+        "no guidance: {response}"
+    );
+    ensure!(
+        std::fs::read_to_string(file)? == "existing file",
+        "file changed"
+    );
     Ok(())
 }
 
@@ -233,7 +262,7 @@ async fn codex_sign_in_returns_the_device_link_and_code_and_signs_the_home_in() 
 async fn claude_sign_in_takes_the_pasted_code_and_reports_a_rejected_one() -> Result<()> {
     let root = TestRoot::new()?;
     let app = root.start(ServerConfig::new()).await?;
-    let home = root.dir("claude-home")?;
+    let home = root.path().join("profiles/claude-home");
     instance(&app, "claude-paste", Fake::Claude, &home).await?;
     let start = || {
         app.post_expect(

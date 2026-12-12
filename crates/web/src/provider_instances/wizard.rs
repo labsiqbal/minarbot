@@ -42,10 +42,12 @@ pub(crate) fn AddProvider(
     saved: impl Fn(String) + Copy + Send + 'static,
     sign_in: Callback<Target>,
 ) -> impl IntoView {
-    let existing = query::<Envelope>(|| PATH.into());
+    let path = crate::settings::endpoint(PATH);
+    let environment = crate::settings::endpoint("/api/environment");
+    let existing = query::<Envelope>(move || path.get_value());
     // Shown inside the modal: the page behind it sits under the backdrop.
     let error = RwSignal::new(String::new());
-    let machine = query::<MachineEnvironment>(|| "/api/environment".into());
+    let machine = query::<MachineEnvironment>(move || environment.get_value());
     let step = RwSignal::new(0u8);
     let kind = RwSignal::new("codex".to_owned());
     let name = RwSignal::new(String::new());
@@ -146,8 +148,11 @@ pub(crate) fn AddProvider(
         busy.set(true);
         error.set(String::new());
         spawn_local(async move {
-            let result = api::command::<Instance>(PATH, body).await;
-            let _ = busy.try_set(false);
+            let result = api::command::<Instance>(&path.get_value(), body).await;
+            if busy.is_disposed() {
+                return;
+            }
+            busy.set(false);
             match result {
                 Ok(_) if signing_in => {
                     reload.run(());

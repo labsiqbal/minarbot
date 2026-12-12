@@ -132,11 +132,12 @@ struct ConversationSettings {
 }
 
 fn conversations(error_icon: String) -> impl IntoView {
+    let path = crate::settings::endpoint(CHATS);
     let archive = RwSignal::new(None);
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     leptos::task::spawn_local(async move {
-        match api::read::<ConversationSettings>(CHATS).await {
+        match api::read::<ConversationSettings>(&path.get_value()).await {
             Ok(settings) => {
                 archive.try_set(Some(settings.auto_archive));
             }
@@ -151,8 +152,11 @@ fn conversations(error_icon: String) -> impl IntoView {
         busy.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::command::<ConversationSettings>(CHATS, json!({ "autoArchive": checked }))
-                .await
+            match api::command::<ConversationSettings>(
+                &path.get_value(),
+                json!({ "autoArchive": checked }),
+            )
+            .await
             {
                 Ok(settings) => {
                     archive.try_set(Some(settings.auto_archive));
@@ -187,6 +191,7 @@ fn conversations(error_icon: String) -> impl IntoView {
 
 fn time_zone(error_icon: String) -> impl IntoView {
     use crate::time_zone::{Settings, ZoneSelect, PATH};
+    let path = crate::settings::endpoint(PATH);
     let settings = RwSignal::new(None::<Settings>);
     let value = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -202,7 +207,7 @@ fn time_zone(error_icon: String) -> impl IntoView {
     };
     leptos::task::spawn_local(async move {
         load(
-            api::read::<Settings>(PATH).await,
+            api::read::<Settings>(&path.get_value()).await,
             "Time zone could not load. Reopen General to retry.",
         );
     });
@@ -212,7 +217,7 @@ fn time_zone(error_icon: String) -> impl IntoView {
         leptos::task::spawn_local(async move {
             let zone = (!zone.is_empty()).then_some(zone);
             load(
-                api::command::<Settings>(PATH, json!({ "zone": zone })).await,
+                api::command::<Settings>(&path.get_value(), json!({ "zone": zone })).await,
                 "Time zone could not be saved. Reopen General to check the current value.",
             );
             busy.try_set(false);
@@ -253,14 +258,15 @@ fn time_zone(error_icon: String) -> impl IntoView {
 }
 
 pub fn panel(error_icon: String) -> impl IntoView {
+    let local = !crate::settings::remote();
     view! {
         <div class="k-page bs-root">
             <header class="k-page-head"><div class="k-page-head__text"><h1 tabindex="-1">"General"</h1></div></header>
-            {notifications(error_icon.clone())}
+            {local.then(|| notifications(error_icon.clone()))}
             {time_zone(error_icon.clone())}
-            {crate::voice::settings()}
+            {local.then(crate::voice::settings)}
             {conversations(error_icon)}
-            {crate::projects::management::archived_projects_section()}
+            {local.then(crate::projects::management::archived_projects_section)}
         </div>
     }
 }

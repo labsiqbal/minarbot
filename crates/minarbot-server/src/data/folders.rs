@@ -29,7 +29,7 @@ pub fn validate(state: &AppState, value: &Value, browse: bool, existing: bool) -
                 && s.starts_with('/')
                 && !s.chars().any(|c| c < ' ' || c == '\u{7f}' || c == '\\')
         })
-        .ok_or_else(|| error(400, "Use a normalized absolute folder path."))?;
+        .ok_or_else(|| error(400, "Enter the full folder path, starting with /."))?;
     let path = PathBuf::from(s);
     let normalized = path.components().collect::<PathBuf>();
     if normalized != path
@@ -38,7 +38,10 @@ pub fn validate(state: &AppState, value: &Value, browse: bool, existing: bool) -
             .components()
             .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
     {
-        return Err(error(400, "Use a normalized absolute folder path."));
+        return Err(error(
+            400,
+            "Enter the full folder path without dot segments or repeated slashes.",
+        ));
     }
     let home = home()?;
     let data = state
@@ -73,7 +76,10 @@ pub fn validate(state: &AppState, value: &Value, browse: bool, existing: bool) -
             .iter()
             .any(|p| contains(p, &path) || !browse && contains(&path, p))
     {
-        return Err(error(400,"Folder must stay inside Owner home and outside system, credential, and Minarbot data folders."));
+        return Err(error(
+            400,
+            "Choose a folder inside your home directory, away from credentials and Minarbot data.",
+        ));
     }
     if existing {
         open_directory(&path)

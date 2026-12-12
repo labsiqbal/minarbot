@@ -48,6 +48,7 @@ pub(crate) struct Target {
 
 #[component]
 pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> impl IntoView {
+    let providers = crate::settings::endpoint(PATH);
     let code_label = if target.kind == "antigravity" {
         "Paste the authorization code or full URL"
     } else {
@@ -67,7 +68,7 @@ pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> im
         attempt.update(|value| *value += 1);
         let request = attempt.get_untracked();
         spawn_local(async move {
-            let path = format!("{PATH}/{}/sign-in", id.get_value());
+            let path = format!("{}/{}/sign-in", providers.get_value(), id.get_value());
             let result =
                 api::command::<Started>(&path, json!({"instanceId": id.get_value()})).await;
             if attempt.try_get_untracked() != Some(request) {
@@ -90,12 +91,14 @@ pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> im
                 return;
             }
             checking.set_value(true);
+            let key = id.get_value();
+            let path = providers.get_value();
             spawn_local(async move {
-                if let Ok(list) = api::read::<Listed>(PATH).await {
+                if let Ok(list) = api::read::<Listed>(&path).await {
                     let done = list
                         .providers
                         .iter()
-                        .any(|row| row.id == id.get_value() && row.auth.status == "authenticated");
+                        .any(|row| row.id == key && row.auth.status == "authenticated");
                     if done && started.try_get_untracked().flatten().is_some() {
                         started.set(None);
                         signed_in.run(());
@@ -117,13 +120,16 @@ pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> im
         busy.set(true);
         error.set(String::new());
         spawn_local(async move {
-            let path = format!("{PATH}/{}/sign-in-code", id.get_value());
+            let path = format!("{}/{}/sign-in-code", providers.get_value(), id.get_value());
             let result = api::command::<serde_json::Value>(
                 &path,
                 json!({"instanceId": id.get_value(), "code": value}),
             )
             .await;
-            let _ = busy.try_set(false);
+            if busy.is_disposed() {
+                return;
+            }
+            busy.set(false);
             match result {
                 Ok(_) => signed_in.run(()),
                 Err(message) => {

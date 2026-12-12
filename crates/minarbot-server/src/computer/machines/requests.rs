@@ -25,7 +25,7 @@ fn refusal(value: &Value) -> Option<(u16, &'static str)> {
         return Some((502, "The other machine asks machines for browser sign-in. Update Minarbot there, then try again."));
     }
     Some(match value["error"].as_str()? {
-        "Pairing request is invalid or expired." => (400, "The other machine refused the pairing code. It may be wrong, expired or already used, or this machine is still paired there. Create a new code on the other machine."),
+        "Pairing request is invalid or expired." => (400, "The other machine refused the pairing code. Check the code on the other machine. If it expired or was already used, show a new one."),
         "Too many pairing attempts. Try again in two minutes." => (429, "The other machine received too many pairing attempts. Try again in two minutes."),
         "Update is being verified. Retry after restart." => (503, "The other machine is finishing an update. Try again in a minute."),
         _ => return None,
@@ -271,6 +271,7 @@ pub(super) enum RemoteRequest {
     Standard,
     Probe,
     RouteProbe,
+    AccessChanged,
     Update(Duration),
 }
 
@@ -288,7 +289,10 @@ async fn remote_with_client(
     client: &reqwest::Client,
 ) -> Result<Value> {
     let track_transport = matches!(mode, RemoteRequest::Update(_));
-    let probe = matches!(mode, RemoteRequest::Probe | RemoteRequest::RouteProbe);
+    let probe = matches!(
+        mode,
+        RemoteRequest::Probe | RemoteRequest::RouteProbe | RemoteRequest::AccessChanged
+    );
     let timeout = match mode {
         RemoteRequest::Update(timeout) => timeout,
         RemoteRequest::RouteProbe => Duration::from_secs(2),
@@ -347,6 +351,9 @@ async fn remote_with_client(
                 .header(super::access::ROSTER_HEADER, "2");
             if probe {
                 req = req.header(PEER_PROBE_HEADER, "1");
+            }
+            if matches!(mode, RemoteRequest::AccessChanged) {
+                req = req.header(super::access::CHANGED_HEADER, "1");
             }
         }
         let mut response = peer_http(s, req).await.map_err(|failure| {

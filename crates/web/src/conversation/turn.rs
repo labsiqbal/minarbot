@@ -121,7 +121,10 @@ pub(super) fn attachment(file: FileRef, base: String) -> impl IntoView {
     view! { <a class="k-link" href=path download=download>{name}</a> }
 }
 
-fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl IntoView {
+pub(super) fn copy_action(
+    text: impl Fn() -> String + 'static,
+    label: &'static str,
+) -> impl IntoView {
     let icon = use_context::<Icons>().unwrap_or_default().copy;
     let feedback = RwSignal::new("");
     let copied = move || feedback.get() == "Copied";
@@ -152,14 +155,14 @@ fn copy_action(text: impl Fn() -> String + 'static, label: &'static str) -> impl
     }
 }
 
-fn feedback_actions(turn_id: String, error: RwSignal<String>) -> impl IntoView {
+fn feedback_actions(chat: Chat, turn_id: String, error: RwSignal<String>) -> impl IntoView {
     let rating: RwSignal<Option<i64>> = RwSignal::new(None);
     let sending = RwSignal::new(false);
     let submit = Callback::new(move |value: i64| {
         if sending.get_untracked() {
             return;
         }
-        let endpoint = format!("/api/turns/{turn_id}/feedback");
+        let endpoint = chat.api(&format!("/api/turns/{turn_id}/feedback"));
         sending.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
@@ -257,7 +260,7 @@ pub(super) fn answer_actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             </button>
             <span class="k-tooltip" role="tooltip">"Inspect run"</span>
             </span>
-            {feedback_actions(feedback_turn, error)}
+            {feedback_actions(chat, feedback_turn, error)}
             <time class="message-time" datetime=finished>{move || message_time(&finished())}</time>
             {move || (!error.with(String::is_empty)).then(|| view! { <span class="message-error" role="alert">{error}</span> })}
         </div>

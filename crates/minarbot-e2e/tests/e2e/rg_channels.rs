@@ -171,3 +171,40 @@ async fn stable_and_nightly_run_side_by_side_with_isolated_state_and_feeds() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn machine_install_commands_follow_the_source_release_channel() -> Result<()> {
+    for (channel, version) in [
+        ("stable", "99.0.0"),
+        ("nightly", "99.0.0-nightly.20261212.1"),
+    ] {
+        let root = TestRoot::new()?;
+        let releases = root.dir("releases")?;
+        let build = release_fixture::publish(
+            &releases,
+            version,
+            "aaaaaaaa11111111111111111111111111111111",
+            "Installed release",
+        )?;
+        release_fixture::select(
+            &releases,
+            "current",
+            build["id"].as_str().ok_or("release id")?,
+        )?;
+        let app = root
+            .start(
+                ServerConfig::new()
+                    .option("channel", channel)
+                    .option("updates", json!({"releasesDir":releases})),
+            )
+            .await?;
+        let token = app
+            .post_expect("/api/install/tokens", json!({"id":new_id()}), 201)
+            .await?;
+        ensure!(
+            token["channel"] == channel,
+            "wrong channel for installation from {channel}"
+        );
+    }
+    Ok(())
+}

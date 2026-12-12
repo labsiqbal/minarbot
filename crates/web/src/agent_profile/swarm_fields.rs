@@ -295,6 +295,7 @@ pub(super) fn model_options_editor(
 
 pub(super) struct ModelSectionProps {
     pub editing: bool,
+    pub builtin: bool,
     pub remote: Signal<bool>,
     pub locked: Signal<bool>,
     pub sandboxed: RwSignal<bool>,
@@ -314,6 +315,7 @@ pub(super) struct ModelSectionProps {
 pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
     let ModelSectionProps {
         editing,
+        builtin,
         remote,
         locked,
         sandboxed,
@@ -444,7 +446,16 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
             <ErrorNotice error=models.error.into() retry=models.reload />
         </div>
         {model_options_editor(model_options_for_selection, model_options, locked, "Model options", "model-option")}
-        {agent_permission_field(model_options, provider_instance, instances, instance_options, locked, clear_error)}
+        {if builtin {
+            view! {
+                <div class="k-field">
+                    <span class="k-field__label">"Permission access"</span>
+                    <p class="k-field__hint">"The Chief of Staff has a read-only workspace. Minarbot denies requests for extra command permissions."</p>
+                </div>
+            }.into_any()
+        } else {
+            agent_permission_field(model_options, provider_instance, instances, instance_options, locked, clear_error).into_any()
+        }}
         <Show when=move || !remote.get()>
             <div class="agent-swarm-section k-stack">
                 <Card>

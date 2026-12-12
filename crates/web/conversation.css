@@ -103,6 +103,10 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .composer__cta--stop svg { fill: currentColor; }
 .conversation-layout .composer__input { height: round(nearest, calc(2lh + 8px), 1px); }
 .remote-conversation .composer__input { min-height: round(up, calc(2lh + 8px), 1px); field-sizing: content; }
+.remote-history { width: 100%; }
+.remote-history summary { cursor: pointer; color: var(--color-text-secondary); font-size: 13px; padding: 6px 0; }
+.remote-history__messages { display: flex; flex-direction: column; gap: 16px; margin-block: 12px; }
+.remote-history > p { margin: 12px 0 0; border-top: 1px solid var(--color-border-secondary); padding-top: 12px; text-align: center; }
 .leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__name svg { color: var(--color-text-secondary); }
 
 .chat-list-menu { position: relative; flex: none; margin-right: 4px; }

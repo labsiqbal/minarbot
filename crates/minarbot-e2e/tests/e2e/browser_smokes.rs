@@ -18,6 +18,8 @@ use minarbot_testkit::{
 const MODELS: [&str; 2] = ["smoke-fast", "smoke-deep"];
 
 mod chat;
+mod machines;
+mod settings;
 
 async fn continue_setup(page: &Browser) -> Result<()> {
     let button = page.find("button", "Continue").await?;
@@ -132,6 +134,9 @@ async fn setup_signs_in_a_detected_provider_and_opens_the_agent_form() -> Result
         .await?;
         page.find("textbox", "Message Alpha").await?;
         page.find("complementary", "Workspace navigation").await?;
+        page.find("link", "Alpha Chief of Staff").await?;
+        page.find("link", "Provider configured").await?;
+        page.gone("link", "Vulp Chief of Staff").await?;
         // Once the Chief of Staff can chat, `/welcome` leads back to the app.
         page.goto(&app.url("/welcome")).await?;
         page.find("textbox", "Message Alpha").await?;
@@ -636,16 +641,7 @@ async fn main_routes_render_without_errors() -> Result<()> {
             same_document(page, name).await?;
         }
         page.click("link", "Settings").await?;
-        let nav = page.find("navigation", "Settings").await?;
-        let sections = page.query("button", None, Some(nav)).await?;
-        ensure!(sections.len() >= 10, "settings sections: {sections:?}");
-        for (_, section) in &sections {
-            let button = page.find_in("button", section, Some(nav)).await?;
-            page.click_element(button).await?;
-            page.find("heading", section).await?;
-            page.expect_clean(section)?;
-            same_document(page, section).await?;
-        }
+        settings::check_sections(page).await?;
         // Settings closes onto the calendar it opened over.
         page.click("button", "Close settings").await?;
         page.gone("navigation", "Settings").await?;
@@ -1014,22 +1010,6 @@ async fn phone_back(page: &Browser) -> Result<bool> {
         == json!(true))
 }
 
-async fn capture_machine_themes(
-    page: &Browser,
-    artifacts: &std::path::Path,
-    name: &str,
-) -> Result<()> {
-    page.call("Emulation.clearDeviceMetricsOverride", json!({}))
-        .await?;
-    for viewport in ["desktop", "phone"] {
-        if viewport == "phone" {
-            page.phone(390, 844).await?;
-        }
-        capture_themes(page, artifacts, &format!("{name}-{viewport}")).await?;
-    }
-    Ok(())
-}
-
 async fn capture_themes(page: &Browser, artifacts: &std::path::Path, name: &str) -> Result<()> {
     for theme in ["dark", "light"] {
         page.evaluate(&format!(
@@ -1040,241 +1020,4 @@ async fn capture_themes(page: &Browser, artifacts: &std::path::Path, name: &str)
             .await?;
     }
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn add_machine_over_ssh_and_see_it_online() -> Result<()> {
-    let slots = minarbot_testkit::server::Servers::reserve(2).await?;
-    let remote_root = TestRoot::new()?;
-    let remote = remote_root.start_in(&slots, ServerConfig::new()).await?;
-    remote
-        .post_expect(
-            "/api/environment",
-            json!({"id":new_id(),"name":"Workshop"}),
-            200,
-        )
-        .await?;
-    let root = TestRoot::new()?;
-    std::fs::write(root.path().join("unknown-key"), "unknown")?;
-    let dist = browser::client_dist()?.to_string_lossy().into_owned();
-    let app = root
-        .start_in(
-            &slots,
-            super::ssh_machines::fixture(&root, &remote)?.option("dist", dist),
-        )
-        .await?;
-    let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
-    browser::smoke("ssh-machine", async |page: &Browser| {
-        page.call(
-            "Emulation.setEmulatedMedia",
-            json!({"features":[{"name":"prefers-reduced-motion","value":"reduce"}]}),
-        )
-        .await?;
-        page.goto(&app.url("/settings/machines")).await?;
-        page.find("heading", "Machines").await?;
-        page.click("button", "Add machine").await?;
-        page.click("menuitem", "Add over SSH").await?;
-        page.find("dialog", "Add over SSH").await?;
-        page.fill("textbox", "SSH address", "fixture-alias").await?;
-        page.key("Enter").await?;
-        page.wait_text("Verify the SSH host fingerprint").await?;
-        capture_machine_themes(page, &artifacts, "ssh-confirm").await?;
-        page.click("button", "Trust and install").await?;
-        page.gone("dialog", "Add over SSH").await?;
-        page.wait_text("Workshop").await?;
-        page.wait_text("Online").await?;
-        page.click("switch", "Tailscale HTTPS").await?;
-        let link = page.find("link", "Open pairing link").await?;
-        ensure!(
-            page.on(link, "function() { return this.href; }").await?
-                == "https://node.fixture.ts.net/pair",
-            "wrong pairing URL"
-        );
-        page.evaluate("document.getElementById('tailscale-pair-code').textContent = '••••••'")
-            .await?;
-        capture_machine_themes(page, &artifacts, "ssh-machine-online").await?;
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn remote_new_agent_requires_setup_and_an_online_machine() -> Result<()> {
-    use crate::pr_support::{first_machine, pair};
-    use minarbot_testkit::{providers::AgentSpec, server::start_pair};
-
-    let root = TestRoot::new()?;
-    let model = catalog_model().await?;
-    let (app, mut remote) = start_pair(
-        &root,
-        ServerConfig::new()
-            .option(
-                "dist",
-                browser::client_dist()?.to_string_lossy().into_owned(),
-            )
-            .option("machines", json!({"healthIntervalMs": 500})),
-        &TestRoot::new()?,
-        ServerConfig::new().executable("claude", fakes::path(Fake::Claude)?),
-    )
-    .await?;
-    seed_instance(&app, &root, &model).await?;
-    let local_agent = AgentSpec::new("Local Agent")
-        .instance("smoke-codex")
-        .create(&app)
-        .await?;
-    let local_id = local_agent["id"].as_str().ok_or("local agent ID missing")?;
-    let local_page = app.url(&format!("/agents/{local_id}"));
-    app.post_expect(
-        "/api/environment",
-        json!({"id":new_id(),"name":"Studio"}),
-        200,
-    )
-    .await?;
-    remote
-        .post_expect(
-            "/api/environment",
-            json!({"id":new_id(),"name":"Workshop"}),
-            200,
-        )
-        .await?;
-    minarbot_testkit::providers::fake_instance(&remote, "workshop-claude", Fake::Claude).await?;
-    let (machine, ..) = pair(&app, &remote).await?;
-    let machine_id = machine["id"].as_str().ok_or("machine ID missing")?;
-    let back = first_machine(&remote).await?;
-    remote
-        .post_expect(
-            "/api/machines/agent-setup",
-            json!({"id":new_id(),"environmentId":back["id"],"allowed":true}),
-            200,
-        )
-        .await?;
-    let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
-        .map(std::path::PathBuf::from)
-        .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
-
-    browser::smoke("remote-new-agent", async |page: &Browser| {
-        page.goto(&local_page).await?;
-        page.click("DisclosureTriangle", "Create new").await?;
-        page.click("button", "New agent").await?;
-        page.find("dialog", "New agent").await?;
-        page.find("combobox", "Machine").await?;
-        let machine_value = format!("document.getElementById('agent-machine').value === {}", json!(machine_id));
-        ensure!(
-            page.evaluate("document.getElementById('agent-machine').value === ''").await? == true,
-            "standard creation did not default to this machine"
-        );
-        until("local machine name", || async {
-            let label = page.evaluate("document.getElementById('agent-machine').options[0].label").await?;
-            Ok((label == "Studio").then_some(()))
-        }).await?;
-        let denied_option = format!(
-            "[...document.getElementById('agent-machine').options].some(option => option.value === {} && option.disabled && option.label === 'Workshop · Agent setup off here')",
-            json!(machine_id)
-        );
-        ensure!(page.evaluate(&denied_option).await? == true, "missing disabled option or reason");
-        page.goto(&app.url("/settings/machines")).await?;
-        page.click("button", "Open Workshop").await?;
-        let detail = page.find("dialog", "Workshop").await?;
-        ensure!(page
-            .query("button", Some("New agent"), Some(detail))
-            .await?
-            .is_empty(), "default denied machine showed New agent");
-        page.click("switch", "Agent setup").await?;
-        page.click_element(page.find_in("button", "New agent", Some(detail)).await?)
-            .await?;
-        page.find("dialog", "New agent").await?;
-        page.find("combobox", "Machine").await?;
-        ensure!(page.evaluate(&machine_value).await? == true, "Settings did not preselect Workshop");
-        let remote_board = app.url(&format!("/machines/{machine_id}/agents"));
-        page.goto(&remote_board).await?;
-        page.click("button", "New agent on Workshop").await?;
-        page.find("combobox", "Machine").await?;
-        ensure!(page.evaluate(&machine_value).await? == true, "machine group did not preselect Workshop");
-        page.click("button", "Cancel").await?;
-        page.goto(&local_page).await?;
-        page.click("DisclosureTriangle", "Create new").await?;
-        page.click("button", "New agent").await?;
-        until("local provider", || async {
-            let ready = page.evaluate("!!document.querySelector('#provider-instance option[value=smoke-codex]')").await?;
-            Ok((ready == true).then_some(()))
-        }).await?;
-        page.select("Provider instance", "Smoke Codex").await?;
-        page.select("Machine", machine_id).await?;
-        ensure!(
-            page.evaluate("document.getElementById('provider-instance').value === '' && document.getElementById('model').value === '' && !document.querySelector('#provider-instance option[value=smoke-codex]')").await? == true,
-            "switching machines retained a local provider or model"
-        );
-        page.fill("textbox", "Name", "Workshop Helper").await?;
-        page.fill("textbox", "Role Optional", "Workshop planner").await?;
-        page.select("Provider instance", "workshop-claude").await?;
-        until("peer model catalog", || async {
-            let ready = page.evaluate(&format!(
-                "[...document.querySelectorAll('#model option')].some(option => option.value === {})",
-                json!(CLAUDE_MODELS[1])
-            )).await?;
-            Ok((ready == true).then_some(()))
-        }).await?;
-        page.select("Model", CLAUDE_MODELS[1]).await?;
-        page.fill("textbox", "Instructions Optional", "Help with workshop tasks.")
-            .await?;
-        page.fill("spinbutton", "Parallel chats", "4").await?;
-        page.fill("spinbutton", "Tool step limit", "50").await?;
-        page.evaluate("document.getElementById('agent-form').closest('.k-dialog__body').scrollTop = 0").await?;
-        capture_themes(page, &artifacts, "remote-new-agent-desktop").await?;
-        page.click("button", "Create agent").await?;
-        page.gone("dialog", "New agent").await?;
-        let peer_agents = remote.get("/api/agents").await?;
-        let created = peer_agents["agents"].as_array().ok_or("peer agent roster missing")?
-            .iter().find(|agent| agent["name"] == "Workshop Helper").ok_or("agent was not created on Workshop")?;
-        let id = created["id"].as_str().ok_or("agent ID missing")?;
-        let path = format!("/machines/{machine_id}/agents/{id}");
-        until("creation navigated to the remote agent", || async {
-            Ok((page.evaluate("location.pathname").await? == path).then_some(()))
-        }).await?;
-        page.goto(&remote_board).await?;
-        page.find("link", "Workshop Helper on Workshop").await?;
-        page.find("button", "New agent on Workshop").await?;
-        ensure!(
-            created["providerInstance"] == "workshop-claude"
-                && created["model"] == CLAUDE_MODELS[1]
-                && created["role"] == "Workshop planner"
-                && created["instructions"] == "Help with workshop tasks."
-                && created["thread_limit"] == 4
-                && created["tool_budget"] == 50,
-            "wrong peer profile: {created}"
-        );
-
-        page.phone(390, 844).await?;
-        page.goto(&app.url("/agents")).await?;
-        page.click("button", "New agent").await?;
-        page.select("Machine", machine_id).await?;
-        ensure!(page.evaluate(&machine_value).await? == true, "phone form did not select Workshop");
-        fits(page, "new agent on phone").await?;
-        capture_themes(page, &artifacts, "remote-new-agent-phone").await?;
-        page.call("Emulation.clearDeviceMetricsOverride", json!({})).await?;
-
-        remote.shutdown().await?;
-        until("paired machine offline", || async {
-            Ok((first_machine(&app).await?["status"] == "offline").then_some(()))
-        })
-        .await?;
-        page.goto(&app.url("/settings/machines")).await?;
-        page.click("button", "Open Workshop").await?;
-        let detail = page.find("dialog", "Workshop").await?;
-        page.find_in("switch", "Agent setup", Some(detail)).await?;
-        ensure!(page
-            .query("button", Some("New agent"), Some(detail))
-            .await?
-            .is_empty(), "offline machine showed New agent");
-        page.goto(&local_page).await?;
-        page.click("DisclosureTriangle", "Create new").await?;
-        page.click("button", "New agent").await?;
-        page.find("combobox", "Machine").await?;
-        let offline_option = denied_option.replace("Agent setup off here", "Offline");
-        ensure!(page.evaluate(&offline_option).await? == true, "missing offline option or reason");
-        Ok(())
-    })
-    .await
 }

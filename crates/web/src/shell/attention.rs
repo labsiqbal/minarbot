@@ -78,6 +78,12 @@ struct Snapshot {
     finished: Vec<Notice>,
 }
 
+pub(super) fn machines_changed() {
+    if let Ok(event) = web_sys::Event::new("minarbot:machines-changed") {
+        let _ = window().dispatch_event(&event);
+    }
+}
+
 pub(super) fn subscribe() -> ReadSignal<Option<Vec<Notice>>> {
     let pending = RwSignal::new(None);
     let Ok(source) = web_sys::EventSource::new("/api/sidebar/stream") else {
@@ -126,11 +132,15 @@ pub(super) fn subscribe() -> ReadSignal<Option<Vec<Notice>>> {
     let error = Closure::<dyn FnMut()>::new(move || {
         pending.try_set(None);
     });
+    let machines = Closure::<dyn FnMut()>::new(machines_changed);
     source.set_onmessage(Some(message.as_ref().unchecked_ref()));
     source.set_onerror(Some(error.as_ref().unchecked_ref()));
-    let handle = StoredValue::new_local((source, message, error));
+    let _ = source.add_event_listener_with_callback("machines", machines.as_ref().unchecked_ref());
+    let handle = StoredValue::new_local((source, message, error, machines));
     on_cleanup(move || {
-        handle.with_value(|(source, _, _)| {
+        handle.with_value(|(source, _, _, machines)| {
+            let _ = source
+                .remove_event_listener_with_callback("machines", machines.as_ref().unchecked_ref());
             source.set_onmessage(None);
             source.set_onerror(None);
             source.close();

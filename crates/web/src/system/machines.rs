@@ -1,15 +1,18 @@
-use super::{api, copy, date, date_time, kit::*, poll, uuid, Query};
+use super::{api, copy, date, date_time, kit::*, poll, Query};
 use crate::{
     agent_profile::{AgentSetup, DialogTarget, Lifecycle},
-    general::Switch,
     shell::RefreshMachines,
 };
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod connections;
 mod discovered;
+mod pairing;
 mod policies;
+
+use connections::{SshDialog, TailscaleAccess};
 
 pub(super) const PATH: &str = "/api/machines";
 pub(super) const ENVIRONMENT: &str = "/api/environment";
@@ -39,9 +42,12 @@ pub(super) struct Machine {
     agent_setup: AgentSetup,
     last_seen: Option<f64>,
     allow_agent_messaging: bool,
+    remote_agent_messaging: Option<bool>,
     allow_agent_access: bool,
     #[serde(default)]
     agent_access: bool,
+    #[serde(default)]
+    same_owner: bool,
     pub allow_updates: bool,
     pub agents: Vec<Agent>,
     provider_accounts: Option<Vec<Account>>,
@@ -64,14 +70,9 @@ pub(super) struct Machines {
 #[serde(rename_all = "camelCase")]
 struct Install {
     source: String,
+    #[serde(default)]
+    channel: String,
     token: String,
-    expires_at: f64,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Pairing {
-    code: String,
     expires_at: f64,
 }
 
@@ -110,8 +111,13 @@ fn countdown(expires_at: f64, now: f64) -> String {
 fn install_command(install: &Install) -> String {
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     format!(
-        "curl -fsSL {} | sh -s -- --source {} --token {}",
+        "curl -fsSL {} | sh -s --{} --source {} --token {}",
         quote(&format!("{}/api/install/script", install.source)),
+        if install.channel == "nightly" {
+            " --channel nightly"
+        } else {
+            ""
+        },
         quote(&install.source),
         quote(&install.token)
     )
@@ -133,9 +139,15 @@ pub fn panel() -> impl IntoView {
     let refresh_machines = use_context::<RefreshMachines>();
     let busy = RwSignal::new(false);
     let query = Query::<Machines>::new(|| PATH.into(), 5000, busy);
+    let changed = window_event_listener(
+        leptos::ev::Custom::<web_sys::Event>::new("minarbot:machines-changed"),
+        move |_| query.retry(),
+    );
+    on_cleanup(move || changed.remove());
     let environment = Query::<Environment>::new(|| ENVIRONMENT.into(), 5000, busy);
     let message = RwSignal::new(String::new());
     let notice = RwSignal::new(String::new());
+    let new_peer = RwSignal::new(None::<String>);
     let active = RwSignal::new(None::<DialogKind>);
     let active_peer = RwSignal::new(String::new());
     let peer = move || {
@@ -150,38 +162,16 @@ pub fn panel() -> impl IntoView {
             })
         })
     };
-    let origin = RwSignal::new(String::new());
+    let target = RwSignal::new(None::<(String, String)>);
+    let upgrade = RwSignal::new(None::<String>);
+    let tailnet = RwSignal::new(None);
     let ssh_address = RwSignal::new(String::new());
-    let code_input = RwSignal::new(String::new());
-    let pair_command = RwSignal::new(None::<Value>);
-    let draft_name = RwSignal::new(None::<String>);
-    let name = move || {
-        draft_name
-            .get()
-            .or_else(|| {
-                environment
-                    .value
-                    .with(|value| value.as_ref().map(|value| value.name.clone()))
-            })
-            .unwrap_or_default()
-    };
     let now = RwSignal::new(js_sys::Date::now());
-    let pairing = RwSignal::new(None::<Pairing>);
     let install = RwSignal::new(None::<Install>);
     let copied = RwSignal::new(false);
     poll(1000, move || {
-        if matches!(
-            active.get_untracked(),
-            Some(DialogKind::Code | DialogKind::Install)
-        ) {
-            let time = js_sys::Date::now();
-            now.set(time);
-            if pairing
-                .with_untracked(|code| code.as_ref().is_some_and(|code| code.expires_at <= time))
-            {
-                pairing.set(None);
-                copied.set(false);
-            }
+        if active.get_untracked() == Some(DialogKind::Install) {
+            now.set(js_sys::Date::now());
         }
     });
 
@@ -190,16 +180,16 @@ pub fn panel() -> impl IntoView {
             return;
         }
         active.set(None);
-        pairing.set(None);
         install.set(None);
         copied.set(false);
-        origin.set(String::new());
+        target.set(None);
+        upgrade.set(None);
         ssh_address.set(String::new());
-        code_input.set(String::new());
-        pair_command.set(None);
         message.set(String::new());
     };
     let open = move |kind| {
+        new_peer.set(None);
+        notice.set(String::new());
         message.set(String::new());
         copied.set(false);
         active.set(Some(kind));
@@ -214,61 +204,44 @@ pub fn panel() -> impl IntoView {
         active_peer.set(id);
         open(DialogKind::Peer);
     };
-    let save_name = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        busy.set(true);
-        message.set(String::new());
-        let value = untrack(name);
-        leptos::task::spawn_local(async move {
-            match api::command::<Environment>(ENVIRONMENT, json!({"name": value})).await {
-                Ok(value) => {
-                    environment.value.try_set(Some(value));
-                    draft_name.try_set(None);
-                    notice.try_set("Machine name saved.".into());
-                }
-                Err(error) => {
-                    message.try_set(error);
-                }
+    let requested = window()
+        .location()
+        .search()
+        .ok()
+        .and_then(|query| web_sys::UrlSearchParams::new_with_str(&query).ok())
+        .and_then(|params| params.get("machine"))
+        .filter(|id| crate::workspace_route::valid_id(id));
+    if let Some(id) = requested {
+        Effect::new(move |opened: Option<bool>| {
+            if opened == Some(true) || active.get_untracked().is_some() {
+                return true;
             }
-            busy.try_set(false);
+            query.value.with(|value| {
+                value.as_ref().is_some_and(|list| {
+                    if list.machines.iter().any(|machine| machine.id == id) {
+                        select_peer(id.clone());
+                    }
+                    true
+                })
+            })
         });
-    };
-    let pair = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        let body = if let Some(body) = pair_command.get_untracked() {
-            body
-        } else {
-            let id = match uuid() {
-                Ok(id) => id,
-                Err(error) => {
-                    message.set(error);
-                    return;
-                }
-            };
-            json!({"id": id, "origin": origin.get_untracked(), "code": code_input.get_untracked().trim().to_uppercase()})
-        };
-        pair_command.set(Some(body.clone()));
-        message.set(String::new());
-        busy.set(true);
-        leptos::task::spawn_local(async move {
-            match api::post::<Value>(PATH, &body).await {
-                Ok(_) => {
-                    pair_command.try_set(None);
-                    code_input.try_set(String::new());
-                    origin.try_set(String::new());
-                    active.try_set(None);
-                    notice.try_set("Machines are paired in both directions.".into());
-                }
-                Err(error) => {
-                    message.try_set(error);
-                }
+    }
+    let pairing = pairing::Context {
+        busy,
+        can_manage_routes,
+        tailnet,
+        environment,
+        machines: query,
+        close: Callback::new(move |_| close()),
+        connected: Callback::new(move |machine: Machine| {
+            close();
+            new_peer.set(Some(machine.id));
+            notice.set(format!("Paired with {}.", machine.name));
+            query.retry();
+            if let Some(refresh) = refresh_machines {
+                refresh.0.run(());
             }
-            busy.try_set(false);
-        });
+        }),
     };
     let unpair = move |machine: Machine| {
         ask(confirm, format!("Unpair {}?", machine.name), "Removes this machine from your list and revokes its access here. Minarbot also asks the other machine to revoke access. If it is offline, remove this pairing there too.", "Unpair machine", true, move || {
@@ -278,7 +251,12 @@ pub fn panel() -> impl IntoView {
             busy.set(true); message.set(String::new());
             leptos::task::spawn_local(async move {
                 match api::command::<Value>("/api/machines/remove", json!({"environmentId": id})).await {
-                    Ok(_) => { active.try_set(None); notice.try_set(format!("{name} was unpaired.")); },
+                    Ok(_) => {
+                        active.try_set(None);
+                        new_peer.try_set(None);
+                        notice.try_set(format!("{name} was unpaired."));
+                        if let Some(refresh) = refresh_machines { refresh.0.run(()); }
+                    },
                     Err(error) => { message.try_set(error); },
                 }
                 busy.try_set(false);
@@ -305,26 +283,6 @@ pub fn panel() -> impl IntoView {
                     if let Some(refresh) = refresh_machines {
                         refresh.0.run(());
                     }
-                }
-                Err(error) => {
-                    message.try_set(error);
-                }
-            }
-            busy.try_set(false);
-        });
-    };
-    let create_code = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        busy.set(true);
-        message.set(String::new());
-        copied.set(false);
-        leptos::task::spawn_local(async move {
-            match api::command::<Pairing>("/api/pairing-codes", json!({})).await {
-                Ok(value) => {
-                    now.try_set(js_sys::Date::now());
-                    pairing.try_set(Some(value));
                 }
                 Err(error) => {
                     message.try_set(error);
@@ -396,6 +354,9 @@ pub fn panel() -> impl IntoView {
     let ssh_done = move |warning: Option<String>| {
         close();
         query.retry();
+        if let Some(refresh) = refresh_machines {
+            refresh.0.run(());
+        }
         if let Some(warning) = warning {
             message.set(warning);
         } else {
@@ -408,14 +369,11 @@ pub fn panel() -> impl IntoView {
             danger: false,
             action: Callback::new(move |_| open(kind)),
         };
-        let mut options = vec![
-            item("Install Minarbot", DialogKind::Install),
-            item("Pair machine", DialogKind::Pair),
-            item("Show pairing code", DialogKind::Code),
-        ];
+        let mut options = vec![item("Pair machine", DialogKind::Pair)];
         if can_manage_routes {
-            options.insert(0, item("Add over SSH", DialogKind::Ssh));
+            options.push(item("Add over SSH", DialogKind::Ssh));
         }
+        options.push(item("Install Minarbot", DialogKind::Install));
         options
     };
     view! {
@@ -430,9 +388,29 @@ pub fn panel() -> impl IntoView {
             </Show>
           })>{page_error}</Alert>
         </Show>
-        <span class="sr-only" role="status">{notice}</span>
+        <Show when=move || !notice.with(String::is_empty)>
+          <Alert on_dismiss=Callback::new(move |_| { notice.set(String::new()); new_peer.set(None); })
+            actions=content(move || view! {
+              {move || new_peer.get().filter(|id| query.value.with(|list| list.as_ref().is_some_and(|list| list.machines.iter().any(|machine| machine.id == *id)))).map(|id| view! {
+                <a class="k-btn k-btn--primary k-btn--sm" href=format!("/machines/{id}/agents")>"Open workspace"</a>
+                <Button label=text("Review permissions") size="sm" on_click=move || select_peer(id.clone()) />
+              })}
+            })>{notice}</Alert>
+        </Show>
+        <Section title="This device" actions=content(move || view! {
+          <Button label=text("Show pairing code") disabled=Signal::derive(move || busy.get() || environment.value.with(Option::is_none) || query.value.with(Option::is_none))
+            on_click=move || open(DialogKind::Code) size="sm" />
+        })>
+          <Card><Row title=Signal::derive(move || environment.value.with(|value| value.as_ref().map_or_else(|| "This device".into(), |value| value.name.clone())))
+            leading=icons().monitor meta=content(move || view! { <span class="machines-origin">{move || pairing.address_label()}</span> })
+            action=Callback::new(move |_| open(DialogKind::Local))
+            trailing=content(move || view! {
+              <button type="button" class="k-btn k-btn--ghost k-btn--md" on:click=move |_| open(DialogKind::Local)>"Resources"{icon(icons().right)}</button>
+            }) /></Card>
+          {can_manage_routes.then(|| view! { <TailscaleAccess busy state=tailnet /> })}
+        </Section>
         <discovered::Section busy can_manage_routes machines=query.value
-          on_pair=Callback::new(move |value| { origin.set(value); pair_command.set(None); open(DialogKind::Pair); })
+          on_pair=Callback::new(move |value| { target.set(Some(value)); open(DialogKind::Pair); })
           on_ssh=Callback::new(move |value| { ssh_address.set(value); open(DialogKind::Ssh); }) />
         <Section title="Paired machines">
           {move || match query.value.get() {
@@ -460,30 +438,10 @@ pub fn panel() -> impl IntoView {
             }).collect_view()}</Card> }.into_any(),
           }}
         </Section>
-        <Section title="This device"><Card><Row title=Signal::derive(move || environment.value.with(|value| value.as_ref().map_or_else(|| "This device".into(), |value| value.name.clone())))
-          leading=icons().monitor meta=content(|| view! { "This device" })
-          action=Callback::new(move |_| open(DialogKind::Local))
-          trailing=content(move || view! {
-            <button type="button" class="k-btn k-btn--ghost k-btn--md" on:click=move |_| open(DialogKind::Local)>"Resources"{icon(icons().right)}</button>
-          }) /></Card>
-          {can_manage_routes.then(|| view! { <TailscaleAccess busy /> })}
-        </Section>
         <Dialog id="machine-local" title=text("This device") open=is_open(DialogKind::Local) size="lg" on_close=close locked=busy>
-          <div class="k-stack set4-detail">
-            <Show when=move || environment.value.with(Option::is_some) fallback=move || skeleton(1, "Loading this device...")>
-              <form class="k-stack" on:submit=move |event| { event.prevent_default(); save_name(); }>
-                <Field id="machine-name" label="Name"><input id="machine-name" class="k-input" required maxlength="120" disabled=busy prop:value=name
-                  on:input=move |event| draft_name.set(Some(event_target_value(&event))) /></Field>
-                <div class="machines-form-actions">
-                  <span class="k-field__hint machines-origin">{move || environment.value.with(|value| value.as_ref().and_then(|value| value.origin.clone()))}</span>
-                  <button type="submit" class="k-btn k-btn--secondary k-btn--md"
-                    disabled=move || busy.get() || environment.value.with(|value| value.as_ref().is_none_or(|value| value.name == name().trim()))>"Save name"</button>
-                </div>
-              </form>
-            </Show>
-            {error(message)}
-            <Show when=move || active.get() == Some(DialogKind::Local)><HostMetrics /></Show>
-          </div>
+          <Show when=move || active.get() == Some(DialogKind::Local)>
+            {resources(environment.value, busy)}
+          </Show>
         </Dialog>
         <Dialog id="machine-detail" title=Signal::derive(move || peer().map_or_else(|| "Machine".into(), |machine| machine.name))
           open=is_open(DialogKind::Peer) on_close=close locked=busy
@@ -499,6 +457,19 @@ pub fn panel() -> impl IntoView {
             </Show>
           })>
           <div class="k-stack set4-detail">
+            {policies::access(peer, environment.value)}
+            <Show when=move || peer().is_some_and(|machine| machine.agent_setup.paired() && !machine.same_owner)>
+              <div class="machines-form-actions">
+                <span class="k-field__hint">"Own both machines? Use a new owner code to share settings and the full workspace."</span>
+                <Button label=text("Use My machines") size="sm" disabled=busy on_click=move || {
+                  if let Some(machine) = untrack(peer) {
+                    target.set(Some((machine.name, machine.origin)));
+                    upgrade.set(Some(machine.id));
+                    open(DialogKind::Pair);
+                  }
+                } />
+              </div>
+            </Show>
             {move || peer().map(|machine| {
               let current = machine.clone();
               let paired = machine.agent_setup.paired();
@@ -512,7 +483,12 @@ pub fn panel() -> impl IntoView {
                 <Row title=text("Last seen") trailing=content(move || machine.last_seen.map_or_else(|| "Not seen yet".into(), |value| date_time(value, "default")).into_view()) />
               </Card> }
             })}
-            {policies::card(peer, busy, update_policy)}
+            <Show when=move || peer().is_some_and(|machine| !machine.agent_setup.paired())>
+              <Alert tone="warn">"The other machine hasn’t confirmed the connection. Unpair this machine, check that both HTTPS addresses are reachable, then pair again with a new code."</Alert>
+            </Show>
+            <Show when=move || peer().is_some_and(|machine| machine.agent_setup.paired())>
+              {policies::card(peer, busy, update_policy)}
+            </Show>
             <Section title="Provider accounts">
               {move || match peer().and_then(|machine| machine.provider_accounts) {
                 None => empty("Provider accounts unavailable", String::new()).into_any(),
@@ -526,47 +502,12 @@ pub fn panel() -> impl IntoView {
             {error(message)}
           </div>
         </Dialog>
-        <Dialog id="machines-pair" title=text("Pair machine") open=is_open(DialogKind::Pair) on_close=close locked=busy
-          footer=content(move || view! {
-            <Button label=text("Cancel") disabled=busy on_click=close />
-            <button form="set4-pair" type="submit" class="k-btn k-btn--primary k-btn--md" disabled=busy>"Pair machine"</button>
-          })>
-          <form id="set4-pair" class="k-stack set4-detail" on:submit=move |event| { event.prevent_default(); pair(); }>
-            <Field id="machine-origin" label="Address"><input id="machine-origin" class="k-input" required type="url" maxlength="2048"
-              aria-description="Private HTTPS URL, including port" placeholder="https://workstation.example.test:4317" prop:value=origin disabled=busy
-              on:input=move |event| { origin.set(event_target_value(&event)); pair_command.set(None); } /></Field>
-            <Field id="machine-code" label="Pairing code"><input id="machine-code" class="k-input" required minlength="12" maxlength="12"
-              autocomplete="off" spellcheck="false" prop:value=code_input disabled=busy
-              on:input=move |event| { code_input.set(event_target_value(&event).to_uppercase()); pair_command.set(None); } /></Field>
-            {error(message)}
-          </form>
-        </Dialog>
-        <Dialog id="machines-code" title=text("Show pairing code") open=is_open(DialogKind::Code) on_close=close locked=busy
-          footer=content(move || view! {
-            <Button label=text("Close") disabled=busy on_click=close />
-            <Show when=move || pairing.with(Option::is_none)><Button label=text("Create code") variant="primary" busy=busy on_click=create_code /></Show>
-          })>
-          <div class="k-stack set4-detail">
-            <Field id="pairing-address" label="Address"><input id="pairing-address" class="k-input" readonly
-              prop:value=move || environment.value.with(|value| value.as_ref().and_then(|value| value.origin.clone()).unwrap_or_default()) /></Field>
-            {move || match pairing.get() {
-              None => empty("No active code", String::new()).into_any(),
-              Some(value) => {
-                let code = value.code.clone();
-                view! {
-                  <div class="machines-code" role="region" aria-label="One-time pairing code">
-                    <span class="machines-code__value">{value.code}</span>
-                    <button type="button" class="k-icon-btn" aria-label=move || if copied.get() { "Copied" } else { "Copy pairing code" }
-                      on:click=move |_| copy_value(code.clone())>{move || icon(if copied.get() { icons().check } else { icons().copy })}</button>
-                    <span class="k-field__hint" title="Single use. Closing hides this code.">"Expires in "<span class="machines-countdown">{move || countdown(value.expires_at, now.get())}</span></span>
-                    <Button label=text("Hide code") size="sm" on_click=move || { pairing.set(None); copied.set(false); } />
-                  </div>
-                }.into_any()
-              },
-            }}
-            {error(message)}
-          </div>
-        </Dialog>
+        <Show when=move || active.get() == Some(DialogKind::Pair)>
+          <pairing::Pair context=pairing target=target.get_untracked() existing=upgrade.get_untracked() />
+        </Show>
+        <Show when=move || active.get() == Some(DialogKind::Code)>
+          <pairing::Share context=pairing />
+        </Show>
         <Show when=move || active.get() == Some(DialogKind::Ssh)>
           <SshDialog busy initial_address=ssh_address on_close=close on_done=ssh_done />
         </Show>
@@ -598,168 +539,61 @@ pub fn panel() -> impl IntoView {
     }
 }
 
-const SSH: &str = "/api/machines/ssh";
-const TAILSCALE: &str = "/api/machines/tailscale";
-
-#[component]
-fn SshDialog(
-    busy: RwSignal<bool>,
-    initial_address: RwSignal<String>,
-    on_close: impl Fn() + Copy + Send + 'static,
-    on_done: impl Fn(Option<String>) + Copy + Send + Sync + 'static,
-) -> impl IntoView {
-    let address = RwSignal::new(initial_address.get_untracked());
-    let job = RwSignal::new(None::<String>);
-    let fingerprint = RwSignal::new(None::<String>);
-    let progress = RwSignal::new(String::new());
-    let message = RwSignal::new(String::new());
-    let reading = RwSignal::new(false);
-    poll(400, move || {
-        let Some(id) = job.get_untracked() else {
-            return;
-        };
-        if reading.get_untracked() {
-            return;
-        }
-        reading.set(true);
-        leptos::task::spawn_local(async move {
-            match api::read::<Value>(&format!("{SSH}/{id}")).await {
-                Ok(value) if value["status"] == "working" => {
-                    if let Some(step) = value["step"].as_str() {
-                        progress.try_set(step.into());
-                    }
-                }
-                result => {
-                    job.try_set(None);
-                    busy.try_set(false);
-                    progress.try_set(String::new());
-                    match result {
-                        Ok(value) if value["status"] == "done" => {
-                            on_done(value["warning"].as_str().map(str::to_owned))
-                        }
-                        Ok(value) if value["status"] == "confirm" => {
-                            fingerprint.try_set(value["fingerprint"].as_str().map(str::to_owned));
-                        }
-                        Ok(value) => {
-                            message.try_set(
-                                value["error"]
-                                    .as_str()
-                                    .unwrap_or("SSH install failed.")
-                                    .into(),
-                            );
-                        }
-                        Err(error) => {
-                            message.try_set(error);
-                        }
-                    }
-                }
-            }
-            reading.try_set(false);
-        });
+pub(super) fn remote(id: String) -> impl IntoView {
+    let busy = RwSignal::new(false);
+    let machines = expect_context::<crate::settings::MachineList>();
+    // The picker already keeps this machine's identity and route up to date.
+    let identity = Memo::new(move |_| {
+        machines.with(|list| {
+            let peer = list
+                .as_ref()?
+                .as_ref()
+                .ok()?
+                .machines
+                .iter()
+                .find(|m| m.id == id)?;
+            Some(Environment {
+                name: peer.name.clone(),
+                origin: peer.origin.clone(),
+            })
+        })
     });
-    let submit = move || {
-        if busy.get_untracked() {
-            return;
-        }
-        let body = json!({"target":address.get_untracked().trim(),"fingerprint":fingerprint.get_untracked()});
-        busy.set(true);
-        message.set(String::new());
-        progress.set("Checking SSH connection".into());
-        leptos::task::spawn_local(async move {
-            match api::post::<Value>(SSH, &body).await.and_then(|result| {
-                result["id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| "SSH install could not start.".to_owned())
-            }) {
-                Ok(id) => {
-                    job.try_set(Some(id));
-                }
-                Err(error) => {
-                    message.try_set(error);
-                    busy.try_set(false);
-                    progress.try_set(String::new());
-                }
-            }
-        });
-    };
+    let environment = RwSignal::new(identity.get_untracked());
+    Effect::new(move |_| environment.set(identity.get()));
     view! {
-      <Dialog id="machines-ssh" title=text("Add over SSH") open=Signal::derive(|| true) on_close=on_close locked=busy
-        footer=content(move || view! {
-          <Button label=text("Cancel") disabled=busy on_click=on_close />
-          <button type="submit" form="machine-ssh-form" class="k-btn k-btn--primary k-btn--md" disabled=busy>
-            {move || if fingerprint.with(Option::is_some) { "Trust and install" } else { "Connect" }}
-          </button>
-        })>
-        <form id="machine-ssh-form" class="k-stack set4-detail" on:submit=move |event| { event.prevent_default(); submit(); }>
-          <Field id="machine-ssh-address" label="SSH address">
-            <input id="machine-ssh-address" class="k-input" required maxlength="253" placeholder="user@host or SSH alias"
-              autocomplete="off" spellcheck="false" autocapitalize="none" autofocus prop:value=address
-              readonly=move || busy.get() || fingerprint.with(Option::is_some) on:input=move |event| address.set(event_target_value(&event)) />
-          </Field>
-          <div aria-live="polite">{move || fingerprint.get().map(|value| view! {
-            <Alert tone="warn"><div>"Verify the SSH host fingerprint"</div><code class="machines-origin">{value}</code></Alert>
-          })}</div>
-          <span role="status">{progress}</span>
-          {error(message)}
-        </form>
-      </Dialog>
+        <div class="k-page bs-root set4-page">
+            <Header title="Machine" />
+            {resources(environment, busy)}
+        </div>
     }
 }
 
-#[derive(Clone, Deserialize, PartialEq)]
-struct TailnetAccess {
-    enabled: bool,
-    available: bool,
-    origin: Option<String>,
-    pairing: Option<TailnetPairing>,
-}
-
-#[derive(Clone, Deserialize, PartialEq)]
-struct TailnetPairing {
-    code: String,
-    url: String,
-    qr: String,
-}
-
-#[component]
-fn TailscaleAccess(busy: RwSignal<bool>) -> impl IntoView {
-    let state = RwSignal::new(None::<TailnetAccess>);
+fn resources(environment: RwSignal<Option<Environment>>, busy: RwSignal<bool>) -> impl IntoView {
     let message = RwSignal::new(String::new());
-    let expires = RwSignal::new(0.0);
-    poll(1000, move || {
-        if state.with_untracked(|state| state.as_ref().is_some_and(|value| value.pairing.is_some()))
-            && js_sys::Date::now() >= expires.get_untracked()
-        {
-            state.update(|state| {
-                if let Some(state) = state {
-                    state.pairing = None;
-                }
-            });
-        }
-    });
-    leptos::task::spawn_local(async move {
-        match api::read::<TailnetAccess>(TAILSCALE).await {
-            Ok(result) => {
-                state.try_set(Some(result));
-            }
-            Err(error) => {
-                message.try_set(error);
-            }
-        }
-    });
-    let set = move |enabled| {
-        if busy.get_untracked() {
+    let notice = RwSignal::new(String::new());
+    let path = crate::settings::endpoint(ENVIRONMENT);
+    let draft_name = RwSignal::new(None::<String>);
+    let name = move || {
+        draft_name
+            .get()
+            .or_else(|| environment.with(|value| value.as_ref().map(|value| value.name.clone())))
+            .unwrap_or_default()
+    };
+    let save_name = move || {
+        if busy.get_untracked() || untrack(name).trim().is_empty() {
             return;
         }
         busy.set(true);
         message.set(String::new());
-        let started = js_sys::Date::now();
+        notice.set(String::new());
+        let value = untrack(name);
+        let path = path.get_value();
         leptos::task::spawn_local(async move {
-            match api::post::<TailnetAccess>(TAILSCALE, &json!({"enabled":enabled})).await {
-                Ok(result) => {
-                    expires.try_set(started + 120_000.0);
-                    state.try_set(Some(result));
+            match api::command::<Environment>(&path, json!({"name": value})).await {
+                Ok(value) => {
+                    environment.try_set(Some(value));
+                    draft_name.try_set(None);
+                    notice.try_set("Machine name saved.".into());
                 }
                 Err(error) => {
                     message.try_set(error);
@@ -768,37 +602,30 @@ fn TailscaleAccess(busy: RwSignal<bool>) -> impl IntoView {
             busy.try_set(false);
         });
     };
-    let enabled = move || state.with(|state| state.as_ref().is_some_and(|state| state.enabled));
     view! {
-      <Card><Row title=text("Tailscale HTTPS")
-        meta=content(move || view! { <span class="machines-origin">{move || state.with(|status| status.as_ref().and_then(|status| status.origin.clone()))}</span> })
-        trailing=content(move || view! {
-          <Switch label="Tailscale HTTPS" checked=Signal::derive(enabled)
-            disabled=Signal::derive(move || busy.get() || !state.with(|state| state.as_ref().is_some_and(|state| state.available))) on_change=set />
-        }) /></Card>
-      {error(message)}
-      <Show when=move || enabled() && state.with(|state| state.as_ref().is_some_and(|state| state.pairing.is_none()))>
-        <div class="machines-form-actions"><Button label=text("Pair device") disabled=busy on_click=move || set(true) /></div>
-      </Show>
-      {move || state.with(|state| state.as_ref().and_then(|state| state.pairing.clone())).map(|pairing| {
-        let url = super::https_url(&pairing.url);
-        let qr = pairing.qr.starts_with("data:image/svg+xml;base64,").then_some(pairing.qr);
-        view! { <Card><div class="machines-tailnet-pair" role="region" aria-label="Tailscale pairing">
-          {qr.map(|src| view! { <img src=src alt="QR code for the Tailscale pairing page" width="112" height="112" /> })}
-          <div class="k-stack">
-            <Field id="tailscale-pair-code" label="Pairing code">
-              <output id="tailscale-pair-code" class="machines-code__value">{pairing.code}</output>
-            </Field>
-            {url.map(|url| view! { <a class="k-link" href=url>"Open pairing link"</a> })}
+          <div class="k-stack set4-detail">
+            <Show when=move || environment.with(Option::is_some) fallback=move || skeleton(1, "Loading machine…")>
+              <form class="k-stack" on:submit=move |event| { event.prevent_default(); save_name(); }>
+                <Field id="machine-name" label="Name"><input id="machine-name" class="k-input" required maxlength="120" disabled=busy prop:value=name
+                  on:input=move |event| draft_name.set(Some(event_target_value(&event))) /></Field>
+                <div class="machines-form-actions">
+                  <span class="k-field__hint machines-origin">{move || environment.with(|value| value.as_ref().and_then(|value| value.origin.clone()))}</span>
+                  <button type="submit" class="k-btn k-btn--secondary k-btn--md"
+                    disabled=move || busy.get() || name().trim().is_empty() || environment.with(|value| value.as_ref().is_none_or(|value| value.name == name().trim()))>"Save name"</button>
+                </div>
+              </form>
+            </Show>
+            {error(message)}
+            <Show when=move || !notice.with(String::is_empty)><span role="status" class="k-field__hint">{notice}</span></Show>
+            <HostMetrics />
           </div>
-        </div></Card> }
-      })}
     }
 }
 
 #[component]
 fn HostMetrics() -> impl IntoView {
-    let query = Query::<Value>::new(|| "/api/host-metrics".into(), 10_000, RwSignal::new(false));
+    let path = crate::settings::endpoint("/api/host-metrics");
+    let query = Query::<Value>::new(move || path.get_value(), 10_000, RwSignal::new(false));
     let read = move |path: &'static str| {
         query.value.with(|value| {
             value

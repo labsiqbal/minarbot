@@ -1,7 +1,5 @@
 use crate::{
-    api,
     connection_ui::{self as ui, Menu, MenuItem, Select, UiAction},
-    general::ErrorAlert,
     shell, workspace,
 };
 use leptos::prelude::*;
@@ -9,8 +7,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 mod conversations;
+mod live;
+#[cfg(feature = "workspace")]
+pub use live::page;
 pub(crate) mod management;
 pub(crate) use management::Commands;
+
+fn folder_access_hint(no_folders: bool) -> &'static str {
+    if no_folders {
+        "Add a folder to choose which agents can edit project files."
+    } else {
+        "Read only lets agents inspect files. Can edit also lets them create, change, and delete files."
+    }
+}
+
+fn confirm_write(state: ui::Confirm, action: UiAction) {
+    ui::confirm(
+        state,
+        "Grant project write access?",
+        "Selected agents can create, change, and delete files in this project. Agents set to bypass permissions may also run commands that change files outside the project without asking you.",
+        "Grant write access",
+        false,
+        action,
+    );
+}
 
 fn bool_or_int<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
@@ -128,57 +148,6 @@ pub(crate) fn avatar_on(machine: Option<&str>, agent: shell::Agent) -> impl Into
     }
 }
 
-pub fn page(machine: Option<String>, id: String, error_icon: String) -> impl IntoView {
-    provide_context(crate::machine_scope::MachineScope(machine.clone()));
-    let remote_dir = machine.as_ref().map(|_| {
-        let dir = RwSignal::new(None::<Result<shell::Directory, String>>);
-        provide_context(dir.read_only());
-        dir
-    });
-    let agents_url = StoredValue::new(
-        machine
-            .as_deref()
-            .map(|m| crate::machine_scope::api_on(Some(m), "/api/agents")),
-    );
-    let project = RwSignal::new(None::<Result<Project, String>>);
-    let path = StoredValue::new(crate::machine_scope::api_on(
-        machine.as_deref(),
-        &format!("/api/projects/{id}"),
-    ));
-    let error_icon = StoredValue::new(error_icon);
-    let reload = move || {
-        if let (Some(dir), Some(url)) = (remote_dir, agents_url.get_value()) {
-            leptos::task::spawn_local(async move {
-                dir.try_set(Some(api::read(&url).await));
-            });
-        }
-        leptos::task::spawn_local(async move {
-            let result = api::read(&path.get_value()).await;
-            project.try_set(Some(result));
-        });
-    };
-    let commands = expect_context::<Commands>();
-    Effect::new(move |_| {
-        commands.version.get();
-        reload();
-    });
-    view! {
-        <main class="chat page-view bs-root"><div class="page-scroll">
-            {move || match project.get() {
-                None => view! { <p class="k-empty" role="status">"Loading project…"</p> }.into_any(),
-                Some(Err(error)) => view! {
-                    <div class="k-page bs-root project-home">
-                        {workspace::heading("Project unavailable".into(), String::new())}
-                        <ErrorAlert message=RwSignal::new(error) icon=error_icon.get_value() />
-                        <button type="button" class="k-btn k-btn--sm k-btn--secondary" on:click=move |_| reload()>"Reload projects"</button>
-                    </div>
-                }.into_any(),
-                Some(Ok(project)) => overview(project).into_any(),
-            }}
-        </div></main>
-    }
-}
-
 const TABS: &[(&str, &str)] = &[
     ("overview", "Overview"),
     ("calendar", "Calendar"),
@@ -188,7 +157,7 @@ const TABS: &[(&str, &str)] = &[
     ("skills", "Skills"),
 ];
 
-fn overview(project: Project) -> impl IntoView {
+fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
     let agents = directory();
     let icons = use_context::<shell::Icons>().unwrap_or_default();
     let hash = StoredValue::new(icons.hash);
@@ -228,6 +197,7 @@ fn overview(project: Project) -> impl IntoView {
             .unwrap_or("overview")
     };
     let tab = RwSignal::new(current_tab());
+    let visible = shell::workspace_visible();
     let project_url = StoredValue::new(project_url);
     let select_tab = move |next: &'static str| {
         if archived || next == tab.get_untracked() {
@@ -249,6 +219,10 @@ fn overview(project: Project) -> impl IntoView {
     let commands = expect_context::<Commands>();
     let busy = commands.journal.busy;
     let error = commands.journal.error;
+    // Share pending requests but keep validation feedback inside the active form.
+    let edit_error = RwSignal::new(String::new());
+    let mut editor = commands;
+    editor.journal.error = edit_error;
     let action = RwSignal::new("");
     let name = RwSignal::new(String::new());
     let member = RwSignal::new(String::new());
@@ -256,10 +230,41 @@ fn overview(project: Project) -> impl IntoView {
         project.with_value(|value| value.folders.first().cloned().unwrap_or_default()),
     );
     let dialog = NodeRef::<leptos::html::Dialog>::new();
-    let locked = move || archived || commands.journal.locked();
+    let updates = live::follow(
+        displayed,
+        project,
+        live::Draft {
+            name: edit_name,
+            description: edit_description,
+            members: edit_members,
+            folders: edit_folders,
+            open: editing,
+        },
+        action,
+        tab,
+        commands,
+    );
+    let conflict = updates.conflict;
+    let locked = move || archived || conflict.get() || commands.journal.locked();
+    let close_edit = move || {
+        editing.set(false);
+        browsing.set(false);
+        edit_error.set(String::new());
+    };
     let run = move |operation: &str, body: Value| {
+        let commands = if editing.get_untracked() {
+            editor
+        } else {
+            commands
+        };
         let project_id = project.with_value(|project| project.id.clone());
-        let done = if operation == "thread" {
+        let done = if operation == "sections" {
+            Some(Callback::new(move |_: Value| {
+                if let Some(dialog) = dialog.get_untracked() {
+                    dialog.close();
+                }
+            }))
+        } else if operation == "thread" {
             let known = project.with_value(|project| {
                 project
                     .threads
@@ -332,7 +337,7 @@ fn overview(project: Project) -> impl IntoView {
         if locked() {
             return;
         }
-        let members = edit_members.get_untracked();
+        let mut members = edit_members.get_untracked();
         let mut folders = edit_folders.get_untracked();
         let pending_folder = folder_path.get_untracked();
         let trimmed = pending_folder.trim();
@@ -343,6 +348,9 @@ fn overview(project: Project) -> impl IntoView {
             folders.push(trimmed.to_owned());
             edit_folders.set(folders.clone());
             folder_path.set(String::new());
+        }
+        if folders.is_empty() {
+            members.iter_mut().for_each(|member| member.write = false);
         }
         let grant_write = project.with_value(|value| {
             members.iter().any(|member| {
@@ -359,9 +367,10 @@ fn overview(project: Project) -> impl IntoView {
                 "members": members, "folders": folders, "confirmWrite": grant_write,
         });
         if grant_write {
-            ui::confirm(commands.confirmation, "Grant project write access?",
-                "Selected agents can create, change, and delete files in project folders. Access applies only in project sections and conversations.",
-                "Grant write access", false, UiAction::new(move |()| run("edit", body.clone())));
+            confirm_write(
+                commands.confirmation,
+                UiAction::new(move |()| run("edit", body.clone())),
+            );
         } else {
             run("edit", body);
         }
@@ -499,12 +508,14 @@ fn overview(project: Project) -> impl IntoView {
             <div id="project-overview-panel" class="k-tabs__panel" role="tabpanel" aria-labelledby="project-overview-tab" hidden=move || tab.get() != "overview">
             {move || editing.get().then(|| view! {
             <ui::Modal title="Edit project".into() size="lg" busy=busy
-                close=UiAction::new(move |()| { editing.set(false); browsing.set(false); })
+                close=UiAction::new(move |()| close_edit())
                 footer=Box::new(move || view! {
-                    <button type="button" class="k-btn k-btn--md k-btn--secondary" disabled=busy on:click=move |_| { editing.set(false); browsing.set(false); }>"Cancel"</button>
+                    <button type="button" class="k-btn k-btn--md k-btn--secondary" disabled=busy on:click=move |_| close_edit()>"Cancel"</button>
                     <button type="submit" form="project-edit" class="k-btn k-btn--md k-btn--primary" disabled=locked>"Save project"</button>
                 }.into_any())>
-            <form id="project-edit" class="k-stack" on:submit=save>
+            <form id="project-edit" class="k-stack" on:submit=save
+                on:input=move |_| edit_error.set(String::new())>
+                {live::warning(conflict)}
                 <section class="k-section">
                     <label class="k-field" for="edit-project-name"><span class="k-field__label">"Project name"</span><input id="edit-project-name" name="name" class="k-input" required maxlength="80" prop:value=edit_name readonly=locked on:input=move |event| edit_name.set(event_target_value(&event)) /></label>
                     <label class="k-field" for="edit-project-description"><span class="k-field__label">"Description"</span><textarea id="edit-project-description" name="description" class="k-input k-textarea" maxlength="2000" prop:value=edit_description readonly=locked on:input=move |event| edit_description.set(event_target_value(&event)) /></label>
@@ -534,8 +545,8 @@ fn overview(project: Project) -> impl IntoView {
                                                         member.write = event_target_value(&event) == "write";
                                                     }
                                                 })>
-                                                <option selected=!member.write value="read">"Read only"</option>
-                                                <option selected=member.write value="write">"Can edit"</option>
+                                                <option selected=move || !member.write || edit_folders.with(Vec::is_empty) value="read">"Read only"</option>
+                                                <option selected=move || member.write && !edit_folders.with(Vec::is_empty) value="write">"Can edit"</option>
                                             </select>
                                             <span class="k-select__chev"><ui::Icon name="chevron-down" /></span>
                                         </span>
@@ -548,16 +559,15 @@ fn overview(project: Project) -> impl IntoView {
                     </Show>
                     <Show when=move || addable.with(|rows| rows.len() > 1)>
                         <Select name="edit-project-member" label="Add project member" value=Signal::stored(String::new()) options=addable disabled=Signal::derive(locked)
-                            change=Callback::new(move |agent: String| if !agent.is_empty() { edit_members.update(|members| members.push(Member { agent, write: true })); }) />
+                            change=Callback::new(move |agent: String| if !agent.is_empty() { edit_members.update(|members| members.push(Member { agent, write: !edit_folders.with_untracked(Vec::is_empty) })); }) />
                     </Show>
-                    <p class="k-field__hint">{move || if edit_folders.with(Vec::is_empty) {
-                        "Add a project folder below to enable Read only / Can edit file permissions. Without a folder, access settings have no effect yet."
-                    } else {
-                        "Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."
-                    }}</p>
+                    <p class="k-field__hint">{move || folder_access_hint(edit_folders.with(Vec::is_empty))}</p>
                 </section>
                 <section class="k-section">
                     <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2></div>
+                    <Show when=move || !editor.journal.locked() fallback=move || editor.recovery()>
+                        <ui::ErrorNotice error=edit_error.into() />
+                    </Show>
                     <Show when=move || !edit_folders.with(Vec::is_empty)>
                         <div class="k-card">{move || edit_folders.get().into_iter().map(|folder| {
                             let remove = folder.clone();
@@ -566,7 +576,10 @@ fn overview(project: Project) -> impl IntoView {
                                     <div class="k-row__main"><span class="k-row__leading" inner_html=folder_icon.get_value()></span>
                                         <span class="k-row__text"><span class="k-row__title project-path">{folder.clone()}</span></span></div>
                                     <div class="k-row__trailing"><button type="button" class="k-icon-btn" disabled=locked aria-label=format!("Remove folder {folder}")
-                                        on:click=move |_| edit_folders.update(|folders| folders.retain(|path| path != &remove))><ui::Icon name="close" /></button></div>
+                                        on:click=move |_| {
+                                            edit_folders.update(|folders| folders.retain(|path| path != &remove));
+                                            edit_error.set(String::new());
+                                        }><ui::Icon name="close" /></button></div>
                                 </div>
                             }
                         }).collect_view()}</div>
@@ -605,13 +618,12 @@ fn overview(project: Project) -> impl IntoView {
             <section class="k-section">
                 <div class="k-section__head"><h2 class="k-section__title">"Members"</h2>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| edit(false)>"Manage members & folders"</button></div>
-                <div class="k-card">{move || project.with_value(|project| {
-                    if project.members.is_empty() { return view! { <div class="k-empty"><div class="k-empty__title">"No members yet"</div></div> }.into_any(); }
-                    let has_folders = !project.folders.is_empty();
-                    project.members.iter().map(|member| {
+                <div class="k-card">{move || updates.access.with(|(members, has_folders)| {
+                    if members.is_empty() { return view! { <div class="k-empty"><div class="k-empty__title">"No members yet"</div></div> }.into_any(); }
+                    members.iter().map(|member| {
                         let agent = agents().into_iter().find(|agent| agent.id == member.agent);
                         let name = agent.as_ref().map_or_else(|| "Agent".into(), |agent| agent.name.clone());
-                        let (badge, tip) = if !has_folders {
+                        let (badge, tip) = if !*has_folders {
                             (
                                 if member.write { "Can edit · no folder" } else { "Read only · no folder" },
                                 Some("Add a project folder so this permission applies to project files."),
@@ -694,13 +706,15 @@ fn overview(project: Project) -> impl IntoView {
                     }
                 }),
             )}
-            <Show when=move || tab.get() == "overview" && !folder.with(String::is_empty)>
+            <Show when=move || visible.get() && tab.get() == "overview" && !folder.with(String::is_empty)>
                 {move || crate::project_integrations::git::panel(StoredValue::new(project.with_value(|row| row.id.clone())), folder.get())}
             </Show>
             </div></div>
-            <dialog class="k-dialog bs-root project-dialog" aria-labelledby="project-dialog-title" node_ref=dialog>
+            <dialog class="k-dialog bs-root project-dialog" aria-labelledby="project-dialog-title" node_ref=dialog
+                on:close=move |_| { action.try_set(""); }>
                 <div class="k-dialog__head"><h2 id="project-dialog-title" class="k-dialog__title">{label}</h2></div>
                 <form class="k-dialog__body k-stack" id="project-action" on:submit=submit_form>
+                    {live::warning(conflict)}
                     <Show when=move || !error.with(String::is_empty)><ui::Alert>{error}</ui::Alert></Show>
                     <label class="k-field" for="project-section-name" hidden=move || action.get() != "sections"><span class="k-field__label">"Section name"</span>
                         <input id="project-section-name" name="section_name" class="k-input" required=move || action.get() == "sections" maxlength="80" prop:value=name on:input=move |event| name.set(event_target_value(&event)) /></label>

@@ -314,7 +314,12 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                 })}
                 <p class="composer__note" hidden=move || is_hidden || !chat.config.with_value(|c| c.archived)>"Archived"</p>
                 <p class="composer__note composer__note--blocked" hidden=move || is_hidden || chat.config.with_value(|c| c.archived) || chat.can_send()>
-                    {if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin)) {
+                    {if let Some(project) = chat.config.with_value(|c| c.room.as_ref().and_then(|room| room.project.clone())) {
+                        let empty = chat.config.with_value(|c| c.members.is_empty());
+                        view! { <a class="k-link" href=chat.page(&format!("/projects/{project}"))>
+                            {if empty { "Add an agent to this project" } else { "Check project members" }}
+                        </a> }.into_any()
+                    } else if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin)) {
                         let target = StoredValue::new(
                             chat.config
                                 .with_value(|config| config.agent.as_ref().map(|a| a.id.clone()).unwrap_or_default()),
@@ -326,6 +331,14 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                                 chat.guide_connection.set(true);
                             }
                         }>"Choose AI connection"</button> }.into_any()
+                    } else if let Some(machine) = chat.machine() {
+                        let machines = use_context::<crate::settings::MachineList>();
+                        let from = crate::router::current();
+                        let href = move || match crate::settings::workspace_target(&from, machines) {
+                            Some(id) => crate::settings::target_url("/settings/providers", &from, &id),
+                            None => crate::machine_scope::access_settings_from(&machine, &from),
+                        };
+                        view! { <a class="k-link" href=href>"Check the provider on the paired machine"</a> }.into_any()
                     } else { view! { <a class="k-link" href="/settings/providers">"Connect a provider"</a> }.into_any() }}
                 </p>
                 {goal_chip(chat)}

@@ -83,12 +83,12 @@ pub(super) fn bypass_option_label(is_antigravity: bool) -> &'static str {
 pub(super) fn permission_mode_hint(mode: &str) -> &'static str {
     match mode {
         "auto_edits" => {
-            "Approves workspace file edits automatically; asks before sensitive commands or network tools."
+            "Approves workspace edits automatically and asks before sensitive commands or network access."
         }
         "ask" => {
             "Shows an approval prompt in chat before sensitive commands, network access, or external tools."
         }
-        _ => "Runs workspace tools and sandboxed commands without approval popups.",
+        _ => "The agent can run commands and may change files outside its workspace without asking you.",
     }
 }
 
