@@ -2127,7 +2127,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Retain inline recording pill and timer; add recording dot with reduced-motion support and readable voice-note attachment names.",
+      "adaptation": "Use the inline recording pill and timer for dictation, with a recording dot that respects reduced motion.",
       "compatibilityCheck": "crates/web/src/conversation/recording.rs; crates/minarbot-e2e/tests/e2e/browser_smokes/chat/voice.rs"
     }
   ],

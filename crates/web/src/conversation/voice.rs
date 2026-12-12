@@ -4,11 +4,26 @@ use super::*;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 
+pub(super) const TALK: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" d="M5 10.5v6M10 8v11M15 11.5v4"/>
+    <path d="M18.1 1.7c.65 2.7 1.5 3.55 4.2 4.2-2.7.65-3.55 1.5-4.2 4.2-.65-2.7-1.5-3.55-4.2-4.2 2.7-.65 3.55-1.5 4.2-4.2Z"/>
+</svg>"#;
+pub(super) const HANG_UP: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M1 13c0-3.2 5.2-6 11-6s11 2.8 11 6v1.7a1.8 1.8 0 0 1-2.2 1.75l-3.9-.9a1.8 1.8 0 0 1-1.4-1.76v-2.3a16 16 0 0 0-7 0v2.3a1.8 1.8 0 0 1-1.4 1.76l-3.9.9A1.8 1.8 0 0 1 1 14.7z"/></svg>"#;
+
+pub(super) fn icon(svg: impl Into<String>, hint: &'static str) -> impl IntoView {
+    let svg = svg.into();
+    view! {
+        <span class="voice-action__icon" aria-hidden="true" inner_html=svg></span>
+        <span class="k-tooltip" aria-hidden="true">{hint}</span>
+    }
+}
+
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Config {
     pub ready: bool,
-    pub auto_transcribe: bool,
+    // An outstanding or failed settings request says nothing about the key.
+    pub has_key: Option<bool>,
     pub realtime: bool,
     pub version: String,
 }
@@ -76,14 +91,14 @@ fn wav(channels: &[Vec<f32>], rate: f32) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-async fn convert(file: &web_sys::File) -> Result<Vec<u8>, JsValue> {
+async fn convert(audio: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
     // Offline decoding needs no speaker permission or autoplay activation and
     // resamples to 16 kHz through the browser's audio decoder.
     let context =
         web_sys::OfflineAudioContext::new_with_number_of_channels_and_length_and_sample_rate(
             1, 1, 16_000.0,
         )?;
-    let bytes = JsFuture::from(file.array_buffer()).await?;
+    let bytes = JsFuture::from(audio.array_buffer()).await?;
     let buffer = JsFuture::from(context.decode_audio_data(&bytes.unchecked_into())?)
         .await?
         .unchecked_into::<web_sys::AudioBuffer>();
@@ -94,11 +109,11 @@ async fn convert(file: &web_sys::File) -> Result<Vec<u8>, JsValue> {
 }
 
 pub(super) async fn transcribe(
-    file: web_sys::File,
+    audio: web_sys::Blob,
     version: &str,
     abort: &web_sys::AbortController,
 ) -> Result<String, String> {
-    let bytes = convert(&file).await.map_err(|_| {
+    let bytes = convert(&audio).await.map_err(|_| {
         "This browser could not prepare the recording for transcription. Try another browser."
             .to_owned()
     })?;

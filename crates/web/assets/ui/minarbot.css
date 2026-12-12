@@ -135,8 +135,12 @@
 .composer__note { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 12px; border-radius: 12px; background: var(--color-bg-tertiary); font-size: 13px; line-height: 18px; color: var(--color-text-secondary); }
 .composer__foot { margin-top: 6px; text-align: center; font-size: 11.5px; line-height: 16px; color: var(--color-text-tertiary); }
 .composer__retry { font-size: 12px; line-height: 16px; color: var(--color-warn-text); white-space: nowrap; }
-.composer__cta:disabled { background: var(--color-bg-primary-disabled); color: var(--color-text-quaternary); cursor: default; }
-.composer__cta .step__spin { border-color: var(--color-brand-soft); border-top-color: var(--bot-on-action); }
+.composer__cta:disabled { cursor: default; }
+.composer__cta:disabled:not(:has(> .step__spin:not([hidden]))) { background-color: var(--color-bg-primary-disabled); color: var(--color-text-quaternary); }
+.composer__cta .step__spin {
+  width: 14px; height: 14px;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor;
+}
 .composer__input[readonly] { color: var(--color-text-secondary); }
 
 /* ---------- details panel ---------- */

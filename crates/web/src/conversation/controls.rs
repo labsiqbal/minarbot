@@ -1,4 +1,5 @@
 mod dialogs;
+mod primary;
 mod slash;
 
 use super::composer_files;
@@ -225,10 +226,11 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             .unwrap_or_else(|| chat.files.get())
     });
     let file_names = composer_files::names(chat, attachments);
-    let (live_control, live_dialog, live_captions) =
-        live_voice::control(chat, rows, recording, uploading, voice_config);
+    let (primary_action, live_dialog, live_captions) =
+        primary::control(chat, rows, recording, uploading, voice_config, move || {
+            submit(true)
+        });
     let channel = chat.config.with_value(|config| config.channel);
-    let active = Memo::new(move |_| chat.target().map(|run| run.id));
     let value = move || {
         chat.pending
             .with(|pending| pending.as_ref().map(|pending| pending.command.text.clone()))
@@ -258,17 +260,29 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             });
         }
     });
-    let send_label = move || {
-        if chat.busy.get() {
-            "Sending..."
-        } else if chat.pending.with(Option::is_some) {
-            "Retry send"
-        } else if chat.target().is_some() {
-            "Queue message"
-        } else {
-            "Send message"
+    let enter = move |steer| {
+        let commands = slash_commands.get_untracked();
+        if !commands.is_empty() {
+            let idx = slash_index.get_untracked().min(commands.len() - 1);
+            apply_slash.run(commands[idx]);
+            return;
+        }
+        let members = mentions.get_untracked();
+        if !members.is_empty() {
+            let idx = mention_index.get_untracked().min(members.len() - 1);
+            apply_mention(members[idx].clone());
+            return;
+        }
+        if chat.pending.with_untracked(Option::is_some)
+            || chat.draft.with_untracked(|draft| !draft.trim().is_empty())
+            || chat.files.with_untracked(|files| !files.is_empty())
+        {
+            submit(steer);
         }
     };
+    // Some phone keyboards emit a line break without an Enter keydown.
+    // A hardware Shift+Enter or IME confirmation must keep its native behavior.
+    let native_enter = StoredValue::new(false);
     view! {
         <footer class="composer-area">
             <div class="composer__inner">
@@ -337,7 +351,15 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                     {composer_files::tiles(chat, attachments, file_names)}
                     <div class="composer__left">
                     <label class="sr-only" for="message">{label.clone()}</label>
+                    <span class="sr-only" id="composer-shortcuts">{move || {
+                        if chat.can_steer() {
+                            "Enter queues a message. Ctrl or Command + Enter adds it to the current reply. Shift + Enter starts a new line."
+                        } else {
+                            "Enter sends your message. Shift + Enter starts a new line."
+                        }
+                    }}</span>
                     <textarea node_ref=input class="composer__input" id="message" rows="1" maxlength=MAX_MESSAGE
+                        enterkeyhint="send" aria-describedby="composer-shortcuts"
                         placeholder=move || if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin))
                             && rows.with(Vec::is_empty) { "Describe your work or ask about Minarbot".into() } else { label.clone() }
                         readonly=move || chat.locked()
@@ -375,78 +397,43 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                                 event.prevent_default(); composer_files::files(chat, list, uploading, file_names);
                             }
                         }
+                        on:beforeinput=move |event| {
+                            if matches!(event.input_type().as_str(), "insertLineBreak" | "insertParagraph")
+                                && !event.is_composing() && !native_enter.get_value() && event.cancelable() {
+                                event.prevent_default();
+                                enter(false);
+                            }
+                        }
+                        on:keyup=move |_| native_enter.set_value(false)
+                        on:blur=move |_| native_enter.set_value(false)
                         on:keydown=move |event| {
-                            let slash_list = slash_commands.get_untracked();
-                            if !slash_list.is_empty() {
-                                match event.key().as_str() {
-                                    "ArrowDown" => {
-                                        event.prevent_default();
-                                        slash_index.update(|idx| *idx = (*idx + 1) % slash_list.len());
-                                        return;
-                                    }
-                                    "ArrowUp" => {
-                                        event.prevent_default();
-                                        slash_index.update(|idx| *idx = (*idx + slash_list.len() - 1) % slash_list.len());
-                                        return;
-                                    }
-                                    "Tab" => {
-                                        event.prevent_default();
-                                        let idx = slash_index.get_untracked().min(slash_list.len() - 1);
-                                        apply_slash.run(slash_list[idx]);
-                                        return;
-                                    }
-                                    "Enter" if !event.shift_key() && !event.is_composing() && event.key_code() != 229 => {
-                                        event.prevent_default();
-                                        let idx = slash_index.get_untracked().min(slash_list.len() - 1);
-                                        apply_slash.run(slash_list[idx]);
-                                        return;
-                                    }
-                                    "Escape" => {
-                                        event.prevent_default();
-                                        event.stop_propagation();
-                                        slash_dismissed.set(Some(chat.draft.get_untracked()));
-                                        return;
-                                    }
-                                    _ => {}
+                            let key = event.key();
+                            let composing = event.is_composing() || event.key_code() == 229;
+                            native_enter.set_value(key == "Enter" && (event.shift_key() || composing));
+                            if composing { return; }
+                            if key == "Enter" && !event.shift_key() {
+                                event.prevent_default();
+                                enter(event.ctrl_key() || event.meta_key());
+                                return;
+                            }
+                            let commands = slash_commands.with_untracked(Vec::len);
+                            let (len, index, dismissed) = if commands > 0 {
+                                (commands, slash_index, slash_dismissed)
+                            } else {
+                                (mentions.with_untracked(Vec::len), mention_index, mention_dismissed)
+                            };
+                            if len == 0 { return; }
+                            match key.as_str() {
+                                "ArrowDown" => index.update(|idx| *idx = (*idx + 1) % len),
+                                "ArrowUp" => index.update(|idx| *idx = (*idx + len - 1) % len),
+                                "Tab" => enter(false),
+                                "Escape" => {
+                                    event.stop_propagation();
+                                    dismissed.set(Some(chat.draft.get_untracked()));
                                 }
+                                _ => return,
                             }
-                            let list = mentions.get_untracked();
-                            if !list.is_empty() {
-                                match event.key().as_str() {
-                                    "ArrowDown" => {
-                                        event.prevent_default();
-                                        mention_index.update(|idx| *idx = (*idx + 1) % list.len());
-                                        return;
-                                    }
-                                    "ArrowUp" => {
-                                        event.prevent_default();
-                                        mention_index.update(|idx| *idx = (*idx + list.len() - 1) % list.len());
-                                        return;
-                                    }
-                                    "Tab" => {
-                                        event.prevent_default();
-                                        let idx = mention_index.get_untracked().min(list.len() - 1);
-                                        apply_mention(list[idx].clone());
-                                        return;
-                                    }
-                                    "Enter" if !event.shift_key() && !event.is_composing() && event.key_code() != 229 => {
-                                        event.prevent_default();
-                                        let idx = mention_index.get_untracked().min(list.len() - 1);
-                                        apply_mention(list[idx].clone());
-                                        return;
-                                    }
-                                    "Escape" => {
-                                        event.prevent_default();
-                                        event.stop_propagation();
-                                        mention_dismissed.set(Some(chat.draft.get_untracked()));
-                                        return;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            if event.key() == "Enter" && !event.shift_key() && !event.is_composing() && event.key_code() != 229 {
-                                event.prevent_default(); submit(event.ctrl_key() || event.meta_key());
-                            }
+                            event.prevent_default();
                         } />
                     </div>
                     <div id="composer-mentions" class="composer__mentions" role="listbox" aria-label="Mention room member"
@@ -476,7 +463,10 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                     <div class="composer__toolbar">
                         <input node_ref=file_input type="file" multiple hidden on:change=move |_| {
                             if let Some(element) = file_input.get_untracked() {
-                                if let Some(list) = element.files() { composer_files::files(chat, list, uploading, file_names); }
+                                if let Some(list) = element.files() {
+                                    composer_files::files(chat, list, uploading, file_names);
+                                    if let Some(editor) = input.get_untracked() { let _ = editor.focus(); }
+                                }
                                 element.set_value("");
                             }
                         } />
@@ -490,19 +480,8 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         {slash::swarm_mode_pill(chat, swarm_active, input)}
                         {channel.then(|| rooms::addressed_member(chat))}
                         <div class="composer__right">
-                            <span class="composer__retry" hidden=move || chat.busy.get() || chat.pending.with(Option::is_none)>"Retry send"</span>
-                            {recording_control(chat, recording, uploading, file_names, voice_config)}
-                            {live_control}
-                            <button class="composer__cta" type="submit" aria-label=send_label title=move || if chat.target().is_some_and(|run| run.capabilities.steer) && !chat.busy.get() && chat.pending.with(Option::is_none) { "Queue message. Ctrl+Enter adds it to the current reply." } else { send_label() }
-                                hidden=move || active.with(Option::is_some) && value().trim().is_empty() && attachments.with(Vec::is_empty) && chat.pending.with(Option::is_none)
-                                disabled=move || chat.busy.get() || chat.blocked.get() || uploading.get() || recording.get() != "idle" || chat.config.with_value(|c| c.archived)
-                                    || chat.pending.with(Option::is_none) && (!chat.can_send() || chat.draft.with(|draft| draft.trim().is_empty()) && attachments.with(Vec::is_empty))>
-                                <span class="step__spin" aria-hidden="true" hidden=move || !chat.busy.get()></span>
-                                <span class="appearance-icon" inner_html=icons.send hidden=chat.busy></span>
-                            </button>
-                            {if channel { rooms::stop(chat, rows, icons.stop.clone()).into_any() } else {
-                                view! { <For each=move || active.get() key=String::clone children=move |id| queue::cancel_button(chat, id, true) /> }.into_any()
-                            }}
+                            {recording_control(chat, recording, uploading, voice_config, input)}
+                            {primary_action}
                         </div>
                     </div>
                 </form>

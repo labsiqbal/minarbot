@@ -1,4 +1,4 @@
-//! Voice notes, transcription providers and live conversation preferences.
+//! Dictation providers and live conversation preferences.
 use crate::{api, connection_ui::*};
 use leptos::{prelude::*, task::spawn_local};
 use serde::Deserialize;
@@ -12,7 +12,6 @@ struct Settings {
     provider: String,
     model: String,
     language: String,
-    auto_transcribe: bool,
     ready: bool,
     realtime: bool,
     voice: String,
@@ -83,7 +82,6 @@ impl Form {
                             || draft.provider != saved.provider
                             || draft.model != saved.model
                             || draft.language != saved.language
-                            || draft.auto_transcribe != saved.auto_transcribe
                             || draft.realtime != saved.realtime
                             || draft.voice != saved.voice
                             || draft.live_model != saved.live_model
@@ -193,7 +191,7 @@ impl Form {
         let draft = self.draft.get_untracked();
         let mut body = json!({
             "provider": draft.provider, "model": draft.model.trim(),
-            "language": draft.language, "autoTranscribe": draft.auto_transcribe,
+            "language": draft.language,
             "realtime": draft.realtime, "voice": draft.voice, "liveModel":draft.live_model, "version": draft.version,
         });
         let key = self.key.get_untracked().trim().to_owned();
@@ -269,9 +267,6 @@ impl Form {
                 "openai" => "gpt-transcribe".into(),
                 _ => String::new(),
             };
-            if provider == "off" {
-                draft.auto_transcribe = false;
-            }
             draft.provider = provider;
         });
         self.check(true);
@@ -370,7 +365,6 @@ fn openai_key(form: Form) -> impl IntoView {
                                 if draft.provider == "openai" {
                                     draft.provider = "off".into();
                                     draft.model.clear();
-                                    draft.auto_transcribe = false;
                                 }
                             });
                             form.notice.set("Key will be removed when you save settings.".into());
@@ -475,7 +469,7 @@ pub fn panel() -> impl IntoView {
     view! {
         <div class="k-page bs-root voice-settings">
             <header class="k-page-head"><div class="k-page-head__text"><h1 tabindex="-1">"Voice"</h1>
-                <p>"Dictate a message, transcribe voice notes or talk to your agent."</p>
+                <p>"Dictate a message or talk to your agent."</p>
             </div></header>
             <ErrorNotice error=settings.error.into() retry=reload label="Reload voice settings" />
             <Show when=move || settings.data.with(Option::is_none) && settings.error.with(String::is_empty)>
@@ -486,16 +480,8 @@ pub fn panel() -> impl IntoView {
                     event.prevent_default();
                     if !save_disabled() { form.save(); }
                 }>
-                    <Section title="Dictation and voice notes">
-                        <div class="k-card">
-                            <Row title="Transcribe voice notes" meta=Box::new(|| "Add editable text alongside the audio when you record a new voice note.".into_any())
-                                trailing=Box::new(move || view! {
-                                    <Switch label="Transcribe voice notes" checked=Signal::derive(move || form.draft.with(|draft| draft.auto_transcribe))
-                                        disabled=Signal::derive(move || form.unavailable() || form.draft.with(|draft| draft.provider == "off"))
-                                        change=Callback::new(move |value| form.draft.update(|draft| draft.auto_transcribe = value)) />
-                                }.into_any()) />
-                        </div>
-                        <div class="k-stack voice-settings__fields">
+                    <Section title="Dictation">
+                        <div class="k-stack">
                             <Field label="Transcription provider" name="voice-provider">
                                 <Select name="voice-provider" value=Signal::derive(move || form.draft.with(|draft| draft.provider.clone()))
                                     options=Signal::stored(vec![("off".into(), "Off".into()), ("local".into(), "Local · Whisper".into()), ("openai".into(), "OpenAI".into()), ("custom".into(), "Custom service".into())])

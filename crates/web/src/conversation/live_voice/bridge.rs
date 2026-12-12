@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 
 #[derive(Clone)]
 struct Fragment {
-    speaker: &'static str,
+    from_user: bool,
     start: f64,
     end: f64,
     text: String,
@@ -30,19 +30,19 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
-    pub(super) fn transcript(&mut self, value: &Value) -> Option<String> {
+    pub(super) fn transcript(&mut self, value: &Value, agent_name: &str) -> Option<String> {
         let id = value["event_id"].as_str()?;
         if !self.events.insert(id.into()) {
             return None;
         }
-        let speaker = match value["type"].as_str()? {
-            "session.input_transcript.delta" => "You",
-            "session.output_transcript.delta" => "Voice",
+        let from_user = match value["type"].as_str()? {
+            "session.input_transcript.delta" => true,
+            "session.output_transcript.delta" => false,
             _ => return None,
         };
         let text = value["delta"].as_str()?.to_owned();
         self.fragments.push(Fragment {
-            speaker,
+            from_user,
             start: value["start_ms"].as_f64()?,
             end: value["end_ms"].as_f64()?,
             text,
@@ -56,10 +56,11 @@ impl Bridge {
             .fragments
             .iter()
             .rev()
-            .filter(|fragment| fragment.speaker == speaker)
+            .filter(|fragment| fragment.from_user == from_user)
             .take(6)
             .collect::<Vec<_>>();
         caption.reverse();
+        let speaker = if from_user { "You" } else { agent_name };
         Some(format!(
             "{speaker}: {}",
             caption.iter().map(|f| f.text.as_str()).collect::<String>()
@@ -78,13 +79,13 @@ impl Bridge {
             .collect::<Vec<_>>();
         if !selected
             .iter()
-            .any(|f| f.speaker == "You" && !f.text.trim().is_empty())
+            .any(|f| f.from_user && !f.text.trim().is_empty())
         {
             return None;
         }
         let through = selected
             .iter()
-            .filter(|f| f.speaker == "You")
+            .filter(|f| f.from_user)
             .map(|f| f.end)
             .fold(offset, f64::max);
         // Keep spoken feedback out of the owner's message. Only their words
@@ -92,7 +93,7 @@ impl Bridge {
         let mut text = String::new();
         let mut interrupted = false;
         for fragment in selected {
-            if fragment.speaker != "You" {
+            if !fragment.from_user {
                 interrupted = true;
                 continue;
             }
@@ -198,7 +199,7 @@ pub(super) fn dispatch(session: &Rc<Session>, delegation: String, offset: f64) {
     session.append(
         "session.thinking.append",
         Some(&delegation),
-        "The request is being handled by the Minarbot agent. Wait for its result.",
+        "Work is in progress in this chat. Wait for the result.",
     );
     let weak = Rc::downgrade(session);
     chat.busy.set(true);
@@ -265,8 +266,11 @@ pub(super) fn replies(session: &Session, rows: &[Turn]) {
         };
         if turn.needs_you() && !work.waiting {
             work.waiting = true;
-            session.append("session.commentary.append", Some(&work.delegation),
-                "The agent needs your input in Minarbot. Check the conversation to answer or review the request.");
+            session.append(
+                "session.commentary.append",
+                Some(&work.delegation),
+                "I need your input. Open our chat in Minarbot to answer or review the request.",
+            );
         }
         if turn.active() {
             continue;
@@ -283,14 +287,14 @@ pub(super) fn replies(session: &Session, rows: &[Turn]) {
                 session.append(
                     "session.commentary.append",
                     Some(&work.delegation),
-                    "The agent finished. Its result is available in Minarbot.",
+                    "I’ve finished. You can see the result in our chat.",
                 );
             }
         } else {
             session.append(
                 "session.commentary.append",
                 Some(&work.delegation),
-                "The agent did not complete this request. Check its status in Minarbot.",
+                "I couldn’t finish this request. Check our chat in Minarbot for details.",
             );
         }
     }
@@ -325,7 +329,7 @@ fn spoken_reply(reply: &str) -> String {
         end = boundary;
     }
     format!(
-        "Agent reply excerpt: {}… Read the full reply in Minarbot.",
+        "{}… Read the full reply in Minarbot.",
         plain[..end].trim_end()
     )
 }
@@ -383,9 +387,10 @@ mod tests {
             ("b", 200, 300, " check"),
             ("c", 500, 600, "and tomorrow"),
         ] {
-            bridge.transcript(&json!({"type":"session.input_transcript.delta","event_id":id,"start_ms":start,"end_ms":end,"delta":delta}));
+            bridge.transcript(&json!({"type":"session.input_transcript.delta","event_id":id,"start_ms":start,"end_ms":end,"delta":delta}), "Vulp");
         }
-        bridge.transcript(&json!({"type":"session.output_transcript.delta","event_id":"reply","start_ms":300,"end_ms":650,"delta":"Looking now."}));
+        let caption = bridge.transcript(&json!({"type":"session.output_transcript.delta","event_id":"reply","start_ms":300,"end_ms":650,"delta":"Looking now."}), "Vulp");
+        assert_eq!(caption.as_deref(), Some("Vulp: Looking now."));
         let first = bridge.request(350.0).ok_or("Missing transcript")?;
         assert_eq!(first, "Please check");
         let second = bridge.request(700.0).ok_or("Missing later transcript")?;

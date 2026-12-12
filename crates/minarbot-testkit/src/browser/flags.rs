@@ -16,7 +16,7 @@ pub(super) const CHROME: &[&str] = &[
     "--disable-extensions",
     "--disable-sync",
     "--mute-audio",
-    // Voice notes record a generated tone without a permission prompt.
+    // Dictation and live conversations use a generated tone without a permission prompt.
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
     "--hide-scrollbars",

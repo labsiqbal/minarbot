@@ -19,7 +19,6 @@ pub(super) struct Options {
     pub provider: String,
     pub model: String,
     pub language: String,
-    pub auto_transcribe: bool,
     pub realtime: bool,
     pub voice: String,
     #[serde(default = "default_live_model")]
@@ -34,7 +33,6 @@ impl Default for Options {
             provider: "off".into(),
             model: String::new(),
             language: "auto".into(),
-            auto_transcribe: false,
             realtime: false,
             voice: VOICES[0].into(),
             live_model: default_live_model(),
@@ -132,7 +130,7 @@ pub(super) async fn status(state: &AppState) -> Result<Value> {
     };
     Ok(json!({
         "provider": options.provider, "model":options.model, "language": options.language,
-        "autoTranscribe": options.auto_transcribe, "ready":ready,
+        "ready":ready,
         "realtime":options.realtime && has_key, "voice": options.voice,
         "version":current.version, "hasKey":has_key,
         "customAvailable": !custom.is_null(), "customModel": string(&custom,"model"),
@@ -167,7 +165,6 @@ pub(super) async fn save(state: &AppState, body: &Value) -> Result<()> {
             "provider",
             "model",
             "language",
-            "autoTranscribe",
             "realtime",
             "voice",
             "liveModel",
@@ -189,10 +186,7 @@ pub(super) async fn save(state: &AppState, body: &Value) -> Result<()> {
         ));
     }
     match options.provider.as_str() {
-        "off" => {
-            options.auto_transcribe = false;
-            options.model.clear();
-        }
+        "off" => options.model.clear(),
         "local" => {
             if !installed(&local::catalog(root(state)?).await, &options.model) {
                 return Err(error(409, "Download the selected model first."));

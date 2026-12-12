@@ -114,7 +114,7 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
                 (
                     format!("{app_title} microphone"),
                     format!(
-                        "Allow {} to use your microphone for voice notes and live conversations?",
+                        "Allow {} to use your microphone for dictation and live conversations?",
                         configured.origin().ascii_serialization()
                     ),
                 )

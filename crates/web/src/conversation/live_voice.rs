@@ -24,8 +24,17 @@ struct Handlers {
     _channel: Closure<dyn Fn()>,
 }
 
+// The open agent may be on a paired machine. Only its display identity travels
+// with the call. Instructions and history remain in the normal chat turn.
+#[derive(Serialize)]
+struct VoiceIdentity {
+    name: String,
+    role: String,
+}
+
 struct Session {
     chat: Chat,
+    identity: VoiceIdentity,
     state: RwSignal<&'static str>,
     caption: RwSignal<String>,
     playback: RwSignal<bool>,
@@ -144,7 +153,7 @@ impl Session {
             "session.closed" => self.release(),
             "error" => self.fail("OpenAI could not continue the voice conversation. Check voice settings and try again."),
             "session.input_transcript.delta" | "session.output_transcript.delta" => {
-                if let Some(caption) = self.bridge.borrow_mut().transcript(&value) {
+                if let Some(caption) = self.bridge.borrow_mut().transcript(&value, &self.identity.name) {
                     self.caption.try_set(caption);
                 }
             }
@@ -297,7 +306,7 @@ impl Session {
         let request = Request::post("/api/voice/session")
             .header("Content-Type", "application/json")
             .abort_signal(Some(&self.abort.signal()))
-            .body(json!({"sdp":sdp,"version":version}).to_string())
+            .body(json!({"sdp":sdp,"version":version,"agent":self.identity}).to_string())
             .map_err(|_| "Voice conversation could not be started.")?;
         let result: Value = read(request.send().await)
             .await
@@ -353,12 +362,22 @@ fn start(
     recovery: RwSignal<bool>,
     version: String,
 ) -> Result<Rc<Session>, String> {
+    let identity = chat
+        .config
+        .with_value(|config| {
+            config.agent.as_ref().map(|agent| VoiceIdentity {
+                name: agent.name.clone(),
+                role: agent.role.clone().unwrap_or_default(),
+            })
+        })
+        .ok_or("Open an agent chat to start a voice conversation.")?;
     let peer = RtcPeerConnection::new().map_err(|_| "This browser does not support live voice.")?;
     let audio =
         HtmlAudioElement::new().map_err(|_| "This browser does not support voice playback.")?;
     audio.set_autoplay(true);
     let session = Rc::new(Session {
         chat,
+        identity,
         state,
         caption,
         playback,
@@ -409,6 +428,7 @@ pub(super) fn control(
     uploading: RwSignal<bool>,
     config: RwSignal<voice::Config>,
 ) -> (impl IntoView, impl IntoView, impl IntoView) {
+    let icons = use_context::<Icons>().unwrap_or_default();
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     let session = StoredValue::new_local(None::<Rc<Session>>);
     let caption = RwSignal::new(String::new());
@@ -452,44 +472,70 @@ pub(super) fn control(
             bridge::pump(&call);
         }
     });
+    let enabled = move || config.with(|settings| settings.realtime);
     let toolbar = view! {
-        <span class="live-voice" hidden=move || !eligible || !config.get().realtime>
-            <button type="button" class="voice-input__action" aria-label="Start voice conversation" title="Talk to your agent"
-                hidden=move || active() || recovery.get() disabled=move || recording.get() != "idle" || uploading.get() || chat.locked() || !chat.can_send() || recovery.get()
-                on:click=move |_| controls::dialog_open(dialog)>"Talk"</button>
+        <span class="live-voice" hidden=!eligible>
+            <button type="button" class="k-icon-btn voice-action voice-action--talk" aria-label="Start voice conversation" aria-haspopup="dialog"
+                hidden=move || active() || recovery.get() disabled=move || recording.get() != "idle" || uploading.get() || chat.locked() || (enabled() && !chat.can_send()) || recovery.get()
+                on:click=move |_| controls::dialog_open(dialog)>{voice::icon(voice::TALK, "Talk to your agent")}</button>
             <span class="live-voice__active" hidden=move || !active()>
                 <span role="status">{move || match recording.get() { "live-active" => "Listening", "live-stopping" => "Ending…", _ => "Connecting…" }}</span>
-                <button type="button" class="voice-input__action" aria-label="Play voice audio" hidden=move || !playback.get()
-                    on:click=move |_| { if let Some(call) = session.with_value(Clone::clone) { call.play(); } }>"Play audio"</button>
-                <button type="button" class="voice-input__action" aria-label="End voice conversation" disabled=move || recording.get() == "live-stopping"
-                    on:click=move |_| stop()>"End"</button>
+                <button type="button" class="k-icon-btn voice-action" aria-label="Play voice audio" hidden=move || !playback.get()
+                    on:click=move |_| { if let Some(call) = session.with_value(Clone::clone) { call.play(); } }>{voice::icon(icons.listen, "Play voice audio")}</button>
+                <button type="button" class="k-icon-btn voice-action voice-action--hang-up" aria-label="End voice conversation" disabled=move || recording.get() == "live-stopping"
+                    on:click=move |_| stop()>{voice::icon(voice::HANG_UP, "End voice conversation")}</button>
             </span>
         </span>
-        <button type="button" class="voice-input__action" aria-label="Retry voice request" hidden=move || !recovery.get() || active()
+        <button type="button" class="k-btn k-btn--sm k-btn--ghost live-voice__retry" aria-label="Retry voice request" hidden=move || !recovery.get() || active()
             disabled=move || chat.locked() || !chat.can_send() on:click=move |_| bridge::retry(chat, recovery)>"Retry voice"</button>
     };
     let captions = view! {
         <div class="live-voice__caption" aria-label="Voice transcript" hidden=move || !active() || caption.with(String::is_empty)>{move || caption.get()}</div>
     };
+    let title = move || {
+        if enabled() {
+            chat.config.with_value(|config| {
+                config.agent.as_ref().map_or_else(
+                    || "Talk to your agent".to_owned(),
+                    |agent| format!("Talk to {}", agent.name),
+                )
+            })
+        } else {
+            "Set up voice conversations".to_owned()
+        }
+    };
     let consent = view! {
-        <dialog node_ref=dialog class="k-dialog k-dialog--sm workspace-dialog" aria-label="Talk to your agent">
-            <div class="k-dialog__head"><h2 class="k-dialog__title">"Talk to your agent"</h2></div>
+        <dialog node_ref=dialog class="k-dialog k-dialog--sm workspace-dialog" aria-label=title>
+            <div class="k-dialog__head"><h2 class="k-dialog__title">{title}</h2></div>
             <div class="k-dialog__body">
-                <span>"OpenAI receives your microphone audio and the agent’s replies during this call. Spoken requests go to this chat with the agent’s usual tools and approval settings."</span>
-                <span>"Your draft stays here. Ending the call stops the microphone. Work already sent to the agent continues."</span>
+                <Show when=enabled fallback=move || view! {
+                    <span>{move || match config.with(|settings| settings.has_key) {
+                        Some(true) => "Your OpenAI API key is saved. Turn on GPT-Live and save your changes.",
+                        Some(false) => "Add your OpenAI API key, turn on GPT-Live, then save your changes.",
+                        None => "Check your OpenAI API key and GPT-Live in Voice settings.",
+                    }}</span>
+                }>
+                    <span>"OpenAI receives your microphone audio, the agent’s name and role, and replies to your spoken requests. This chat’s tools and approval settings still apply."</span>
+                    <span>"Your draft stays here. Ending the call stops the microphone. Work already sent to the agent continues."</span>
+                </Show>
             </div>
             <form method="dialog" class="k-dialog__foot">
                 <button class="k-btn k-btn--md k-btn--secondary" autofocus>"Cancel"</button>
-                <button type="button" class="k-btn k-btn--md k-btn--primary" disabled=move || recording.get() != "idle" || !config.get().realtime || chat.locked() || !chat.can_send()
-                    on:click=move |_| {
-                        let settings = config.get_untracked();
-                        if recording.get_untracked() != "idle" || !settings.realtime || chat.locked() || !chat.can_send() { return; }
-                        if let Some(dialog) = dialog.get_untracked() { dialog.close(); }
-                        match start(chat, recording, caption, playback, recovery, settings.version) {
-                            Ok(call) => session.set_value(Some(call)),
-                            Err(error) => { chat.error.set(error); }
-                        }
-                    }>"Start conversation"</button>
+                <Show when=enabled fallback=move || view! {
+                    <a class="k-btn k-btn--md k-btn--primary" href=crate::settings::section_url("/settings/voice", &crate::router::current())
+                        on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { dialog.close(); } }>"Open Voice settings"</a>
+                }>
+                    <button type="button" class="k-btn k-btn--md k-btn--primary" disabled=move || recording.get() != "idle" || chat.locked() || !chat.can_send()
+                        on:click=move |_| {
+                            let settings = config.get_untracked();
+                            if recording.get_untracked() != "idle" || !settings.realtime || chat.locked() || !chat.can_send() { return; }
+                            if let Some(dialog) = dialog.get_untracked() { dialog.close(); }
+                            match start(chat, recording, caption, playback, recovery, settings.version) {
+                                Ok(call) => session.set_value(Some(call)),
+                                Err(error) => { chat.error.set(error); }
+                            }
+                        }>"Start conversation"</button>
+                </Show>
             </form>
         </dialog>
     };
