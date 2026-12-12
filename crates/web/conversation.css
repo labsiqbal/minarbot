@@ -103,7 +103,6 @@ body[data-view="conversation"] .leptos-workspace .sidebar { flex-basis: 300px; }
 .composer__cta--stop svg { fill: currentColor; }
 .conversation-layout .composer__input { height: round(nearest, calc(2lh + 8px), 1px); }
 .remote-conversation .composer__input { min-height: round(up, calc(2lh + 8px), 1px); field-sizing: content; }
-.remote-conversation .composer__cta .appearance-icon[hidden] { display: none; }
 .leptos-workspace:has(.calendar-in-project, .automation-calendar-route:not([hidden]), [aria-label="Routines reporting here"]) .project-navigation__name svg { color: var(--color-text-secondary); }
 
 .chat-list-menu { position: relative; flex: none; margin-right: 4px; }

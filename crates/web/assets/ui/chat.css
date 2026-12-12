@@ -222,7 +222,7 @@
 .composer__cta:hover:not(:disabled) { background-color: var(--bot-action-hover, var(--color-bg-primary-hover)); }
 .composer__cta:active:not(:disabled) { transform: scale(.96); }
 .composer__primary { display: contents; }
-.composer__primary[hidden], .composer__cta[hidden], .composer__cta--send [hidden] { display: none; }
+.composer__primary[hidden], .composer__cta[hidden], .composer__cta > :is(.appearance-icon, .step__spin)[hidden] { display: none; }
 .composer__right :is(.composer__cta--send, .composer__cta--steer, .composer__cta--stop) { padding: 2px; background-clip: content-box; }
 .composer__cta--send svg { transform: rotate(90deg); }
 .composer__right .composer__cta--stop:hover:enabled { background-color: color-mix(in srgb, var(--color-primary) 88%, var(--color-bg-pane)); }

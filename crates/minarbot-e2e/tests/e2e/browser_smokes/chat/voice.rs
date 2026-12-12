@@ -239,6 +239,39 @@ async fn matches_accent(page: &Browser, label: &str) -> Result<()> {
     Ok(())
 }
 
+// Hold the actual submit request so Chrome can render the sending state even on loopback.
+async fn hold_send(page: &Browser) -> Result<()> {
+    page.call(
+        "Fetch.enable",
+        json!({"patterns":[{"urlPattern":"*/turns"}]}),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn check_sending(page: &Browser, screenshot: &str) -> Result<()> {
+    primary_action(page, "Sending...").await?;
+    matches_accent(page, "Sending...").await?;
+    let button = page.find("button", "Sending...").await?;
+    capture(page, screenshot).await?;
+    let visible = page
+        .on(
+            button,
+            r#"function() {
+                return [...this.querySelectorAll('svg, .step__spin')]
+                    .filter(el => el.getClientRects().length)
+                    .map(el => el.tagName === 'svg' ? 'arrow' : 'spinner');
+            }"#,
+        )
+        .await?;
+    page.call("Fetch.disable", json!({})).await?;
+    ensure!(
+        visible == json!(["spinner"]),
+        "visible while sending: {visible}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn composer_switches_between_talk_send_stop_and_steer() -> Result<()> {
     let root = TestRoot::new()?;
@@ -288,7 +321,9 @@ async fn composer_switches_between_talk_send_stop_and_steer() -> Result<()> {
             model.requests().is_empty(),
             "editing a draft sent a message"
         );
+        hold_send(page).await?;
         page.click("button", "Send message").await?;
+        check_sending(page, "voice-sending-desktop").await?;
         model.wait_calls(1).await?;
         primary_action(page, "Stop").await?;
         capture(page, "voice-stop-desktop").await?;
@@ -325,6 +360,7 @@ async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
         let editor = page.find("textbox", "Message Smoke Agent").await?;
         page.fill_element(editor, "First draft").await?;
         primary_action(page, "Send message").await?;
+        hold_send(page).await?;
         let handled = page
             .on(
                 editor,
@@ -340,6 +376,7 @@ async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
             handled == json!(["send", true, false]),
             "unexpected keyboard handling: {handled}"
         );
+        check_sending(page, "voice-sending-phone").await?;
         page.wait_text("Phone message received.").await?;
         draft_is(page, "").await?;
         page.gone("button", "Send message").await?;
