@@ -19,9 +19,10 @@
   .leptos-workspace[data-phone-page] .sidebar__automation,
   .leptos-workspace[data-phone-page] .sidebar-nav-arrow,
   .leptos-workspace[data-phone-page] .sidebar__controls > .k-icon-btn[aria-label="Collapse sidebar"] { display: none; }
-  .leptos-workspace[data-phone-page] .sidebar__titlebar { height: 56px; min-width: 0; padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left)); }
+  .leptos-workspace[data-phone-page] .sidebar__titlebar { height: 56px; min-width: 0; padding: 6px max(8px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left)); }
   .leptos-workspace[data-phone-page] .sidebar__bots-label { font-size: 20px; font-weight: 600; color: var(--color-ink); }
   .leptos-workspace[data-phone-page] .sidebar__controls :is(.k-icon-btn, summary.k-icon-btn) { width: 44px; height: 44px; }
+  .leptos-workspace[data-phone-page] .sidebar__controls .k-icon-btn svg { width: 18px; height: 18px; }
   .leptos-workspace[data-phone-page] .sidebar__scroll { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .leptos-workspace[data-phone-page] .sidebar__tabs .k-tabs__tab { min-height: 44px; }
   .leptos-workspace[data-phone-page] .sidebar__search { min-width: 0; max-width: 100%; }

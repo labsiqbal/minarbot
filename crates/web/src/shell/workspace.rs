@@ -568,8 +568,18 @@ pub(crate) fn WorkspaceShell(
                 hidden=move || phone_page.get() != PhonePage::Detail
                     || router.is_some_and(|router| matches!(router.kind(), Some(crate::router::RouteKind::Inbox(_))))
                 on:click=move |_| if let Some(router) = router {
-                    let parent = machine_from_path(&route_path())
-                        .map_or_else(|| "/".to_owned(), |m| format!("/machines/{m}/agents"));
+                    let path = route_path();
+                    let parent = if let Some(m) = machine_from_path(&path) {
+                        if path.contains("/projects/") {
+                            "/".to_owned()
+                        } else {
+                            format!("/machines/{m}/agents")
+                        }
+                    } else if path.starts_with("/agents/") {
+                        "/agents".to_owned()
+                    } else {
+                        "/".to_owned()
+                    };
                     router.up(&parent);
                 }>
                 <crate::connection_ui::Icon name="chevron-left" />

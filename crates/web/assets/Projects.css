@@ -37,10 +37,10 @@
 .project-home > .k-tabs > .k-tabs__list > .k-tabs__tab { flex-shrink: 0; }
 
 /* ---------- Sidebar brand crest, device switcher & dedicated Agents nav ---------- */
-.sidebar__titlebar { padding-left: 14px; gap: 8px; }
+.sidebar__titlebar { padding-left: 14px; gap: 7px; }
 .sidebar__brand { display: inline-flex; align-items: center; flex-shrink: 0; }
-.sidebar__brand-crest { display: block; width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0; }
-.sidebar__titlebar .sidebar__bots-label { padding-left: 0; color: var(--color-ink); font-size: 14.5px; font-weight: 650; letter-spacing: -0.01em; }
+.sidebar__brand-crest { display: block; width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0; }
+.sidebar__titlebar .sidebar__bots-label { padding-left: 0; color: var(--color-ink); font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
 
 .sidebar__devices { margin: 0; flex-shrink: 0; }
 .sidebar__devices-bar,

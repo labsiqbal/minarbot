@@ -924,7 +924,7 @@ async fn sidebar_and_details_panel_resize_and_keep_their_widths() -> Result<()> 
             "phone shows resize handles: {handles:?}"
         );
         page.click("button", "Close details").await?;
-        page.click("button", "Back to agents").await?;
+        page.click("button", "Back").await?;
         page.find("navigation", "Choose agent").await?;
         fits(page, "agent list with stored widths").await?;
         let handles = page.query("separator", None, None).await?;
@@ -1247,7 +1247,7 @@ async fn remote_new_agent_requires_setup_and_an_online_machine() -> Result<()> {
         );
 
         page.phone(390, 844).await?;
-        page.goto(&app.url("/")).await?;
+        page.goto(&app.url("/agents")).await?;
         page.click("button", "New agent").await?;
         page.select("Machine", machine_id).await?;
         ensure!(page.evaluate(&machine_value).await? == true, "phone form did not select Workshop");

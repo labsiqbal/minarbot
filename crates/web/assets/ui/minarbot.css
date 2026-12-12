@@ -13,8 +13,8 @@
 .bs-avatar.is-channel { border-radius: 30%; background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
 
 /* ---------- sidebar ---------- */
-.sidebar__bots-label { margin-right: auto; padding-left: 10px; font-size: 14px; font-weight: 600; color: var(--color-text-secondary); }
-.sidebar__controls .k-icon-btn { width: 40px; height: 40px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--color-text-secondary); }
+.sidebar__bots-label { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 10px; font-size: 14px; font-weight: 600; color: var(--color-text-secondary); }
+.sidebar__controls .k-icon-btn { width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--color-text-secondary); }
 .sidebar__controls .k-icon-btn:hover { background: var(--color-bg-hover); color: var(--color-ink); }
 .sidebar__controls .k-icon-btn[aria-current="page"] { background: var(--color-bg-active); color: var(--color-ink); }
 .sidebar__tabs { display: flex; flex: 1; min-height: 0; flex-direction: column; }

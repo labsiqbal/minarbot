@@ -25,11 +25,11 @@
 .panel-resize-handle:focus-visible::after { opacity: 1; background: var(--color-border-focus); }
 :root.is-panel-resizing, :root.is-panel-resizing * { user-select: none; cursor: col-resize !important; }
 :root.is-panel-resizing *, :root.is-panel-resizing *::before, :root.is-panel-resizing *::after { transition: none !important; }
-.sidebar__titlebar { position: relative; display: flex; align-items: center; justify-content: flex-end; height: 60px; flex-shrink: 0; padding: 12px 10px 12px 10px; }
-.sidebar__controls { display: flex; align-items: center; gap: 1px; margin-left: auto; }
+.sidebar__titlebar { position: relative; display: flex; align-items: center; justify-content: flex-start; height: 56px; flex-shrink: 0; padding: 12px 10px 12px 14px; gap: 7px; }
+.sidebar__controls { display: flex; align-items: center; gap: 1px; margin-left: auto; flex-shrink: 0; }
 .sidebar__controls > .k-icon-btn,
 .sidebar__controls > .sidebar-create > .k-icon-btn { width: 26px; height: 26px; }
-.sidebar-nav-arrow svg { width: 15px; height: 15px; }
+.sidebar__controls .k-icon-btn svg { width: 15px; height: 15px; }
 .sidebar-nav-arrow:disabled { opacity: 0.28; cursor: default; }
 .sidebar.is-collapsed .sidebar__titlebar { justify-content: center; padding: 34px 0 0; height: 66px; }
 
