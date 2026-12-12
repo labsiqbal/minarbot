@@ -151,9 +151,8 @@ pub(super) fn section(
             match result {
                 Ok(detail) => {
                     if detail.active && action == "delete" {
-                        error.set(
-                            "Stop unfinished turns before deleting this conversation.".into(),
-                        );
+                        error
+                            .set("Stop unfinished turns before deleting this conversation.".into());
                         return;
                     }
                     new_name.set(detail.name.clone());

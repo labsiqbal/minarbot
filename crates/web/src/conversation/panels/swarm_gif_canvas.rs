@@ -148,12 +148,7 @@ pub(super) fn export_network_gif(
     let mut frames = Vec::with_capacity(steps.len());
     for &step in &steps {
         if options.mode == GraphMode::Hive {
-            let hive = build_hive_scene(
-                detail,
-                step,
-                options.hide_idle,
-                options.expand_broadcasts,
-            );
+            let hive = build_hive_scene(detail, step, options.hide_idle, options.expand_broadcasts);
             draw_hive_to_canvas(
                 &ctx,
                 f64::from(width),
@@ -347,12 +342,7 @@ fn draw_frame_footer(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn draw_signal_dot(
-    ctx: &web_sys::CanvasRenderingContext2d,
-    x: f64,
-    y: f64,
-    theme: &CanvasTheme,
-) {
+fn draw_signal_dot(ctx: &web_sys::CanvasRenderingContext2d, x: f64, y: f64, theme: &CanvasTheme) {
     ctx.save();
     ctx.set_fill_style_str(&theme.brand);
     ctx.begin_path();
@@ -575,7 +565,11 @@ fn draw_scene_to_canvas(
 
         if node.broadcast_count > 0 {
             let badge = format!("@all {}", node.broadcast_count);
-            let bc_w = if node.broadcast_count >= 10 { 48.0 } else { 44.0 };
+            let bc_w = if node.broadcast_count >= 10 {
+                48.0
+            } else {
+                44.0
+            };
             let bc_x = rx + node.w - bc_w + 2.0;
             let bc_y = ry - 8.5;
             ctx.set_fill_style_str(&theme.card);

@@ -246,10 +246,10 @@ fn hierarchy_draws_parent_to_child_delegation_edges_and_fallback_when_hidden(
         .edges
         .iter()
         .any(|e| e.kind == EdgeKind::Hierarchy && e.from == "qa-lead" && e.to == "dom-check"));
-    assert!(scene
-        .edges
-        .iter()
-        .any(|e| e.kind == EdgeKind::Direct && e.from == "ui-lead" && e.to == "qa-lead" && e.is_active));
+    assert!(scene.edges.iter().any(|e| e.kind == EdgeKind::Direct
+        && e.from == "ui-lead"
+        && e.to == "qa-lead"
+        && e.is_active));
 
     // When parent `ui-lead` is stopped and hidden at live head (step 3), `theme-tokens` falls back to `coordinator`.
     let hidden = build_graph_scene(
@@ -262,9 +262,8 @@ fn hierarchy_draws_parent_to_child_delegation_edges_and_fallback_when_hidden(
         },
     );
     assert!(!hidden.nodes.iter().any(|n| n.key == "ui-lead"));
-    assert!(hidden
-        .edges
-        .iter()
-        .any(|e| e.kind == EdgeKind::Hierarchy && e.from == "coordinator" && e.to == "theme-tokens"));
+    assert!(hidden.edges.iter().any(|e| e.kind == EdgeKind::Hierarchy
+        && e.from == "coordinator"
+        && e.to == "theme-tokens"));
     Ok(())
 }

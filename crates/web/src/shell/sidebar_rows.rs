@@ -253,7 +253,8 @@ pub(super) fn vulp_nav_item(
         } else {
             crate::mascot::face(&name)
         };
-        let is_selected = Signal::derive(move || crate::workspace_route::is_vulp_path(&route_path()));
+        let is_selected =
+            Signal::derive(move || crate::workspace_route::is_vulp_path(&route_path()));
         let status_dot = move || {
             let sum = summaries.get();
             let row = sum.iter().find(|s| s.agent == id_selected);
@@ -432,7 +433,10 @@ fn render_project_item(
             && (!needs_you_only || thread_needs_you(thread))
     };
     let has_sections = project.sections.iter().any(|section| matching(&section));
-    let has_threads = project.threads.iter().any(|thread| matching_thread(&thread));
+    let has_threads = project
+        .threads
+        .iter()
+        .any(|thread| matching_thread(&thread));
     let has_thread_attention = project.threads.iter().any(&thread_needs_you);
     if needs_you_only && !has_sections && !has_thread_attention {
         return None;

@@ -562,7 +562,11 @@ fn editor(
     let row = state.editing.get_untracked();
     let edit = row.is_some();
     let is_initial_stdio = state.url.with_untracked(|u| u.starts_with("stdio://"));
-    let transport = RwSignal::new(if is_initial_stdio { "stdio".to_owned() } else { "http".to_owned() });
+    let transport = RwSignal::new(if is_initial_stdio {
+        "stdio".to_owned()
+    } else {
+        "http".to_owned()
+    });
     let stdio_cmd = RwSignal::new(String::new());
     let stdio_args = RwSignal::new(String::new());
     let title = row.map_or_else(

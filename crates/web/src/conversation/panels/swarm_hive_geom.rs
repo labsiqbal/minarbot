@@ -243,9 +243,7 @@ pub(super) fn apply_handoff_shift(
             let mut sy = 0.0;
             let mut n = 0_usize;
             for t in cur_mentions {
-                if let Some(&(px, py)) = base_positions
-                    .get(t)
-                    .or_else(|| member_cell_center.get(t))
+                if let Some(&(px, py)) = base_positions.get(t).or_else(|| member_cell_center.get(t))
                 {
                     sx += px;
                     sy += py;
@@ -467,7 +465,11 @@ fn second_word_second_char_monogram(name: &str) -> Option<String> {
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
             .nth(1)?;
-        Some(format!("{}{}", c1.to_ascii_uppercase(), c2.to_ascii_uppercase()))
+        Some(format!(
+            "{}{}",
+            c1.to_ascii_uppercase(),
+            c2.to_ascii_uppercase()
+        ))
     } else {
         None
     }

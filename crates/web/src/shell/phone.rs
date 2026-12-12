@@ -48,12 +48,14 @@ pub(crate) fn phone_tabs() -> impl IntoView {
         if on_settings {
             return None;
         }
-        let on_home = router.and_then(crate::router::Router::kind).is_some_and(|kind| {
-            matches!(
-                kind,
-                RouteKind::AgentList | RouteKind::Root | RouteKind::Project(..)
-            )
-        });
+        let on_home = router
+            .and_then(crate::router::Router::kind)
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    RouteKind::AgentList | RouteKind::Root | RouteKind::Project(..)
+                )
+            });
         (projects_open() || on_home).then_some("page")
     };
     let agents_href = move || match selected_device.map(|sig| sig.get()) {

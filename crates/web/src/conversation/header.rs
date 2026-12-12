@@ -107,7 +107,11 @@ pub(super) fn header(
     // Routines, workflows and templates of a paired machine's agent stay on
     // that machine; its menu offers the profile only.
     let local = config.machine.is_none();
-    let workflow_owner = StoredValue::new(profile_agent.clone().filter(|_| !embedded && local && !builtin));
+    let workflow_owner = StoredValue::new(
+        profile_agent
+            .clone()
+            .filter(|_| !embedded && local && !builtin),
+    );
     let preload_workflows = move |include_library| {
         workflow_owner.with_value(|owner| {
             if let Some(owner) = owner {
@@ -120,7 +124,9 @@ pub(super) fn header(
     };
     let main_chat = config.thread.is_none();
     let direct_main = !channel && !named && !embedded && config.agent.is_some();
-    let project_href = project.as_ref().map(|id| chat.page(&format!("/projects/{id}")));
+    let project_href = project
+        .as_ref()
+        .map(|id| chat.page(&format!("/projects/{id}")));
     let has_project = project.is_some();
     view! {
         <header class="chat__header">

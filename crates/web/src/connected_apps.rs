@@ -94,48 +94,8 @@ pub(crate) struct ProjectApps {
     pub catalog: StoredValue<Option<Catalog>>,
 }
 
-fn valid(command: &Command) -> bool {
-    let route = format!("^/api/(connected-apps/(key(/remove)?|connect/[a-z0-9_-]{{1,100}}|grant-all/[a-z0-9_-]{{1,100}}|disconnect/[a-z0-9_-]{{1,160}})|agents/{UUID}/(connected-apps/[a-z0-9_-]{{1,100}}|connected-app-policies)|(agents|channels|threads)/{UUID}/turns/{UUID}/app-approvals/[^/]{{1,500}})$");
-    if !command.valid(
-        &route,
-        &[
-            "revision",
-            "enabled",
-            "fingerprint",
-            "decision",
-            "confirmed",
-        ],
-    ) {
-        return false;
-    }
-    let revision = command.body["revision"]
-        .as_u64()
-        .filter(|value| *value < (1 << 53));
-    if matches!(
-        command.path.as_str(),
-        KEY | "/api/connected-apps/key/remove"
-    ) {
-        revision.is_some() && command.valid("^/api/connected-apps/key(/remove)?$", &["revision"])
-    } else if command.path.contains("/app-approvals/") {
-        revision.is_some_and(|value| value > 0)
-            && matches!(
-                command.body["decision"].as_str(),
-                Some("allow" | "always" | "deny")
-            )
-    } else if command.path.starts_with("/api/agents/") && command.path.contains("/connected-apps/")
-    {
-        revision.is_some() && command.body["enabled"].is_boolean()
-    } else if command.path.ends_with("/connected-app-policies") {
-        command.body["fingerprint"].as_str().is_some_and(|value| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-    } else {
-        true
-    }
-}
+mod recovery;
+use recovery::valid;
 
 impl Apps {
     fn refresh(self) {
@@ -184,7 +144,12 @@ impl Apps {
         }
         let is_connect = command.path.contains("/connect/");
         let popup = is_connect
-            .then(|| window().open_with_url_and_target("about:blank", "_blank").ok().flatten())
+            .then(|| {
+                window()
+                    .open_with_url_and_target("about:blank", "_blank")
+                    .ok()
+                    .flatten()
+            })
             .flatten();
         self.journal.run(command, key, move |result| {
             let redirect = result
@@ -196,13 +161,21 @@ impl Apps {
                     let _ = popup.location().set_href(redirect);
                     let _ = popup.set_opener(&wasm_bindgen::JsValue::NULL);
                 }
-                (Some(popup), None) => { let _ = popup.close(); }
+                (Some(popup), None) => {
+                    let _ = popup.close();
+                }
                 (None, Some(redirect)) if is_connect => {
-                    let _ = window().open_with_url_and_target_and_features(redirect, "_blank", "noopener,noreferrer");
+                    let _ = window().open_with_url_and_target_and_features(
+                        redirect,
+                        "_blank",
+                        "noopener,noreferrer",
+                    );
                 }
                 _ => {}
             }
-            if result.is_none() { return; }
+            if result.is_none() {
+                return;
+            }
             if key_change {
                 self.secret.set(String::new());
                 self.replacing.set(false);

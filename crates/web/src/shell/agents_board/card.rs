@@ -338,7 +338,11 @@ pub(super) fn render_card(
         .map(format_activity_place)
         .or_else(|| {
             (mood == Mood::Done)
-                .then(|| latest_done.map(|t| t.place.trim()).filter(|p| !p.is_empty()))
+                .then(|| {
+                    latest_done
+                        .map(|t| t.place.trim())
+                        .filter(|p| !p.is_empty())
+                })
                 .flatten()
                 .map(format_activity_place)
         })

@@ -3,9 +3,7 @@ use crate::conversation::panels::swarm_api::SwarmDetailResponse;
 #[cfg(target_arch = "wasm32")]
 use crate::conversation::panels::swarm_files::compact_line;
 #[cfg(target_arch = "wasm32")]
-use crate::conversation::panels::swarm_hive::{
-    HiveCell, HiveFlowKind, HiveOrbState, HiveScene,
-};
+use crate::conversation::panels::swarm_hive::{HiveCell, HiveFlowKind, HiveOrbState, HiveScene};
 
 #[cfg(target_arch = "wasm32")]
 use super::{draw_frame_chrome, draw_frame_footer, draw_signal_dot, CanvasTheme};
@@ -92,7 +90,11 @@ pub(super) fn draw_hive_to_canvas(
         let _ = ctx.fill_text(&compact_line(&cell.title, 16), cell.cx, cell.cy - 66.0);
 
         let complete = cell.total_count > 0 && cell.done_count == cell.total_count;
-        ctx.set_fill_style_str(if complete { &theme.success } else { &theme.muted });
+        ctx.set_fill_style_str(if complete {
+            &theme.success
+        } else {
+            &theme.muted
+        });
         ctx.set_font("600 9.5px ui-monospace, monospace");
         let _ = ctx.fill_text(
             &format!("{}/{}", cell.done_count, cell.total_count),
@@ -111,7 +113,11 @@ pub(super) fn draw_hive_to_canvas(
             ctx.save();
             ctx.set_fill_style_str(&theme.pill);
             ctx.set_stroke_style_str(stroke);
-            ctx.set_line_width(if orb.is_sender || orb.is_mentioned { 2.2 } else { 1.6 });
+            ctx.set_line_width(if orb.is_sender || orb.is_mentioned {
+                2.2
+            } else {
+                1.6
+            });
             if orb.state == HiveOrbState::NotSpawnedYet || (orb.is_mentioned && !orb.is_sender) {
                 let dashes = js_sys::Array::of2(&3.0.into(), &2.5.into());
                 let _ = ctx.set_line_dash(&dashes);

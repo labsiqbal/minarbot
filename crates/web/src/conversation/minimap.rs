@@ -174,8 +174,9 @@ pub(super) fn minimap(
         })
     };
     let visible = move || ids.with(Vec::len) >= 2 && metrics.with(|metrics| metrics.width > 0);
-    let compact_visible =
-        move || ids.with(Vec::len) >= 2 && metrics.with(|metrics| metrics.width == 0 && metrics.compact);
+    let compact_visible = move || {
+        ids.with(Vec::len) >= 2 && metrics.with(|metrics| metrics.width == 0 && metrics.compact)
+    };
     let preview = Memo::new(move |_| {
         let index = active.get()?;
         let id = ids.with(|ids| ids.get(index).cloned())?;

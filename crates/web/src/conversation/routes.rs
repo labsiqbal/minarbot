@@ -268,9 +268,7 @@ pub fn standalone() -> impl IntoView {
                             format!("/agents/{}", agent.id)
                         };
                         let should_replace = pathname == "/"
-                            || (value.machine.is_none()
-                                && agent.builtin
-                                && pathname != canonical);
+                            || (value.machine.is_none() && agent.builtin && pathname != canonical);
                         if should_replace {
                             let search = window().location().search().unwrap_or_default();
                             let url = format!("{canonical}{search}");

@@ -202,7 +202,10 @@ fn hierarchy_places_tier2_children_beneath_their_parent_leads_without_crossing(
         "preset-router",
     ] {
         let b = pos.get(child).ok_or(child)?;
-        assert!(b.1 > ui.1 + 40.0, "{child} should sit in Tier-2 row below leads");
+        assert!(
+            b.1 > ui.1 + 40.0,
+            "{child} should sit in Tier-2 row below leads"
+        );
     }
     Ok(())
 }
@@ -275,7 +278,10 @@ fn ten_node_three_lead_mesh_is_staggered_and_collision_free(
             "a11y-auditor",
         ] {
             let cb = pos.get(child).ok_or(child)?;
-            assert!(cb.1 > max_lead_y + 40.0, "{child} should sit below Tier-1 leads");
+            assert!(
+                cb.1 > max_lead_y + 40.0,
+                "{child} should sit below Tier-1 leads"
+            );
         }
     }
     Ok(())

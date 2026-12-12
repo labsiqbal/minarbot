@@ -20,10 +20,7 @@ fn formats_durations_including_exact_minutes() -> Result<(), Box<dyn Error>> {
         format_duration_ms(((12 * 60 + 5) as f64) * 1000.0).as_deref(),
         Some("12m 5s")
     );
-    assert_eq!(
-        format_duration_ms(3_720_000.0).as_deref(),
-        Some("1h 2m")
-    );
+    assert_eq!(format_duration_ms(3_720_000.0).as_deref(), Some("1h 2m"));
     Ok(())
 }
 
@@ -152,8 +149,7 @@ fn builds_interleaved_work_groups_and_commentary_without_duplicating_reply(
 }
 
 #[test]
-fn merges_live_partial_and_marks_running_trailing_work_group_live(
-) -> Result<(), Box<dyn Error>> {
+fn merges_live_partial_and_marks_running_trailing_work_group_live() -> Result<(), Box<dyn Error>> {
     let mut turn = base_turn();
     turn.status = "running".into();
     let partial: Partial = serde_json::from_value(serde_json::json!({
@@ -272,7 +268,10 @@ fn collapses_adjacent_duplicate_and_prefix_commentary_segments() -> Result<(), B
     let TimelineBlock::Commentary(first) = &blocks[0] else {
         return Err("expected first commentary".into());
     };
-    assert_eq!(first.text, "Catatan: wait_task di sini menunggu hasil Kira.");
+    assert_eq!(
+        first.text,
+        "Catatan: wait_task di sini menunggu hasil Kira."
+    );
     let TimelineBlock::Commentary(final_block) = &blocks[2] else {
         return Err("expected final commentary".into());
     };
