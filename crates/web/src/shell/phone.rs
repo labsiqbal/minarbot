@@ -23,7 +23,7 @@ impl PhonePage {
     }
 }
 
-/// The bottom tabs of the phone layout: Agents, Projects, Automations and Settings.
+/// The bottom tabs of the phone layout: Projects, Agents, Automations and Settings.
 /// Settings draws them too, since its dialog covers the shell.
 pub(crate) fn phone_tabs() -> impl IntoView {
     use crate::router::RouteKind;
@@ -41,9 +41,24 @@ pub(crate) fn phone_tabs() -> impl IntoView {
             .is_some_and(|kind| active(&kind))
             .then_some("page")
     };
+    let projects_active = move || {
+        let on_settings = router
+            .and_then(crate::router::Router::kind)
+            .is_some_and(|kind| matches!(kind, RouteKind::Settings(_)));
+        if on_settings {
+            return None;
+        }
+        let on_home = router.and_then(crate::router::Router::kind).is_some_and(|kind| {
+            matches!(
+                kind,
+                RouteKind::AgentList | RouteKind::Root | RouteKind::Project(..)
+            )
+        });
+        (projects_open() || on_home).then_some("page")
+    };
     let agents_href = move || match selected_device.map(|sig| sig.get()) {
         Some(DeviceFilter::Remote(machine)) => format!("/machines/{machine}/agents"),
-        _ => "/".to_owned(),
+        _ => "/agents".to_owned(),
     };
     let settings_href = move || {
         let from = router.map_or_else(crate::router::current, |router| {
@@ -61,9 +76,9 @@ pub(crate) fn phone_tabs() -> impl IntoView {
         }
     };
     let agents: fn(&RouteKind) -> bool = |kind| {
-        !matches!(
+        matches!(
             kind,
-            RouteKind::Automation | RouteKind::Settings(_) | RouteKind::Project(..)
+            RouteKind::AgentsBoard(_) | RouteKind::Conversation | RouteKind::Inbox(_)
         )
     };
     let automation: fn(&RouteKind) -> bool = |kind| matches!(kind, RouteKind::Automation);
@@ -75,24 +90,12 @@ pub(crate) fn phone_tabs() -> impl IntoView {
     };
     view! {
         <nav class="phone-tabs" aria-label="Main">
+            <a class="phone-tabs__tab" href="/" aria-current=projects_active on:click=close_projects>
+                {tab("Projects", icons.folder)}
+            </a>
             <a class="phone-tabs__tab" href=agents_href aria-current=move || current(agents) on:click=close_projects>
                 {tab("Agents", icons.message)}
             </a>
-            <button type="button" class="phone-tabs__tab"
-                aria-current=move || projects_open().then_some("page")
-                on:click=move |_| {
-                    if let Some(router) = router {
-                        if matches!(router.kind(), Some(RouteKind::Settings(_))) {
-                            let target = router.with_url(|url| crate::router::settings_return(url));
-                            router.navigate(&target);
-                        }
-                    }
-                    if let Some(sig) = phone_projects {
-                        sig.set(true);
-                    }
-                }>
-                {tab("Projects", icons.folder)}
-            </button>
             <a class="phone-tabs__tab" href="/routines" aria-current=move || current(automation) on:click=close_projects>
                 {tab("Automations", icons.routines)}
             </a>

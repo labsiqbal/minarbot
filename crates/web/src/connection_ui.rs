@@ -948,8 +948,8 @@ pub fn Pager(
     }
 }
 
-/// Opens `menu`, a `popover`, under `trigger` with their right edges
-/// aligned (above it when there is no room below), or closes it when open.
+/// Opens `menu` (`popover`) under `trigger` aligned to the right edge, or closes it when open.
+#[allow(dead_code)]
 pub(crate) fn toggle_popover(menu: &HtmlElement, trigger: &web_sys::Element) {
     if menu.matches(":popover-open").unwrap_or(false) {
         let _ = menu.hide_popover();

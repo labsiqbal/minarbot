@@ -112,9 +112,8 @@ pub(crate) fn WorkspaceShell(
             return PhonePage::List;
         }
         match router.and_then(|router| router.page().and_then(|url| router.kind_of(&url))) {
-            Some(
-                crate::router::RouteKind::AgentList | crate::router::RouteKind::AgentsBoard(_),
-            ) => PhonePage::Tab,
+            Some(crate::router::RouteKind::AgentList) => PhonePage::List,
+            Some(crate::router::RouteKind::AgentsBoard(_)) => PhonePage::Tab,
             Some(
                 crate::router::RouteKind::Conversation
                 | crate::router::RouteKind::Inbox(_)
@@ -440,8 +439,6 @@ pub(crate) fn WorkspaceShell(
                 }><span class="appearance-icon" inner_html=icon></span>{if label == "Automation calendar" { "Calendar" } else { label }}</button>
         }
     };
-    let filters = NodeRef::<leptos::html::Div>::new();
-    let filters_trigger = NodeRef::<leptos::html::Button>::new();
     let automation_open = RwSignal::new(preference(AUTOMATION).as_deref() != Some("0"));
     let toggle_automation = move || {
         automation_open.update(|open| *open = !*open);
@@ -541,27 +538,8 @@ pub(crate) fn WorkspaceShell(
                 })
     });
     let plus = icons.plus.clone();
-    let search_icon_btn = icons.search.clone();
     let message_icon = icons.message.clone();
-    let phone_search_icon = icons.quick_search.clone();
-    let search_open = RwSignal::new(false);
-    let search_input = NodeRef::<leptos::html::Input>::new();
-    let search_visible = move || {
-        search_open.get() || !search.with(String::is_empty) || online.get() || attention.get()
-    };
-    let toggle_search = move || {
-        let next = !search_open.get_untracked();
-        search_open.set(next);
-        if next {
-            request_animation_frame(move || {
-                if let Some(el) = search_input.get_untracked() {
-                    let _ = el.focus();
-                }
-            });
-        } else {
-            search.set(String::new());
-        }
-    };
+    let quick_search_icon = icons.quick_search.clone();
     let switcher_icons = icons.clone();
     let switcher_data = switcher::Data {
         directory,
@@ -586,12 +564,22 @@ pub(crate) fn WorkspaceShell(
             </button>
             <button type="button" class="sidebar-backdrop" hidden=move || !viewport.get() || !narrow_open.get()
                 tabindex="-1" aria-label="Close workspace navigation" on:click=move |_| close_sidebar()></button>
-            <button type="button" class="phone-back icon-btn icon-btn--bordered" aria-label="Back to agents"
+            <button type="button" class="phone-back icon-btn icon-btn--bordered" aria-label="Back"
                 hidden=move || phone_page.get() != PhonePage::Detail
                     || router.is_some_and(|router| matches!(router.kind(), Some(crate::router::RouteKind::Inbox(_))))
                 on:click=move |_| if let Some(router) = router {
-                    let parent = machine_from_path(&route_path())
-                        .map_or_else(|| "/".to_owned(), |m| format!("/machines/{m}/agents"));
+                    let path = route_path();
+                    let parent = if let Some(m) = machine_from_path(&path) {
+                        if path.contains("/projects/") {
+                            "/".to_owned()
+                        } else {
+                            format!("/machines/{m}/agents")
+                        }
+                    } else if path.starts_with("/agents/") {
+                        "/agents".to_owned()
+                    } else {
+                        "/".to_owned()
+                    };
                     router.up(&parent);
                 }>
                 <crate::connection_ui::Icon name="chevron-left" />
@@ -602,17 +590,10 @@ pub(crate) fn WorkspaceShell(
                     <span class="sidebar__bots-label">"Minarbot"</span>
                     <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
                     <div class="sidebar__controls">
-                        <button type="button" class="k-icon-btn phone-quick-switcher" aria-label="Quick switcher" title="Quick switcher"
-                            on:click=move |_| open_switcher()>
-                            <span class="appearance-icon" inner_html=phone_search_icon></span>
-                        </button>
                         {sidebar_rows::history_nav_arrows(router)}
-                        <button type="button" class="k-icon-btn sidebar-search-toggle"
-                            class:is-active=search_visible
-                            aria-label="Search projects" title="Search projects"
-                            aria-expanded=move || search_visible().to_string()
-                            on:click=move |_| toggle_search()>
-                            <span class="appearance-icon" inner_html=search_icon_btn></span>
+                        <button type="button" class="k-icon-btn" aria-label="Quick switcher (Ctrl/Cmd+K)" title="Quick switcher (Ctrl/Cmd+K)"
+                            aria-keyshortcuts="Control+k Meta+k" on:click=move |_| open_switcher()>
+                            <span class="appearance-icon" inner_html=quick_search_icon></span>
                         </button>
                         <details class="sidebar-create" node_ref=create_menu>
                             <summary class="k-icon-btn" node_ref=create_trigger aria-label="Create new" title="Create new"><span class="appearance-icon" inner_html=plus></span></summary>
@@ -638,34 +619,6 @@ pub(crate) fn WorkspaceShell(
                 </div>
                 {device_switcher(selected_device, machines, route_path, add_machine_href)}
                 <div class="sidebar__tabs"><div class="k-tabs">
-                    <div class="sidebar__search" hidden=move || !search_visible()>
-                        <span class="appearance-icon" inner_html=icons.search></span>
-                        <input class="k-input" type="search"
-                            node_ref=search_input
-                            aria-label="Search projects"
-                            placeholder="Search projects…"
-                            prop:value=move || search.get()
-                            on:input=move |event| search.set(event_target_value(&event))
-                            on:keydown=move |event: web_sys::KeyboardEvent| {
-                                if event.key() == "Escape" {
-                                    event.prevent_default();
-                                    search.set(String::new());
-                                    search_open.set(false);
-                                }
-                            } />
-                        <button type="button" class="k-icon-btn" aria-label="Filter sidebar" popovertarget="workspace-filters" node_ref=filters_trigger
-                            aria-pressed=move || if online.get() || attention.get() { "true" } else { "false" }
-                            on:click=move |event| {
-                                event.prevent_default();
-                                if let (Some(trigger), Some(menu)) = (filters_trigger.get_untracked(), filters.get_untracked()) {
-                                    crate::connection_ui::toggle_popover(&menu, &trigger);
-                                }
-                            }><span class="appearance-icon" inner_html=icons.filter></span></button>
-                    </div>
-                    <div id="workspace-filters" popover="auto" class="k-pop k-menu sidebar-filters" node_ref=filters>
-                        <label class="k-menu__item"><input type="checkbox" prop:checked=online on:change=move |event| online.set(event_target_checked(&event)) />"Only online"</label>
-                        <label class="k-menu__item"><input type="checkbox" prop:checked=attention on:change=move |event| attention.set(event_target_checked(&event)) />"Needs you"</label>
-                    </div>
                     <div class="sidebar__scroll">
                         {sidebar_rows::vulp_nav_item(selected_device, directory, summaries, pending, lifecycle, route_path, move || {
                             narrow_open.set(false);
@@ -726,10 +679,6 @@ pub(crate) fn WorkspaceShell(
                 <div class="sidebar__footer">
                     <div class="sidebar__fade" aria-hidden="true"></div>
                     <a class="provider-status" aria-label=provider_status title=provider_status href=move || settings_link("/settings/providers")><i class:is-on=provider_ready aria-hidden="true"></i></a>
-                    <button type="button" class="k-icon-btn" aria-label="Quick switcher (Ctrl/Cmd+K)" title="Quick switcher (Ctrl/Cmd+K)"
-                        aria-keyshortcuts="Control+k Meta+k" on:click=move |_| open_switcher()>
-                        <span class="appearance-icon" inner_html=icons.quick_search.clone()></span>
-                    </button>
                     <button type="button" class="k-icon-btn" aria-label="Help" title="Help" on:click=move |_| {
                         if let Some(dialog) = help.get_untracked() { let _ = dialog.show_modal(); }
                     }><span class="appearance-icon" inner_html=icons.book></span></button>

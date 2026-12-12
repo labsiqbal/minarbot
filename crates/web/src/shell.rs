@@ -154,11 +154,13 @@ pub(crate) fn machine_status(status: &str) -> &'static str {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Icons {
     panel: String,
+    #[allow(dead_code)]
     filter: String,
     settings: String,
     routines: String,
     workflows: String,
     calendar: String,
+    #[allow(dead_code)]
     search: String,
     book: String,
     quick_search: String,

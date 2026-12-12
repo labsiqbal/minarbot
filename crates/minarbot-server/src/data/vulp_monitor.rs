@@ -43,7 +43,7 @@ pub fn read(
     let redactor = Redactor::new(state, db)?;
     let board = agents_board::read(state, db, &[], &HeaderMap::new())?;
     let vulp = read_vulp_header(state, db)?;
-    let (projects, agent_project) = read_projects(db, now_ms)?;
+    let (projects, agent_project) = read_projects(db)?;
     let swarms = read_swarms(db, now_ms, &redactor)?;
     let swarm_by_agent = index_swarms_by_agent(&swarms);
     let failed_turns = read_failed_turns(db, &redactor)?;
@@ -216,7 +216,7 @@ fn read_vulp_header(state: &AppState, db: &Connection) -> Result<Value> {
     }))
 }
 
-fn read_projects(db: &Connection, now_ms: i64) -> Result<(Vec<Value>, AgentProjectMap)> {
+fn read_projects(db: &Connection) -> Result<(Vec<Value>, AgentProjectMap)> {
     let mut projects_out = Vec::new();
     let mut agent_project: AgentProjectMap = HashMap::new();
     if !table(db, "local_projects")? {
@@ -225,7 +225,6 @@ fn read_projects(db: &Connection, now_ms: i64) -> Result<(Vec<Value>, AgentProje
     let has_members = table(db, "local_project_members")?;
     let has_sections = table(db, "local_project_sections")?;
     let has_handoffs = table(db, "vulp_handoffs")?;
-    let recent_cutoff = now_ms - 24 * 60 * 60 * 1000;
 
     for row in all(
         db,
@@ -267,9 +266,9 @@ fn read_projects(db: &Connection, now_ms: i64) -> Result<(Vec<Value>, AgentProje
         }
         let active_handoffs: i64 = if has_handoffs {
             db.query_row(
-                "SELECT count(*) FROM vulp_handoffs h LEFT JOIN turns t ON t.id=h.target_turn \
-                 WHERE h.project=? AND (t.status IN('running','queued') OR h.created>=?)",
-                rusqlite::params![&pid, recent_cutoff],
+                "SELECT count(*) FROM vulp_handoffs h JOIN turns t ON t.id=h.target_turn \
+                 WHERE h.project=? AND t.status IN('running','queued')",
+                [&pid],
                 |r| r.get(0),
             )
             .unwrap_or(0)
@@ -747,6 +746,23 @@ mod tests {
                 .status,
             403
         );
+        Ok(())
+    }
+
+    #[test]
+    fn completed_handoffs_are_not_counted_as_active() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE local_projects(id TEXT PRIMARY KEY, name TEXT, deleted INTEGER DEFAULT 0, archived INTEGER DEFAULT 0, updated INTEGER DEFAULT 0);
+             CREATE TABLE turns(id TEXT PRIMARY KEY, status TEXT);
+             CREATE TABLE vulp_handoffs(id TEXT PRIMARY KEY, project TEXT, target_turn TEXT, created INTEGER);
+             INSERT INTO local_projects VALUES('p1', 'Landing Page', 0, 0, 100);
+             INSERT INTO turns VALUES('t-done', 'done'), ('t-run', 'running');
+             INSERT INTO vulp_handoffs VALUES('h1', 'p1', 't-done', 9999999999999), ('h2', 'p1', 't-run', 1);",
+        )?;
+        let (projects, _) = read_projects(&db)?;
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0]["activeHandoffs"], 1);
         Ok(())
     }
 }
