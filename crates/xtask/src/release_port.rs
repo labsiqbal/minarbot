@@ -484,12 +484,9 @@ fn release_ships_the_notice_of_every_provenance_record_beside_the_binaries() -> 
     Ok(())
 }
 
-/// Run the actual publication step without credentials. The stub models a
-/// working Nightly release and records every attempt to change it.
-#[test]
-fn unsigned_nightly_leaves_the_public_feed_alone() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path();
+/// Exercise the real publication step with local stand-ins for GitHub and
+/// Cargo. No workflow secrets or network access are needed.
+fn publish_step(path: &Path, channel: &str, reference: &str, key: &str) -> Result<()> {
     let workflow = fs::read_to_string(repository().join(".github/workflows/release.yml"))?;
     let (_, step) = workflow
         .split_once("- name: Publish channel release or draft")
@@ -509,47 +506,86 @@ fn unsigned_nightly_leaves_the_public_feed_alone() -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let version = "1.0.0-nightly.20261212.7";
     fs::create_dir(path.join("artifacts"))?;
-    fs::write(
-        path.join("release.json"),
-        json!({
-            "version":version,"commit":"a".repeat(40),"id":format!("{version}-aaaaaaaa")
-        })
-        .to_string(),
+    super::durable(
+        &path.join("gh"),
+        b"#!/bin/sh\necho \"$@\" >> calls\n",
+        0o700,
     )?;
-    super::run(Command::new("tar").current_dir(path).args([
-        "-czf",
-        &format!("artifacts/minarbot-{version}-linux-x86_64.tar.gz"),
-        "./release.json",
-    ]))?;
-    let gh = path.join("gh");
-    fs::write(&gh, "#!/bin/sh\necho \"$@\" >> calls\n")?;
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700))?;
+    super::durable(
+        &path.join("cargo"),
+        br#"#!/bin/sh
+set -eu
+test "$1" = xtask
+test "$2" = release
+test "$4" = "$RUNNER_TEMP/artifacts"
+if [ "$3" = --sign-nightly ]; then
+    test -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM:-}"
+    test "$5" = --signing-key
+    test "$(cat "$6")" = fixture
+    echo "$6" > key-path
+fi
+echo "$3" >> calls
+"#,
+        0o700,
+    )?;
     let run = Command::new("bash")
         .current_dir(path)
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", path.display()))
         .env("HOME", path)
-        .env("GITHUB_REF", "refs/heads/main")
+        .env("TMPDIR", path)
+        .env("RUNNER_TEMP", path)
+        .env("GITHUB_REF", reference)
         .env("GITHUB_RUN_ID", "123")
         .env("GITHUB_STEP_SUMMARY", path.join("summary"))
-        .env("MINARBOT_CHANNEL", "nightly")
-        .env("MINARBOT_RELEASE_VERSION", version)
-        .env("MINARBOT_RELEASE_SIGNING_KEY_PEM", "")
+        .env("MINARBOT_CHANNEL", channel)
+        .env("MINARBOT_RELEASE_VERSION", "1.0.0-nightly.20261212.7")
+        .env("MINARBOT_RELEASE_SIGNING_KEY_PEM", key)
         .env("RELEASE_NOTES", "Nightly")
         .args(["-e", "-c", &script])
         .output()?;
     if !run.status.success() {
         return Err(String::from_utf8_lossy(&run.stderr).into_owned().into());
     }
-    if path.join("calls").exists() {
-        return Err(format!(
-            "Unsigned build used gh: {}",
-            fs::read_to_string(path.join("calls"))?
-        )
-        .into());
+    Ok(())
+}
+
+#[test]
+fn unsigned_nightly_leaves_the_public_feed_alone() -> Result<()> {
+    for (reference, key) in [
+        ("refs/heads/main", ""),
+        ("refs/heads/main", "  \n"),
+        ("refs/heads/test", "fixture"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        publish_step(dir.path(), "nightly", reference, key)?;
+        assert!(!dir.path().join("calls").exists());
+        assert!(fs::read_to_string(dir.path().join("summary"))?.contains("123"));
     }
-    assert!(fs::read_to_string(path.join("summary"))?.contains("123"));
+    Ok(())
+}
+
+#[test]
+fn nightly_uses_the_local_signer_and_cleans_up_the_temporary_key() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    publish_step(dir.path(), "nightly", "refs/heads/main", "fixture")?;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("calls"))?,
+        "--sign-nightly\n"
+    );
+    let path = fs::read_to_string(dir.path().join("key-path"))?;
+    assert!(!Path::new(path.trim()).exists());
+    Ok(())
+}
+
+#[test]
+fn unsigned_stable_still_creates_a_draft() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    publish_step(dir.path(), "stable", "refs/tags/v1.0.0", "")?;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("calls"))?,
+        "--draft-ci\n"
+    );
     Ok(())
 }

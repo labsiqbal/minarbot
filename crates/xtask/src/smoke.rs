@@ -7,6 +7,7 @@ use axum::{
     Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use minarbot_launcher::channel::Channel;
 use nix::{
     sys::signal::{kill, Signal},
     unistd::Pid,
@@ -31,6 +32,9 @@ use std::{
 use uuid::Uuid;
 
 struct Fixture {
+    channel: Channel,
+    manifest_url: String,
+    signature_url: String,
     archive: Vec<u8>,
     archive_url: String,
     manifest: String,
@@ -41,11 +45,11 @@ struct Fixture {
 async fn respond(State(fixture): State<Arc<Fixture>>, request: Request<Body>) -> Response {
     let mode = fixture.mode.load(Ordering::Relaxed);
     let (status, body) = match request.uri().path() {
-        "/latest/download/latest.json" => (200, fixture.manifest.clone().into_bytes()),
-        "/latest/download/latest.json.sig" if mode == 1 => {
+        path if path == fixture.manifest_url => (200, fixture.manifest.clone().into_bytes()),
+        path if path == fixture.signature_url && mode == 1 => {
             (200, STANDARD.encode([0; 64]).into_bytes())
         }
-        "/latest/download/latest.json.sig" => (200, fixture.signature.clone().into_bytes()),
+        path if path == fixture.signature_url => (200, fixture.signature.clone().into_bytes()),
         path if path == fixture.archive_url && mode == 2 => (200, vec![0; fixture.archive.len()]),
         path if path == fixture.archive_url => (200, fixture.archive.clone()),
         _ => (404, Vec::new()),
@@ -60,15 +64,16 @@ async fn respond(State(fixture): State<Arc<Fixture>>, request: Request<Body>) ->
 
 struct Service {
     home: PathBuf,
-    launch_domain: Option<String>,
+    channel: Channel,
+    launch_target: Option<String>,
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
-        if let Some(domain) = &self.launch_domain {
+        if let Some(target) = &self.launch_target {
             let _ = Command::new("launchctl")
                 .env("HOME", &self.home)
-                .args(["bootout", &format!("{domain}/com.minarbot.server")])
+                .args(["bootout", target])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
@@ -81,7 +86,8 @@ impl Drop for Service {
         if let Some(pid) = pid {
             let expected = self
                 .home
-                .join(".local/share/minarbot/releases/current/bin/minarbot-launcher");
+                .join(self.channel.data_subdir())
+                .join("releases/current/bin/minarbot-launcher");
             let path = format!("/proc/{pid}/cmdline");
             if fs::read_to_string(&path).is_ok_and(|args| {
                 args.split('\0')
@@ -170,9 +176,14 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
             .replace(&original, format!("PUBLIC_KEY = '{public_key}'"))
             .as_bytes(),
     )?;
+    let channel = Channel::from_env()?;
+    let feed = channel.github_release_path();
     let fixture = Arc::new(Fixture {
+        channel,
+        manifest_url: format!("/{feed}/{}", channel.manifest_name()),
+        signature_url: format!("/{feed}/{}", channel.signature_name()),
         archive,
-        archive_url: format!("/download/v{version}/{name}"),
+        archive_url: format!("/download/{}/{name}", channel.github_archive_tag(&version)),
         manifest,
         signature,
         mode: AtomicU8::new(0),
@@ -217,20 +228,22 @@ fn exercise(
     codex: &Path,
 ) -> Result<()> {
     let mac = cfg!(target_os = "macos");
-    let launch_domain = if mac {
+    let channel = fixture.channel;
+    let launch_target = if mac {
         let user = output(Command::new("id").arg("-u"))?;
         let mut domain = format!("gui/{}", user.trim());
         if output(Command::new("launchctl").args(["print", &domain])).is_err() {
             domain = format!("user/{}", user.trim());
         }
-        if output(
-            Command::new("launchctl").args(["print", &format!("{domain}/com.minarbot.server")]),
-        )
-        .is_ok()
-        {
+        let label = match channel {
+            Channel::Stable => "com.minarbot.server",
+            Channel::Nightly => "com.minarbot.server.nightly",
+        };
+        let target = format!("{domain}/{label}");
+        if output(Command::new("launchctl").args(["print", &target])).is_ok() {
             return Err("Smoke test requires an unused Minarbot launchd label.".into());
         }
-        Some(domain)
+        Some(target)
     } else {
         None
     };
@@ -241,15 +254,21 @@ fn exercise(
         b"#!/bin/sh\nprintf '%s\\n' \"$1\" > \"$HOME/opened-url\"\n",
         0o700,
     )?;
-    durable(&bin.join("systemctl"), br#"#!/bin/sh
+    let systemctl = format!(
+        r#"#!/bin/sh
 set -eu
 [ "$*" = '--user daemon-reload' ] && exit 0
-[ "$*" = '--user enable --now minarbot.service' ]
-test -s "$HOME/.config/systemd/user/minarbot.service"
+[ "$*" = '--user enable --now {unit}' ]
+test -s "$HOME/.config/systemd/user/{unit}"
 [ ! -f "$HOME/launcher.pid" ] || exit 0
-nohup "$HOME/.local/share/minarbot/releases/current/bin/minarbot-launcher" --config "$HOME/.config/minarbot/launcher.json" >"$HOME/server.log" 2>&1 </dev/null &
+nohup "$HOME/{data}/releases/current/bin/minarbot-launcher" --config "$HOME/{config}/launcher.json" >"$HOME/server.log" 2>&1 </dev/null &
 echo "$!" > "$HOME/launcher.pid"
-"#, 0o700)?;
+"#,
+        unit = channel.systemd_unit(),
+        data = channel.data_subdir(),
+        config = channel.config_subdir()
+    );
+    durable(&bin.join("systemctl"), systemctl.as_bytes(), 0o700)?;
     let path = env::join_paths(
         std::iter::once(bin).chain(
             env::var_os("PATH")
@@ -261,13 +280,14 @@ echo "$!" > "$HOME/launcher.pid"
     let home = scratch.join("home");
     let service = Service {
         home: home.clone(),
-        launch_domain,
+        channel,
+        launch_target,
     };
-    let config = home.join(".config/minarbot");
+    let config = home.join(channel.config_subdir());
     files::mkdir(&config)?;
     let env_file = config.join("launcher.env");
     let config_file = config.join("launcher.json");
-    let current = home.join(".local/share/minarbot/releases/current");
+    let current = home.join(channel.data_subdir()).join("releases/current");
     let port = gates::free_port()?;
     let launch = |home: &Path, port: u16| {
         let mut command = Command::new("sh");
@@ -277,7 +297,7 @@ echo "$!" > "$HOME/launcher.pid"
             .env("HOME", home)
             .env("MINARBOT_RELEASE_BASE", base)
             .arg(installer)
-            .args(["--port", &port.to_string()]);
+            .args(["--channel", channel.as_str(), "--port", &port.to_string()]);
         command
     };
     for (mode, expected) in [
@@ -315,6 +335,7 @@ echo "$!" > "$HOME/launcher.pid"
     }
     if fs::read_to_string(&opened)?.trim() != origin
         || fs::read_link(&current)? != Path::new(id)
+        || files::json(&config_file)?["channel"] != channel.as_str()
         || fs::metadata(&config_file)?.permissions().mode() & 0o777 != 0o600
         || fs::read_to_string(&env_file)? != environment
     {
@@ -323,11 +344,19 @@ echo "$!" > "$HOME/launcher.pid"
                 .into(),
         );
     }
-    if !mac
-        && fs::read(home.join(".config/systemd/user/minarbot.service"))?
-            != fs::read(root.join("scripts/minarbot.service"))?
-    {
-        return Err("Installer wrote a different systemd unit".into());
+    if !mac {
+        let mut expected = fs::read_to_string(root.join("scripts/minarbot.service"))?;
+        if channel == Channel::Nightly {
+            expected = expected
+                .replace("Minarbot Rust", "Minarbot Nightly Rust")
+                .replace("/minarbot/", "/minarbot-nightly/");
+        }
+        let unit = home
+            .join(".config/systemd/user")
+            .join(channel.systemd_unit());
+        if fs::read_to_string(unit)? != expected {
+            return Err("Installer wrote a different systemd unit".into());
+        }
     }
     let client = Client::builder()
         .no_proxy()
@@ -436,7 +465,8 @@ echo "$!" > "$HOME/launcher.pid"
             .ok_or("Missing smoke-test pairing token")?;
         let peer = Service {
             home: scratch.join("peer"),
-            launch_domain: None,
+            channel,
+            launch_target: None,
         };
         files::mkdir(&peer.home)?;
         let port = gates::free_port()?;
@@ -460,7 +490,7 @@ echo "$!" > "$HOME/launcher.pid"
         }
     }
     drop(service);
-    println!("Installer smoke passed: signature, digest, private config, service, UI, fake provider turn, rerun{}",
-        if mac { "." } else { ", pairing." });
+    println!("Installer smoke passed for {}: signature, digest, private config, service, UI, fake provider turn, rerun{}",
+        channel.as_str(), if mac { "." } else { ", pairing." });
     Ok(())
 }

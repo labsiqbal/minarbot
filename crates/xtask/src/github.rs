@@ -1,11 +1,13 @@
 use super::*;
 use crate::release::{self, Identity, Info, Ready};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use nix::libc::{O_NOFOLLOW, O_NONBLOCK};
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{ffi::OsStr, fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, process::Stdio};
+use std::{ffi::OsStr, process::Stdio};
+
+mod nightly;
+pub use nightly::sign_nightly;
+mod signing;
+use signing::{signed_pair, Signer};
 
 pub const TARGETS: [&str; 4] = [
     "linux-x86_64",
@@ -124,40 +126,6 @@ pub fn publish_image(
     Ok(digest)
 }
 
-struct Signer(Ed25519KeyPair);
-impl Signer {
-    fn read(path: &Path, public_key: &[u8]) -> Result<Self> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(O_NOFOLLOW | O_NONBLOCK)
-            .open(path)?;
-        let stat = file.metadata()?;
-        if !stat.is_file() || stat.permissions().mode() & 0o7777 != 0o600 {
-            return Err("Signing key must be a regular file with mode 0600.".into());
-        }
-        let mut text = String::new();
-        file.read_to_string(&mut text)?;
-        let invalid = "Could not read an Ed25519 private key from the signing key file.";
-        let pem = text
-            .trim()
-            .strip_prefix("-----BEGIN PRIVATE KEY-----")
-            .and_then(|text| text.strip_suffix("-----END PRIVATE KEY-----"))
-            .ok_or(invalid)?;
-        let der = STANDARD
-            .decode(pem.split_whitespace().collect::<String>())
-            .map_err(|_| invalid)?;
-        let key = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der).map_err(|_| invalid)?;
-        if key.public_key().as_ref() != public_key {
-            return Err("Signing key does not match the Minarbot release public key.".into());
-        }
-        Ok(Self(key))
-    }
-
-    fn sign(&self, bytes: &[u8]) -> String {
-        STANDARD.encode(self.0.sign(bytes).as_ref())
-    }
-}
-
 fn gh(directory: &Path, args: &[&str]) -> Result<String> {
     output(Command::new("gh").current_dir(directory).args(args))
 }
@@ -221,6 +189,8 @@ struct Release {
     assets: Vec<RemoteAsset>,
     body: String,
     is_draft: bool,
+    #[serde(default)]
+    is_prerelease: bool,
     name: Option<String>,
     target_commitish: String,
 }
@@ -229,7 +199,7 @@ fn remote(root: &Path, tag: &str, ci: bool) -> Result<Option<Release>> {
     let fields = if ci {
         "assets,body,isDraft,targetCommitish"
     } else {
-        "assets,body,isDraft,name,targetCommitish"
+        "assets,body,isDraft,isPrerelease,name,targetCommitish"
     };
     let result = Command::new("gh")
         .current_dir(root)
@@ -352,28 +322,6 @@ fn runtime_manifest(info: &Info, archive: &Asset) -> Result<Value> {
         "version": info.version, "id": info.id, "commit": info.commit, "archive": archive.name,
         "sha256": archive.hash, "size": fs::metadata(&archive.path)?.len(), "notes": info.notes, "created": info.created,
     }))
-}
-
-fn signed_pair(
-    directory: &Path,
-    names: [&str; 2],
-    value: &Value,
-    signer: &Signer,
-    cached: bool,
-) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
-    let signature = signer.sign(&bytes);
-    let manifest = directory.join(names[0]);
-    let signature_path = directory.join(names[1]);
-    if cached {
-        if fs::read(manifest)? != bytes || fs::read(signature_path)? != signature.as_bytes() {
-            return Err("Cached signed release assets changed.".into());
-        }
-    } else {
-        files::durable(&manifest, &bytes)?;
-        files::durable(&signature_path, signature.as_bytes())?;
-    }
-    Ok(())
 }
 
 fn signed_assets(
@@ -587,6 +535,15 @@ fn ci_assets(directory: &Path, names: &[String]) -> Result<(Vec<Asset>, Value)> 
     Ok((assets, summary))
 }
 
+fn ci_manifest(info: &Identity, primary: &str, summary: Value) -> Result<Value> {
+    let mut manifest = serde_json::to_value(info)?;
+    manifest["archive"] = json!(primary);
+    manifest["size"] = summary[primary]["size"].clone();
+    manifest["sha256"] = summary[primary]["sha256"].clone();
+    manifest["assets"] = summary;
+    Ok(manifest)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Checksums {
     #[serde(flatten)]
@@ -779,11 +736,7 @@ pub fn sign_ci(root: &Path, version: &str, key: &Path, public_key: &[u8]) -> Res
     if bytes != serde_json::to_vec(&expected)? {
         return Err("CI checksums do not match the downloaded assets.".into());
     }
-    let mut manifest = serde_json::to_value(&info)?;
-    manifest["archive"] = json!(names[0]);
-    manifest["size"] = summary[&names[0]]["size"].clone();
-    manifest["sha256"] = summary[&names[0]]["sha256"].clone();
-    manifest["assets"] = summary;
+    let mut manifest = ci_manifest(&info, &names[0], summary)?;
     let signer = Signer::read(key, public_key)?;
     signed_pair(directory, SIGNED, &manifest, &signer, false)?;
     for name in SIGNED {

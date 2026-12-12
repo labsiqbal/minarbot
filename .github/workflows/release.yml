@@ -24,10 +24,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
-
 jobs:
   prepare:
     name: Resolve channel and version
@@ -116,6 +112,9 @@ jobs:
             runner: macos-15
           - platform: macos-x86_64
             runner: macos-15-intel
+    concurrency:
+      group: release-${{ github.ref }}-${{ matrix.platform }}
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ${{ matrix.runner }}
     # A cold Intel Mac build can take more than 45 minutes.
     timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
@@ -145,8 +144,8 @@ jobs:
           cargo build --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages
           cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
-      - name: Install and exercise the macOS service
-        if: runner.os == 'macOS'
+      - name: Install and exercise the channel service
+        if: runner.os == 'macOS' || matrix.platform == 'linux-x86_64'
         run: |
           cargo build --release --locked -p minarbot-testkit --bin fake-codex
           cargo xtask install-smoke target/release
@@ -186,6 +185,9 @@ jobs:
   windows:
     needs: [prepare, runtime]
     if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.build_desktop == 'true'
+    concurrency:
+      group: release-${{ github.ref }}-windows
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
     runs-on: windows-2025
     timeout-minutes: 30
     env:
@@ -220,6 +222,10 @@ jobs:
           compression-level: 0
 
   publish:
+    # A newer push can cancel a build, but must never interrupt a feed update.
+    concurrency:
+      group: release-publish-${{ needs.prepare.outputs.channel }}
+      cancel-in-progress: false
     needs: [prepare, runtime, windows]
     if: always() && needs.prepare.outputs.should_build == 'true' && needs.runtime.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
     runs-on: ubuntu-22.04
@@ -231,33 +237,43 @@ jobs:
       MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
-      MINARBOT_RELEASE_SIGNING_KEY_PEM: ${{ secrets.MINARBOT_RELEASE_SIGNING_KEY }}
       MINARBOT_GHCR_USER: ${{ github.actor }}
       MINARBOT_GHCR_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: ${{ runner.temp }}/artifacts
           merge-multiple: true
       - name: Publish channel release or draft
+        env:
+          MINARBOT_RELEASE_SIGNING_KEY_PEM: ${{ secrets.MINARBOT_RELEASE_SIGNING_KEY }}
         run: |
           if [[ "${MINARBOT_CHANNEL}" == "nightly" && ( "${GITHUB_REF}" != "refs/heads/main" || -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM//[[:space:]]/}" ) ]]; then
             echo "Nightly ${MINARBOT_RELEASE_VERSION} is ready for local signing from run ${GITHUB_RUN_ID}. The public feed is unchanged." >> "$GITHUB_STEP_SUMMARY"
+            echo 'See [Sign a Nightly build](https://github.com/labsiqbal/minarbot/blob/main/docs/releasing.md#sign-a-nightly-build).' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "${MINARBOT_CHANNEL}" == "stable" && -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM}" ]]; then
-            cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"
+          if [[ "${MINARBOT_CHANNEL}" == "nightly" ]]; then
+            key=$(mktemp)
+            trap 'rm -- "$key"' EXIT
+            printf '%s\n' "$MINARBOT_RELEASE_SIGNING_KEY_PEM" > "$key"
+            unset MINARBOT_RELEASE_SIGNING_KEY_PEM
+            cargo xtask release --sign-nightly "$RUNNER_TEMP/artifacts" --signing-key "$key"
+            exit 0
+          fi
+          if [[ -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM}" ]]; then
+            cargo xtask release --draft-ci "$RUNNER_TEMP/artifacts" --notes "$RELEASE_NOTES"
             exit 0
           fi
           python3 - <<'PY'
           import base64, datetime, hashlib, json, os, subprocess, tarfile, tempfile
           from pathlib import Path
 
-          artifacts = Path("artifacts")
-          channel = os.environ["MINARBOT_CHANNEL"]
+          artifacts = Path(os.environ["RUNNER_TEMP"]) / "artifacts"
           notes = os.environ["RELEASE_NOTES"]
           signing_pem = os.environ.get("MINARBOT_RELEASE_SIGNING_KEY_PEM", "").strip()
           archives = sorted(artifacts.glob("minarbot-*-*.tar.gz"))
@@ -284,7 +300,7 @@ jobs:
               for p in sorted(artifacts.glob(pattern))
           )
           if signing_pem:
-              manifest_name = "nightly.json" if channel == "nightly" else "latest.json"
+              manifest_name = "latest.json"
               manifest = {
                   "version": version,
                   "id": rel_id,
@@ -315,16 +331,11 @@ jobs:
               sig_path.write_bytes(base64.b64encode(raw_sig))
               upload_files.extend([str(manifest_path), str(sig_path)])
 
-          tag = "nightly" if channel == "nightly" else f"v{version}"
-          title = f"Minarbot Nightly ({version})" if channel == "nightly" else f"Minarbot {version}"
+          tag = f"v{version}"
+          title = f"Minarbot {version}"
           exists = subprocess.run(["gh", "release", "view", tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-          if channel == "nightly" and exists:
-              subprocess.run(["gh", "release", "delete", tag, "--yes", "--cleanup-tag"], check=True)
-              exists = False
           if not exists:
               cmd = ["gh", "release", "create", tag, "--target", commit, "--title", title, "--notes", notes]
-              if channel == "nightly":
-                  cmd.append("--prerelease")
               subprocess.run(cmd + upload_files, check=True)
           else:
               subprocess.run(["gh", "release", "upload", tag, "--clobber"] + upload_files, check=True)

@@ -16,6 +16,7 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 axum = "0.8"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+flate2 = "1"
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["into_owned", "visitor"] }
 minarbot-launcher = { path = "../minarbot-launcher" }
 nix = { version = "0.31", features = ["fs", "signal", "process"] }
@@ -24,6 +25,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 spdx = { version = "0.13", features = ["text"] }
+tar = { version = "0.4.46", default-features = false }
 tokio = { version = "1", features = ["net", "rt", "sync"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 wasm_split_cli_support = "=0.2.5"
