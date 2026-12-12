@@ -1,5 +1,7 @@
 use super::fallback_fields::{BackupSection, BackupState};
-use super::permission_fields::{default_model_options, ensure_default_permission_mode};
+use super::permission_fields::{
+    default_model_options, ensure_default_permission_mode, reset_provider_options,
+};
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{model_section, number, switch_row, ModelSectionProps, SwarmState};
 use super::validation::*;
@@ -203,7 +205,7 @@ pub(super) fn agent_form(
         machine.set(selected);
         provider_instance.set(String::new());
         model.set(String::new());
-        model_options.set(default_model_options());
+        model_options.update(reset_provider_options);
         model_edited.set(false);
         swarm.reset();
         backup.reset();
@@ -229,7 +231,7 @@ pub(super) fn agent_form(
                 if !journal.locked() && provider_instance.get_untracked() != *provider {
                     provider_instance.set(provider.clone());
                     model.set(String::new());
-                    model_options.set(default_model_options());
+                    model_options.update(reset_provider_options);
                     model_edited.set(false);
                 } else {
                     models.reload.run(());

@@ -4,8 +4,7 @@
 //! `minarbot_testkit::browser`). Assertions use visible text, roles and
 //! accessible names, never pixels or timings.
 //!
-//! Agent replies come from `fake-gateway`, the kit's Codex app-server peer,
-//! which lists and answers with a `ScriptedModel`.
+//! The kit's `fake-gateway` lists models and answers through a `ScriptedModel`.
 
 use minarbot_testkit::{
     browser::{self, Browser, Element},
@@ -17,6 +16,7 @@ use minarbot_testkit::{
 
 const MODELS: [&str; 2] = ["smoke-fast", "smoke-deep"];
 
+mod agent_permissions;
 mod chat;
 
 async fn continue_setup(page: &Browser) -> Result<()> {
