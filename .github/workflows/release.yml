@@ -33,14 +33,18 @@ jobs:
     name: Resolve channel and version
     runs-on: ubuntu-22.04
     outputs:
+      commit: ${{ steps.meta.outputs.commit }}
       should_build: ${{ steps.meta.outputs.should_build }}
       channel: ${{ steps.meta.outputs.channel }}
       release_version: ${{ steps.meta.outputs.release_version }}
       notes: ${{ steps.meta.outputs.notes }}
       build_desktop: ${{ steps.meta.outputs.build_desktop }}
     steps:
-      - uses: actions/checkout@v4
+      # A manual Nightly rebuild packages main even when testing the
+      # workflow from a branch. Pin all four runners to the same commit.
+      - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.channel == 'nightly' && 'refs/heads/main' || github.sha }}
           fetch-depth: 2
       - id: meta
         env:
@@ -86,6 +90,7 @@ jobs:
           fi
 
           {
+            echo "commit=$(git rev-parse HEAD)"
             echo "should_build=${should_build}"
             echo "channel=${channel}"
             echo "release_version=${release_version}"
@@ -112,13 +117,23 @@ jobs:
           - platform: macos-x86_64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # A cold Intel Mac build can take more than 45 minutes.
+    timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
     env:
       MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.platform }}
+          workspaces: |
+            . -> target
+            crates/web -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -127,7 +142,7 @@ jobs:
       - name: Build runtime
         run: |
           cargo xtask leptos
-          cargo build --workspace --release --locked --features minarbot-server/codegraph-all-languages
+          cargo build --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages
           cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
       - name: Install and exercise the macOS service
@@ -175,7 +190,9 @@ jobs:
       MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
       - uses: actions/download-artifact@v4
         with:
           name: runtime-linux-x86_64
@@ -216,13 +233,19 @@ jobs:
       MINARBOT_GHCR_USER: ${{ github.actor }}
       MINARBOT_GHCR_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
       - name: Publish channel release or draft
         run: |
+          if [[ "${MINARBOT_CHANNEL}" == "nightly" && ( "${GITHUB_REF}" != "refs/heads/main" || -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM//[[:space:]]/}" ) ]]; then
+            echo "Nightly ${MINARBOT_RELEASE_VERSION} is ready for local signing from run ${GITHUB_RUN_ID}. The public feed is unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [[ "${MINARBOT_CHANNEL}" == "stable" && -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM}" ]]; then
             cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"
             exit 0

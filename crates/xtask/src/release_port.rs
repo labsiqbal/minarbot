@@ -483,3 +483,73 @@ fn release_ships_the_notice_of_every_provenance_record_beside_the_binaries() -> 
     }
     Ok(())
 }
+
+/// Run the actual publication step without credentials. The stub models a
+/// working Nightly release and records every attempt to change it.
+#[test]
+fn unsigned_nightly_leaves_the_public_feed_alone() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path();
+    let workflow = fs::read_to_string(repository().join(".github/workflows/release.yml"))?;
+    let (_, step) = workflow
+        .split_once("- name: Publish channel release or draft")
+        .ok_or("Missing release publication step")?;
+    let (_, script) = step
+        .split_once("run: |\n")
+        .ok_or("Missing publication command")?;
+    let script = script
+        .lines()
+        .map_while(|line| {
+            if line.is_empty() {
+                Some("")
+            } else {
+                line.strip_prefix("          ")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let version = "1.0.0-nightly.20261212.7";
+    fs::create_dir(path.join("artifacts"))?;
+    fs::write(
+        path.join("release.json"),
+        json!({
+            "version":version,"commit":"a".repeat(40),"id":format!("{version}-aaaaaaaa")
+        })
+        .to_string(),
+    )?;
+    super::run(Command::new("tar").current_dir(path).args([
+        "-czf",
+        &format!("artifacts/minarbot-{version}-linux-x86_64.tar.gz"),
+        "./release.json",
+    ]))?;
+    let gh = path.join("gh");
+    fs::write(&gh, "#!/bin/sh\necho \"$@\" >> calls\n")?;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700))?;
+    let run = Command::new("bash")
+        .current_dir(path)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", path.display()))
+        .env("HOME", path)
+        .env("GITHUB_REF", "refs/heads/main")
+        .env("GITHUB_RUN_ID", "123")
+        .env("GITHUB_STEP_SUMMARY", path.join("summary"))
+        .env("MINARBOT_CHANNEL", "nightly")
+        .env("MINARBOT_RELEASE_VERSION", version)
+        .env("MINARBOT_RELEASE_SIGNING_KEY_PEM", "")
+        .env("RELEASE_NOTES", "Nightly")
+        .args(["-e", "-c", &script])
+        .output()?;
+    if !run.status.success() {
+        return Err(String::from_utf8_lossy(&run.stderr).into_owned().into());
+    }
+    if path.join("calls").exists() {
+        return Err(format!(
+            "Unsigned build used gh: {}",
+            fs::read_to_string(path.join("calls"))?
+        )
+        .into());
+    }
+    assert!(fs::read_to_string(path.join("summary"))?.contains("123"));
+    Ok(())
+}
