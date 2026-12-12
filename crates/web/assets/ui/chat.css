@@ -374,6 +374,15 @@
 .composer__cta--stop { background: var(--color-text-primary); color: var(--color-bg-pane); }
 .voice-input__pill { display: flex; align-items: center; gap: 4px; height: 32px; }
 .voice-input__timer { min-width: 44px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.voice-input__action { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 12px; cursor: pointer; transition: color 120ms, background-color 120ms; }
+.voice-input__action:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.voice-input__action:disabled { opacity: .45; cursor: default; }
+.voice-input__action:focus-visible { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
+.live-voice, .live-voice__active { display: inline-flex; align-items: center; gap: 4px; }
+.live-voice__active { color: var(--color-text-secondary); font-size: 12px; }
+.live-voice__caption { max-height: 72px; overflow: auto; margin: 0 12px 8px; padding-top: 8px; border-top: 1px solid var(--color-border-tertiary); color: var(--color-text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.voice-input [hidden], .live-voice[hidden], .live-voice [hidden], .voice-input__action[hidden], .live-voice__caption[hidden] { display: none !important; }
+@media (pointer: coarse) { .voice-input__action { min-height: 44px; } }
 .turn-activity { display: block; }
 .turn-activity__header { display: flex; align-items: center; border-bottom: 0; }
 .turn-activity:not(.timeline-work-row) > .turn-activity__header { min-height: 28px; padding: 0 30px 0 0; border-bottom: 0; }

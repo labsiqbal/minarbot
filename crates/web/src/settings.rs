@@ -103,7 +103,9 @@ fn close(return_to: &str) {
 
 fn visible(item: &Item, group: &str, query: &str, hub: bool) -> bool {
     let extra = if item.id == "general" {
-        " archived projects notifications time zone voice conversations"
+        " archived projects notifications time zone read aloud conversations"
+    } else if item.id == "voice" {
+        " transcription speech microphone audio language realtime live openai whisper local model"
     } else {
         ""
     };
@@ -312,10 +314,11 @@ pub fn overlay(config: Config, section: Memo<Option<SettingsRoute>>) -> impl Int
                     return ().into_any();
                 }
                 let section = if section == SettingsRoute::Index { SettingsRoute::General } else { section };
-                let preferences = matches!(section, SettingsRoute::General | SettingsRoute::Appearance);
+                let preferences = matches!(section, SettingsRoute::General | SettingsRoute::Appearance | SettingsRoute::Voice);
                 let page = match section {
                     SettingsRoute::Appearance => appearance::panel(colors.get_value(), error_icon.get_value()).into_any(),
                     SettingsRoute::General | SettingsRoute::Index => general::panel(error_icon.get_value()).into_any(),
+                    SettingsRoute::Voice => crate::lazy_view::load("Voice", voice).into_any(),
                     SettingsRoute::Skills => crate::lazy_view::load("Skills", skills).into_any(),
                     SettingsRoute::Machines | SettingsRoute::Devices | SettingsRoute::Computer
                     | SettingsRoute::Updates | SettingsRoute::Usage | SettingsRoute::Data
@@ -338,6 +341,13 @@ pub fn overlay(config: Config, section: Memo<Option<SettingsRoute>>) -> impl Int
             {confirmation}
         </dialog>
     }
+}
+
+#[cfg(feature = "workspace")]
+#[leptos::wasm_split::wasm_split(settings_voice, wasm_split_path = leptos::wasm_split, fallible)]
+fn voice() -> crate::lazy_view::ChunkView {
+    request_animation_frame(focus_heading);
+    Ok(crate::settings_voice::panel().into_any())
 }
 
 #[cfg(feature = "workspace")]

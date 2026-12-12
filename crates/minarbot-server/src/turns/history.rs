@@ -155,7 +155,7 @@ pub fn read(db: &Connection, turn: &Value, name: &str, args: &Value) -> Result<V
         }
         if let Some(format) = super::transcription::audio(&file.bytes) {
             return Ok(
-                json!({"id":args["id"],"name":file.meta["name"],"text":"","source":"audio","format":format,"note":"Audio file attached. Its contents have not been transcribed. Ask the user to transcribe it through the file preview before interpreting it."}),
+                json!({"id":args["id"],"name":file.meta["name"],"text":"","source":"audio","format":format,"note":"Audio file attached. Use any transcript provided in the message. Otherwise ask the user to transcribe the audio through the file preview before interpreting it."}),
             );
         }
         let text = std::str::from_utf8(&file.bytes)

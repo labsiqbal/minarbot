@@ -5,3 +5,10 @@
   .general-time-zone-row { flex-wrap: wrap; }
   .general-time-zone-row .k-row__main { flex-basis: 100%; }
 }
+
+.voice-settings__fields { margin-top: 16px; }
+.voice-settings .k-field > .connection-select { width: 100%; }
+.voice-settings__voice .connection-select { width: 12rem; max-width: 100%; }
+.voice-settings .k-inline { flex-wrap: wrap; }
+.voice-settings .settings-fact { font-variant-numeric: tabular-nums; }
+.voice-settings .k-alert__text { overflow-wrap: anywhere; }

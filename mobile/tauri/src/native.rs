@@ -9,11 +9,18 @@ use tauri::{
 };
 
 #[cfg(target_os = "android")]
-pub(crate) struct Native(pub(crate) tauri::plugin::PluginHandle<Wry>);
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "android")]
+pub(crate) struct Native {
+    handle: tauri::plugin::PluginHandle<Wry>,
+    foreground: AtomicBool,
+}
 
 #[cfg(target_os = "android")]
 pub(crate) fn handle(app: &AppHandle) -> Option<tauri::plugin::PluginHandle<Wry>> {
-    app.try_state::<Native>().map(|native| native.0.clone())
+    app.try_state::<Native>()
+        .map(|native| native.handle.clone())
 }
 
 pub fn init() -> TauriPlugin<Wry> {
@@ -22,7 +29,10 @@ pub fn init() -> TauriPlugin<Wry> {
             #[cfg(target_os = "android")]
             {
                 let handle = _api.register_android_plugin("com.minarbot.mobile", "NativePlugin")?;
-                _app.manage(Native(handle));
+                _app.manage(Native {
+                    handle,
+                    foreground: AtomicBool::new(true),
+                });
             }
             Ok(())
         })
@@ -32,8 +42,29 @@ pub fn init() -> TauriPlugin<Wry> {
 /// Calls `on_resume` each time the owner returns to the app. Tauri does not report
 /// an Android activity resume as `RunEvent::Resumed`, so the plugin sends it.
 pub fn on_resume(app: &AppHandle, on_resume: impl Fn(&AppHandle) + Send + Sync + 'static) {
-    listen(app, "resume", on_resume);
+    listen(app, "resume", move |app| {
+        set_foreground(app, true);
+        on_resume(app);
+    });
+    listen(app, "pause", |app| set_foreground(app, false));
 }
+
+// Tao does not expose Android window focus; the private native lifecycle owns this state.
+#[cfg(target_os = "android")]
+pub(crate) fn foreground(app: &AppHandle) -> bool {
+    app.try_state::<Native>()
+        .is_some_and(|native| native.foreground.load(Ordering::SeqCst))
+}
+
+#[cfg(target_os = "android")]
+fn set_foreground(app: &AppHandle, foreground: bool) {
+    if let Some(native) = app.try_state::<Native>() {
+        native.foreground.store(foreground, Ordering::SeqCst);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn set_foreground(_app: &AppHandle, _foreground: bool) {}
 
 /// Calls `on_bars` when the page's theme or route changed, so the bars can follow.
 pub fn on_bars(app: &AppHandle, on_bars: impl Fn(&AppHandle) + Send + Sync + 'static) {

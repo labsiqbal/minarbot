@@ -98,15 +98,14 @@ impl Session {
         if let Some(timer) = self.timer.take() {
             timer.clear();
         }
-        let stream = self.stream.borrow().clone();
-        if let Some(stream) = stream {
+        if let Some(stream) = self.stream.borrow_mut().take() {
             for track in stream.get_tracks().iter() {
                 track.unchecked_into::<MediaStreamTrack>().stop();
             }
         }
     }
 
-    fn cancel(&self) {
+    fn discard(&self) {
         self.cancelled.set(true);
         self.release();
         if let Some(recorder) = self.recording() {
@@ -114,6 +113,10 @@ impl Session {
             let _ = recorder.stop();
         }
         self.chunks.borrow_mut().clear();
+    }
+
+    fn cancel(&self) {
+        self.discard();
         (self.on_state)("idle");
     }
 
@@ -158,7 +161,9 @@ impl Session {
             JsFuture::from(devices.get_user_media_with_constraints(&constraints)?)
                 .await?
                 .unchecked_into();
-        *self.stream.borrow_mut() = Some(stream.clone());
+        // MediaStream.clone() creates new tracks. Retain the exact handle
+        // returned by getUserMedia so Stop releases the original microphone.
+        *self.stream.borrow_mut() = Some(Clone::clone(&stream));
         if self.cancelled.get() {
             self.release();
             return Ok(());
@@ -251,6 +256,7 @@ impl Session {
 impl Drop for Session {
     // A recorder that outlives its session must not call dropped closures.
     fn drop(&mut self) {
+        self.release();
         if let Some((recorder, ..)) = self.recorder.get_mut() {
             recorder.set_ondataavailable(None);
             recorder.set_onerror(None);
@@ -292,9 +298,12 @@ pub(super) fn recording_control(
     recording: RwSignal<&'static str>,
     uploading: RwSignal<bool>,
     file_names: Picks,
+    config: RwSignal<voice::Config>,
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
     let session = StoredValue::new_local(None::<Rc<Session>>);
+    let transcription = StoredValue::new_local(None::<web_sys::AbortController>);
+    let generation = StoredValue::new(0u64);
     let started = RwSignal::new(0.0f64);
     let elapsed = RwSignal::new(0u64);
     let stop = move || {
@@ -302,15 +311,25 @@ pub(super) fn recording_control(
             session.stop();
         }
     };
-    let cancel = move || {
-        if let Some(session) = session.try_with_value(Clone::clone).flatten() {
-            session.cancel();
+    let discard = move || {
+        generation.try_update_value(|value| *value += 1);
+        if let Some(abort) = transcription.try_with_value(Clone::clone).flatten() {
+            abort.abort();
         }
+        if let Some(session) = session.try_with_value(Clone::clone).flatten() {
+            session.discard();
+        }
+    };
+    let cancel = move || {
+        discard();
+        recording.try_set("idle");
     };
     let unload = window_event_listener(leptos::ev::pagehide, move |_| cancel());
     on_cleanup(move || {
         unload.remove();
-        cancel();
+        // The composer is leaving the page. Updating its signals here would
+        // schedule renders after the rest of the chat has been disposed.
+        discard();
     });
     Effect::new(move |_| {
         if recording.get() != "recording" {
@@ -331,29 +350,82 @@ pub(super) fn recording_control(
             }
         });
     });
+    Effect::new(move |_| {
+        let _ = config.get().version;
+        if recording.get_untracked() != "idle" {
+            cancel();
+        }
+    });
+    let begin = move |dictate: bool| {
+        if recording.get_untracked() != "idle" || chat.locked() || uploading.get_untracked() {
+            return;
+        }
+        let settings = config.get_untracked();
+        if dictate && !settings.ready {
+            return;
+        }
+        generation.update_value(|value| *value += 1);
+        let revision = generation.get_value();
+        elapsed.set(0);
+        let on_state = Box::new(move |state: &'static str| {
+            if state == "recording" {
+                started.try_set(js_sys::Date::now());
+            }
+            recording.try_set(state);
+        });
+        let on_file = Box::new(move |file: File| {
+            if chat.files.is_disposed() {
+                return;
+            }
+            if !dictate {
+                composer_files::upload_files(chat, vec![file.clone()], uploading, file_names);
+            }
+            if !(settings.ready && (dictate || settings.auto_transcribe)) {
+                return;
+            }
+            let Ok(abort) = web_sys::AbortController::new() else {
+                chat.error.set("Transcription could not be started.".into());
+                return;
+            };
+            transcription.set_value(Some(abort.clone()));
+            recording.set("transcribing");
+            let version = settings.version.clone();
+            leptos::task::spawn_local(async move {
+                let result = voice::transcribe(file, &version, &abort).await;
+                if recording.is_disposed() || generation.get_value() != revision {
+                    return;
+                }
+                recording.set("idle");
+                transcription.set_value(None);
+                match result {
+                    Ok(text) => voice::append(chat, &text),
+                    Err(error) => {
+                        chat.error.set(error);
+                    }
+                }
+            });
+        });
+        let on_error = Box::new(move |error: String| {
+            chat.error.try_set(error);
+        });
+        session.set_value(Some(start(on_state, on_file, on_error)));
+    };
     view! {
         <span class="voice-input">
             <button type="button" class="k-icon-btn" aria-label="Record audio" title="Record audio"
                 hidden=move || recording.get() != "idle" || chat.locked() || uploading.get() || chat.files.with(|files| files.len() >= MAX_FILES)
-                on:click=move |_| {
-                    if recording.get_untracked() != "idle" || chat.locked() || uploading.get_untracked() { return }
-                    elapsed.set(0);
-                    let on_state = Box::new(move |state: &'static str| {
-                        if state == "recording" { started.try_set(js_sys::Date::now()); }
-                        recording.try_set(state);
-                    });
-                    let on_file = Box::new(move |file: File| {
-                        if !chat.files.is_disposed() { composer_files::upload_files(chat, vec![file], uploading, file_names); }
-                    });
-                    let on_error = Box::new(move |error: String| { chat.error.try_set(error); });
-                    session.set_value(Some(start(on_state, on_file, on_error)));
-                }><span class="appearance-icon" inner_html=icons.mic></span></button>
-            <span class="voice-input__pill" role="group" aria-label="Audio recording" hidden=move || recording.get() == "idle">
+                on:click=move |_| begin(false)><span class="appearance-icon" inner_html=icons.mic></span></button>
+            <button type="button" class="voice-input__action" aria-label="Dictate message" title="Dictate into your draft"
+                hidden=move || !config.get().ready || recording.get() != "idle"
+                disabled=move || chat.locked() || uploading.get()
+                on:click=move |_| begin(true)>"Dictate"</button>
+            <span class="voice-input__pill" role="group" aria-label="Audio recording" hidden=move || recording.get() == "idle" || recording.get().starts_with("live-")>
                 <span class="voice-input__dot" aria-hidden="true" hidden=move || recording.get() != "recording"></span>
                 <span class="voice-input__timer" role="timer" aria-label="Recording duration">
                     {move || match recording.get() {
                         "recording" => { let seconds = elapsed.get(); format!("{}:{:02}", seconds / 60, seconds % 60) }
                         "requesting" => "Connecting…".into(),
+                        "transcribing" => "Transcribing…".into(),
                         _ => "Finishing…".into(),
                     }}
                 </span>

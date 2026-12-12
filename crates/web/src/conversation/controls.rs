@@ -39,6 +39,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
     let interval = RwSignal::new(5);
     let uploading = RwSignal::new(false);
     let recording = RwSignal::new("idle");
+    let voice_config = voice::config();
     let icons = use_context::<Icons>().unwrap_or_default();
     let hidden_agent = chat.config.with_value(|config| {
         config
@@ -224,6 +225,8 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             .unwrap_or_else(|| chat.files.get())
     });
     let file_names = composer_files::names(chat, attachments);
+    let (live_control, live_dialog, live_captions) =
+        live_voice::control(chat, rows, recording, uploading, voice_config);
     let channel = chat.config.with_value(|config| config.channel);
     let active = Memo::new(move |_| chat.target().map(|run| run.id));
     let value = move || {
@@ -469,6 +472,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                             }).collect_view()
                         }}
                     </div>
+                    {live_captions}
                     <div class="composer__toolbar">
                         <input node_ref=file_input type="file" multiple hidden on:change=move |_| {
                             if let Some(element) = file_input.get_untracked() {
@@ -487,7 +491,8 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         {channel.then(|| rooms::addressed_member(chat))}
                         <div class="composer__right">
                             <span class="composer__retry" hidden=move || chat.busy.get() || chat.pending.with(Option::is_none)>"Retry send"</span>
-                            {recording_control(chat, recording, uploading, file_names)}
+                            {recording_control(chat, recording, uploading, file_names, voice_config)}
+                            {live_control}
                             <button class="composer__cta" type="submit" aria-label=send_label title=move || if chat.target().is_some_and(|run| run.capabilities.steer) && !chat.busy.get() && chat.pending.with(Option::is_none) { "Queue message. Ctrl+Enter adds it to the current reply." } else { send_label() }
                                 hidden=move || active.with(Option::is_some) && value().trim().is_empty() && attachments.with(Vec::is_empty) && chat.pending.with(Option::is_none)
                                 disabled=move || chat.busy.get() || chat.blocked.get() || uploading.get() || recording.get() != "idle" || chat.config.with_value(|c| c.archived)
@@ -512,6 +517,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                     }>"Discard message recovery"</button>
                 </form>
             </dialog>
+            {live_dialog}
             {mode_form(chat, mode_dialog, mode, prompt, interval, mode_pending)}
             <p class="composer__foot" hidden=move || chat.focus.with(String::is_empty) && chat.before().is_none()>
                 {move || if chat.focus.with(String::is_empty) { "Older messages · 100 per page" } else if channel { "Task family shown" } else { "Selected message shown" }}

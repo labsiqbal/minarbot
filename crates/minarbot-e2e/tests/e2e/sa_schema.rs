@@ -152,6 +152,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
              CREATE TABLE time_zone_settings(id INTEGER PRIMARY KEY CHECK(id=1),zone TEXT);",
         )?;
         db.execute_batch(PUSH)?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/media/voice/schema.sql"
+        ))?;
     }
     db.execute_batch(
         "CREATE TABLE pairing_code_targets(id TEXT PRIMARY KEY REFERENCES pairing_codes(id) ON DELETE CASCADE,origin TEXT NOT NULL) STRICT;

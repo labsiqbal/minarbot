@@ -1,7 +1,8 @@
 [
   { "label": "Preferences", "items": [
     {"id":"general","label":"General","icon":"SlidersHorizontal"},
-    {"id":"appearance","label":"Appearance","icon":"Palette"}
+    {"id":"appearance","label":"Appearance","icon":"Palette"},
+    {"id":"voice","label":"Voice","icon":"Mic"}
   ] },
   { "label": "Agents", "items": [
     {"id":"skills","label":"Skills","icon":"BookOpen"},

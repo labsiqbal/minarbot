@@ -276,6 +276,10 @@ pub(crate) async fn serve(
     }
     if page {
         response.headers_mut().insert(
+            "permissions-policy",
+            HeaderValue::from_static("microphone=(self), camera=()"),
+        );
+        response.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(appearance::POLICY),
         );
