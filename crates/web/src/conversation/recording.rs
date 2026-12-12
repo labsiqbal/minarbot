@@ -265,6 +265,7 @@ pub(super) fn recording_control(
     recording: RwSignal<&'static str>,
     uploading: RwSignal<bool>,
     config: RwSignal<voice::Config>,
+    input: NodeRef<leptos::html::Textarea>,
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
     let session = StoredValue::new_local(None::<Rc<Session>>);
@@ -275,6 +276,9 @@ pub(super) fn recording_control(
     let stop = move || {
         if let Some(session) = session.try_with_value(Clone::clone).flatten() {
             session.stop();
+            if let Some(editor) = input.get_untracked() {
+                let _ = editor.focus();
+            }
         }
     };
     let discard = move || {

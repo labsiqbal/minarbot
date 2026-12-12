@@ -219,10 +219,19 @@
   background: var(--bot-action, var(--color-primary)); color: var(--bot-on-action); flex-shrink: 0;
   transition: background-color 120ms, transform 120ms;
 }
-.composer__cta:hover:not(:disabled) { background: var(--bot-action-hover, var(--color-bg-primary-hover)); }
+.composer__cta:hover:not(:disabled) { background-color: var(--bot-action-hover, var(--color-bg-primary-hover)); }
 .composer__cta:active:not(:disabled) { transform: scale(.96); }
+.composer__primary { display: contents; }
+.composer__primary[hidden], .composer__cta--send[hidden], .composer__cta--send [hidden] { display: none; }
+.composer__right :is(.composer__cta--send, .composer__cta--stop) { padding: 2px; background-clip: content-box; }
+.composer__right .composer__cta--send:enabled { color: #fff; background-color: var(--color-bot-blue); }
+.composer__right .composer__cta--send:hover:enabled { background-color: color-mix(in srgb, var(--color-bot-blue) 88%, black); }
+.composer__cta--send svg { transform: rotate(90deg); }
+.composer__right .composer__cta--stop:hover:enabled { background-color: color-mix(in srgb, var(--color-primary) 88%, var(--color-bg-pane)); }
 @media (pointer: coarse) {
   .composer__btn, .composer__right .k-icon-btn, .composer__cta { width: 44px; height: 44px; }
+  .composer__right :is(.composer__cta--send, .composer__cta--stop) { padding: 5px; }
+  .composer__cta--send svg { width: 18px; height: 18px; }
   .composer__input { font-size: max(var(--text-message), 16px); }
 }
 .composer-area .composer__error {
@@ -378,21 +387,30 @@
 .composer__right .voice-action { position: relative; border-radius: 50%; }
 .voice-action__icon { display: flex; }
 .voice-action__icon svg { width: 18px; height: 18px; }
-.voice-action--dictate svg, .voice-action--talk svg, .voice-action--hang-up svg { width: 20px; height: 20px; }
+.voice-action--dictate svg { width: 16px; height: 16px; }
+.voice-action--talk svg, .voice-action--hang-up svg { width: 20px; height: 20px; }
 .voice-action--stop svg { fill: currentColor; }
-.composer__right .voice-action--talk { color: var(--bot-action-text); background: var(--bot-action-soft); }
+.composer__right .voice-action--talk:hover:enabled { background: transparent; }
+.voice-action--talk .voice-action__icon {
+  width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 50%;
+  color: var(--color-on-primary); background: var(--color-primary);
+}
+.voice-action--talk:hover:enabled .voice-action__icon { background: color-mix(in srgb, var(--color-primary) 88%, var(--color-bg-pane)); }
+@media (pointer: coarse) {
+  .voice-action--dictate svg { width: 18px; height: 18px; }
+  .voice-action--talk .voice-action__icon { width: 34px; height: 34px; }
+  .voice-action--talk svg { width: 23px; height: 23px; }
+}
 .composer__right .voice-action--stop, .composer__right .voice-action--hang-up { color: var(--color-danger-text); background: var(--color-danger-bg); }
-.composer__right .voice-action--talk:hover:enabled { color: var(--bot-action-text); background: color-mix(in srgb, var(--bot-action) 20%, var(--bot-action-soft)); }
 .composer__right :is(.voice-action--stop, .voice-action--hang-up):hover:enabled { color: var(--color-danger-text); background: color-mix(in srgb, currentColor 14%, var(--color-danger-bg)); }
 .voice-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.voice-action > .k-tooltip { position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; display: none; white-space: nowrap; pointer-events: none; }
-.live-voice .k-tooltip { left: auto; right: 0; translate: none; }
+.voice-action > .k-tooltip { position: absolute; right: 0; bottom: calc(100% + 6px); display: none; white-space: nowrap; pointer-events: none; }
 .voice-action:focus-visible > .k-tooltip { display: block; }
 @media (hover: hover) {
   .voice-action:hover:enabled > .k-tooltip { display: block; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .voice-action__icon { transition: transform 120ms var(--ease-out); }
+  .voice-action__icon { transition: transform 120ms var(--ease-out), background-color 120ms; }
   .voice-action:active:enabled .voice-action__icon { transform: scale(.92); }
 }
 .live-voice__active { color: var(--color-text-secondary); font-size: 12px; }

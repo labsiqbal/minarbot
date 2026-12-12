@@ -105,6 +105,7 @@ async fn composer_upload_resumes_after_a_lost_connection_and_sends() -> Result<(
         // Choosing the original again finishes it under the pending ID.
         choose_file(page, &notes).await?;
         page.find("button", "Remove notes.txt").await?;
+        page.find("button", "Send message").await?;
         ensure!(page.evaluate(PENDING).await? == json!([]), "record kept");
         let stored = app.get(&files).await?;
         ensure!(

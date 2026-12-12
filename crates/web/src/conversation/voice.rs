@@ -4,7 +4,10 @@ use super::*;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 
-pub(super) const TALK: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></svg>"#;
+pub(super) const TALK: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" d="M5 10.5v6M10 8v11M15 11.5v4"/>
+    <path d="M18.1 1.7c.65 2.7 1.5 3.55 4.2 4.2-2.7.65-3.55 1.5-4.2 4.2-.65-2.7-1.5-3.55-4.2-4.2 2.7-.65 3.55-1.5 4.2-4.2Z"/>
+</svg>"#;
 pub(super) const HANG_UP: &str = r#"<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M1 13c0-3.2 5.2-6 11-6s11 2.8 11 6v1.7a1.8 1.8 0 0 1-2.2 1.75l-3.9-.9a1.8 1.8 0 0 1-1.4-1.76v-2.3a16 16 0 0 0-7 0v2.3a1.8 1.8 0 0 1-1.4 1.76l-3.9.9A1.8 1.8 0 0 1 1 14.7z"/></svg>"#;
 
 pub(super) fn icon(svg: impl Into<String>, hint: &'static str) -> impl IntoView {

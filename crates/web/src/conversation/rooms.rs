@@ -325,7 +325,7 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
     );
 }
 
-pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> impl IntoView {
+pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> (Memo<bool>, impl IntoView) {
     let active = Memo::new(move |_| {
         rows.with(|rows| {
             rows.iter()
@@ -343,8 +343,8 @@ pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> impl Into
     });
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
-    view! {
-        <span class="composer-stop" hidden=move || active.with(Option::is_none) || chat.config.with_value(|config| config.archived)>
+    let button = view! {
+        <span class="composer-stop" hidden=move || chat.config.with_value(|config| config.archived)>
             <button type="button" class="composer__cta composer__cta--stop"
                 aria-label=move || if busy.get() { "Stopping…" } else if error.with(String::is_empty) { "Stop" } else { "Retry Stop" }
                 title="Stop" disabled=busy on:click=move |_| {
@@ -376,7 +376,8 @@ pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> impl Into
                 }><span class="appearance-icon" inner_html=icon></span></button>
             <span class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</span>
         </span>
-    }
+    };
+    (Memo::new(move |_| active.with(Option::is_some)), button)
 }
 
 #[derive(Clone, Debug, PartialEq)]

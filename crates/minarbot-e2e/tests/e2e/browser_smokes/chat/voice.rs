@@ -181,6 +181,7 @@ async fn capture(page: &Browser, name: &str) -> Result<()> {
 
 async fn voice_toolbar(page: &Browser, min_size: u32) -> Result<()> {
     page.gone("button", "Record audio").await?;
+    page.gone("button", "Send message").await?;
     for label in ["Dictate message", "Start voice conversation"] {
         let button = page.find("button", label).await?;
         let size = page
@@ -201,6 +202,115 @@ async fn voice_toolbar(page: &Browser, min_size: u32) -> Result<()> {
         );
     }
     Ok(())
+}
+
+async fn primary_action(page: &Browser, label: &str) -> Result<()> {
+    page.find("button", label).await?;
+    let visible = page
+        .evaluate(
+            r#"[...document.querySelectorAll('.composer__right button')]
+                .filter(el => el.getClientRects().length && el.getAttribute('aria-label') !== 'Dictate message')
+                .map(el => el.getAttribute('aria-label'))"#,
+        )
+        .await?;
+    ensure!(
+        visible == json!([label]),
+        "expected only {label}, got {visible}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn composer_switches_from_talk_to_send_to_stop_and_keeps_the_next_draft() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = done.clone();
+    model.respond(move |_| Reply::deltas(["Reading the calendar."]).until(gate.clone()));
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = agent(&app).await?;
+    let config = app.get("/api/voice").await?;
+    app.post("/api/voice", json!({
+        "provider":"openai", "language":"auto", "model":"gpt-transcribe",
+        "version":config["version"], "realtime":true, "voice":"cedar", "apiKey":"sk-test-toolbar"
+    })).await?;
+    browser::smoke("composer-action", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let editor = page.find("textbox", "Message Smoke Agent").await?;
+        primary_action(page, "Start voice conversation").await?;
+        page.fill_element(editor, "   ").await?;
+        primary_action(page, "Start voice conversation").await?;
+        page.fill_element(editor, "/swa").await?;
+        page.key("Enter").await?;
+        draft_is(page, "/swarm ").await?;
+        page.fill_element(editor, "Cek kalender besok").await?;
+        page.key("Shift+Enter").await?;
+        draft_is(page, "Cek kalender besok\n").await?;
+        page.key("Backspace").await?;
+        draft_is(page, "Cek kalender besok").await?;
+        primary_action(page, "Send message").await?;
+        capture(page, "voice-send-desktop").await?;
+        ensure!(
+            model.requests().is_empty(),
+            "editing a draft sent a message"
+        );
+        page.click("button", "Send message").await?;
+        model.wait_calls(1).await?;
+        primary_action(page, "Stop").await?;
+        capture(page, "voice-stop-desktop").await?;
+        page.fill_element(editor, "Next request").await?;
+        primary_action(page, "Stop").await?;
+        page.click("button", "Stop").await?;
+        primary_action(page, "Send message").await?;
+        draft_is(page, "Next request").await?;
+        ensure!(model.requests().len() == 1, "Stop submitted the next draft");
+        page.fill_element(editor, "").await?;
+        primary_action(page, "Start voice conversation").await?;
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    })
+    .await
+}
+
+/// Some soft keyboards send a beforeinput event without an Enter keydown.
+#[tokio::test]
+async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    model.respond(|_| Reply::text("Phone message received."));
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = agent(&app).await?;
+    browser::smoke("composer-phone-enter", async |page: &Browser| {
+        page.phone(390, 844).await?;
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let editor = page.find("textbox", "Message Smoke Agent").await?;
+        page.fill_element(editor, "First draft").await?;
+        primary_action(page, "Send message").await?;
+        let handled = page
+            .on(
+                editor,
+                r#"function() {
+            const enter = isComposing => this.dispatchEvent(new InputEvent('beforeinput', {
+                bubbles: true, cancelable: true, inputType: 'insertLineBreak', isComposing
+            }));
+            return [this.enterKeyHint, enter(true), enter(false)];
+        }"#,
+            )
+            .await?;
+        ensure!(
+            handled == json!(["send", true, false]),
+            "unexpected keyboard handling: {handled}"
+        );
+        page.wait_text("Phone message received.").await?;
+        draft_is(page, "").await?;
+        page.gone("button", "Send message").await?;
+        page.gone("button", "Start voice conversation").await?;
+        ensure!(model.requests().len() == 1, "keyboard sent twice");
+        Ok(())
+    })
+    .await
 }
 
 /// The real microphone pipeline converts the browser recording into a WAV.
@@ -286,6 +396,11 @@ async fn dictation_edits_a_draft_without_attaching_audio() -> Result<()> {
         microphone_stopped(page, 2).await?;
         page.gone("group", "Composer attachments").await?;
         ensure!(model.requests().is_empty(), "dictation sent the draft");
+        primary_action(page, "Send message").await?;
+        ensure!(
+            page.evaluate("document.activeElement?.id").await? == "message",
+            "dictation lost focus"
+        );
         capture(page, "voice-dictation-draft").await?;
         page.fill("textbox", "Message Smoke Agent", "Tolong Cek kalender.")
             .await?;
@@ -416,9 +531,13 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         capture(page, "voice-settings-phone").await?;
 
         page.goto(&chat).await?;
-        page.fill("textbox", "Message Smoke Agent", "Unsent draft").await?;
         voice_toolbar(page, 44).await?;
         capture(page, "voice-toolbar-phone").await?;
+        page.fill("textbox", "Message Smoke Agent", "Cek kalender besok").await?;
+        primary_action(page, "Send message").await?;
+        capture(page, "voice-send-phone").await?;
+        page.fill("textbox", "Message Smoke Agent", "").await?;
+        primary_action(page, "Start voice conversation").await?;
         observe_microphone(page).await?;
         page.click("button", "Start voice conversation").await?;
         page.find("dialog", "Talk to your agent").await?;
@@ -438,6 +557,8 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         let sdp = page.evaluate(&format!("{ANSWER}({offer})")).await?;
         answer.send_replace(sdp.as_str().map(str::to_owned));
         page.wait_text("Listening").await?;
+        page.fill("textbox", "Message Smoke Agent", "Unsent draft").await?;
+        primary_action(page, "End voice conversation").await?;
         ensure!(
             page.evaluate("window.voicePlayer?.srcObject?.getAudioTracks().length").await? == 1,
             "the agent's audio did not reach the player"
@@ -462,7 +583,7 @@ async fn live_voice_delegates_once_to_the_open_agent_and_keeps_unsent_text() -> 
         );
         capture(page, "voice-live-phone").await?;
         page.click("button", "End voice conversation").await?;
-        page.find("button", "Start voice conversation").await?;
+        primary_action(page, "Send message").await?;
         draft_is(page, "Unsent draft").await?;
         let closes = page.evaluate("voiceUpdates.filter(e=>e.type==='session.close').length").await?;
         ensure!(closes == 1, "missing close");
