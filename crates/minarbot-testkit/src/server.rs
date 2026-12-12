@@ -370,9 +370,7 @@ pub struct TestRoot(Arc<PathBuf>);
 
 impl TestRoot {
     pub fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("minarbot-test-{}", Uuid::new_v4()));
-        fs::create_dir(&path)?;
-        Ok(Self(Arc::new(path.canonicalize()?)))
+        Ok(Self(Arc::new(crate::workspace::socket_directory()?)))
     }
 
     pub fn path(&self) -> &Path {

@@ -321,7 +321,7 @@ jobs:
   # Single required check for GitHub Auto-Merge across path-filtered PR jobs.
   ci-gate:
     name: CI Gate
-    needs: [changes, linux, tauri-desktop, tauri-mobile, e2e]
+    needs: [changes, linux, web-native, tauri-desktop, tauri-mobile, e2e]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -330,6 +330,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
+          WEB_RESULT: ${{ needs.web-native.result }}
           DESKTOP_RESULT: ${{ needs.tauri-desktop.result }}
           MOBILE_RESULT: ${{ needs.tauri-mobile.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
@@ -339,6 +340,7 @@ jobs:
           for pair in \
             "changes:${CHANGES_RESULT}" \
             "linux:${LINUX_RESULT}" \
+            "web-native:${WEB_RESULT}" \
             "tauri-desktop:${DESKTOP_RESULT}" \
             "tauri-mobile:${MOBILE_RESULT}" \
             "e2e:${E2E_RESULT}"; do
