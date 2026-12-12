@@ -333,7 +333,7 @@ fn computer_panel_inner(
             status.with(|s| s.as_ref().map_or(0, |s| s.control.revision)),
         )
     });
-    vnc::mount_screen(screen, move |node| {
+    let send_key = vnc::mount_screen(screen, move |node| {
         reconnect.track();
         clipboard.set(String::new());
         connection.set(String::new());
@@ -351,6 +351,10 @@ fn computer_panel_inner(
                 vnc::Update::Status(text) => connection.set(text.into()),
             },
         )
+    });
+    let (keyboard, shortcuts) = vnc::keyboard(send_key, move || {
+        let (running, visible, inline, locked, user, _) = visible_mount.get();
+        running && visible && inline && !locked && user && connection.with(|s| s == "Live")
     });
     let control = move |operation: Option<&str>| {
         controls.submit(operation.map(|operation| (operation, None)))
@@ -530,12 +534,13 @@ fn computer_panel_inner(
                             popup.open(pop_agent.get_value(), pop_name.get_value(), pop_url.get_value());
                         }
                     }><span class="appearance-icon" inner_html=icons.external></span></button>
-                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked hidden=move || !user() on:click=move |_| paste()>"Paste clipboard"</button>
+                    {keyboard}
+                    <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked hidden=move || !user() on:click=move |_| paste() aria-label="Paste clipboard">"Paste"<span class="computer-viewer__clipboard-label">" clipboard"</span></button>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" hidden=move || !user() || clipboard.with(String::is_empty)
                         on:click=move |_| {
                             let text = clipboard.get_untracked();
                             leptos::task::spawn_local(async move { if crate::clipboard::copy_text(&text).await.is_err() { error.try_set("Clipboard could not be written.".into()); } });
-                        }>"Copy clipboard"</button>
+                        } aria-label="Copy clipboard">"Copy"<span class="computer-viewer__clipboard-label">" clipboard"</span></button>
                     <button type="button" class="k-btn k-btn--sm k-btn--primary" disabled=locked hidden=user
                         on:click=move |_| { if let Some(dialog) = dialog.get_untracked() { let _ = dialog.show_modal(); } }>"Take control"</button>
                     <button type="button" class="k-btn k-btn--sm k-btn--primary" node_ref=hand_back disabled=locked hidden=move || !user()
@@ -559,6 +564,7 @@ fn computer_panel_inner(
                     })}
                 </div>
             </header>
+            {shortcuts}
             <Show when=move || !waits.with(Vec::is_empty)>
                 <div class="computer-viewer__requests">
                     <For each=move || waits.get() key=|wait| (wait.turn.clone(), wait.call_id.clone()) children=move |wait| {
@@ -676,7 +682,15 @@ fn computer_panel_inner(
                 <p>"Computer tools pause until you hand control back."</p>
                 <form method="dialog" class="k-row-actions">
                     <button class="k-btn k-btn--sm k-btn--secondary">"Cancel"</button>
-                    <button class="k-btn k-btn--sm k-btn--primary" on:click=move |_| control(Some("take"))>"Take control"</button>
+                    <button type="button" class="k-btn k-btn--sm k-btn--primary" on:click=move |_| {
+                        if let Some(modal) = dialog.get_untracked() {
+                            modal.close();
+                        }
+                        // Restore focus to the viewer before replacing its canvas on Android.
+                        request_animation_frame(move || {
+                            if !busy.is_disposed() && !locked() && !user() { control(Some("take")); }
+                        });
+                    }>"Take control"</button>
                 </form>
             </dialog>
         </section>

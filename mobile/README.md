@@ -20,6 +20,12 @@ It is a sibling of `desktop/tauri`, not a mobile target inside it. The desktop a
 - Back goes to the web client first (`minarbot:back`, see `crates/web/README.md`): it closes the open menu, sheet or dialog, or steps back through the client's own history. Only when the client has nothing to go back to does the webview go back, which returns to the connect form; at the form, Android closes the app.
 - Rust logs go to logcat through `tauri-plugin-log` (`adb logcat | grep -i minarbot`).
 
+## Typing and dictation
+
+Open **Computer** and choose **Take control**. Tap the field on the remote screen, then **Keyboard** to type there. Use **Tab**, **Enter** or **Esc** above the phone keyboard. **Hide keyboard** keeps you in control. Handing control back ends keyboard input.
+
+The microphone in chat adds a transcript to your draft. If dictation needs setup, tap the microphone and open **Settings > Voice**. Choose a transcription service, return to chat and allow microphone access when prompted. Review the text before sending.
+
 ## Build a debug APK
 
 Needs JDK 17, the Android SDK (platform 36, build-tools, NDK) and the Rust Android targets:

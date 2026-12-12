@@ -90,9 +90,91 @@ async fn computer_screen_goes_live_and_reconnects_after_the_desktop_hangs_up() -
         page.click("button", "Reconnect").await?;
         live(page).await?;
         ensure!(desktop.accepted() == 2, "connections: {}", desktop.accepted());
+        phone_keyboard(page, &desktop).await?;
         Ok(())
     })
     .await
+}
+
+async fn phone_keyboard(page: &Browser, desktop: &VncServer) -> Result<()> {
+    page.phone(375, 812).await?;
+    page.gone("button", "Keyboard").await?;
+    page.click("button", "Take control").await?;
+    let dialog = page.find("dialog", "Take control?").await?;
+    let take = page.find_in("button", "Take control", Some(dialog)).await?;
+    page.click_element(take).await?;
+    page.gone("dialog", "Take control?").await?;
+    page.find("button", "Hand back to agent").await?;
+    live(page).await?;
+    page.click("button", "Keyboard").await?;
+    page.find("group", "Remote keyboard").await?;
+    ensure!(
+        page.evaluate("document.activeElement.getAttribute('aria-label')")
+            .await?
+            == "Type on remote computer",
+        "The phone needs an editable target to show its keyboard"
+    );
+    page.call("Input.insertText", json!({"text":"aé界"}))
+        .await?;
+    page.key("Backspace").await?;
+    page.click("button", "Tab").await?;
+    // A phone keyboard can still be composing the last word when the user
+    // taps Enter above it. The desktop must get that word before Enter.
+    for text in ["m", "mi", "mia"] {
+        page.call(
+            "Input.imeSetComposition",
+            json!({"text":text,"selectionStart":text.len(),"selectionEnd":text.len()}),
+        )
+        .await?;
+    }
+    page.click("button", "Enter").await?;
+    // A late compositionend must not repeat the word or swallow the next key.
+    page.call("Input.insertText", json!({"text":"z"})).await?;
+    page.click("button", "Tab").await?;
+    let mut wire = vec![];
+    for symbol in [
+        97_u32, 233, 0x0100754c, 0xff08, 0xff09, 109, 105, 97, 0xff0d, 122, 0xff09,
+    ] {
+        for down in [1, 0] {
+            wire.extend([4, down, 0, 0]);
+            wire.extend(symbol.to_be_bytes());
+        }
+    }
+    desktop.wait_received(&wire).await?;
+    ensure!(
+        page.evaluate("document.activeElement.value").await? == "\u{200b}",
+        "editor retained text"
+    );
+    let aligned = page
+        .evaluate(
+            "(() => {
+            const keys = document.querySelector('.computer-keys');
+            const menu = document.querySelector('.computer-actions');
+            const screen = document.querySelector('.computer-viewer__screen');
+            if (!keys || !menu || !screen) return false;
+            const key = keys.getBoundingClientRect(), more = menu.getBoundingClientRect();
+            return Math.abs(key.top - more.top) < 3 && more.right <= innerWidth &&
+                screen.getBoundingClientRect().bottom <= innerHeight;
+        })()",
+        )
+        .await?;
+    ensure!(
+        aligned == true,
+        "Computer controls wrap or overlap on a phone"
+    );
+    if let Some(dir) = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS") {
+        page.screenshot(&std::path::PathBuf::from(dir).join("computer-keyboard.png"))
+            .await?;
+    }
+    page.click("button", "Hide keyboard").await?;
+    page.gone("group", "Remote keyboard").await?;
+    page.click("button", "Keyboard").await?;
+    page.click("button", "Hand back to agent").await?;
+    page.find("button", "Take control").await?;
+    live(page).await?;
+    page.gone("group", "Remote keyboard").await?;
+    page.gone("button", "Keyboard").await?;
+    Ok(())
 }
 
 #[tokio::test]

@@ -5,6 +5,9 @@
 //! its `provenance.json`); `cargo xtask leptos` copies it to
 //! [`NOVNC`]'s directory and the screen imports it when it first mounts.
 
+mod keyboard;
+pub(super) use keyboard::keyboard;
+
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -127,6 +130,8 @@ extern "C" {
     fn set_compression_level(this: &Rfb, value: u8);
     #[wasm_bindgen(method)]
     fn disconnect(this: &Rfb);
+    #[wasm_bindgen(method, js_name = sendKey)]
+    fn send_key(this: &Rfb, keysym: u32);
 }
 
 /// What the screen tells its panel.
@@ -257,7 +262,7 @@ impl VncScreen {
 pub(super) fn mount_screen(
     node: NodeRef<Div>,
     mount: impl Fn(HtmlElement) -> Option<VncScreen> + 'static,
-) {
+) -> Callback<u32> {
     let screen = StoredValue::new_local(None::<VncScreen>);
     Effect::new(move |_| {
         let next = node.get().and_then(|node| {
@@ -267,6 +272,19 @@ pub(super) fn mount_screen(
         screen.set_value(next);
     });
     on_cleanup(move || screen.set_value(None));
+    // Never capture an old connection across a change of control.
+    Callback::new(move |key| {
+        screen.try_with_value(|mounted| {
+            if let Some(VncScreen(inner)) = mounted
+                .as_ref()
+                .filter(|s| s.0.control && !s.0.disposed.get())
+            {
+                if let Some(client) = inner.client.borrow().as_ref() {
+                    client.send_key(key);
+                }
+            }
+        });
+    })
 }
 
 impl Inner {

@@ -388,6 +388,20 @@ async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
         capture(page, "voice-setup-phone").await?;
         page.key("Escape").await?;
         page.gone("dialog", "Set up voice conversations").await?;
+        page.fill("textbox", "Message Smoke Agent", "Keep my draft")
+            .await?;
+        page.click("button", "Dictate message").await?;
+        page.find("dialog", "Set up dictation").await?;
+        page.wait_text("Choose a transcription provider").await?;
+        capture(page, "dictation-setup-phone").await?;
+        page.click("link", "Open Voice settings").await?;
+        page.find("combobox", "Transcription provider").await?;
+        ensure!(
+            phone_back(page).await?,
+            "Voice settings did not handle Back"
+        );
+        page.gone("combobox", "Transcription provider").await?;
+        draft_is(page, "Keep my draft").await?;
         microphone_stopped(page, 0).await?;
         ensure!(model.requests().len() == 1, "keyboard sent twice");
         Ok(())
@@ -429,7 +443,11 @@ async fn dictation_edits_a_draft_without_attaching_audio() -> Result<()> {
         page.goto(&chat).await?;
         page.find("textbox", "Message Smoke Agent").await?;
         page.gone("button", "Record audio").await?;
-        page.gone("button", "Dictate message").await?;
+        page.find("button", "Dictate message").await?;
+        page.click("button", "Dictate message").await?;
+        page.find("dialog", "Set up dictation").await?;
+        page.key("Escape").await?;
+        page.gone("dialog", "Set up dictation").await?;
         primary_action(page, "Start voice conversation").await?;
         page.click("button", "Start voice conversation").await?;
         page.find("dialog", "Set up voice conversations").await?;
