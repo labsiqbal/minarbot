@@ -33,6 +33,8 @@ async fn chrome_fills_only_the_original_focused_field() -> Result<()> {
         .args([
             "--headless",
             "--no-sandbox",
+            // Keep the disposable profile independent of the desktop keyring.
+            "--password-store=basic",
             "--disable-background-networking",
             "--disable-gpu",
             "--no-first-run",

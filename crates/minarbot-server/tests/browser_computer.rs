@@ -245,9 +245,21 @@ async fn agent_tools_drive_visible_chrome_and_keep_refs_and_profiles_fenced() ->
     };
     let hostname = "fixture.example.test";
     let url = format!("http://{hostname}:{port}");
+    let gateway = std::env::var_os("MINARBOT_FAKE_BIN_DIR")
+        .map(PathBuf::from)
+        .map(|dir| dir.join("fake-gateway"))
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_BIN_EXE_minarbot-server")).with_file_name("fake-gateway")
+        });
+    if !gateway.is_file() {
+        return Err("Build the fixture provider with cargo build -p minarbot-testkit".into());
+    }
     let config = json!({
         "database":f.dir.join("state.sqlite"),"port":0,
-        "baseURL":format!("http://127.0.0.1:{port}/v1"),"apiKey":"browser-test-provider-key",
+        "harness":{
+            "testGateway":{"baseURL":format!("http://127.0.0.1:{port}/v1"),"apiKey":"browser-test-provider-key","binary":gateway},
+            "executables":{"codex":gateway}
+        },
         "desktop":{"enabled":true,"leaseDir":f.dir.join("lease"),"testOnlyProxyTarget":{"hostname":hostname,"port":port}}
     });
     write!(

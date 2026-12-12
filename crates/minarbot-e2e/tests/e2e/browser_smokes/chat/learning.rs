@@ -62,7 +62,11 @@ async fn learning_keeps_later_edits_and_shows_the_original_instructions() -> Res
     browser::smoke("learning-conflicts", async |page: &Browser| {
         page.goto(&app.url("/settings/skills")).await?;
         page.click("tab", "Learning").await?;
-        page.select("Agent", "Editor").await?;
+        page.find("combobox", "Agent").await?;
+        // Selecting the current option in Chrome does not fire a change event.
+        if page.evaluate("document.querySelector('#learning-agent').value").await? != agent {
+            page.select("Agent", "Editor").await?;
+        }
         page.wait_text("The instructions changed after approval")
             .await?;
         page.wait_text("These instructions have changed").await?;
@@ -77,7 +81,9 @@ async fn learning_keeps_later_edits_and_shows_the_original_instructions() -> Res
             "conflict actions: {actions}"
         );
         page.evaluate(
-            "[...document.querySelectorAll('#skill-panel-learning summary')].forEach(s=>s.click())",
+            "[...document.querySelectorAll('#skill-panel-learning details:not([open]) > summary')]
+              .filter(s => ['Review proposed diff', 'Instructions before approval'].includes(s.innerText.trim()))
+              .forEach(s => s.click())",
         )
         .await?;
         page.wait_text("Preserve my examples and formatting.")
