@@ -147,7 +147,9 @@ jobs:
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
       - name: Install and exercise the macOS service
         if: runner.os == 'macOS'
-        run: cargo xtask install-smoke target/release
+        run: |
+          cargo build --release --locked -p minarbot-testkit --bin fake-codex
+          cargo xtask install-smoke target/release
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-${{ matrix.platform }}
