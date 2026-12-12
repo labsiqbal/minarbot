@@ -17,6 +17,8 @@ use std::{
 pub enum Fake {
     /// Codex `app-server` JSON-RPC peer with scripted, prompt-keyed turns.
     Codex,
+    /// Codex discovery probe that records its initial process environment.
+    CodexProbe,
     /// Claude Code `--input-format stream-json` peer with scripted turns.
     Claude,
     /// Antigravity / OpenCode / Qwen ACP JSON-RPC peer with scripted turns.
@@ -35,6 +37,7 @@ impl Fake {
     pub fn binary_name(self) -> &'static str {
         match self {
             Self::Codex => "fake-codex",
+            Self::CodexProbe => "fake-codex-probe",
             Self::Claude => "fake-claude",
             Self::Antigravity => "fake-antigravity",
             Self::Pi => "fake-pi",

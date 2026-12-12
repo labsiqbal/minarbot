@@ -100,8 +100,8 @@ fn directory() -> impl Fn() -> Vec<shell::Agent> + Copy {
     }
 }
 
-pub(crate) use conversations::folder_browser_on;
 use conversations::folder_browser;
+pub(crate) use conversations::folder_browser_on;
 
 fn avatar(agent: shell::Agent) -> impl IntoView {
     avatar_on(crate::machine_scope::current().as_deref(), agent)

@@ -41,59 +41,8 @@ pub const HARNESS_CANARY: &str = "never-inherit-this-canary";
 /// installations on the host can never be discovered by a test server.
 pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 
-/// Every option a test server accepts (others are rejected before startup).
-pub const SUPPORTED_OPTIONS: &[&str] = &[
-    "testMemoryExtraction",
-    "testPathPrefix",
-    "testCanonicalBridge",
-    "hubLink",
-    "composio",
-    "mailApiKey",
-    "mailEndpoint",
-    "agentLimits",
-    "imageProvider",
-    "transcriptionProvider",
-    "scriptToken",
-    "scriptDirectory",
-    "installationId",
-    "mailFrom",
-    "mailOrigin",
-    "decisionOrigin",
-    "testKeyring",
-    "testRemotePairing",
-    "channel",
-    "updates",
-    "desktop",
-    "machines",
-    "database",
-    "port",
-    "host",
-    "tls",
-    "allowedOrigins",
-    "dist",
-    "auth",
-    "fixedClock",
-    "baseURL",
-    "apiKey",
-    "defaultModel",
-    "provider",
-    "timeout",
-    "concurrency",
-    "workspaces",
-    "projectRoot",
-    "harness",
-    "stream",
-    "streamTermination",
-    "maxTokens",
-];
-
-/// `hubLink` fields a test server accepts.
-pub const HUB_LINK_OPTIONS: &[&str] = &[
-    "origin",
-    "hubSigningPublicKey",
-    "development",
-    "reconnectMs",
-];
+mod options;
+pub use options::{HUB_LINK_OPTIONS, SUPPORTED_OPTIONS};
 
 /// OpenAI-compatible endpoint that the Codex gateway peer (`fake-gateway`)
 /// calls for every model step. `ServerConfig::gateway` sets the top-level
@@ -421,9 +370,7 @@ pub struct TestRoot(Arc<PathBuf>);
 
 impl TestRoot {
     pub fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("minarbot-test-{}", Uuid::new_v4()));
-        fs::create_dir(&path)?;
-        Ok(Self(Arc::new(path.canonicalize()?)))
+        Ok(Self(Arc::new(crate::workspace::socket_directory()?)))
     }
 
     pub fn path(&self) -> &Path {

@@ -165,6 +165,21 @@ jobs:
             echo "run_mobile=${run_mobile}"
           } | tee -a "${GITHUB_OUTPUT}"
 
+  web-native:
+    name: Web formatting and native tests
+    needs: changes
+    if: needs.changes.outputs.run_leptos == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/web -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --manifest-path crates/web/Cargo.toml --check
+      - run: cargo test --locked --manifest-path crates/web/Cargo.toml --features workspace
+
   # Keep the job ID `linux` stable: `cargo xtask release` checks its verdict on main.
   linux:
     needs: changes
@@ -306,7 +321,7 @@ jobs:
   # Single required check for GitHub Auto-Merge across path-filtered PR jobs.
   ci-gate:
     name: CI Gate
-    needs: [changes, linux, tauri-desktop, tauri-mobile, e2e]
+    needs: [changes, linux, web-native, tauri-desktop, tauri-mobile, e2e]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -315,6 +330,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
+          WEB_RESULT: ${{ needs.web-native.result }}
           DESKTOP_RESULT: ${{ needs.tauri-desktop.result }}
           MOBILE_RESULT: ${{ needs.tauri-mobile.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
@@ -324,6 +340,7 @@ jobs:
           for pair in \
             "changes:${CHANGES_RESULT}" \
             "linux:${LINUX_RESULT}" \
+            "web-native:${WEB_RESULT}" \
             "tauri-desktop:${DESKTOP_RESULT}" \
             "tauri-mobile:${MOBILE_RESULT}" \
             "e2e:${E2E_RESULT}"; do

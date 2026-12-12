@@ -7,6 +7,7 @@ use std::{
 use tokio::process::Command;
 
 pub const REPOSITORY: &str = "ghcr.io/labsiqbal/minarbot-computer";
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Debug)]
 pub(super) enum Runtime {
@@ -31,7 +32,7 @@ pub(super) fn program(names: &[&str]) -> Option<PathBuf> {
 
 async fn output(mut command: Command, args: &[&str]) -> Option<String> {
     let output = tokio::time::timeout(
-        Duration::from_secs(4),
+        COMMAND_TIMEOUT,
         command
             .args(args)
             .stdin(Stdio::null())
@@ -171,15 +172,29 @@ impl Runtime {
     }
 
     pub async fn remove(&self, name: &str) -> bool {
-        // A successful filter lookup also proves the runtime is reachable if the container already exited.
         let filter = format!("name=^/?{name}$");
-        output(self.command(), &["ps", "-aq", "--filter", &filter])
+        let list = ["ps", "-aq", "--filter", &filter];
+        if output(self.command(), &list)
             .await
             .is_some_and(|ids| ids.is_empty())
             || output(self.command(), &["rm", "-f", name]).await.is_some()
-            || output(self.command(), &["ps", "-aq", "--filter", &filter])
-                .await
-                .is_some_and(|ids| ids.is_empty())
+        {
+            return true;
+        }
+
+        // Automatic removal can already be in progress while the name is
+        // still listed. Keep the lease until the runtime confirms it is gone.
+        tokio::time::timeout(COMMAND_TIMEOUT, async {
+            loop {
+                match output(self.command(), &list).await {
+                    Some(ids) if ids.is_empty() => return true,
+                    Some(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+                    None => return false,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false)
     }
 
     pub fn launch(
@@ -260,4 +275,39 @@ impl Runtime {
         super::project_mounts::apply_container_mounts(&mut command, mounts)?;
         Ok(command)
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn removal_waits_for_automatic_cleanup_and_requires_a_live_runtime() -> crate::db::Result<()>
+{
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir()?;
+    let cli = dir.path().join("podman");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+case "$2" in
+  ps)
+    if [ -e "$0.gone" ]; then exit 0; fi
+    if [ -e "$0.removing" ]; then : > "$0.gone"; fi
+    echo container-id ;;
+  rm)
+    echo "$4" >> "$0.removing"
+    exit 1 ;;
+  *) exit 1 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700))?;
+    let runtime = Runtime::Podman(cli.clone());
+    assert!(runtime.remove("desktop").await);
+    assert_eq!(
+        fs::read_to_string(cli.with_extension("removing"))?,
+        "desktop\n"
+    );
+    fs::remove_file(cli)?;
+    assert!(!runtime.remove("desktop").await);
+    Ok(())
 }

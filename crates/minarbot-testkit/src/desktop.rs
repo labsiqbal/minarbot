@@ -66,8 +66,7 @@ pub struct DesktopFixture {
 
 /// Short temporary directory, removed with the last fixture clone. Desktop
 /// sockets live below it (`leases/v-<id>/proxy.sock`,
-/// `agent-desktops/<agent>/x11/vnc.sock`) and must stay within the 108-byte
-/// Unix socket path limit, which a test root's path would exceed.
+/// `agent-desktops/<agent>/x11/vnc.sock`) and must fit in a Unix socket path.
 struct Directory(PathBuf);
 
 impl Drop for Directory {
@@ -79,10 +78,7 @@ impl Drop for Directory {
 impl DesktopFixture {
     /// Fixture whose screenshots are `png`.
     pub async fn start(png: Vec<u8>) -> Result<Self> {
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        let directory = std::env::temp_dir().join(format!("mbd-{}", &id[..12]));
-        std::fs::create_dir(&directory)?;
-        let directory = Arc::new(Directory(directory.canonicalize()?));
+        let directory = Arc::new(Directory(crate::workspace::socket_directory()?));
         let state: Arc<Mutex<State>> = Arc::default();
         let shared = state.clone();
         let screenshot = STANDARD.encode(png);

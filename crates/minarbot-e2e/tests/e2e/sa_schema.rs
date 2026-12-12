@@ -152,6 +152,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
              CREATE TABLE time_zone_settings(id INTEGER PRIMARY KEY CHECK(id=1),zone TEXT);",
         )?;
         db.execute_batch(PUSH)?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/media/voice/schema.sql"
+        ))?;
     }
     db.execute_batch(
         "CREATE TABLE pairing_code_targets(id TEXT PRIMARY KEY REFERENCES pairing_codes(id) ON DELETE CASCADE,origin TEXT NOT NULL) STRICT;
@@ -225,7 +228,8 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     if mode == Mode::Local {
         // Vulp visible handoff threads (#149, #151).
         db.execute_batch(
-            "CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;",
+            "CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;
+             CREATE TABLE vulp_followups( handoff TEXT PRIMARY KEY REFERENCES vulp_handoffs(id) ON DELETE CASCADE, members TEXT NOT NULL, wake TEXT UNIQUE REFERENCES turns(id) ON DELETE CASCADE ) STRICT;",
         )?;
         // Agent self-learning, run scoring, feedback, and skill proposals (#1).
         db.execute_batch(
@@ -235,6 +239,7 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
              CREATE INDEX run_scores_agent_created ON run_scores(agent, created DESC);
              CREATE TABLE skill_proposals( id TEXT PRIMARY KEY, agent TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('new_skill','update_skill','instruction_diff')), skill_id TEXT, title TEXT NOT NULL, description TEXT NOT NULL, proposed_content TEXT NOT NULL, diff_preview TEXT NOT NULL, evidence_turns TEXT NOT NULL DEFAULT '[]', pattern_count INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'learning_loop' CHECK(source IN ('learning_loop','agent_tool')), status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','reverted')), baseline_score INTEGER, applied_skill_id TEXT, applied_revision INTEGER, previous_instructions TEXT, created INTEGER NOT NULL, resolved_at INTEGER ) STRICT;
              CREATE INDEX skill_proposals_agent_status ON skill_proposals(agent, status, created DESC);
+             CREATE TABLE skill_proposal_installations( proposal TEXT PRIMARY KEY REFERENCES skill_proposals(id) ON DELETE CASCADE, library_revision INTEGER NOT NULL, install_revision INTEGER NOT NULL, prior_version INTEGER, prior_enabled INTEGER, applied_install_revision INTEGER ) STRICT;
              CREATE TABLE learning_runs( agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, last_run_at INTEGER NOT NULL, scored_count INTEGER NOT NULL DEFAULT 0, proposals_created INTEGER NOT NULL DEFAULT 0 ) STRICT;",
         )?;
     }

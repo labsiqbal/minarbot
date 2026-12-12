@@ -192,7 +192,10 @@ pub(super) fn panel(
         if let Some(ref target) = id {
             if target != FALLBACK_SWARM_ID {
                 if let Some(Ok(detail)) = detail_res.get() {
-                    if detail.swarm.id == *target || !detail.workers.is_empty() || !detail.events.is_empty() {
+                    if detail.swarm.id == *target
+                        || !detail.workers.is_empty()
+                        || !detail.events.is_empty()
+                    {
                         return Some(detail);
                     }
                 }

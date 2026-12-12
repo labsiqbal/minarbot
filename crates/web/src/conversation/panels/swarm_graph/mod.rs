@@ -159,7 +159,10 @@ pub(super) fn build_graph_scene(
         step_1based.clamp(1, total_steps)
     };
     let slice = &events[..step_index];
-    let current_event = step_index.checked_sub(1).and_then(|idx| events.get(idx)).cloned();
+    let current_event = step_index
+        .checked_sub(1)
+        .and_then(|idx| events.get(idx))
+        .cloned();
     let first_ts = events.first().map_or(0, |e| e.created_at);
     let current_ts = current_event.as_ref().map_or(first_ts, |e| e.created_at);
     let elapsed_ms = (current_ts - first_ts).max(0);
@@ -243,14 +246,18 @@ pub(super) fn build_graph_scene(
                 continue;
             }
             seen_activity.insert(target.clone());
-            *direct_counts.entry((sender.clone(), target.clone())).or_insert(0) += 1;
+            *direct_counts
+                .entry((sender.clone(), target.clone()))
+                .or_insert(0) += 1;
             if target != coord_key
                 && (ev.kind.eq_ignore_ascii_case("spawn")
                     || ev.kind.eq_ignore_ascii_case("assign")
                     || sender == coord_key)
             {
                 active_set.insert(target.clone());
-                node_step_state.entry(target).or_insert(NodeStepState::Working);
+                node_step_state
+                    .entry(target)
+                    .or_insert(NodeStepState::Working);
             }
         }
 
@@ -258,7 +265,9 @@ pub(super) fn build_graph_scene(
             *broadcast_counts.entry(sender.clone()).or_insert(0) += 1;
             for peer in std::iter::once(&coord_key).chain(worker_order.iter()) {
                 if peer != &sender {
-                    *broadcast_edges.entry((sender.clone(), peer.clone())).or_insert(0) += 1;
+                    *broadcast_edges
+                        .entry((sender.clone(), peer.clone()))
+                        .or_insert(0) += 1;
                 }
             }
         }
@@ -282,7 +291,9 @@ pub(super) fn build_graph_scene(
                 }
             }
         }
-        node_step_state.entry(key.clone()).or_insert(NodeStepState::Idle);
+        node_step_state
+            .entry(key.clone())
+            .or_insert(NodeStepState::Idle);
     }
 
     let (cur_sender, cur_mentions, cur_broadcast) = if let Some(ev) = &current_event {
@@ -297,8 +308,7 @@ pub(super) fn build_graph_scene(
     } else {
         (None, HashSet::new(), false)
     };
-    let cur_is_status_post =
-        cur_sender.is_some() && cur_mentions.is_empty() && !cur_broadcast;
+    let cur_is_status_post = cur_sender.is_some() && cur_mentions.is_empty() && !cur_broadcast;
 
     // Filter visible workers when `hide_idle` is enabled.
     let visible_workers: Vec<String> = worker_order
@@ -307,7 +317,10 @@ pub(super) fn build_graph_scene(
             if !options.hide_idle {
                 return true;
             }
-            let st = node_step_state.get(*key).copied().unwrap_or(NodeStepState::Idle);
+            let st = node_step_state
+                .get(*key)
+                .copied()
+                .unwrap_or(NodeStepState::Idle);
             let is_cur = cur_sender.as_deref() == Some(key.as_str()) || cur_mentions.contains(*key);
             is_cur
                 || (seen_activity.contains(*key)
@@ -322,7 +335,8 @@ pub(super) fn build_graph_scene(
     let visible_set: HashSet<&str> = std::iter::once(coord_key.as_str())
         .chain(visible_workers.iter().map(String::as_str))
         .collect();
-    let mut visible_parents: HashMap<String, String> = HashMap::with_capacity(visible_workers.len());
+    let mut visible_parents: HashMap<String, String> =
+        HashMap::with_capacity(visible_workers.len());
     for key in &visible_workers {
         let raw_parent = worker_map
             .get(key)
@@ -403,7 +417,12 @@ pub(super) fn build_graph_scene(
                     .or_else(|| w.role.clone())
                     .unwrap_or_else(|| w.state.clone());
                 if let Some(parent) = peer_parent_label {
-                    format!("{} (via @{parent}) · {} ({})", w.name, extra, w.status_kind().label())
+                    format!(
+                        "{} (via @{parent}) · {} ({})",
+                        w.name,
+                        extra,
+                        w.status_kind().label()
+                    )
                 } else {
                     format!("{} · {} ({})", w.name, extra, w.status_kind().label())
                 }
@@ -491,13 +510,16 @@ pub(super) fn build_graph_scene(
             }
         }
         GraphMode::Traffic => {
-            let mut sorted_direct: Vec<((String, String), usize)> = direct_counts.into_iter().collect();
+            let mut sorted_direct: Vec<((String, String), usize)> =
+                direct_counts.into_iter().collect();
             sorted_direct.sort_by(|a, b| a.0.cmp(&b.0));
             let pair_set: HashSet<(String, String)> =
                 sorted_direct.iter().map(|(pair, _)| pair.clone()).collect();
 
             for ((from, to), count) in sorted_direct {
-                let (Some(src), Some(dst)) = (node_pos.get(from.as_str()), node_pos.get(to.as_str())) else {
+                let (Some(src), Some(dst)) =
+                    (node_pos.get(from.as_str()), node_pos.get(to.as_str()))
+                else {
                     continue;
                 };
                 let is_bidir = pair_set.contains(&(to.clone(), from.clone()));
@@ -505,7 +527,14 @@ pub(super) fn build_graph_scene(
                 let curve = smart_curve_offset(src, dst, &nodes, base_curve, width);
                 let is_active =
                     cur_sender.as_deref() == Some(from.as_str()) && cur_mentions.contains(&to);
-                edges.push(make_edge(src, dst, count, EdgeKind::Direct, is_active, curve));
+                edges.push(make_edge(
+                    src,
+                    dst,
+                    count,
+                    EdgeKind::Direct,
+                    is_active,
+                    curve,
+                ));
             }
 
             if options.expand_broadcasts {
@@ -513,7 +542,9 @@ pub(super) fn build_graph_scene(
                     broadcast_edges.into_iter().collect();
                 sorted_bc.sort_by(|a, b| a.0.cmp(&b.0));
                 for ((from, to), count) in sorted_bc {
-                    let (Some(src), Some(dst)) = (node_pos.get(from.as_str()), node_pos.get(to.as_str())) else {
+                    let (Some(src), Some(dst)) =
+                        (node_pos.get(from.as_str()), node_pos.get(to.as_str()))
+                    else {
                         continue;
                     };
                     let is_active = cur_broadcast && cur_sender.as_deref() == Some(from.as_str());

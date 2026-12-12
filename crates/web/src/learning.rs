@@ -44,6 +44,10 @@ struct ProposalRow {
     description: String,
     diff_preview: String,
     #[serde(default)]
+    conflict: Option<String>,
+    #[serde(default)]
+    restore_text: Option<String>,
+    #[serde(default)]
     pattern_count: i64,
     #[serde(default)]
     source: String,
@@ -249,6 +253,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                     load.run(());
                 }
                 Err(reason) => {
+                    load.run(());
                     error.try_set(reason);
                 }
             }
@@ -310,7 +315,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
 
             <Section title="Scoring weights (sum to 100)">
                 <div class="k-card">
-                    <div class="k-stack" style="padding: 12px 14px;">
+                    <div class="k-stack learning-weights">
                         <div class="k-grid-2">
                             <Field label="Outcome (default 40)" name="weight-outcome">
                                 <input class="k-input" id="weight-outcome" type="number" min="0" max="100"
@@ -378,7 +383,9 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                                 } else {
                                     None
                                 };
-                                let warn_revert = p.recommend_revert;
+                                let blocked = p.conflict.is_some();
+                                let warn_revert = p.recommend_revert && !blocked;
+                                let conflict = p.conflict;
                                 let title_for_code = p.title.clone();
                                 let diff = p.diff_preview.clone();
                                 let desc = p.description.clone();
@@ -391,7 +398,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                                             <Badge>{evidence_badge.clone()}</Badge>
                                             <Badge>{source_badge}</Badge>
                                             {comparison.clone().map(|c| view! { <Badge>{c}</Badge> })}
-                                            {warn_revert.then(|| view! { <span class="k-badge" style="color: var(--danger, #e5534b);">"Score dropped — revert recommended"</span> })}
+                                            {warn_revert.then(|| view! { <span class="k-badge is-warn">"Score dropped - review this change"</span> })}
                                         }.into_any())
                                         trailing=Box::new(move || view! {
                                             <div class="k-inline">
@@ -400,7 +407,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                                                     let id_r = pid_reject.clone();
                                                     view! {
                                                         <Button label="Approve" variant="primary" size="sm"
-                                                            disabled=move || busy.get()
+                                                            disabled=move || blocked || busy.get()
                                                             click=UiAction::new(move |()| act_on_proposal.run((id_a.clone(), "approve"))) />
                                                         <Button label="Reject" size="sm"
                                                             disabled=move || busy.get()
@@ -411,13 +418,22 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                                                     let id_rev = pid_revert.clone();
                                                     view! {
                                                         <Button label="Revert" size="sm"
-                                                            disabled=move || busy.get()
+                                                            disabled=move || blocked || busy.get()
                                                             click=UiAction::new(move |()| act_on_proposal.run((id_rev.clone(), "revert"))) />
                                                     }
                                                 })}
                                             </div>
                                         }.into_any())>
                                         <p class="k-field__hint">{desc}</p>
+                                        {conflict.map(|reason| view! {
+                                            <p class="k-field__hint" role="status">{reason}</p>
+                                        })}
+                                        {p.restore_text.filter(|text| !text.is_empty()).map(|text| view! {
+                                            <Disclosure title="Instructions before approval">
+                                                <p class="k-field__hint">"To restore part of the instructions, copy the lines you want into the agent’s Profile and save."</p>
+                                                <Code label="Instructions before approval" text=text />
+                                            </Disclosure>
+                                        })}
                                         <Disclosure title="Review proposed diff">
                                             <Code label=title_for_code text=diff />
                                         </Disclosure>

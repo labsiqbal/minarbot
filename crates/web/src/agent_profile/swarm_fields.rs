@@ -66,8 +66,11 @@ impl SwarmState {
         saved: &Value,
         remote: Signal<bool>,
     ) -> Self {
-        let enabled =
-            RwSignal::new(saved["swarmEnabled"].as_bool().unwrap_or(profile.swarm_enabled));
+        let enabled = RwSignal::new(
+            saved["swarmEnabled"]
+                .as_bool()
+                .unwrap_or(profile.swarm_enabled),
+        );
         let provider_instance = RwSignal::new(
             saved["swarmProviderInstance"]
                 .as_str()
@@ -184,11 +187,7 @@ impl SwarmState {
         if !max_parallel
             .is_some_and(|value| (MIN_SWARM_MAX_PARALLEL..=MAX_SWARM_MAX_PARALLEL).contains(&value))
         {
-            return Some((
-                "swarmMaxParallel",
-                "model",
-                "Use 1–20 parallel subagents.",
-            ));
+            return Some(("swarmMaxParallel", "model", "Use 1–20 parallel subagents."));
         }
         None
     }

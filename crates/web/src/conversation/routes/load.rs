@@ -201,9 +201,7 @@ pub(super) async fn load(
                 .ok_or_else(|| load_error("Agent not found."))?;
             let thread = if let Some(id) = thread_id {
                 let cached = thread_cache.get_untracked().filter(|(loaded, thread)| {
-                    machine.is_none()
-                        && thread.id == id
-                        && js_sys::Date::now() - loaded <= 10_000.0
+                    machine.is_none() && thread.id == id && js_sys::Date::now() - loaded <= 10_000.0
                 });
                 let thread = if let Some((_, thread)) = cached {
                     thread

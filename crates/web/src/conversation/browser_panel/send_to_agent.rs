@@ -30,16 +30,14 @@ pub(super) fn trigger_send_to_agent(chat: Chat, tabs: BrowserTabs) {
             include_screenshot: true,
         });
     } else {
-        let title = tabs
-            .tabs
-            .with_untracked(|items| {
-                let key = tabs.active_key.get_untracked();
-                items
-                    .iter()
-                    .find(|t| t.key == key)
-                    .map(|t| t.title.clone())
-                    .unwrap_or_default()
-            });
+        let title = tabs.tabs.with_untracked(|items| {
+            let key = tabs.active_key.get_untracked();
+            items
+                .iter()
+                .find(|t| t.key == key)
+                .map(|t| t.title.clone())
+                .unwrap_or_default()
+        });
         apply_capture(
             chat,
             tabs,
@@ -79,20 +77,23 @@ pub(super) fn apply_capture(chat: Chat, tabs: BrowserTabs, page: CapturedPage) {
 
     let Some(b64) = page.screenshot_b64.filter(|s| !s.is_empty()) else {
         tabs.sending.set(false);
-        tabs.notice
-            .set(Some("Sent page URL & text to composer (no cookies shared).".into()));
+        tabs.notice.set(Some(
+            "Sent page URL & text to composer (no cookies shared).".into(),
+        ));
         return;
     };
     if chat.locked() || chat.files.with_untracked(Vec::len) >= MAX_FILES {
         tabs.sending.set(false);
-        tabs.notice
-            .set(Some("Sent page URL & text to composer (no cookies shared).".into()));
+        tabs.notice.set(Some(
+            "Sent page URL & text to composer (no cookies shared).".into(),
+        ));
         return;
     }
     let Some(file) = jpeg_file_from_base64(&b64, "browser-snapshot.jpg") else {
         tabs.sending.set(false);
-        tabs.notice
-            .set(Some("Sent page URL & text to composer (no cookies shared).".into()));
+        tabs.notice.set(Some(
+            "Sent page URL & text to composer (no cookies shared).".into(),
+        ));
         return;
     };
     let path = format!("{}/files", chat.base());
@@ -133,8 +134,8 @@ fn jpeg_file_from_base64(b64: &str, name: &str) -> Option<web_sys::File> {
         .or_else(|| {
             let blob_opts = web_sys::BlobPropertyBag::new();
             blob_opts.set_type("image/jpeg");
-            let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &blob_opts)
-                .ok()?;
+            let blob =
+                web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &blob_opts).ok()?;
             blob.dyn_into::<web_sys::File>().ok()
         })
 }

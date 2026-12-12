@@ -7,7 +7,8 @@ use leptos::prelude::*;
 const BACKDROP: &str = "#161311";
 const RUFF_FILL: &str = "#F5EFE6";
 const EYE_FILL: &str = "#FFFDF9";
-const DEFAULT_EYES: &str = "M28 52C33 52 38 54 42 58C37 58 32 56 28 52ZM72 52C67 52 62 54 58 58C63 58 68 56 72 52Z";
+const DEFAULT_EYES: &str =
+    "M28 52C33 52 38 54 42 58C37 58 32 56 28 52ZM72 52C67 52 62 54 58 58C63 58 68 56 72 52Z";
 
 pub struct Looks {
     pub shapes: &'static [Shape],
@@ -47,16 +48,46 @@ static SHAPES: [Shape; 16] = [
 ];
 
 static COLORS: [Color; 10] = [
-    Color { name: "Terracotta", fill: "#E47A47" },
-    Color { name: "Moonlight", fill: "#8E9BF0" },
-    Color { name: "Amber", fill: "#E5A93C" },
-    Color { name: "Jade", fill: "#38B889" },
-    Color { name: "Crimson", fill: "#DC5B57" },
-    Color { name: "Glacier", fill: "#4BA3E3" },
-    Color { name: "Amethyst", fill: "#A37CE8" },
-    Color { name: "Copper", fill: "#C78758" },
-    Color { name: "Sage", fill: "#68B37B" },
-    Color { name: "Platinum", fill: "#9AA5B8" },
+    Color {
+        name: "Terracotta",
+        fill: "#E47A47",
+    },
+    Color {
+        name: "Moonlight",
+        fill: "#8E9BF0",
+    },
+    Color {
+        name: "Amber",
+        fill: "#E5A93C",
+    },
+    Color {
+        name: "Jade",
+        fill: "#38B889",
+    },
+    Color {
+        name: "Crimson",
+        fill: "#DC5B57",
+    },
+    Color {
+        name: "Glacier",
+        fill: "#4BA3E3",
+    },
+    Color {
+        name: "Amethyst",
+        fill: "#A37CE8",
+    },
+    Color {
+        name: "Copper",
+        fill: "#C78758",
+    },
+    Color {
+        name: "Sage",
+        fill: "#68B37B",
+    },
+    Color {
+        name: "Platinum",
+        fill: "#9AA5B8",
+    },
 ];
 
 static LOOKS: Looks = Looks {

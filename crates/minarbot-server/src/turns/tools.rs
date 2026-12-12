@@ -243,10 +243,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     if crate::files::components::TOOLS.contains(&name) {
         return crate::files::components::call(state, turn, call, name, &args).await;
     }
-    if turn["agent"] == crate::mcp::guide::ID
-        && crate::mcp::guide::eligible(turn)
-        && name != "ask_user"
-    {
+    if crate::mcp::guide::can_route(turn) && name != "ask_user" {
         return crate::mcp::guide::call(state, turn, name, &args).await;
     }
     if matches!(name, "recall" | "reflect" | "search_history") {

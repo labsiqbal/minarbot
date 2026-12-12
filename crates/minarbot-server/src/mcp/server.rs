@@ -51,7 +51,8 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
                 super::vulp_handoff::append_mcp_interactive_tools(state, &turn, &mut guide_specs)?;
                 Ok(guide_specs)
             } else {
-                Ok(Vec::new())
+                let guard = state.database.lock().map_err(|_| Failure::storage())?;
+                super::vulp_handoff::followup::declarations(&guard.connection, &turn)
             };
         }
         let native_specs = {

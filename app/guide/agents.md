@@ -32,6 +32,8 @@ The **Minarbot Memory** dialog holds an agent's private memory, or a project sec
 - **Learned**: facts the agent learned, each with Pin, Edit, Forget and Sources. Learning follows **Learn from conversations**.
 - **Standing questions**: **Add question**.
 
+Open **Sources** to see where a learned entry came from. **Forget** removes the selected entry. Forgetting a fact also removes observations derived from it. Other entries and the original conversation can still contain the same information. Use **Search learned memory** to review related entries. Turning off **Learn from conversations** stops new automatic learning and leaves saved memories available for recall.
+
 ## Agent sites
 
 **Agent sites** in the profile creates simple HTML pages (up to 262,144 characters) served at `/sites/<id>` on this Minarbot. They are private to its users, not published to the internet. Scripts and images are removed.

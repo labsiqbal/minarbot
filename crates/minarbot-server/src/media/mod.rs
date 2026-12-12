@@ -1,6 +1,7 @@
 mod config;
 pub(crate) mod images;
 pub(crate) mod transcription;
+pub(crate) mod voice;
 use crate::data::{closed, error, exists, iso, one, string, transaction, uuid};
 use crate::turns::{execution, tools};
 use crate::{data, web::Failure, AppState};
@@ -13,6 +14,7 @@ type Result<T> = std::result::Result<T, Failure>;
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
+    pub test_voice_base_url: Option<String>,
     pub image_provider: Option<config::Provider>,
     pub transcription_provider: Option<config::Provider>,
 }
@@ -33,6 +35,7 @@ impl Options {
             }
         };
         Ok(Self {
+            test_voice_base_url: None,
             image_provider: read("IMAGE")?,
             transcription_provider: read("TRANSCRIPTION")?,
         })

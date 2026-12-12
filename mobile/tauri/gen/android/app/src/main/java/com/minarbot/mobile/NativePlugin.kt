@@ -30,7 +30,7 @@ class SystemBarsArgs {
 
 /**
  * Minarbot's Android code. Rust calls `register` and `systemBars` and listens for
- * `tap`, `token`, `resume` and `bars`; no webview has a permission for it.
+ * `tap`, `token`, `resume`, `pause` and `bars`; no webview has a permission for it.
  *
  * Back asks the page first (`minarbot:back`): the web client closes its top menu,
  * sheet or dialog, or steps back through its own history. Only an unhandled Back
@@ -87,8 +87,13 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** The owner came back to the app; Rust checks the server. */
-    override fun onRestart(activity: AppCompatActivity) {
+    override fun onResume(activity: AppCompatActivity) {
         trigger("resume", JSObject())
+    }
+
+    /** Browser capture belongs to the foreground server page. */
+    override fun onPause(activity: AppCompatActivity) {
+        trigger("pause", JSObject())
     }
 
     override fun onNewIntent(intent: Intent) {

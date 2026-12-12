@@ -44,6 +44,7 @@ Minarbot summarizes long conversations, extracts and consolidates memory notes, 
 - **Routines, workflows, and webhooks:** Scheduled and event-driven turns start ordinary provider sessions. Check your engine's terms for unattended automation, or bind unattended worker agents to an API-key / OpenAI-compatible provider.
 - **Invitations:** Minarbot has no public signup. Invited collaborators using your agents run on the provider bound to those agents.
 - **Hub spend limits:** When a hosted hub sets a per-turn spend ceiling, Minarbot routes Codex or Claude Code through a loopback-only meter on the same machine and halts requests once the ceiling is reached.
+- **Voice:** Settings > Voice supports offline Whisper dictation and optional OpenAI transcription. Live conversations require a separate opt-in and an OpenAI API key. Minarbot creates the WebRTC session on the server, then the browser exchanges audio with OpenAI. Delegated requests run as normal turns in the open agent conversation. The server encrypts the key with the provider store. Neither the agent nor the browser receives the saved key.
 - **Images and transcription:** Optional `MINARBOT_IMAGE_*` and `MINARBOT_TRANSCRIPTION_*` features call only the OpenAI-compatible endpoint and API key you configure, and never touch CLI engine sign-ins.
 
 ## What Minarbot does not do

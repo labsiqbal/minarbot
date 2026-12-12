@@ -1,6 +1,11 @@
 //! Harness discovery and login-shell PATH hydration for a service launch.
 
-use minarbot_testkit::{prelude::*, relay::HttpClient, server::server_binary};
+use minarbot_testkit::{
+    fakes::{self, Fake},
+    prelude::*,
+    relay::HttpClient,
+    server::server_binary,
+};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -146,13 +151,10 @@ impl Drop for LoginHome {
     }
 }
 
-/// Environment keys a dumped `env` listing holds, without the `PWD` that
-/// the fixture's `/bin/sh` (dash) exports on its own.
 fn env_keys(listing: &str) -> Vec<String> {
     let mut keys: Vec<String> = listing
         .lines()
         .filter_map(|line| line.split_once('=').map(|(key, _)| key.to_owned()))
-        .filter(|key| key != "PWD")
         .collect();
     keys.sort();
     keys
@@ -185,14 +187,8 @@ async fn login_shell_service(broken: bool) -> Result<()> {
         directory.join(".bash_profile"),
         format!("export PATH='{}'\n", inherited.display()),
     )?;
-    script(
-        &bin.join("codex"),
-        &format!(
-            "#!/bin/sh\nif [ \"$1\" = login ] && [ \"$2\" = status ]; then /usr/bin/env > '{}'; exit 1; fi\n/usr/bin/env > '{}'\nprintf 'codex fixture 1.0\\n'\n",
-            status_environment.display(),
-            environment.display()
-        ),
-    )?;
+    // Record the real process environment before a shell can add its own variables.
+    fs::copy(fakes::path(Fake::CodexProbe)?, bin.join("codex"))?;
     script(
         &shell,
         &if broken {

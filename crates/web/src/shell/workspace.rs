@@ -46,7 +46,8 @@ pub(crate) fn WorkspaceShell(
         }
         current
     });
-    let lifecycle_timer = StoredValue::new_local(None::<leptos::leptos_dom::helpers::TimeoutHandle>);
+    let lifecycle_timer =
+        StoredValue::new_local(None::<leptos::leptos_dom::helpers::TimeoutHandle>);
     Effect::new(move |_| {
         let msg = lifecycle_err.get();
         lifecycle_timer.update_value(|slot| {

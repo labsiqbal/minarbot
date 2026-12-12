@@ -338,14 +338,8 @@ fn append_note_step(
 
 /// Builds the ordered timeline of work groups and inline commentary for `turn`.
 pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
-    if turn
-        .room
-        .as_ref()
-        .is_some_and(|room| room["root"] == turn.id)
-    {
-        return Vec::new();
-    }
-
+    // The first speaker also owns the discussion root. The outer turn view
+    // hides its own timeline, while the speaker's reply still needs this one.
     let mut harness_meta = collect_meta(&turn.activity.harness, false);
     let mut tool_meta = collect_meta(&turn.activity.tools, true);
 

@@ -77,9 +77,10 @@ pub(super) fn modal(popup: ComputerPopup) -> impl IntoView {
 
     let label = move || {
         popup.target.with(|target| {
-            target
-                .as_ref()
-                .map_or_else(|| "Computer".to_owned(), |t| format!("{}'s computer", t.name))
+            target.as_ref().map_or_else(
+                || "Computer".to_owned(),
+                |t| format!("{}'s computer", t.name),
+            )
         })
     };
 

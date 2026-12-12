@@ -293,7 +293,7 @@ mod tests {
     // SHA-256 of the generated configs. Each document parses its config at
     // start, so a byte change here is a change the client sees; update a
     // digest only for an intended change.
-    const APP: &str = "a26051a11207e331517ced356f7227fdd44f6b92502066d4d9521b679a6d2336";
+    const APP: &str = "04e91191f962da443e03bc1507f5b37ec1cab057c23abfac7587cb9ec98f693d";
     const HUB: &str = "14c4a8bc18be8f135007275a69e8084c83116459cba075102f5cf1abb65eff59";
 
     #[test]

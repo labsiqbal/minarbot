@@ -117,10 +117,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         )?
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
-        let vulp_direct =
-            turn["agent"] == crate::mcp::guide::ID && crate::mcp::guide::eligible(&turn);
-        let mut system = if vulp_direct {
-            crate::mcp::guide::instructions()
+        let vulp_direct = crate::mcp::guide::eligible(&turn);
+        let mut system = if crate::mcp::guide::can_route(&turn) {
+            crate::mcp::guide::instructions(&turn)
         } else {
             base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
         };
@@ -541,7 +540,7 @@ pub fn prompt(db: &Connection, t: &Value, images: bool) -> Result<Value> {
                 parts.push(json!({"type":"image_url","image_url":{"url":format!("data:{mime};base64,{}",STANDARD.encode(&file.bytes))}}));
             }
         } else if let Some(format) = super::transcription::audio(&file.bytes) {
-            refs.push(json!({"id":id,"name":file.meta["name"],"text":"","source":"audio","format":format,"note":"Audio file attached. Its contents have not been transcribed. Ask the user to transcribe it through the file preview before interpreting it."}));
+            refs.push(json!({"id":id,"name":file.meta["name"],"text":"","source":"audio","format":format,"note":"Audio file attached. Use any transcript provided in the message. Otherwise ask the user to transcribe the audio through the file preview before interpreting it."}));
         } else if file.bytes.starts_with(b"%PDF-") {
             let cached = one(
                 db,

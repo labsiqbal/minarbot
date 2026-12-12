@@ -110,7 +110,8 @@ mod tests {
         assert!(out_rust.contains("<span class=\"markdown-code__lang\">rust</span>"));
         assert!(out_rust.contains("data-copy-code=\"\""));
         assert!(out_rust.contains(">Copy</button>"));
-        assert!(out_rust.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre></div>"));
+        assert!(out_rust
+            .contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre></div>"));
 
         let plain = "<pre><code>echo hi\n</code></pre>\n";
         let out_plain = enhance(plain);

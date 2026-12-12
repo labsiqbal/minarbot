@@ -268,7 +268,8 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
     let dist = app.join("dist");
     fs::create_dir_all(&dist)?;
     let temp = private_stage("bindgen-", &target)?;
-    let stage = private_stage(".leptos-", &dist)?;
+    // An interrupted build must leave dist safe to package or preview.
+    let stage = private_stage(".leptos-", &app)?;
     let assets = stage.path().join("assets");
     fs::create_dir(&assets)?;
     let mut starts = BTreeMap::new();

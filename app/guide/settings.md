@@ -9,6 +9,15 @@
 
 [[settings.appearance]] sets the theme, Light, Dark or System mode, and text size, saved per browser.
 
+# Voice
+
+[[settings.voice]] controls dictation and live conversations separately. Both start off. Use localhost or HTTPS and allow microphone access.
+
+- For offline dictation, choose **Local · Whisper**, download a multilingual model and save. Minarbot checks each model before using it. Recordings go to the machine running Minarbot. Once downloaded, the model works without an internet connection.
+- For cloud dictation, choose **OpenAI** and enter your API key. **Custom service** uses the server's configured transcription endpoint. Check the available models and choose a language or let the model detect it.
+- **Transcribe voice notes** adds the words you record to your draft alongside the audio file. Review the text before sending.
+- To talk to an agent, add an OpenAI API key, turn on **GPT-Live**, choose a voice and save. OpenAI bills API usage separately. A call shares your microphone audio and the agent's replies to spoken requests with OpenAI. Minarbot keeps your key encrypted on the server. Enter keys only in Settings, never in chat.
+
 # Updates
 
 Use `read_update_status` to answer questions about the running version and updates. `current` is the running version and `available` is a newer release, if any. When `launcherAvailable` is false, this Minarbot runs outside its launcher, for example a development or preview build, and cannot update itself: say so and suggest updating the installed Minarbot. When the user wants the update, propose `install_guide_update` with the available version. After Apply, Minarbot downloads and verifies the release, then restarts, so this conversation pauses briefly. If the new version fails to start, Minarbot returns to the previous version and restores its data. Open [[settings.updates]] to follow progress or update paired machines. Stable (`:4317`) and Nightly (`:4318`, marked with a `NIGHTLY` badge in the sidebar) track independent signed GitHub feeds (`latest.json` and `nightly.json`) and can run side-by-side on the same host.
@@ -39,4 +48,4 @@ An agent loads its enabled skills in every conversation, project sections includ
 
 CodeGraph, Context7 and Craft Anything are always on and have no settings. CodeGraph maps the code in project folders, Context7 looks up current library documentation, and Craft Anything investigates how software works inside Computer. Agents also have workspace files, Git, shared data, memory, history search and delegation to other agents. **Web access** is a per-agent switch in the agent's Advanced settings and gives the `web_fetch` tool; Minarbot has no web search setting.
 
-Image generation and audio transcription are set by the server's environment (`MINARBOT_IMAGE_*` and `MINARBOT_TRANSCRIPTION_*`), not in Settings. Agents generate images only when asked.
+The server environment configures image generation (`MINARBOT_IMAGE_*`) and the optional custom service for file transcription (`MINARBOT_TRANSCRIPTION_*`). Agents generate images only when asked.

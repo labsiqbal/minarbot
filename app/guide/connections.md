@@ -1,10 +1,12 @@
 # AI connections
 
-Open [[settings.providers]] and choose **Add provider** to add **Codex**, **Claude**, **Antigravity**, or **OpenAI-Compatible**:
+Open [[settings.providers]] and choose **Add provider**. Agents can chat through any of these seven providers.
 
 - **Codex, Claude, and Antigravity:** Choose **Continue with ChatGPT**, **Sign in with Claude**, or **Sign in with Google**. For Antigravity you can also choose **Configure manually** and add `GEMINI_API_KEY` under **Environment**. The **On this machine** group lists installed CLIs ready to **Add** in one click.
+- **Pi**, **OpenCode** and **Qwen Code** use their respective command-line tools. Configure the tool on the machine where the agent runs, then choose it in the wizard.
 - **OpenAI-Compatible (`vLLM`, `Ollama`, `OpenRouter`, or custom `/v1` APIs):** Enter a **Display name**, **Base URL** (`HTTPS`, or `HTTP` on localhost, LAN, or Tailscale), an optional encrypted **API key**, and an optional **Default model ID**. Use **Test connection** in the provider's detail view to verify `/models` discovery and latency.
-- **Background model:** At the bottom of [[settings.providers]], turn on **Background model** to offload memory extraction, conversation summaries, and room routing to a dedicated OpenAI-compatible (or secondary) provider so interactive Codex, Claude, and Antigravity quotas are preserved.
+
+To dedicate a provider to tasks such as memory extraction and conversation summaries, turn on **Background model** in [[settings.providers]]. Choose **Codex**, **Claude** or **OpenAI-Compatible**. For OpenAI-Compatible, enter a model ID.
 
 In any agent's profile, pick its **Provider**, then choose or type a **Model** and model options.
 

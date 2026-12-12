@@ -7,6 +7,19 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Leave room for the desktop, launcher and SSH socket names under sun_path.
+pub(crate) fn socket_directory() -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut base = std::env::temp_dir().canonicalize()?;
+    if base.as_os_str().len() > 16 {
+        base = PathBuf::from("/tmp").canonicalize()?;
+    }
+    let name = Uuid::new_v4().simple().to_string();
+    let path = base.join(format!("mb-{}", &name[..16]));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    Ok(path)
+}
+
 /// A canonicalized temporary directory removed on drop.
 pub struct TempWorkspace {
     path: PathBuf,

@@ -242,7 +242,14 @@ pub(crate) fn project_scope_card(
     let current = Signal::derive(move || {
         scopes.data.with(|d| {
             d.as_ref().map_or_else(
-                || if capability == "mcp" { "project" } else { "global" }.to_owned(),
+                || {
+                    if capability == "mcp" {
+                        "project"
+                    } else {
+                        "global"
+                    }
+                    .to_owned()
+                },
                 |s| {
                     if capability == "mcp" {
                         s.mcp_scope.clone()

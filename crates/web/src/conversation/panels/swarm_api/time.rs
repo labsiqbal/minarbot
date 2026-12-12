@@ -76,7 +76,10 @@ pub(in super::super) fn format_clock_ms(ms: i64) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     let (h24, mins) = {
         let total_secs = (norm / 1000).rem_euclid(86_400);
-        ((total_secs / 3600) as u32, ((total_secs % 3600) / 60) as u32)
+        (
+            (total_secs / 3600) as u32,
+            ((total_secs % 3600) / 60) as u32,
+        )
     };
     let (h12, suffix) = match h24 {
         0 => (12, "AM"),

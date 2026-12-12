@@ -19,7 +19,7 @@ mod panel;
 pub(crate) mod projects;
 pub(crate) mod provider_instances;
 mod provider_sign_in;
-mod provider_store;
+pub(crate) mod provider_store;
 pub(crate) mod providers;
 mod schema;
 pub(crate) mod sidebar;

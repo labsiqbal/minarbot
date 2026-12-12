@@ -283,7 +283,8 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
             });
             match api::command::<Value>(&format!("/api/agents/{VULP_AGENT_ID}/edit"), body).await {
                 Ok(_) => {
-                    let href = crate::workspace_route::agent_path(VULP_AGENT_ID, Some(&chosen_name));
+                    let href =
+                        crate::workspace_route::agent_path(VULP_AGENT_ID, Some(&chosen_name));
                     crate::router::open(&href);
                 }
                 Err(err) => {

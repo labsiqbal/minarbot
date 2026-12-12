@@ -8,7 +8,7 @@ const THIRD: &str = "10000000-0000-4000-8000-000000000003";
 pub(in crate::computer) struct Scratch(pub(in crate::computer) PathBuf);
 impl Scratch {
     pub(in crate::computer) fn new() -> TestResult<Self> {
-        let path = std::env::temp_dir().join(format!("bs-desk-{}", uuid::Uuid::new_v4().simple()));
+        let path = Path::new("/tmp").join(format!("bs-desk-{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir(&path)?;
         Ok(Self(path))
     }
