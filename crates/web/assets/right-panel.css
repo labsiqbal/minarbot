@@ -180,6 +180,8 @@
 .right-panel__browser-host:not([hidden]) { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .right-panel__browser-host > .right-panel__body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .right-panel__browser-stage { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.right-panel__browser-view { display: contents; }
+.right-panel__browser-view[hidden] { display: none; }
 .right-panel__browser-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
 .right-panel__browser-bar .k-input { flex: 1 1 0; min-width: 60px; height: 30px; padding-inline: 8px; font-size: 12px; }
 .right-panel__browser-bar .k-icon-btn { flex: none; width: 28px; height: 28px; font-size: 16px; line-height: 1; }

@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod agent_browser;
 mod computer;
 mod copy;
 mod frames;

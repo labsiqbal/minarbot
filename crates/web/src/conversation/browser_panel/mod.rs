@@ -1,3 +1,4 @@
+mod agent_view;
 mod live;
 mod send_to_agent;
 
@@ -568,6 +569,9 @@ pub(super) fn panel(
     let tabs = use_context::<BrowserTabs>().unwrap_or_else(|| BrowserTabs::new(chat));
     let url_input = NodeRef::<leptos::html::Input>::new();
     let icons = use_context::<Icons>().unwrap_or_default();
+    let watching = RwSignal::new(None::<String>);
+    let agent_tabs = agent_view::poll(watching);
+    let agent_icon = icons.computer.clone();
 
     view! {
         <div class="right-panel__body k-stack">
@@ -578,7 +582,7 @@ pub(super) fn panel(
                     children=move |tab| {
                         let key = tab.key;
                         let title = tab_display_title(&tab);
-                        let is_active = move || tabs.active_key.get() == key;
+                        let is_active = move || watching.with(Option::is_none) && tabs.active_key.get() == key;
                         let label = move || {
                             tabs.tabs.with(|items| {
                                 items
@@ -597,7 +601,10 @@ pub(super) fn panel(
                                     class="right-panel__browser-tab-main"
                                     aria-selected=move || is_active().to_string()
                                     title=label.clone()
-                                    on:click=move |_| tabs.select_tab(key)
+                                    on:click=move |_| {
+                                        watching.set(None);
+                                        tabs.select_tab(key);
+                                    }
                                     on:auxclick=move |ev: web_sys::MouseEvent| {
                                         if ev.button() == 1 {
                                             ev.prevent_default();
@@ -624,12 +631,14 @@ pub(super) fn panel(
                         }
                     }
                 />
+                {agent_view::tabs(agent_tabs, watching, agent_icon)}
                 <button
                     type="button"
                     class="right-panel__browser-tab-add"
                     aria-label="New tab"
                     title="New tab"
                     on:click=move |_| {
+                        watching.set(None);
                         tabs.add_blank_tab();
                         if let Some(input) = url_input.get_untracked() {
                             let _ = input.focus();
@@ -639,6 +648,7 @@ pub(super) fn panel(
                     "+"
                 </button>
             </div>
+            <div class="right-panel__browser-view" hidden=move || watching.with(Option::is_some)>
             <form class="right-panel__browser-bar" on:submit=move |event| {
                 event.prevent_default();
                 tabs.editing_address.set(false);
@@ -716,6 +726,10 @@ pub(super) fn panel(
             {move || tabs.notice.get().map(|msg| view! { <p class="k-field__hint" role="status">{msg}</p> })}
             {move || tabs.error.get().map(|msg| view! { <p class="right-panel__browser-notice" role="alert">{msg}</p> })}
             {live::viewport(chat, tabs, computer, status)}
+            </div>
+            <div class="right-panel__browser-view" hidden=move || watching.with(Option::is_none)>
+                {agent_view::stage(agent_tabs, watching)}
+            </div>
         </div>
     }
 }

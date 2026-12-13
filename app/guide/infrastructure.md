@@ -34,6 +34,10 @@ Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTP
 
 For users without Tailscale or a custom HTTPS reverse proxy, an optional **minarbot.com** relay can bridge mobile pairing, push notifications, and signed webhook deliveries without opening inbound ports, while keeping direct LAN and Tailscale access completely free without an account.
 
+## Browser panel
+
+The Browser panel beside a chat shows web pages from a headless Chrome on the Minarbot host. Agents with **Web access** use it for pages that need no sign-in, such as checking a design, testing a web app from their `dev_server` or a quick look. Each agent gets its own tab with a fresh profile, which the user can watch and click in. It reaches public sites and the agent's own `dev_server` ports, not other local services, and closes after 10 minutes without use. Pages that need a sign-in, the Vault or private details belong in Computer; an agent with Computer chooses the browser for each action.
+
 ## Computer
 
 Computer gives an agent a Linux desktop with a browser, which the user can watch and take over. It runs on Linux only. Setup reports missing programs, such as bubblewrap, TigerVNC, the Xfce desktop, xdotool, scrot and Chrome or Chromium. Turn it on per agent with the **Computer** switch in the agent's Advanced settings.

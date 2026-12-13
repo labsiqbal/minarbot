@@ -54,6 +54,20 @@ impl DevServers {
         }
     }
 
+    /// The loopback ports of the agent's running dev servers, which its
+    /// Browser panel tabs may open.
+    pub fn ports(&self, agent: &str) -> Vec<u16> {
+        let Ok(mut registry) = self.0.lock() else {
+            return Vec::new();
+        };
+        registry
+            .0
+            .iter_mut()
+            .filter(|e| e.agent == agent)
+            .filter_map(|e| matches!(e.child.try_wait(), Ok(None)).then_some(e.port)?)
+            .collect()
+    }
+
     #[allow(dead_code)]
     pub fn stop_for_agent(&self, agent: &str) {
         if let Ok(mut g) = self.0.lock() {

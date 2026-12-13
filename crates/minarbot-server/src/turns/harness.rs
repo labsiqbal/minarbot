@@ -53,17 +53,12 @@ pub fn instructions(
         return Ok(crate::mcp::guide::instructions(turn));
     }
     let mut specs = specs(state, db, turn)?;
-    if !state.computer.enabled()
-        || !exists(
-            db,
-            "SELECT 1 FROM agent_computers WHERE agent=? AND enabled=1",
-            [string(turn, "agent")],
-        )?
-    {
-        specs.retain(|t| {
-            !crate::computer::actions::is_computer_tool(string(&t["function"], "name"))
-        });
-    }
+    crate::computer::panel_browser::strip_unavailable(
+        state,
+        db,
+        string(turn, "agent"),
+        &mut specs,
+    )?;
     if !super::profile::setup(db, turn)? {
         let features: Vec<Value> = serde_json::from_str(include_str!("../mcp/feature-tools.json"))
             .map_err(|_| Failure::storage())?;

@@ -163,21 +163,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         specs.retain(|t| t["function"]["name"] != "delegate_task");
         specs.splice(0..0, super::coordination::tools(db, turn)?);
     }
-    if state.computer.enabled()
-        && exists(
-            db,
-            "SELECT 1 FROM agent_computers WHERE agent=? AND enabled=1",
-            [string(turn, "agent")],
-        )?
-    {
-        specs.extend(
-            crate::computer::actions::tools(state.computer.width, state.computer.height)
-                .as_array()
-                .ok_or_else(Failure::storage)?
-                .iter()
-                .cloned(),
-        );
-    }
+    crate::computer::panel_browser::extend_specs(state, db, turn, &mut specs)?;
     specs.extend(crate::mcp::execution::specs()?);
     if crate::files::rich_html::available(state, turn) {
         specs.extend(crate::files::components::specs());
@@ -407,32 +393,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         return crate::files::writes::execute(db, &binding, string(turn, "id"), call, actions);
     }
     if crate::computer::actions::is_computer_tool(name) {
-        let (outputs, actions) = {
-            let guard = state.database.lock().map_err(|_| Failure::storage())?;
-            let db = &guard.connection;
-            (
-                db.query_row(
-                    "SELECT count(*) FROM generated_files WHERE turn=?",
-                    [string(turn, "id")],
-                    |r| r.get::<_, i64>(0),
-                )?,
-                db.query_row(
-                    "SELECT count(*) FROM coordination WHERE turn=?",
-                    [string(turn, "id")],
-                    |r| r.get::<_, i64>(0),
-                )?,
-            )
-        };
-        return crate::computer::control::action(
-            state,
-            string(turn, "agent"),
-            string(turn, "id"),
-            call,
-            &args,
-            outputs,
-            actions,
-        )
-        .await;
+        return crate::computer::panel_browser::run(state, turn, call, args).await;
     }
     data::avatar::run(state, |db, avatar| {
     let result = transaction(db, || {

@@ -1,4 +1,5 @@
 mod cdp;
+mod input;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -13,7 +14,9 @@ use axum::{
     },
     response::{IntoResponse, Response},
 };
-use cdp::{boot_browser, find_browser, read_packet, CdpPipe};
+pub(super) use cdp::find_browser;
+use cdp::{boot_browser, read_packet, CdpPipe};
+pub(super) use input::event as input_event;
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -21,6 +24,7 @@ use std::{
 };
 use tabs::SessionState;
 use tokio::sync::mpsc;
+pub(super) use types::ViewportSize as Viewport;
 use types::{Out, Track, ViewportSize, VIEWPORT_H, VIEWPORT_W};
 
 const MAX_SESSIONS: usize = 4;
@@ -197,118 +201,8 @@ async fn execute_outputs(
 }
 
 async fn handle_input_cmd(pipe: &CdpPipe, session: &str, viewport: ViewportSize, cmd: &Value) {
-    match cmd["type"].as_str() {
-        Some("mouse") => {
-            let Some(kind) = cmd["kind"]
-                .as_str()
-                .filter(|k| matches!(*k, "mousePressed" | "mouseReleased" | "mouseMoved"))
-            else {
-                return;
-            };
-            let x = cmd["x"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .clamp(0.0, f64::from(viewport.width));
-            let y = cmd["y"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .clamp(0.0, f64::from(viewport.height));
-            let button = match cmd["button"].as_str() {
-                Some("right") => "right",
-                Some("middle") => "middle",
-                Some("left") => "left",
-                _ => "none",
-            };
-            let buttons = cmd["buttons"].as_i64().unwrap_or(0).clamp(0, 7);
-            let click_count = cmd["clickCount"].as_i64().unwrap_or(1).clamp(1, 3);
-            let modifiers = cmd["modifiers"].as_i64().unwrap_or(0).clamp(0, 15);
-            let _ = pipe
-                .send(
-                    Some(session),
-                    "Input.dispatchMouseEvent",
-                    json!({
-                        "type": kind,
-                        "x": x,
-                        "y": y,
-                        "button": button,
-                        "buttons": buttons,
-                        "clickCount": click_count,
-                        "modifiers": modifiers
-                    }),
-                )
-                .await;
-        }
-        Some("wheel") => {
-            let x = cmd["x"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .clamp(0.0, f64::from(viewport.width));
-            let y = cmd["y"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .clamp(0.0, f64::from(viewport.height));
-            let dx = cmd["deltaX"].as_f64().unwrap_or(0.0).clamp(-2400.0, 2400.0);
-            let dy = cmd["deltaY"].as_f64().unwrap_or(0.0).clamp(-2400.0, 2400.0);
-            let _ = pipe
-                .send(
-                    Some(session),
-                    "Input.dispatchMouseEvent",
-                    json!({
-                        "type": "mouseWheel",
-                        "x": x,
-                        "y": y,
-                        "deltaX": dx,
-                        "deltaY": dy
-                    }),
-                )
-                .await;
-        }
-        Some("key") => {
-            let Some(kind) = cmd["kind"]
-                .as_str()
-                .filter(|k| matches!(*k, "keyDown" | "keyUp"))
-            else {
-                return;
-            };
-            let key = cmd["key"].as_str().unwrap_or("");
-            let code = cmd["code"].as_str().unwrap_or("");
-            if key.len() > 32 || code.len() > 32 {
-                return;
-            }
-            let vk = cmd["vk"].as_i64().unwrap_or(0).clamp(0, 255);
-            let modifiers = cmd["modifiers"].as_i64().unwrap_or(0).clamp(0, 15);
-            let mut params = json!({
-                "type": kind,
-                "key": key,
-                "code": code,
-                "windowsVirtualKeyCode": vk,
-                "nativeVirtualKeyCode": vk,
-                "modifiers": modifiers
-            });
-            if kind == "keyDown" {
-                if let Some(text) = cmd["text"]
-                    .as_str()
-                    .filter(|t| !t.is_empty() && t.len() <= 16)
-                {
-                    params["text"] = json!(text);
-                    params["unmodifiedText"] = json!(text);
-                }
-            }
-            let _ = pipe
-                .send(Some(session), "Input.dispatchKeyEvent", params)
-                .await;
-        }
-        Some("insertText") => {
-            if let Some(text) = cmd["text"]
-                .as_str()
-                .filter(|t| !t.is_empty() && t.encode_utf16().count() <= 4000)
-            {
-                let _ = pipe
-                    .send(Some(session), "Input.insertText", json!({ "text": text }))
-                    .await;
-            }
-        }
-        _ => {}
+    if let Some((method, params)) = input::event(cmd, viewport) {
+        let _ = pipe.send(Some(session), method, params).await;
     }
 }
 
