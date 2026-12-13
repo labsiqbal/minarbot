@@ -416,6 +416,9 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
             .stderr(Stdio::from(stderr))
             .spawn()
             .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+        // The command holds the output pipe's write ends; the read below
+        // ends only when every one of them is closed.
+        drop(sandbox);
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(&input).await.map_err(|_| {
                 error(
