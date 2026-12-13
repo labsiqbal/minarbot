@@ -27,7 +27,7 @@ const DOWNLOAD_ICON: &str = r#"<svg width="13" height="13" viewBox="0 0 24 24" f
 #[derive(Clone, Debug, PartialEq)]
 enum ActiveScene {
     Hive(Box<HiveScene>),
-    Network(GraphScene),
+    Network(Box<GraphScene>),
 }
 
 impl ActiveScene {
@@ -166,7 +166,7 @@ pub(super) fn view(
                         hide_idle: hide,
                         expand_broadcasts: expand,
                     };
-                    ActiveScene::Network(build_graph_scene(d, s, opts))
+                    ActiveScene::Network(Box::new(build_graph_scene(d, s, opts)))
                 }
             })
         })
@@ -434,7 +434,7 @@ pub(super) fn view(
                     <div class="swarm-net-stage">
                         {match scene {
                             ActiveScene::Hive(hive) => render_hive_svg(&hive, &sel_node, selected_node).into_any(),
-                            ActiveScene::Network(graph) => render_network_svg(graph, expand_bc, sel_node, selected_node).into_any(),
+                            ActiveScene::Network(graph) => render_network_svg(*graph, expand_bc, sel_node, selected_node).into_any(),
                         }}
                     </div>
 
