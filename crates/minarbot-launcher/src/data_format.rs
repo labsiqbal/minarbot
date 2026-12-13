@@ -11,6 +11,18 @@ pub const CANONICAL_BACKUP: (&str, i64) = ("minarbot-canonical-v6", 6);
 /// Minarbot 0.14.0 or earlier, or from another program, so the message names both.
 pub const UNMARKED: &str = "This database does not carry the Minarbot data marker. It was made by Minarbot 0.14.0 or earlier, or by another program. Install fresh: https://github.com/labsiqbal/minarbot#install";
 
+/// What a server says when its database was migrated by a newer Minarbot. Going back to
+/// a previous release restores the snapshot taken before the update only after the
+/// previous release refuses the data with one of these.
+pub const NEWER_LOCAL: &str = "Unsupported local database version";
+pub const NEWER_CANONICAL: &str = "Database schema is newer than this server";
+
+pub fn refuses_newer_data(message: &str) -> bool {
+    [NEWER_LOCAL, NEWER_CANONICAL]
+        .iter()
+        .any(|refusal| message.contains(refusal))
+}
+
 pub fn is_marked(db: &Connection) -> rusqlite::Result<bool> {
     let id: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
     Ok(id == APPLICATION_ID)
