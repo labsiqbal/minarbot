@@ -237,7 +237,7 @@ jobs:
           # Stop rather than cache under a key that lost an input.
           git ls-files --error-unmatch -- "${inputs[@]}" > /dev/null
           hash=$(git ls-files --stage -- "${inputs[@]}" | sha256sum | cut -d' ' -f1)
-          echo "key=leptos-client-v1-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-image}-wasm-release-${hash}" >> "$GITHUB_OUTPUT"
+          echo "key=leptos-client-v2-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-image}-wasm-release-${hash}" >> "$GITHUB_OUTPUT"
       # Exact key only, without restore-keys: a near match would be a stale
       # client that lets the smokes pass against old code.
       - name: Restore web client
