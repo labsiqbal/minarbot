@@ -16,11 +16,7 @@ const PRIMARY_CEILING: u64 = 500_000;
 const ROUTE_BUDGET: u64 = 400_000;
 /// Routes that were over `ROUTE_BUDGET` when it was introduced. Split them,
 /// then lower their budget or remove their entry.
-const HEAVY_ROUTES: [(&str, u64); 3] = [
-    ("conversation", 920_000),
-    ("details_panel", 790_000),
-    ("settings_connections", 430_000),
-];
+const HEAVY_ROUTES: [(&str, u64); 2] = [("conversation", 920_000), ("details_panel", 790_000)];
 /// Hard limit for any route, heavy ones included.
 const ROUTE_CEILING: u64 = 1_000_000;
 
@@ -127,13 +123,12 @@ mod tests {
             .unwrap_or_default()
     }
 
-    const HEAVY: [(&str, &[(&str, u64)]); 3] = [
+    const HEAVY: [(&str, &[(&str, u64)]); 2] = [
         ("conversation", &[("conversation", 900_000)]),
         (
             "details_panel",
             &[("details_panel", 500_000), ("shared", 100_000)],
         ),
-        ("settings_connections", &[("settings_connections", 410_000)]),
     ];
 
     #[test]
@@ -170,7 +165,7 @@ mod tests {
         let error = message(check(&HEAVY[1..]));
         assert!(error.contains("Remove conversation"), "{error}");
         let mut routes = HEAVY.to_vec();
-        routes[2] = ("settings_connections", &[("settings_connections", 390_000)]);
+        routes[1] = ("details_panel", &[("details_panel", 390_000)]);
         let error = message(check(&routes));
         assert!(error.contains("remove it from HEAVY_ROUTES"), "{error}");
     }
