@@ -1,4 +1,5 @@
-use crate::{backup, config::parse_env, files::*, startup_error, Result};
+use crate::{backup, files::*, launcher::startup_error, Result};
+use minarbot_launcher::config::parse_env;
 use rusqlite::Connection;
 use std::{fs, path::Path};
 
