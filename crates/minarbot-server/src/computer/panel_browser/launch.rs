@@ -4,7 +4,9 @@
 
 use super::super::{
     browser_preview::find_browser,
-    desktop_supervisor::{browser::Browser, cdp::Connection},
+    desktop_supervisor::{
+        browser::Browser, capture_diagnostics, cdp::Connection, sandbox_failure, Diagnostics,
+    },
     error,
     proxy::{self, Policy},
     Result,
@@ -64,7 +66,7 @@ fn spawn(
     profile: &Path,
     proxy: u16,
     no_sandbox: bool,
-) -> std::io::Result<(Chrome, Connection)> {
+) -> std::io::Result<(Chrome, Connection, Diagnostics)> {
     let mut command = Command::new("/bin/sh");
     let connection = Connection::configure(&mut command, binary)?;
     command
@@ -90,15 +92,17 @@ fn spawn(
         ])
         .args(no_sandbox.then_some("--no-sandbox"))
         .arg("about:blank")
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = command.spawn()?;
+    let mut child = command.spawn()?;
+    let diagnostics = capture_diagnostics(child.stderr.take().ok_or(std::io::ErrorKind::Other)?);
     Ok((
         Chrome {
             child,
             profile: profile.to_path_buf(),
         },
         connection,
+        diagnostics,
     ))
 }
 
@@ -139,7 +143,8 @@ pub(super) async fn launch(state: &AppState, agent: &str) -> Result<(Chrome, Pro
         let Ok(profile) = profile() else {
             continue;
         };
-        let (chrome, connection) = match spawn(&binary, &profile, port, no_sandbox) {
+        let (chrome, mut connection, diagnostics) = match spawn(&binary, &profile, port, no_sandbox)
+        {
             Ok(started) => started,
             Err(_) => {
                 let _ = fs::remove_dir_all(&profile);
@@ -147,10 +152,26 @@ pub(super) async fn launch(state: &AppState, agent: &str) -> Result<(Chrome, Pro
             }
         };
         let tabs = profile.join("minarbot-tabs.json");
-        if let Ok(Ok(engine)) =
-            tokio::time::timeout(START_TIMEOUT, Browser::start(connection, tabs)).await
-        {
-            return Ok((chrome, proxy, engine));
+        // A cold Chrome can take longer to answer than any command's own
+        // deadline, so the start bounds its first reply. A sandbox that cannot
+        // start leaves Chrome running without a page, so it ends the wait.
+        let started = tokio::time::timeout(START_TIMEOUT, async {
+            connection.ready(START_TIMEOUT).await?;
+            Browser::start(connection, tabs).await
+        });
+        let unsandboxable = async {
+            while !diagnostics
+                .lock()
+                .is_ok_and(|bytes| sandbox_failure(&bytes))
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::select! {
+            started = started => if let Ok(Ok(engine)) = started {
+                return Ok((chrome, proxy, engine));
+            },
+            () = unsandboxable, if !no_sandbox => {}
         }
     }
     Err(unavailable())

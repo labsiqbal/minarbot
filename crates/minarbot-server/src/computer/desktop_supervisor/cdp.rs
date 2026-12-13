@@ -169,6 +169,31 @@ impl Connection {
         method: &str,
         params: Value,
     ) -> Result<Value> {
+        let deadline = match method {
+            "Page.navigate" => 8,
+            "Target.getTargets" | "Page.setDocumentContent" => 5,
+            _ => 2,
+        };
+        self.call_within(session, method, params, Duration::from_secs(deadline))
+            .await
+    }
+
+    /// Waits up to `limit` for a browser that is still starting to answer.
+    /// A cold start, the first after boot or on a busy host, can take longer
+    /// than any command's own deadline.
+    pub async fn ready(&mut self, limit: Duration) -> Result<()> {
+        self.call_within(None, "Browser.getVersion", json!({}), limit)
+            .await
+            .map(drop)
+    }
+
+    async fn call_within(
+        &mut self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+    ) -> Result<Value> {
         if self.broken {
             return Err(Error::Transport);
         }
@@ -188,12 +213,7 @@ impl Connection {
             .map_err(|_| Error::Transport)?;
         self.broken = false;
         // Late responses are retired by ID. A response timeout never repeats the command.
-        let deadline = match method {
-            "Page.navigate" => 8,
-            "Target.getTargets" | "Page.setDocumentContent" => 5,
-            _ => 2,
-        };
-        timeout(Duration::from_secs(deadline), async {
+        timeout(deadline, async {
             loop {
                 let reply = self.responses.recv().await.ok_or(Error::Transport)?;
                 if reply["id"] == id {
