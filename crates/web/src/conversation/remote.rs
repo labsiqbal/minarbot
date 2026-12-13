@@ -242,7 +242,8 @@ pub(super) fn page(machine: String, agent: String, installation: String) -> impl
     let pending = RwSignal::new(recovery.ok().flatten());
     // The full view and messaging view represent the same main chat. Keep the
     // text draft across a permission change, but never replay a pending send.
-    let draft = format!("minarbot:draft:{machine}:{agent}");
+    // Same key as the main chat draft in `state::storage_key`.
+    let draft = format!("minarbot:installation:{installation}:draft:{machine}:{agent}");
     let legacy = format!("{key}:draft");
     if saved(&draft).is_none() {
         if let Some(value) = saved(&legacy) {
