@@ -1,18 +1,17 @@
 use super::{gstreamer, Result};
 use serde_json::{json, Value};
-use std::{fs, path::Path};
 
-pub(super) fn bundle_settings(base: &Value, profile: &Path, nightly: bool) -> Result<Value> {
+pub(super) fn bundle_settings(base: &Value, nightly: bool) -> Result<Value> {
     let mut settings = base.clone();
-    // Tauri names the executable and icon after this binary. Use separate paths
-    // for Stable and Nightly so apt can install both packages at once.
-    let name = if nightly {
-        "minarbot-nightly"
+    // Tauri derives the package and desktop entry from the product name, and
+    // the executable, icon and StartupWMClass from the main binary name.
+    let (product, binary) = if nightly {
+        ("Minarbot Nightly", "minarbot-nightly")
     } else {
-        "minarbot-tauri"
+        ("Minarbot", "minarbot")
     };
-    fs::copy(profile.join("minarbot-desktop-tauri"), profile.join(name))?;
-    settings["mainBinaryName"] = json!(name);
+    settings["productName"] = json!(product);
+    settings["mainBinaryName"] = json!(binary);
     settings["bundle"]["publisher"] = json!("Minarbot <labsiqbal@gmail.com>");
     settings["bundle"]["shortDescription"] = json!("Minarbot Desktop");
     settings["bundle"]["longDescription"] =
@@ -30,4 +29,28 @@ pub(super) fn bundle_settings(base: &Value, profile: &Path, nightly: bool) -> Re
         "section": "utils",
     });
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_stable_and_nightly_debian_names() -> Result<()> {
+        for (nightly, base_product, product, package) in [
+            (false, "Minarbot Tauri", "Minarbot", "minarbot"),
+            (
+                true,
+                "Minarbot Nightly",
+                "Minarbot Nightly",
+                "minarbot-nightly",
+            ),
+        ] {
+            let base = json!({"productName": base_product});
+            let settings = bundle_settings(&base, nightly)?;
+            assert_eq!(settings["productName"], product);
+            assert_eq!(settings["mainBinaryName"], package);
+        }
+        Ok(())
+    }
 }

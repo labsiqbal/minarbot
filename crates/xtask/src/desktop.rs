@@ -184,6 +184,44 @@ fn assert_signature(public: &str, artifact: &Path, signature: &str, version: &st
     Ok(())
 }
 
+fn build_binary(
+    tauri: &Path,
+    target: &Path,
+    settings: &Value,
+    runtime_sha256: &str,
+    fixture: Option<&Fixture>,
+    debug: bool,
+) -> Result<()> {
+    // The CLI's build command probes npm for JS packages. This desktop embeds static assets.
+    let mut build = cargo();
+    without_signing_env(&mut build)
+        .current_dir(tauri)
+        .env("CARGO_TARGET_DIR", target)
+        .env("TAURI_CONFIG", settings.to_string())
+        .env("MINARBOT_DESKTOP_RUNTIME_SHA256", runtime_sha256)
+        .env_remove("MINARBOT_DESKTOP_FIXTURE_PORT")
+        .args([
+            "build",
+            "--locked",
+            "--bins",
+            "--features",
+            "tauri/custom-protocol",
+        ]);
+    if cfg!(target_os = "macos") {
+        let base: Value = serde_json::from_slice(&fs::read(tauri.join("tauri.conf.json"))?)?;
+        if let Some(minimum) = base["bundle"]["macOS"]["minimumSystemVersion"].as_str() {
+            build.env("MACOSX_DEPLOYMENT_TARGET", minimum);
+        }
+    }
+    if let Some(fixture) = fixture {
+        build.env("MINARBOT_DESKTOP_FIXTURE_PORT", fixture.port.to_string());
+    }
+    if !debug {
+        build.arg("--release");
+    }
+    run(&mut build)
+}
+
 fn build_tauri(
     root: &Path,
     binary: &Path,
@@ -236,6 +274,7 @@ fn build_tauri(
     }
     let mut hash = Sha256::new();
     io::copy(&mut (&mut runtime_file).take((1 << 30) + 1), &mut hash)?;
+    let runtime_sha256 = format!("{:x}", hash.finalize());
     let mut resources = serde_json::Map::new();
     resources.insert(
         runtime.to_str().ok_or("Invalid runtime path.")?.into(),
@@ -273,38 +312,8 @@ fn build_tauri(
         overrides["plugins"]["updater"]["debEndpoint"] = json!(endpoint(DEB)?);
     }
 
-    // The CLI's build command probes npm for JS packages. This desktop embeds static assets.
     let tauri = root.join("desktop/tauri");
-    let mut build = cargo();
-    without_signing_env(&mut build)
-        .current_dir(&tauri)
-        .env("CARGO_TARGET_DIR", &target)
-        .env("TAURI_CONFIG", overrides.to_string())
-        .env(
-            "MINARBOT_DESKTOP_RUNTIME_SHA256",
-            format!("{:x}", hash.finalize()),
-        )
-        .env_remove("MINARBOT_DESKTOP_FIXTURE_PORT")
-        .args([
-            "build",
-            "--locked",
-            "--bins",
-            "--features",
-            "tauri/custom-protocol",
-        ]);
-    if cfg!(target_os = "macos") {
-        let base: Value = serde_json::from_slice(&fs::read(tauri.join("tauri.conf.json"))?)?;
-        if let Some(minimum) = base["bundle"]["macOS"]["minimumSystemVersion"].as_str() {
-            build.env("MACOSX_DEPLOYMENT_TARGET", minimum);
-        }
-    }
-    if let Some(fixture) = fixture {
-        build.env("MINARBOT_DESKTOP_FIXTURE_PORT", fixture.port.to_string());
-    }
-    if !debug {
-        build.arg("--release");
-    }
-    run(&mut build)?;
+    build_binary(&tauri, &target, &overrides, &runtime_sha256, fixture, debug)?;
 
     let profile = target.join(if debug { "debug" } else { "release" });
     let bundle_dir = profile.join("bundle");
@@ -318,11 +327,23 @@ fn build_tauri(
         };
         #[cfg(target_os = "linux")]
         let deb = (platform == DEB)
-            .then(|| debian::bundle_settings(&overrides, &profile, nightly_channel))
+            .then(|| debian::bundle_settings(&overrides, nightly_channel))
             .transpose()?;
         let settings = &overrides;
         #[cfg(target_os = "linux")]
-        let settings = deb.as_ref().unwrap_or(settings);
+        let settings = if let Some(deb) = &deb {
+            // Tauri looks for the bundled runtime under the compiled product name.
+            if !nightly_channel {
+                build_binary(&tauri, &target, deb, &runtime_sha256, fixture, debug)?;
+            }
+            let name = deb["mainBinaryName"]
+                .as_str()
+                .ok_or("Missing Debian executable name.")?;
+            fs::copy(profile.join("minarbot-desktop-tauri"), profile.join(name))?;
+            deb
+        } else {
+            settings
+        };
         let config = tempfile::Builder::new().suffix(".json").tempfile()?;
         serde_json::to_writer(config.as_file(), settings)?;
         let mut package = cli(root, binary);
@@ -352,7 +373,16 @@ fn build_tauri(
             .rsplit_once('.')
             .ok_or("Missing bundle extension.")?
             .1;
-        let bundled = find_bundle(&bundle_dir.join(bundle), extension, version)?;
+        let bundled = if platform == DEB {
+            let product = settings["productName"]
+                .as_str()
+                .ok_or("Missing Debian product name.")?;
+            bundle_dir
+                .join(bundle)
+                .join(format!("{product}_{version}_amd64.deb"))
+        } else {
+            find_bundle(&bundle_dir.join(bundle), extension, version)?
+        };
         let artifact = stage.path().join(&artifact_name);
         fs::copy(bundled, &artifact)?;
         let mut sign = cli(root, binary);
