@@ -22,7 +22,7 @@ It is a sibling of `desktop/tauri`, not a mobile target inside it. The desktop a
 
 ## Typing and dictation
 
-Open **Computer** and choose **Take control**. Tap the field on the remote screen, then **Keyboard** to type there. Use **Tab**, **Enter** or **Esc** above the phone keyboard. **Hide keyboard** keeps you in control. Handing control back ends keyboard input.
+**Computer** has no phone keyboard. **Take control** lets you tap the remote screen, for example a captcha; text, such as sign-in details, goes through chat.
 
 The microphone in chat adds a transcript to your draft. If dictation needs setup, tap the microphone and open **Settings > Voice**. Choose a transcription service, return to chat and allow microphone access when prompted. Review the text before sending.
 

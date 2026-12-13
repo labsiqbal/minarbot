@@ -45,17 +45,11 @@
 .right-panel__computer .computer-viewer__actions .k-btn { padding-inline: 10px; }
 .computer-viewer__toolbar[hidden] { display: none; }
 
-/* Keep a real editor in the viewport so a tap can open the system keyboard. */
-.computer-keys, .computer-keys__bar { display: none; }
+/* Touch targets fit a phone's toolbar. */
 @media (any-pointer: coarse), (max-width: 767px) {
-  .computer-keys:not([hidden]) { display: inline-flex; position: relative; }
-  .computer-keys textarea { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; font-size: 16px; }
-  .computer-keys .k-btn[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); }
-  .computer-keys__bar:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-  .computer-keys__bar > :last-child { margin-inline-start: auto; }
   .computer-viewer__actions { max-width: 100%; }
   .computer-viewer__clipboard-label { display: none; }
-  .computer-viewer__actions :is(.k-btn, .k-icon-btn), .computer-keys__bar .k-btn { min-height: 40px; }
+  .computer-viewer__actions :is(.k-btn, .k-icon-btn) { min-height: 40px; }
 }
 @media (max-width: 600px) {
   .computer-viewer__identity { flex-basis: 100%; }
