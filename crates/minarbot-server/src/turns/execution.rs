@@ -475,21 +475,24 @@ pub(super) fn base_instructions(
             "through the provider runtime",
             &format!("through the {runtime} runtime"),
         );
-    if tools
-        .iter()
-        .any(|t| t["function"]["name"] == "computer_screenshot")
-    {
+    let offered = |name: &str| tools.iter().any(|t| t["function"]["name"] == name);
+    let visual = match (
+        offered("computer_screenshot"),
+        offered("browser_screenshot"),
+        offered("html_preview"),
+    ) {
+        (true, _, _) => Some("Computer screenshots are available for visual checks."),
+        (false, true, true) => Some(
+            "Use browser_screenshot for visual checks of web pages and html_preview for HTML replies.",
+        ),
+        (false, true, false) => Some("Use browser_screenshot for visual checks of web pages."),
+        (false, false, true) => Some("Use html_preview for visual checks of HTML replies."),
+        (false, false, false) => None,
+    };
+    if let Some(visual) = visual {
         text = text.replace(
             "Visual verification is unavailable this turn. Use relevant nonvisual checks.",
-            "Computer screenshots are available for visual checks.",
-        );
-    } else if tools
-        .iter()
-        .any(|t| t["function"]["name"] == "html_preview")
-    {
-        text = text.replace(
-            "Visual verification is unavailable this turn. Use relevant nonvisual checks.",
-            "Use html_preview for visual checks of HTML replies.",
+            visual,
         );
     }
     for row in v["guidance"].as_array().ok_or_else(Failure::storage)? {

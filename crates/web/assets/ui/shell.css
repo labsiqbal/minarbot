@@ -31,6 +31,28 @@
 .sidebar__controls > .sidebar-create > .k-icon-btn { width: 26px; height: 26px; }
 .sidebar__controls .k-icon-btn svg { width: 15px; height: 15px; }
 .sidebar-nav-arrow:disabled { opacity: 0.28; cursor: default; }
+/* The Minarbot name opens the list of Minarbots to switch to. */
+.sidebar-minarbots { position: relative; min-width: 0; margin-right: auto; }
+.sidebar-minarbots > summary {
+  display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px;
+  border-radius: 6px; list-style: none; cursor: pointer; transition: background-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+}
+.sidebar-minarbots > summary::-webkit-details-marker { display: none; }
+/* The hover fill spreads past the name without taking room from it. */
+.sidebar-minarbots > summary:hover, .sidebar-minarbots[open] > summary { background: var(--color-bg-hover); box-shadow: 0 0 0 4px var(--color-bg-hover); }
+.sidebar-minarbots > summary:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 4px; }
+.sidebar-minarbots > summary .sidebar__bots-label { margin-right: 0; padding-left: 0; }
+/* The narrow desktop title bar has no room for the arrow; phones show it. */
+.sidebar-minarbots > summary > .appearance-icon { display: none; color: var(--color-text-tertiary); transition: transform 160ms var(--ease-out); }
+.sidebar-minarbots > summary > .appearance-icon svg { width: 14px; height: 14px; }
+.sidebar-minarbots[open] > summary > .appearance-icon { transform: rotate(180deg); }
+.sidebar-minarbots__menu { position: absolute; inset: calc(100% + 4px) auto auto 0; width: max-content; min-width: 240px; max-width: min(320px, calc(100vw - 24px)); }
+.sidebar-minarbots__item .appearance-icon { display: inline-flex; color: var(--color-text-secondary); }
+.sidebar-minarbots__item .appearance-icon svg, .sidebar-minarbots__menu .appearance-icon svg { width: 15px; height: 15px; }
+.sidebar-minarbots__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-minarbots__label { color: var(--color-text-secondary); font-size: 12px; }
+.sidebar-minarbots__item[aria-current] { font-weight: 600; }
+.sidebar-minarbots__note { margin: 0; padding: 8px 10px; color: var(--color-text-secondary); font-size: 13px; }
 .sidebar.is-collapsed .sidebar__titlebar { justify-content: center; padding: 34px 0 0; height: 66px; }
 
 .sidebar__scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 12px 16px; scrollbar-width: thin; scrollbar-color: var(--color-border-secondary) transparent; }

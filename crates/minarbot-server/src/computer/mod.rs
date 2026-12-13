@@ -12,6 +12,7 @@ pub mod host_metrics;
 pub mod hub;
 pub mod hub_config;
 pub mod machines;
+pub(crate) mod panel_browser;
 pub(crate) use machines::{agent_access_gate, Forwarded};
 pub mod options;
 pub(crate) mod project_mounts;
@@ -88,6 +89,8 @@ pub fn routes() -> Router<AppState> {
         .merge(devices::routes())
         .merge(hub::routes())
         .route("/api/browser-preview/ws", any(entry))
+        .route(panel_browser::PREFIX, any(entry))
+        .route("/api/browser-preview/agents/{agent}/ws", any(entry))
         .route("/api/settings/computer", any(entry))
         .route("/api/settings/craft-anything", any(entry))
         .route("/api/settings/craft-anything/{action}", any(entry))
@@ -105,6 +108,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/remote-agents/messages", any(entry))
         .route("/api/machines", any(entry))
         .route("/api/machines/discover", any(entry))
+        .route("/api/machines/minarbots", any(entry))
         .route("/api/machines/ssh", any(entry))
         .route("/api/machines/ssh/{id}", any(entry))
         .route("/api/machines/tailscale", any(entry))
@@ -176,6 +180,9 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
         if path == "/api/host-metrics" {
             return host_metrics::handle(&state, request).await;
         }
+        if path.starts_with(panel_browser::PREFIX) {
+            return panel_browser::handle(&state, request).await;
+        }
         if path == "/api/browser-preview/ws" {
             return browser_preview::upgrade(state.clone(), request).await;
         }
@@ -212,6 +219,7 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
 }
 pub fn maintenance(state: AppState) -> Vec<tokio::task::JoinHandle<()>> {
     let desktop = state.clone();
+    let browsers = state.turns.panel_browsers.clone();
     let setup_task = state
         .auth
         .is_none()
@@ -220,6 +228,13 @@ pub fn maintenance(state: AppState) -> Vec<tokio::task::JoinHandle<()>> {
         .and_then(|_| setup::begin(&state, false).ok().flatten());
     let mut tasks = vec![
         tokio::spawn(remote::worker(state.clone())),
+        tokio::spawn(async move {
+            let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                timer.tick().await;
+                browsers.reap(crate::config::now());
+            }
+        }),
         hub::maintenance(state.clone()),
         tokio::spawn(async move {
             let interval = state

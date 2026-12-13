@@ -41,7 +41,7 @@ fn string_or_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, 
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Clone, Deserialize, Default)]
+#[derive(Clone, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub(crate) struct Profile {
     pub model: String,
@@ -207,6 +207,10 @@ impl Lifecycle {
         self.target.set(Some(target));
     }
 
+    pub fn dialog_open(self) -> bool {
+        self.target.with(Option::is_some)
+    }
+
     /// Opens the profile of an agent here or on a paired machine.
     pub fn edit(self, machine: Option<String>, agent: String) {
         self.open(match machine {
@@ -255,6 +259,11 @@ impl Lifecycle {
         else {
             return;
         };
+        if let Some(machine) = self.machine() {
+            self.refresh_machines();
+            crate::router::open(&crate::machine_scope::agent_on(Some(&machine), &id, ""));
+            return;
+        }
         spawn_local(async move {
             match api::read(&self.api("/api/agents")).await {
                 Ok(data) => {
@@ -314,6 +323,10 @@ impl Lifecycle {
     fn refresh(self, id: &str, reload_conversation: bool) {
         if reload_conversation && self.current(id) {
             let _ = window().location().reload();
+            return;
+        }
+        if self.machine().is_some() {
+            self.refresh_machines();
             return;
         }
         spawn_local(async move {

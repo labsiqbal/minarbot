@@ -65,7 +65,7 @@ one module per area.
 | `wait` | `until`, `until_within`, `until_value` (the timeout shows the last value; each pauses at least as long as its last check took, so polling never starves the server) and `never`. |
 | `db` | `Inspector` (read-only, works while the server runs) and `Fixture` (writable, only for seeding the API cannot do and for fault triggers). |
 | `workspace` | `TempWorkspace`. |
-| `browser` | `smoke` runs a UI journey in headless Chrome over CDP and fails it on console errors, exceptions and failed or 4xx/5xx requests, saving a screenshot. `Browser` has `phone` (a mobile viewport with touch), `goto`, `reload`, `find`/`find_in` (role and exact accessible name), `query`, `gone`, `click`, `double_click`, `drag` (a left-button drag sideways), `fill`, `select`, `key` (named keys, `Shift+` for Shift), `wait_text`, `wait_no_text`, `text`, `evaluate`, `problems`/`take_problems` and `screenshot`. `client_dist` is the built Leptos client for the `dist` option. |
+| `browser` | `smoke` runs a UI journey in headless Chrome over CDP and fails it on console errors, exceptions and failed or 4xx/5xx requests, saving a screenshot. `Browser` has `phone` (a mobile viewport with touch), `goto`, `reload`, `find`/`find_in` (role and exact accessible name), `query`, `gone`, `click`, `double_click`, `drag` (a left-button drag sideways), `fill`, `select`, `key` (named keys, `Shift+` for Shift), `wait_text`, `wait_no_text`, `text`, `evaluate`, `problems`/`take_problems` and `screenshot`. `client_dist` is the built Leptos client for the `dist` option; `find_browser` is the Chrome it uses. |
 | `model` | `ScriptedModel`: an OpenAI-compatible model that tests script with `push(Reply)` or `respond(closure)`. `Reply` covers `text`, `deltas`, `tool`, `tool_call`, `tool_calls`, `status`, `hold`, `.usage`, `.delay` and `.finish_reason`. It also serves `catalog` and `fail_catalog`, and records requests through `requests`, `calls`, `wait_calls` and `held`. |
 | `fakes` | Paths to `Fake::{Codex, Claude, Gateway}`, `install` (hard-link a peer into a test folder, so a test can delete it; remove it before writing a replacement), and `native_log`, `gateway_log`, `turns`. |
 | `issuer` | `SessionIssuer` records MCP session mints and revocations and issues the fixed token `SESSION_TOKEN`. |
@@ -84,6 +84,7 @@ one module per area.
 | `fake::stdio_mcp` | `StdioServer`: one stdio MCP request per process, for `minarbot-server --mcp-stdio` or extra harness servers. |
 | `reap` | Dropping the last `TestRoot` kills every process whose executable or working directory is inside it (peers left behind by a killed server). |
 | `gated` | `GatedModel`: an OpenAI-compatible model whose `Answer` can wait for a `Gate`, park the request for the test (`Answer::Park`, `parked`), hang, or stream chunks with gates between them. Extra JSON routes (`route`) serve, for example, image generation. |
+| `socket` | `JsonSocket`: a WebSocket client for JSON text protocols with an `Origin` header; `send` and `until` (the first message a predicate accepts). |
 | `stub` | `Stub`: a raw HTTP/1.1 fake for third-party APIs (sync or async handlers, `StubReply::Hang` and `Drop` for lost results). |
 | `http_stub` | `HttpStub`: a request-recording HTTP fake with `StubResponse` (JSON, status, text) for third-party APIs in project-integration and MCP-context tests. Overlaps `stub`; to be merged into it. |
 | `control` | `ControlModel`: an OpenAI-compatible model with deferred answers the test releases. Overlaps `gated` and `parked`; to be merged. |
@@ -263,6 +264,7 @@ Each says why in `#[ignore = "..."]` and runs with the command below:
 | `minarbot-server` `container_desktop_proxy_profile_and_idle` | A container runtime and the Computer image | `scripts/test-computer-image.sh` |
 | `minarbot-server` `chrome_fills_only_the_original_focused_field` | Installed Google Chrome | `cargo test -p minarbot-server chrome_fills_only_the_original_focused_field -- --ignored` |
 | `minarbot-server` `browser_computer` | Chrome, XFCE, Xvnc, unprivileged `bwrap` and the testkit gateway | `cargo build -p minarbot-testkit && cargo test -p minarbot-server --test browser_computer -- --ignored` |
+| `minarbot-e2e` `private_inputs::site` | Linux, Chrome, XFCE, Xvnc, unprivileged `bwrap`, `certutil`, OpenSSL 3, `stdbuf` and the UI smoke prerequisites | `cargo test -p minarbot-e2e --test e2e private_inputs::site:: -- --ignored --test-threads=1` |
 
 Add a test here only when the CI runner cannot provide what it needs, and
 keep this table in step with the `#[ignore]` attributes in the code.

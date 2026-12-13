@@ -1,8 +1,18 @@
 use super::*;
 
+fn storage_key(config: &ConversationConfig, name: &str) -> String {
+    match name {
+        "focus" | "focus-card" | "right-panel" => format!("minarbot:{name}:{}", config.scope),
+        _ => format!(
+            "minarbot:installation:{}:{name}:{}",
+            config.installation, config.scope
+        ),
+    }
+}
+
 impl Chat {
     pub(super) fn new(config: ConversationConfig) -> Self {
-        let key = |name| format!("minarbot:{name}:{}", config.scope);
+        let key = |name| storage_key(&config, name);
         let raw = saved(&key("pending"));
         let pending = raw.and_then(|raw| {
             Some(Pending {
@@ -47,10 +57,10 @@ impl Chat {
             Some("diff") => "diff",
             Some("preview") => "preview",
             Some("browser") => "browser",
-            Some("monitor") if is_vulp => "monitor",
-            Some("computer") if !is_vulp => "computer",
+            Some("monitor") if is_vulp && config.machine.is_none() => "monitor",
+            Some("computer") if !is_vulp && config.machine.is_none() => "computer",
             Some("chats") => "chats",
-            _ if is_vulp => "monitor",
+            _ if is_vulp && config.machine.is_none() => "monitor",
             _ => "chats",
         };
         let workspace_connected = RwSignal::new(
@@ -125,8 +135,7 @@ impl Chat {
     }
 
     pub(super) fn key(self, name: &str) -> String {
-        self.config
-            .with_value(|config| format!("minarbot:{name}:{}", config.scope))
+        self.config.with_value(|config| storage_key(config, name))
     }
 
     pub(super) fn base(self) -> String {

@@ -9,9 +9,9 @@ pub(super) const MIN_VIEWPORT_H: u32 = 240;
 pub(super) const MAX_VIEWPORT_H: u32 = 1600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ViewportSize {
-    pub(super) width: u32,
-    pub(super) height: u32,
+pub(crate) struct ViewportSize {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 impl Default for ViewportSize {

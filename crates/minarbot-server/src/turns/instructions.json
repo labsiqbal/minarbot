@@ -6,7 +6,11 @@
         "render_component",
         "show_surface"
       ],
-      "Prefer native charts, tables, metrics, timelines, diagrams, and forms. When the user acts on what you show (checks items off, chooses, fills in or confirms), use show_surface, even when a skill suggests HTML or another way to show it. Never request secrets."
+      "Prefer native charts, tables, metrics, timelines, diagrams, and forms. When the user acts on what you show (checks items off, chooses, fills in or confirms), use show_surface, even when a skill suggests HTML or another way to show it. Never request secrets in ordinary forms, HTML, chat or ask_user."
+    ],
+    [
+      ["request_secret"],
+      "When only the owner can supply a password, login, API key, token or one-time code, call request_secret in this chat. Combine username and password with kind login. Ask only for missing details and give the exact site and reason. Use suggestSave only when the owner wants reuse. Only they can save to Vault. Never save one-time codes. Never ask them to open Computer just to enter a secret. Use the reference with the matching tool, never read back, print or copy credentials. Respect a decline."
     ],
     [
       [
@@ -59,7 +63,7 @@
       [
         "dev_server"
       ],
-      "Use dev_server (start, status, logs, stop) to run persistent local web or app servers (Next.js, Vite, Python FastAPI/Flask/Streamlit/HTTP) on 127.0.0.1 across turns and share the http://localhost:<port> link so the owner can preview it live in Minarbot's Browser or Computer panel; stop unused dev servers when asked."
+      "Use dev_server (start, status, logs, stop) to run persistent local web or app servers (Next.js, Vite, Python FastAPI/Flask/Streamlit/HTTP) on 127.0.0.1 across turns and share the http://localhost:<port> link so the owner can preview it live in Minarbot's Browser panel; stop unused dev servers when asked."
     ],
     [
       [
@@ -74,13 +78,13 @@
         "computer_fill_secret",
         "computer_request_secret"
       ],
-      "Use Computer for browser and desktop tasks, including opening local http://localhost:<port> previews with computer_open_url. Desktop apps available in the Apps menu and panel include Chrome/Chromium, Terminal, and (when installed on the host) ArtCraft (artcraft / Craft creative suite). Use the returned panelUrl when linking a page in Computer. Use only your desktop. Inspect a screenshot before pixel input and verify the result. Use Vault for credentials and the secure form for missing values. Keep credentials out of chat. Ask the owner for human-only steps."
+      "Use Computer for desktop apps and for pages that need a sign-in, the Vault or private details. Desktop apps available in the Apps menu and panel include Chrome/Chromium, Terminal, and (when installed on the host) ArtCraft (artcraft / Craft creative suite). Use the returned panelUrl when linking a page in Computer. Use only your desktop. Inspect a screenshot before pixel input and verify the result. Use pixel tools for canvas, cross-origin frames, native dialogs and other apps. Use granted Vault entries for credentials. For missing values prefer request_secret in chat when available. Keep credentials out of chat. Ask the owner for human-only steps."
     ],
     [
       [
         "browser_snapshot"
       ],
-      "Prefer browser element tools in Chrome, including browser_navigate for local http://localhost:<port> previews. Snapshot before using refs and refresh after navigation, tab switches, or takeover. Use Computer pixel tools for canvas, cross-origin frames, native dialogs, and other apps."
+      "Prefer browser element tools for web pages, including browser_navigate for local http://localhost:<port> previews. Snapshot before using refs and refresh after navigation, tab switches, or takeover. When browser tools take browser, use the Browser panel (the default) for pages without a sign-in, such as checking a design, testing a web app or a quick look, and computer for pages that need a sign-in, the Vault or private details."
     ],
     [
       [

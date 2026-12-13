@@ -522,7 +522,11 @@ pub async fn action(
         };
         let (origin, value) = db(s, |c| {
             crate::data::environment::authorize_computer(c, turn, agent)?;
-            let resolved = vault::resolve(s, c, agent, entry, field, s.config.now())?;
+            let resolved = if vault::requests::is_reference(entry) {
+                s.turns.private_inputs(turn)?.field(agent, entry, field)?
+            } else {
+                vault::resolve(s, c, agent, entry, field, s.config.now())?
+            };
             super::transaction(c, |c| {
                 mark_uncertain(c, turn, text(call, "id"))?;
                 journal(
@@ -678,12 +682,19 @@ fn secret_result(entry: &str, field: &str, filled: bool, saved: bool) -> Value {
     } else {
         "not_filled"
     };
+    let once = vault::requests::is_reference(entry);
     let message = if filled {
         "Filled the field. Browser reads and screenshots are hidden for this desktop session."
+    } else if once {
+        "Nothing was filled. This one-time field has been used. Check the site and active input before asking the owner again."
     } else {
         "Open the saved origin and use a fresh browser ref or focus an editable field."
     };
-    json!({"status":status,"placeholder":vault::placeholder(entry, field),"message":message})
+    let mut result = json!({"status":status,"message":message});
+    if !once {
+        result["placeholder"] = vault::placeholder(entry, field).into();
+    }
+    result
 }
 
 pub(super) async fn respond_secret(s: &AppState, body: &Value) -> Result<()> {

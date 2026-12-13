@@ -388,7 +388,7 @@ impl Filter {
                 continue;
             }
             if kind == 2 {
-                limit_continuous_updates(&mut message);
+                filter_encodings(&mut message, can_input);
             }
             if [4, 5, 6, 255].contains(&kind) {
                 if !can_input {
@@ -441,14 +441,19 @@ impl Filter {
         output
     }
 }
-fn limit_continuous_updates(message: &mut Vec<u8>) {
+fn filter_encodings(message: &mut Vec<u8>, can_input: bool) {
+    const EXTENDED_CLIPBOARD: [u8; 4] = 0xc0a1_e5ceu32.to_be_bytes();
     let encodings = message[4..].chunks_exact(4);
-    if !encodings.clone().any(|code| code == (-32i32).to_be_bytes()) {
+    let slow = encodings.clone().any(|code| code == (-32i32).to_be_bytes());
+    if can_input && !slow {
         return;
     }
-    // Low-quality Tight uses one outstanding framebuffer request at a time.
     let retained = encodings
-        .filter(|code| *code != (-313i32).to_be_bytes())
+        // In view-only mode noVNC 1.7.0 leaves the compressed Provide payload
+        // unread and treats its first byte as the next server message.
+        .filter(|code| can_input || *code != EXTENDED_CLIPBOARD)
+        // Low-quality Tight uses one outstanding framebuffer request at a time.
+        .filter(|code| !slow || *code != (-313i32).to_be_bytes())
         .flatten()
         .copied()
         .collect::<Vec<_>>();
@@ -459,6 +464,32 @@ fn limit_continuous_updates(message: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_control_viewers_negotiate_extended_clipboard() -> Result<()> {
+        let mut filter = Filter::default();
+        filter.feed(b"RFB 003.008\n\x01\x01", false)?;
+        let encodings = |codes: &[i32]| {
+            let mut message = vec![2, 0, 0, codes.len() as u8];
+            for code in codes {
+                message.extend(code.to_be_bytes());
+            }
+            message
+        };
+        let clipboard = i32::from_be_bytes([0xc0, 0xa1, 0xe5, 0xce]);
+        let fast = encodings(&[7, clipboard, -313]);
+        let slow = encodings(&[7, clipboard, -32, -313]);
+        assert!(filter.feed(&fast[..10], false)?.0.is_empty());
+        let rest = [&fast[10..], &slow].concat();
+        let expected = [encodings(&[7, -313]), encodings(&[7, -32])].concat();
+        assert_eq!(filter.feed(&rest, false)?, (expected, false));
+        assert_eq!(filter.feed(&fast, true)?, (fast, false));
+        assert_eq!(
+            filter.feed(&slow, true)?,
+            (encodings(&[7, clipboard, -32]), false)
+        );
+        Ok(())
+    }
+
     #[test]
     fn slow_encodings_keep_tight_and_disable_continuous_updates() -> Result<()> {
         let mut filter = Filter::default();

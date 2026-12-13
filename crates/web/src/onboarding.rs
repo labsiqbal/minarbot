@@ -247,6 +247,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
         load_step_two(id);
     });
 
+    let refresh_directory = use_context::<crate::shell::DirectoryRefresh>();
     let finish_chief_of_staff = UiAction::new(move |()| {
         if saving.get_untracked() {
             return;
@@ -283,6 +284,9 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
             });
             match api::command::<Value>(&format!("/api/agents/{VULP_AGENT_ID}/edit"), body).await {
                 Ok(_) => {
+                    if let Some(refresh) = refresh_directory {
+                        refresh.0.run(());
+                    }
                     let href =
                         crate::workspace_route::agent_path(VULP_AGENT_ID, Some(&chosen_name));
                     crate::router::open(&href);

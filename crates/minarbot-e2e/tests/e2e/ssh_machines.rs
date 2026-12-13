@@ -404,3 +404,92 @@ async fn tailscale_reuses_serve_that_already_reaches_minarbot() -> Result<()> {
     ensure!(serve_config(&root)? == before, "Serve was removed");
     Ok(())
 }
+
+#[tokio::test]
+async fn machine_pairing_enables_https_without_issuing_a_browser_code() -> Result<()> {
+    let root = TestRoot::new()?;
+    let app = tailscale_with(&root, "{}").await?;
+    let result = app
+        .post_expect(TAILSCALE, json!({"enabled":true, "browserCode":false}), 200)
+        .await?;
+    ensure!(
+        result["origin"] == TAILNET && result["pairing"].is_null(),
+        "unexpected browser pairing"
+    );
+    ensure!(
+        app.get("/api/environment").await?["origin"] == TAILNET,
+        "missing return address"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tailscale_permission_error_explains_which_address_to_enable_and_can_retry() -> Result<()> {
+    let root = TestRoot::new()?;
+    let app = tailscale_with(&root, r#"{"TCP":{"443":{"HTTPS":true}}}"#).await?;
+    fs::write(root.path().join("deny-serve"), "")?;
+    let body = json!({"enabled":true,"browserCode":false});
+    let failed = app.post_expect(TAILSCALE, body.clone(), 409).await?;
+    let port = app.origin().rsplit(':').next().ok_or("no port")?;
+    let command = format!("sudo tailscale serve --bg --https={port} {}", app.origin());
+    ensure!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(&command)),
+        "missing recovery command: {failed}"
+    );
+    ensure!(
+        app.get(TAILSCALE).await?["enabled"] == false,
+        "enabled after denial"
+    );
+    fs::remove_file(root.path().join("deny-serve"))?;
+    let result = app.post_expect(TAILSCALE, body, 200).await?;
+    ensure!(
+        result["origin"] == format!("{TAILNET}:{port}") && result["pairing"].is_null(),
+        "retry did not enable HTTPS"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn nightly_installs_and_rolls_back_the_nightly_service() -> Result<()> {
+    let root = TestRoot::new()?;
+    let bin = root.dir("bin")?;
+    fakes::install(Fake::Ssh, &bin, "ssh")?;
+    fs::write(root.path().join("host-key"), b"fixture SSH host key")?;
+    fs::write(root.path().join("install-status"), "34")?;
+    let app = root
+        .start(
+            ServerConfig::new()
+                .path_prefix(bin)
+                .option("channel", "nightly")
+                .env("MINARBOT_FAKE_SSH", root.path().to_string_lossy()),
+        )
+        .await?;
+    let result = add(&app, None).await?;
+    ensure!(
+        result["status"] == "failed" && events(root.path())? == ["install", "rollback"],
+        "Nightly installation: {result}"
+    );
+    let log = fakes::read_log(root.path().join("ssh.jsonl"))?;
+    let commands: Vec<_> = log
+        .iter()
+        .filter_map(|event| event["argv"].as_array()?.last()?.as_str())
+        .collect();
+    ensure!(
+        commands
+            .iter()
+            .any(|command| command.contains("--ssh-install")
+                && command.contains("--channel nightly")
+                && command.contains("--port 4318")),
+        "wrong Nightly installation"
+    );
+    ensure!(
+        commands
+            .iter()
+            .any(|command| command.contains("--ssh-rollback")
+                && command.contains("--channel nightly")),
+        "wrong Nightly rollback"
+    );
+    Ok(())
+}

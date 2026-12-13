@@ -23,23 +23,23 @@ pub(super) fn device_switcher(
     route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
     add_machine_href: impl Fn() -> String + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let on_board_route = move || {
-        let path = route_path();
-        path == "/agents" || (path.starts_with("/machines/") && path.ends_with("/agents"))
-    };
     let select_device = move |next: DeviceFilter| {
+        let path = route_path();
+        let current = machine_from_path(&path);
+        // Never leave the composer pointing at a different machine from
+        // the one the owner just selected.
         let nav_target = match &next {
-            DeviceFilter::Remote(id) if on_board_route() => Some(format!("/machines/{id}/agents")),
-            DeviceFilter::All | DeviceFilter::ThisDevice if on_board_route() => {
+            DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
+                Some(format!("/machines/{id}/agents"))
+            }
+            DeviceFilter::All | DeviceFilter::ThisDevice if current.is_some() => {
                 Some("/agents".to_owned())
             }
             _ => None,
         };
         selected_device.set(next);
         if let Some(target) = nav_target {
-            if route_path() != target {
-                crate::router::open(&target);
-            }
+            crate::router::open(&target);
         }
     };
     view! {
@@ -216,7 +216,7 @@ pub(super) fn workspace_folded_meta(
     }
 }
 
-/// Pinned built-in Master Agent (`Vulp`) shown above Projects in the sidebar.
+/// Pin the selected machine's Chief of Staff above Projects.
 pub(super) fn vulp_nav_item(
     selected_device: RwSignal<DeviceFilter>,
     directory: RwSignal<Option<Result<Directory, String>>>,
@@ -226,21 +226,33 @@ pub(super) fn vulp_nav_item(
     route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
     on_navigate: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
+    let remote = expect_context::<remote_guide::RemoteGuide>();
     move || {
-        if matches!(selected_device.get(), DeviceFilter::Remote(_)) {
-            return None;
-        }
-        let guide = directory.with(|res| {
-            res.as_ref()
-                .and_then(|res| res.as_ref().ok())
-                .and_then(|dir| dir.guide.clone())
-        })?;
+        let (machine, guide) = match selected_device.get() {
+            // Reserve the row while fetching the profile so New project
+            // cannot move under the pointer when the Chief of Staff arrives.
+            DeviceFilter::Remote(id) if remote.loading(&id) => {
+                return Some(
+                    view! {
+                        <div class="sidebar__vulp" aria-hidden="true">
+                            <div class="sidebar__vulp-row"></div>
+                        </div>
+                    }
+                    .into_any(),
+                );
+            }
+            DeviceFilter::Remote(id) => (Some(id.clone()), remote.on(&id)?),
+            _ => (
+                None,
+                directory.with(|res| res.as_ref()?.as_ref().ok()?.guide.clone())?,
+            ),
+        };
         if guide.hidden {
             return None;
         }
         let id = guide.id.clone();
         let id_selected = id.clone();
-        let href = crate::workspace_route::agent_path(&id, Some(&guide.name));
+        let href = crate::machine_scope::agent_on(machine.as_deref(), &id, &guide.name);
         let name = guide.name.clone();
         let role = if guide.role.trim().is_empty() {
             "Chief of Staff".to_owned()
@@ -248,14 +260,31 @@ pub(super) fn vulp_nav_item(
             guide.role.clone()
         };
         let avatar_view = if guide.avatar_revision > 0 {
-            let src = format!("/api/agents/{id}/avatar/image?v={}", guide.avatar_revision);
+            let src = crate::machine_scope::api_on(
+                machine.as_deref(),
+                &format!("/api/agents/{id}/avatar/image?v={}", guide.avatar_revision),
+            );
             view! { <img class="sidebar__vulp-img" src=src alt="" /> }.into_any()
         } else {
             crate::mascot::face(&name)
         };
-        let is_selected =
-            Signal::derive(move || crate::workspace_route::is_vulp_path(&route_path()));
+        let local = machine.is_none();
+        let selected_path = href.clone();
+        let is_selected = Signal::derive(move || {
+            let path = route_path();
+            if local {
+                crate::workspace_route::is_vulp_path(&path)
+            } else {
+                path == selected_path
+                    || path
+                        .strip_prefix(&selected_path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }
+        });
         let status_dot = move || {
+            if !local {
+                return None;
+            }
             let sum = summaries.get();
             let row = sum.iter().find(|s| s.agent == id_selected);
             let running = row.is_some_and(|s| matches!(s.status.as_str(), "running" | "queued"));
@@ -271,14 +300,16 @@ pub(super) fn vulp_nav_item(
                 None
             }
         };
-        let actions = crate::agent_profile::row_actions(
-            lifecycle,
-            id,
-            name.clone(),
-            guide.hidden,
-            guide.visibility_revision,
-            true,
-        );
+        let actions = local.then(|| {
+            crate::agent_profile::row_actions(
+                lifecycle,
+                id,
+                name.clone(),
+                guide.hidden,
+                guide.visibility_revision,
+                true,
+            )
+        });
         Some(view! {
             <div class="sidebar__vulp">
                 <div class="sidebar__vulp-row" class:is-selected=is_selected>
@@ -299,7 +330,7 @@ pub(super) fn vulp_nav_item(
                     {actions}
                 </div>
             </div>
-        })
+        }.into_any())
     }
 }
 
@@ -596,10 +627,18 @@ pub(super) fn project_rows(
                 .into_any();
             }
             if !machine.agent_access {
+                let machine_id = machine_id.clone();
+                let router = crate::router::get();
+                let href = move || {
+                    let from = router
+                        .and_then(crate::router::Router::page)
+                        .unwrap_or_else(crate::router::current);
+                    crate::machine_scope::access_settings_from(&machine_id, &from)
+                };
                 return view! {
-                    <p class="machine-group__note" role="status">
-                        {format!("Turn on agent access in Settings > Machines on {} to open its projects and rooms.", machine.name)}
-                    </p>
+                    <a class="machine-group__note machine-group__access" href=href>
+                        {format!("View access on {}", machine.name)}
+                    </a>
                 }
                 .into_any();
             }

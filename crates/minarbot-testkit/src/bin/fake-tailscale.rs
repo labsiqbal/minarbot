@@ -23,6 +23,9 @@ fn main() -> Result<()> {
             }
         ),
         ["serve", "--bg", https, target] => {
+            if root.join("deny-serve").exists() {
+                return Err("Access denied: serve config denied".into());
+            }
             let port = port(https)?;
             let mut serve = read(&config)?;
             serve["TCP"][port] = json!({"HTTPS": true});

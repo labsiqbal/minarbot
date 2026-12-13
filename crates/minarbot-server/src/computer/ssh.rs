@@ -611,8 +611,9 @@ pub(crate) async fn install(
     let id = uuid::Uuid::new_v4().to_string();
     let port = input.port;
     let local = format!("http://127.0.0.1:{port}");
-    let install_command = format!("sh -s -- --no-open --ssh-install {id} --port {port}");
-    let rollback_command = format!("sh -s -- --ssh-rollback {id}");
+    let installer = format!("sh -s -- --channel {}", state.config.channel.as_str());
+    let install_command = format!("{installer} --no-open --ssh-install {id} --port {port}");
+    let rollback_command = format!("{installer} --ssh-rollback {id}");
     progress("Installing signed release");
     let result = run(
         &pin,
@@ -650,7 +651,7 @@ pub(crate) async fn install(
         let paired = run(&pin, address, &command, body.as_bytes(), Duration::from_secs(55)).await?;
         if !paired.status.success() { return Err(error(502, "SSH pairing failed.")); }
         let machine = machines::ssh_paired(state, text(&peer, "id"))?;
-        let finish = run(&pin, address, &format!("sh -s -- --ssh-finish {id}"), INSTALLER, TIMEOUT).await;
+        let finish = run(&pin, address, &format!("{installer} --ssh-finish {id}"), INSTALLER, TIMEOUT).await;
         let warning = (!finish.is_ok_and(|finish| finish.status.success())).then_some("Machine paired. SSH could not confirm install cleanup.");
         Ok(json!({"status":"done","machine":machine,"warning":warning}))
     }.await;
@@ -761,7 +762,7 @@ pub(super) async fn handle(state: &AppState, request: Request) -> Result<Respons
             .machines
             .as_ref()
             .and_then(|m| m.test_ssh_port)
-            .unwrap_or(4317);
+            .unwrap_or_else(|| state.config.channel.default_port());
         let result = install(
             &state,
             Install {

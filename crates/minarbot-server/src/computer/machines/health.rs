@@ -91,6 +91,34 @@ pub(super) async fn check_machine(
     }
     Ok(())
 }
+fn paired(s: &AppState) -> Result<Vec<Value>> {
+    with_db(s, |db| {
+        rows(db, "SELECT * FROM paired_machines WHERE state='paired'", [])
+    })
+}
+
+/// A peer gets a hint to refresh its own roster. No agent data or grants
+/// travel in the hint. The regular health check covers missed notifications.
+pub(crate) fn roster_changed(s: &AppState, source: Option<&str>) {
+    s.events.machines_changed();
+    let state = s.clone();
+    let source = source.map(str::to_owned);
+    tokio::spawn(async move {
+        let Ok(peers) = paired(&state) else {
+            return;
+        };
+        let others = peers
+            .into_iter()
+            .filter(|peer| source.as_deref() != Some(text(peer, "local_token_id")));
+        let s = &state;
+        stream::iter(others)
+            .for_each_concurrent(8, |peer| async move {
+                let _ = super::access::notify_change(s, &peer).await;
+            })
+            .await;
+    });
+}
+
 pub async fn health(s: &AppState) -> Result<()> {
     let now = now(s).await?;
     let abandoned = tx(s, |db| {
@@ -129,9 +157,7 @@ pub async fn health(s: &AppState) -> Result<()> {
     for r in revoked {
         let _ = revoke(s, text(&r, "token_id")).await;
     }
-    let peers = with_db(s, |db| {
-        rows(db, "SELECT * FROM paired_machines WHERE state='paired'", [])
-    })?;
+    let peers = paired(s)?;
     let client = peer_client()?;
     stream::iter(peers)
         .map(|peer| {

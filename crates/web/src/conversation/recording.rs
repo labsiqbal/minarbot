@@ -268,6 +268,7 @@ pub(super) fn recording_control(
     input: NodeRef<leptos::html::Textarea>,
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
+    let setup = NodeRef::<leptos::html::Dialog>::new();
     let session = StoredValue::new_local(None::<Rc<Session>>);
     let transcription = StoredValue::new_local(None::<web_sys::AbortController>);
     let generation = StoredValue::new(0u64);
@@ -332,6 +333,7 @@ pub(super) fn recording_control(
         }
         let settings = config.get_untracked();
         if !settings.ready {
+            controls::dialog_open(setup);
             return;
         }
         generation.update_value(|value| *value += 1);
@@ -377,9 +379,24 @@ pub(super) fn recording_control(
     view! {
         <span class="voice-input">
             <button type="button" class="k-icon-btn voice-action voice-action--dictate" aria-label="Dictate message"
-                hidden=move || !config.get().ready || recording.get() != "idle"
+                hidden=move || recording.get() != "idle"
+                aria-haspopup=move || (!config.get().ready).then_some("dialog")
                 disabled=move || chat.locked() || uploading.get()
                 on:click=move |_| begin()>{voice::icon(icons.mic, "Dictate message")}</button>
+            <dialog node_ref=setup class="k-dialog k-dialog--sm workspace-dialog" aria-label="Set up dictation">
+                <div class="k-dialog__head"><h2 class="k-dialog__title">"Set up dictation"</h2></div>
+                <div class="k-dialog__body">
+                    <span>"Choose a transcription provider in Voice settings and save your changes."</span>
+                    <span>"Dictation adds text to your draft. You can edit it before sending."</span>
+                </div>
+                <div class="k-dialog__foot">
+                    <button type="button" class="k-btn k-btn--md k-btn--secondary" autofocus on:click=move |_| {
+                        if let Some(dialog) = setup.get_untracked() { dialog.close(); }
+                    }>"Cancel"</button>
+                    <a class="k-btn k-btn--md k-btn--primary" href=crate::settings::section_url("/settings/voice", &crate::router::current())
+                        on:click=move |_| { if let Some(dialog) = setup.get_untracked() { dialog.close(); } }>"Open Voice settings"</a>
+                </div>
+            </dialog>
             <span class="voice-input__pill" role="group" aria-label="Audio recording" hidden=move || recording.get() == "idle" || recording.get().starts_with("live-")>
                 <span class="voice-input__dot" aria-hidden="true" hidden=move || recording.get() != "recording"></span>
                 <span class="voice-input__timer" role="timer" aria-label="Recording duration">

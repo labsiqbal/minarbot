@@ -33,6 +33,13 @@ fn surface_model(model: &ScriptedModel, results: Arc<Mutex<Vec<Value>>>) {
                     {"id": "root", "component": "Card", "child": "note"},
                     {"id": "note", "component": "Text", "text": "Three nights booked."}
                 ])),
+                Some("password") => {
+                    let mut surface = trip_form();
+                    let field = &mut surface["messages"][0]["createSurface"]["components"][2];
+                    field["label"] = json!("Password");
+                    field["variant"] = json!("obscured");
+                    surface
+                }
                 Some("invalid") => messages(json!([{"id": "root", "component": "Marquee"}])),
                 _ => trip_form(),
             };
@@ -102,6 +109,21 @@ async fn surfaces_render_wait_for_a_button_and_return_the_action() -> Result<()>
             .is_some_and(|error| error.contains("not in the basic catalog")),
         "invalid surface: {:?}",
         last(&results)?
+    );
+
+    // Obscured fields in ordinary forms still send values to the model.
+    // Refuse the entire surface before it can accept any input.
+    let id = new_id();
+    app.post(&turns, json!({"id":id,"text":"show password"}))
+        .await?;
+    let blocked = app.wait_status(&turns, &id, "done").await?;
+    ensure!(
+        blocked["componentReplies"].is_null()
+            && blocked["harnessApprovals"] == json!([])
+            && last(&results)?["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("request_secret")),
+        "An ordinary surface was allowed to ask for a password"
     );
 
     // A form waits for its button and returns the bound values.

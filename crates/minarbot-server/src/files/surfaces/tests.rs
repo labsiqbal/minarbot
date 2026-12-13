@@ -95,6 +95,9 @@ fn invalid_surfaces_say_what_to_fix() {
     let mut extra = form();
     extra[1]["color"] = json!("red");
     assert!(refused(create(extra)).contains("check 'color'"));
+    let mut password = form();
+    password[2]["variant"] = json!("obscured");
+    assert!(refused(create(password)).contains("request_secret"));
     let mut heading = form();
     heading[1]["variant"] = json!("h6");
     assert!(refused(create(heading)).contains("check 'variant'"));

@@ -301,7 +301,7 @@ fn decorate(
     turn["approvals"] = json!(approvals);
     let mut harness = rows(db,"harness_approvals","SELECT id,kind,description,command,prefix,input,state,decision,revision FROM harness_approvals WHERE turn=? ORDER BY rowid",[&id])?;
     for approval in &mut harness {
-        approval["input"] = if approval["kind"] == "form" || approval["kind"] == "surface" {
+        approval["input"] = if matches!(string(approval, "kind"), "form" | "surface" | "secret") {
             match components
                 .iter()
                 .position(|row| row["id"] == approval["id"])

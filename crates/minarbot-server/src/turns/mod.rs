@@ -57,7 +57,10 @@ use crate::data::{
 };
 type Result<T> = std::result::Result<T, Failure>;
 
+use crate::computer::vault::requests::Inputs;
+
 struct Active {
+    inputs: Inputs,
     cancel: watch::Sender<bool>,
     started: watch::Sender<bool>,
 }
@@ -67,6 +70,7 @@ pub struct Runtime {
     pub(crate) media: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) swarm: crate::swarm::Runtime,
     pub dev_servers: dev_server::DevServers,
+    pub(crate) panel_browsers: crate::computer::panel_browser::Browsers,
     wake: Arc<Notify>,
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
@@ -79,6 +83,7 @@ impl Runtime {
             media: Default::default(),
             swarm: crate::swarm::Runtime::new(),
             dev_servers: Default::default(),
+            panel_browsers: Default::default(),
             wake: Default::default(),
             requested_pass: Default::default(),
             scheduled: Default::default(),
@@ -92,6 +97,15 @@ impl Runtime {
                 cancel.cancel.send_replace(true);
             }
         }
+    }
+    pub(crate) fn private_inputs(&self, turn: &str) -> Result<Inputs> {
+        self.active
+            .lock()
+            .map_err(|_| Failure::storage())?
+            .get(turn)
+            .filter(|active| !*active.cancel.borrow())
+            .map(|active| active.inputs.clone())
+            .ok_or_else(|| error(409, "The task has stopped."))
     }
     fn running(&self, turn: &str) -> Result<Option<watch::Receiver<bool>>> {
         let active = self.active.lock().map_err(|_| Failure::storage())?;
@@ -171,6 +185,7 @@ pub fn stop(state: &AppState) -> Result<()> {
     }
     state.turns.swarm.stop_all();
     state.turns.dev_servers.stop_all();
+    state.turns.panel_browsers.stop_all();
     if let Ok(active) = state.turns.active.lock() {
         for cancel in active.values() {
             cancel.cancel.send_replace(true);
@@ -220,6 +235,7 @@ pub fn start(state: AppState) -> Result<tokio::task::JoinHandle<()>> {
 fn maintain(state: &AppState) -> Result<()> {
     if pending(state) {
         state.turns.dev_servers.stop_all();
+        state.turns.panel_browsers.stop_all();
         return Ok(());
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -248,6 +264,7 @@ fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
     maintain(state)?;
     if pending(state) {
         state.turns.dev_servers.stop_all();
+        state.turns.panel_browsers.stop_all();
         return Ok(());
     }
     let roots = room::settlements(reader)?;
@@ -367,7 +384,14 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
 fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: String) {
     let (cancel, mut receiver) = watch::channel(false);
     let (started, _) = watch::channel(false);
-    active.insert(id.clone(), Active { cancel, started });
+    active.insert(
+        id.clone(),
+        Active {
+            cancel,
+            started,
+            inputs: Inputs::default(),
+        },
+    );
     let task_state = state.clone();
     tokio::spawn(async move {
         let result = tokio::select! { result=execution::run(&task_state,&id) => result, _=receiver.changed()=>Err(error(409,"Turn stopped.")) };

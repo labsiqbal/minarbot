@@ -107,7 +107,7 @@ struct PairedMachine {
 /// machine that has not granted agent access, the messaging view.
 pub(super) enum Loaded {
     Conversation(Box<ConversationConfig>),
-    Messaging(String, String),
+    Messaging(String, String, String),
 }
 
 pub(super) async fn load(
@@ -115,6 +115,13 @@ pub(super) async fn load(
     directory_cache: RwSignal<Option<(f64, Vec<Agent>)>>,
     thread_cache: ThreadCache,
 ) -> Result<Loaded, ApiError> {
+    // Resolve the installation before reading any saved conversation state.
+    let environment: Value = get("/api/environment").await?;
+    let installation = environment["id"]
+        .as_str()
+        .filter(|id| protocol::id(id))
+        .ok_or_else(|| load_error("Could not identify this Minarbot installation."))?
+        .to_owned();
     let machine = match &route {
         Route::Agent(machine, ..) | Route::Channel(machine, _) => machine.clone(),
         Route::Default => None,
@@ -127,9 +134,12 @@ pub(super) async fn load(
             .any(|item| item.id == *machine_id && item.agent_access);
         if !has_access {
             return match &route {
-                Route::Agent(_, agent, _) => {
-                    Ok(Loaded::Messaging(machine_id.clone(), agent.clone()))
+                Route::Agent(_, agent, None) if agent != crate::workspace_route::VULP_AGENT_ID => {
+                    Ok(Loaded::Messaging(machine_id.clone(), agent.clone(), installation))
                 }
+                Route::Agent(..) => Err(load_error(
+                    "The paired machine needs to grant Agent access to open this chat.",
+                )),
                 Route::Channel(_, _) => Err(load_error(
                     "Turn on agent access in Settings > Machines on the paired machine to open its project rooms.",
                 )),
@@ -180,6 +190,7 @@ pub(super) async fn load(
                 .ok_or_else(|| load_error("Set up an agent before opening chat."))?;
             let id = agent.id.clone();
             ConversationConfig {
+                installation: installation.clone(),
                 base: format!("/api/agents/{id}"),
                 machine: None,
                 scope: id,
@@ -220,6 +231,7 @@ pub(super) async fn load(
                 None
             };
             ConversationConfig {
+                installation: installation.clone(),
                 scope: format!(
                     "{prefix}{}",
                     thread
@@ -279,6 +291,7 @@ pub(super) async fn load(
                 .cloned()
                 .collect();
             ConversationConfig {
+                installation: installation.clone(),
                 base: on(&format!("/api/channels/{id}")),
                 machine: machine.clone(),
                 scope: format!("{prefix}channel:{id}"),

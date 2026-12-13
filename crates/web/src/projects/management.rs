@@ -62,7 +62,8 @@ impl Commands {
                         "position",
                     ],
                 )
-            }),
+            })
+            .editable_on_rejection(),
             confirmation: Confirm::new(None),
             version: RwSignal::new(0),
             create: RwSignal::new(false),
@@ -133,7 +134,7 @@ impl Commands {
                 crate::router::open(&page_on(scope, "/agents"));
             }
             if let Some(done) = done {
-                done.run(result);
+                done.try_run(result);
             }
         });
     }
@@ -558,7 +559,10 @@ fn create_project(
             <form id="new-project" class="k-stack" on:submit=move |event: web_sys::SubmitEvent| {
                 event.prevent_default();
                 if locked() { return; }
-                let members = members.get_untracked();
+                let mut members = members.get_untracked();
+                if folders.with_untracked(Vec::is_empty) {
+                    members.iter_mut().for_each(|member| member.write = false);
+                }
                 let write = members.iter().any(|member| member.write);
                 let folders = folders.with_untracked(|folders| folders.iter().map(|folder| {
                     if folder.mode.with_untracked(|mode| mode == "new") { json!({"mode":"new"}) }
@@ -568,9 +572,8 @@ fn create_project(
                 let command = Command::new(endpoint, json!({"name":name.get_untracked(), "description":description.get_untracked(),
                     "folders":folders, "members":members, "confirmWrite":write}));
                 if write {
-                    confirm(commands.confirmation, "Grant project write access?",
-                        "Selected agents can create, change, and delete files in these folders while working in this project. Archiving the project keeps folder contents.",
-                        "Grant write access", false, UiAction::new(move |()| commands.execute(command.clone(), None)));
+                    super::confirm_write(commands.confirmation,
+                        UiAction::new(move |()| commands.execute(command.clone(), None)));
                 } else { commands.execute(command, None); }
             }>
                 <Field label="Project name" name="new-project-name">
@@ -634,7 +637,7 @@ fn create_project(
                                 let id = StoredValue::new(member.agent);
                                 let agent = available_agents.get().into_iter().find(|agent| id.with_value(|id| id == &agent.id));
                                 let name = agent.as_ref().map_or_else(|| "Agent".into(), |agent| agent.name.clone());
-                                let initial = Signal::stored(if member.write { "write".to_owned() } else { "read".to_owned() });
+                                let initial = Signal::derive(move || if member.write && !folders.with(Vec::is_empty) { "write" } else { "read" });
                                 let scope = machine.get_value();
                                 view! { <div class="k-row">
                                     <div class="k-row__main">
@@ -661,14 +664,10 @@ fn create_project(
                         <Show when=move || needed.with(|rows| rows.len() > 1)>
                             <Select name="add-project-member" label="Add project member" value=Signal::stored(String::new()) options=needed disabled=locked
                                 change=Callback::new(move |agent: String| {
-                                    if !agent.is_empty() { members.update(|rows| rows.push(super::Member {agent, write:true})); }
+                                    if !agent.is_empty() { members.update(|rows| rows.push(super::Member {agent, write:!folders.with_untracked(Vec::is_empty)})); }
                                 }) />
                         </Show>
-                        <p class="k-field__hint">{move || if folders.with(Vec::is_empty) {
-                            "Add a project folder above to enable Read only / Can edit file permissions. Without a folder, access settings have no effect yet."
-                        } else {
-                            "Read only: inspect project files without editing (ideal for QA & review). Can edit: create, change, and delete project files."
-                        }}</p>
+                        <p class="k-field__hint">{move || super::folder_access_hint(folders.with(Vec::is_empty))}</p>
                     </div>
                 </Section>
                 {commands.recovery()}

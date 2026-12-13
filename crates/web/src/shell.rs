@@ -12,7 +12,11 @@ use wasm_bindgen::JsCast;
 #[cfg(feature = "workspace")]
 pub(crate) mod agents_board;
 mod attention;
+#[cfg(feature = "workspace")]
+mod minarbots;
 mod phone;
+mod remote_guide;
+mod remote_projects;
 mod sidebar_rows;
 mod switcher;
 mod workspace;
@@ -23,6 +27,14 @@ pub(crate) use phone::phone_tabs;
 pub(crate) use workspace::WorkspaceShell;
 
 pub(crate) type RemoteProjectsMap = BTreeMap<String, Result<Projects, String>>;
+
+/// Settings covers the workspace but leaves the underlying page mounted.
+pub(crate) fn workspace_visible() -> Memo<bool> {
+    let router = crate::router::get();
+    Memo::new(move |_| {
+        !router.is_some_and(|r| matches!(r.kind(), Some(crate::router::RouteKind::Settings(_))))
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DeviceFilter {
@@ -61,7 +73,7 @@ pub(crate) struct Directory {
     pub default_model: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(crate) struct Agent {
     pub id: String,
     pub name: String,
@@ -113,6 +125,7 @@ pub(crate) struct Machines {
 pub(crate) struct Machine {
     pub id: String,
     pub name: String,
+    pub origin: Option<String>,
     pub status: String,
     #[serde(default, rename = "agentCount")]
     pub agent_count: Option<usize>,
@@ -122,6 +135,8 @@ pub(crate) struct Machine {
     /// Whether that machine lets this one use its agents fully.
     #[serde(default, rename = "agentAccess")]
     pub agent_access: bool,
+    #[serde(default, rename = "sameOwner")]
+    pub same_owner: bool,
 }
 
 #[derive(Clone, Copy)]

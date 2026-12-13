@@ -6,6 +6,15 @@ pub(super) fn default_model_options() -> Value {
     json!({ "permissionMode": "bypass" })
 }
 
+pub(super) fn reset_provider_options(opts: &mut Value) {
+    // Minarbot applies this permission to the agent across providers.
+    let mode = opts
+        .get("permissionMode")
+        .or_else(|| opts.get("permission_mode"));
+    *opts = json!({ "permissionMode": mode });
+    ensure_default_permission_mode(opts);
+}
+
 pub(super) fn effective_ui_permission_mode(opts: &Value) -> &'static str {
     match opts.get("permissionMode").and_then(Value::as_str) {
         Some("ask" | "default" | "supervised") => "ask",
@@ -83,12 +92,12 @@ pub(super) fn bypass_option_label(is_antigravity: bool) -> &'static str {
 pub(super) fn permission_mode_hint(mode: &str) -> &'static str {
     match mode {
         "auto_edits" => {
-            "Approves workspace file edits automatically; asks before sensitive commands or network tools."
+            "Approves workspace edits automatically and asks before sensitive commands or network access."
         }
         "ask" => {
             "Shows an approval prompt in chat before sensitive commands, network access, or external tools."
         }
-        _ => "Runs workspace tools and sandboxed commands without approval popups.",
+        _ => "The agent can run commands and may change files outside its workspace without asking you.",
     }
 }
 
@@ -280,6 +289,36 @@ mod tests {
             auth: None,
             status: "ready".into(),
         }
+    }
+
+    #[test]
+    fn changing_provider_keeps_only_the_agents_permission() -> Result<(), String> {
+        for mode in [
+            "ask",
+            "auto_edits",
+            "bypass",
+            "supervised",
+            "accept-edits",
+            "turbo",
+        ] {
+            let mut opts =
+                json!({"permissionMode": mode, "reasoningEffort": "high", "fastMode": true});
+            reset_provider_options(&mut opts);
+            if opts != json!({"permissionMode": mode}) {
+                return Err(format!("provider change with {mode} left {opts}"));
+            }
+        }
+        let mut legacy = json!({"permission_mode": "ask"});
+        reset_provider_options(&mut legacy);
+        if legacy != json!({"permissionMode": "ask"}) {
+            return Err(format!("lost legacy permission: {legacy}"));
+        }
+        let mut unset = json!({"reasoningEffort": "medium"});
+        reset_provider_options(&mut unset);
+        if unset != default_model_options() {
+            return Err(format!("unexpected default: {unset}"));
+        }
+        Ok(())
     }
 
     #[test]

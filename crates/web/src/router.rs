@@ -270,8 +270,14 @@ impl Router {
                 .checked_sub(1)
                 .and_then(|index| entries.get(index).cloned().flatten())
         });
-        if previous.is_some_and(|url| path(&url) == path(parent) || path(&url) == "/")
-            && self.can_go_back()
+        if previous.is_some_and(|url| {
+            if path(parent) == "/settings" {
+                // The query identifies the machine and the page under Settings.
+                url == parent
+            } else {
+                path(&url) == path(parent) || path(&url) == "/"
+            }
+        }) && self.can_go_back()
             && window()
                 .history()
                 .and_then(|history| history.back())

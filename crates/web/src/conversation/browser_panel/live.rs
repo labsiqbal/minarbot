@@ -9,6 +9,8 @@ use std::{
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{KeyboardEvent, MessageEvent, MouseEvent, WebSocket, WheelEvent};
 
+type ResizeTimer = Rc<RefCell<Option<(i32, Closure<dyn FnMut()>)>>>;
+
 const LIVE_W: f64 = 1280.0;
 const LIVE_H: f64 = 800.0;
 const MIN_STAGE_PX: f64 = 100.0;
@@ -25,14 +27,14 @@ fn measure_stage(stage_ref: NodeRef<leptos::html::Div>) -> Option<(u32, u32)> {
     Some(((w as u32).clamp(320, 2560), (h as u32).clamp(240, 1600)))
 }
 
-fn key_modifiers(alt: bool, ctrl: bool, meta: bool, shift: bool) -> i64 {
+pub(super) fn key_modifiers(alt: bool, ctrl: bool, meta: bool, shift: bool) -> i64 {
     (if alt { 1 } else { 0 })
         | (if ctrl { 2 } else { 0 })
         | (if meta { 4 } else { 0 })
         | (if shift { 8 } else { 0 })
 }
 
-fn virtual_key_code(key: &str) -> i64 {
+pub(super) fn virtual_key_code(key: &str) -> i64 {
     match key {
         "Backspace" => 8,
         "Tab" => 9,
@@ -439,7 +441,7 @@ pub(super) fn viewport(
         let Some(el) = stage_ref.get() else {
             return;
         };
-        let timer: Rc<RefCell<Option<(i32, Closure<dyn FnMut()>)>>> = Rc::new(RefCell::new(None));
+        let timer: ResizeTimer = Rc::new(RefCell::new(None));
         let timer_for_cb = Rc::clone(&timer);
         let on_resize = Closure::<dyn FnMut()>::new(move || {
             if let Some((id, _)) = timer_for_cb.borrow_mut().take() {

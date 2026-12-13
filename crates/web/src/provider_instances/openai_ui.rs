@@ -113,6 +113,7 @@ pub(super) fn test_action(
     error: RwSignal<String>,
     saved: RwSignal<String>,
 ) -> UiAction {
+    let path = crate::settings::endpoint(PATH);
     UiAction::new(move |()| {
         if busy.get_untracked() {
             return;
@@ -121,12 +122,15 @@ pub(super) fn test_action(
         error.set(String::new());
         let id = provider_id.clone();
         spawn_local(async move {
-            match api::command::<TestResult>(
-                &format!("{PATH}/{id}/test"),
+            let result = api::command::<TestResult>(
+                &format!("{}/{id}/test", path.get_value()),
                 json!({"instanceId": id}),
             )
-            .await
-            {
+            .await;
+            if busy.is_disposed() {
+                return;
+            }
+            match result {
                 Ok(res) => {
                     let sample = res
                         .sample_model
@@ -217,7 +221,8 @@ pub(super) fn EndpointSection(
 
 #[component]
 pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl IntoView {
-    let bg = query::<BackgroundSettings>(|| format!("{PATH}/background"));
+    let path = crate::settings::endpoint(PATH);
+    let bg = query::<BackgroundSettings>(move || format!("{}/background", path.get_value()));
     let enabled = RwSignal::new(false);
     let instance_id = RwSignal::new(String::new());
     let model = RwSignal::new(String::new());
@@ -238,7 +243,7 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         if id.is_empty() {
             String::new()
         } else {
-            format!("{PATH}/{}/models", encode(&id))
+            format!("{}/{}/models", path.get_value(), encode(&id))
         }
     });
 
@@ -259,7 +264,15 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
-            match api::command::<BackgroundSettings>(&format!("{PATH}/background"), body).await {
+            let result = api::command::<BackgroundSettings>(
+                &format!("{}/background", path.get_value()),
+                body,
+            )
+            .await;
+            if busy.is_disposed() {
+                return;
+            }
+            match result {
                 Ok(saved) => {
                     bg.data.set(Some(saved));
                     notice.set("Saved background model".into());
@@ -281,16 +294,19 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         })
     });
 
+    let local = !crate::settings::remote();
     view! {
-        <Section title="Background model" actions=Box::new(|| view! {
-            <a class="k-btn k-btn--sm k-btn--secondary" href="/settings/decisions">"Decision model settings"</a>
+        <Section title="Background model" actions=Box::new(move || view! {
+            {local.then(|| view! {
+                <a class="k-btn k-btn--sm k-btn--secondary" href=crate::settings::section_url("/settings/decisions", &crate::router::settings_return(&crate::router::current()))>"Decision model settings"</a>
+            })}
         }.into_any())>
             <div class="k-card">
                 <div class="k-row provider-bg-row">
                     <div class="k-row__main">
                         <span class="k-row__text">
                             <span class="k-row__title">"Use a dedicated background model"</span>
-                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota. For sub-second yes/no and routing checks, see Decision model."</span>
+                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota. "{local.then_some("For quick routing checks, see Decision model.")}</span>
                         </span>
                     </div>
                     <span class="k-row__trailing">

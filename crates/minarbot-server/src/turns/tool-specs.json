@@ -1175,6 +1175,11 @@
             "minLength": 1,
             "maxLength": 16000
           },
+          "secretRef": {
+            "type": "string",
+            "pattern": "^once:[a-f0-9-]{36}$",
+            "description": "Only the one-use reference supplied by request_secret for this exact command. Leave cwd empty. Output is withheld."
+          },
           "check": {
             "type": "boolean"
           },

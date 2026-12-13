@@ -83,6 +83,7 @@ impl Item {
 pub(super) struct Data {
     pub directory: RwSignal<Option<Result<Directory, String>>>,
     pub machines: RwSignal<Option<Result<Machines, String>>>,
+    pub remote_guide: super::remote_guide::RemoteGuide,
     pub projects: RwSignal<Option<Result<Projects, String>>>,
     pub remote_projects: RwSignal<RemoteProjectsMap>,
     pub base_path: Signal<String>,
@@ -182,6 +183,26 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
                 icons.message.clone(),
                 format!("/machines/{}/agents", machine.id),
             ));
+            if let Some(guide) = data.remote_guide.on(&machine.id) {
+                let scope = Some(machine.id.as_str());
+                let mut item = Item::link(
+                    &guide.name,
+                    "Agents",
+                    &machine.name,
+                    String::new(),
+                    crate::machine_scope::agent_on(scope, &guide.id, &guide.name),
+                );
+                item.avatar = Some((guide.avatar_revision > 0).then(|| {
+                    crate::machine_scope::api_on(
+                        scope,
+                        &format!(
+                            "/api/agents/{}/avatar/image?v={}",
+                            guide.id, guide.avatar_revision
+                        ),
+                    )
+                }));
+                items.push(item);
+            }
             for agent in machine.agents.iter().filter(|agent| valid_id(&agent.id)) {
                 let mut item = Item::link(
                     &agent.name,

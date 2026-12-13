@@ -5,8 +5,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::copy_bidirectional,
-    net::{TcpStream, UnixListener},
+    io::{copy_bidirectional, AsyncRead, AsyncWrite},
+    net::{TcpListener, TcpStream, UnixListener},
     sync::{watch, Semaphore},
 };
 
@@ -67,29 +67,64 @@ fn denied_host(host: &str) -> bool {
         || h == "ts.net"
         || h.ends_with(".ts.net")
 }
-async fn target(host: &str, port: u16, fixture: Option<&TestTarget>) -> Option<SocketAddr> {
-    if let Some(t) = fixture {
+/// Which loopback ports a browser may reach besides the public web: an agent's
+/// own dev servers in the Browser panel, none in Computer.
+pub type Loopback = Arc<dyn Fn(u16) -> bool + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct Policy {
+    pub fixture: Option<TestTarget>,
+    pub loopback: Option<Loopback>,
+}
+
+fn loopback_host(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.to_canonical().is_loopback())
+}
+
+async fn target(host: &str, port: u16, policy: &Policy) -> Vec<SocketAddr> {
+    if let Some(t) = &policy.fixture {
         if host == t.hostname && (port == t.port || port == 443 && t.https_port.is_some()) {
             let mapped = if port == 443 {
                 t.https_port.unwrap_or(port)
             } else {
                 port
             };
-            return Some(SocketAddr::from(([127, 0, 0, 1], mapped)));
+            return vec![SocketAddr::from(([127, 0, 0, 1], mapped))];
         }
     }
-    if denied_host(host) || ![80, 443].contains(&port) {
-        return None;
+    if loopback_host(host) {
+        // A dev server may listen on either loopback address.
+        return if policy
+            .loopback
+            .as_ref()
+            .is_some_and(|allowed| allowed(port))
+        {
+            vec![
+                SocketAddr::from(([127, 0, 0, 1], port)),
+                SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+            ]
+        } else {
+            Vec::new()
+        };
     }
-    let addresses = tokio::time::timeout(
+    if denied_host(host) || ![80, 443].contains(&port) {
+        return Vec::new();
+    }
+    let Ok(Ok(addresses)) = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::net::lookup_host((host, port)),
     )
     .await
-    .ok()?
-    .ok()?
-    .collect::<Vec<_>>();
-    checked_address(&addresses)
+    else {
+        return Vec::new();
+    };
+    checked_address(&addresses.collect::<Vec<_>>())
+        .into_iter()
+        .collect()
 }
 fn checked_address(addresses: &[SocketAddr]) -> Option<SocketAddr> {
     if addresses.iter().any(|a| denied(a.ip())) {
@@ -97,31 +132,84 @@ fn checked_address(addresses: &[SocketAddr]) -> Option<SocketAddr> {
     }
     addresses.first().copied()
 }
+/// Where the proxy takes connections from.
+trait Listen: Send + 'static {
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+    fn next(&self) -> impl std::future::Future<Output = std::io::Result<Self::Stream>> + Send;
+}
+
+impl Listen for UnixListener {
+    type Stream = tokio::net::UnixStream;
+    async fn next(&self) -> std::io::Result<Self::Stream> {
+        self.accept().await.map(|(socket, _)| socket)
+    }
+}
+
+/// A loopback TCP port for a browser on this host. Other peers are refused.
+struct LocalTcp(TcpListener);
+
+impl Listen for LocalTcp {
+    type Stream = TcpStream;
+    async fn next(&self) -> std::io::Result<Self::Stream> {
+        let (socket, peer) = self.0.accept().await?;
+        if peer.ip().is_loopback() {
+            Ok(socket)
+        } else {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+    }
+}
+
 pub fn serve(
     listener: UnixListener,
     fixture: Option<TestTarget>,
+    stop: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let policy = Policy {
+        fixture,
+        loopback: None,
+    };
+    accept(listener, policy, stop)
+}
+
+/// Serves the proxy on a loopback TCP port, for a browser on this host.
+pub fn serve_tcp(
+    listener: TcpListener,
+    policy: Policy,
+    stop: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    accept(LocalTcp(listener), policy, stop)
+}
+
+fn accept(
+    listener: impl Listen,
+    policy: Policy,
     mut stop: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let fixture = Arc::new(fixture);
+        let policy = Arc::new(policy);
         let slots = Arc::new(Semaphore::new(128));
         loop {
             tokio::select! {
                 _ = stop.changed() => break,
-                accepted = listener.accept() => {
-                    let Ok((socket,_)) = accepted else { break; };
+                accepted = listener.next() => {
+                    let socket = match accepted {
+                        Ok(socket) => socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+                        Err(_) => break,
+                    };
                     let Ok(slot) = slots.clone().try_acquire_owned() else { continue; };
-                    let fixture = fixture.clone();
+                    let policy = policy.clone();
                     let mut stopped = stop.clone();
                     tokio::spawn(async move {
                         let slot = Arc::new(slot);
                         let shutdown = stopped.clone();
                         let service = hyper::service::service_fn(move |request| {
-                            let fixture = fixture.clone();
+                            let policy = policy.clone();
                             let shutdown = shutdown.clone();
                             let slot = slot.clone();
                             async move {
-                                Ok::<_, std::convert::Infallible>(handle(request, fixture, shutdown, slot).await.unwrap_or_else(|_| {
+                                Ok::<_, std::convert::Infallible>(handle(request, policy, shutdown, slot).await.unwrap_or_else(|_| {
                                     response(502, "Proxy connection failed")
                                 }))
                             }
@@ -134,6 +222,17 @@ pub fn serve(
             }
         }
     })
+}
+async fn dial(addresses: &[SocketAddr]) -> std::io::Result<TcpStream> {
+    let mut last = std::io::Error::from(std::io::ErrorKind::NotFound);
+    for address in addresses {
+        match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(error)) => last = error,
+            Err(error) => last = error.into(),
+        }
+    }
+    Err(last)
 }
 fn response(status: u16, body: &'static str) -> hyper::Response<axum::body::Body> {
     let mut response = hyper::Response::new(axum::body::Body::from(body));
@@ -173,7 +272,7 @@ fn strip_headers(headers: &mut hyper::HeaderMap) {
 }
 async fn handle(
     mut request: hyper::Request<hyper::body::Incoming>,
-    fixture: Arc<Option<TestTarget>>,
+    policy: Arc<Policy>,
     mut stop: watch::Receiver<bool>,
     slot: Arc<tokio::sync::OwnedSemaphorePermit>,
 ) -> std::io::Result<hyper::Response<axum::body::Body>> {
@@ -194,24 +293,18 @@ async fn handle(
             && url.password().is_none()
             && (connect && url.scheme() == "https" || !connect && url.scheme() == "http")
         {
-            target(
-                &host,
-                url.port_or_known_default().unwrap_or(0),
-                fixture.as_ref().as_ref(),
-            )
-            .await
+            target(&host, url.port_or_known_default().unwrap_or(0), &policy).await
         } else {
-            None
+            Vec::new()
         };
         (Some(url), address)
     } else {
-        (None, None)
+        (None, Vec::new())
     };
-    let (Some(url), Some(address)) = (url, address) else {
+    let Some(url) = url.filter(|_| !address.is_empty()) else {
         return Ok(response(403, "Proxy request denied"));
     };
-    let mut upstream =
-        tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(address)).await??;
+    let mut upstream = dial(&address).await?;
     if connect {
         let upgraded = hyper::upgrade::on(&mut request);
         tokio::spawn(async move {
@@ -322,6 +415,61 @@ mod tests {
         let _ = stop.send(true);
         proxy.await?;
         std::fs::remove_file(socket)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tcp_proxy_reaches_only_the_allowed_loopback_ports() -> crate::db::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = TcpListener::bind("127.0.0.1:0").await?;
+        let (allowed, other) = (server.local_addr()?.port(), {
+            let unused = TcpListener::bind("127.0.0.1:0").await?;
+            unused.local_addr()?.port()
+        });
+        let upstream = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = server.accept().await {
+                let mut request = [0; 1024];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\ndev",
+                    )
+                    .await;
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let (stop, stopped) = watch::channel(false);
+        let policy = Policy {
+            fixture: None,
+            loopback: Some(Arc::new(move |port| port == allowed)),
+        };
+        let proxy = serve_tcp(listener, policy, stopped);
+        for (target, status) in [
+            (format!("http://localhost:{allowed}/"), "200"),
+            (format!("http://127.0.0.1:{allowed}/"), "200"),
+            (format!("http://127.0.0.1:{other}/"), "403"),
+            (format!("http://[::1]:{other}/"), "403"),
+        ] {
+            let mut client = TcpStream::connect(address).await?;
+            client
+                .write_all(
+                    format!("GET {target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await?;
+            let mut response = Vec::new();
+            tokio::time::timeout(Duration::from_secs(3), client.read_to_end(&mut response))
+                .await??;
+            let response = String::from_utf8_lossy(&response);
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status}")),
+                "{target}: {response}"
+            );
+        }
+        let _ = stop.send(true);
+        proxy.await?;
+        upstream.abort();
         Ok(())
     }
 

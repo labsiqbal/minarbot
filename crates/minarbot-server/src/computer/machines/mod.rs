@@ -16,6 +16,8 @@ mod access;
 mod credentials;
 mod discover;
 mod health;
+mod installations;
+mod owner;
 mod pairing;
 mod peer_agents;
 mod requests;
@@ -28,11 +30,12 @@ mod updates;
 mod tests;
 
 pub(super) use access::{forward, forward_target};
-pub(crate) use access::{gate as agent_access_gate, Forwarded};
+pub(crate) use access::{gate as agent_access_gate, roster_change, Forwarded};
 pub(super) use credentials::authorize_route;
 pub use credentials::bridge;
 pub(crate) use credentials::now;
 pub use health::health;
+pub(crate) use health::roster_changed;
 pub(crate) use pairing::pairing_code;
 use peer_agents::agent_setup_allowed;
 pub use requests::call_tool;
@@ -95,13 +98,23 @@ fn token_syntax(s: &str) -> bool {
 fn invalid() -> Failure {
     error(400, "Pairing request is invalid or expired.")
 }
-/// Pairing codes are 12 letters from these 32, which leave out 0, 1, I and O so a
+/// Pairing codes use these 32 letters, which leave out 0, 1, I and O so a
 /// code read aloud or typed from another screen is not misread.
 const PAIRING_CODE_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PAIRING_CODE_LENGTH: usize = 12;
+const OWNER_CODE_LENGTH: usize = 16;
+#[cfg(test)]
 fn code(v: &Value) -> Result<String> {
+    checked_code(v, false)
+}
+fn checked_code(v: &Value, owner: bool) -> Result<String> {
     let s = v.as_str().unwrap_or("").to_ascii_uppercase();
-    if s.len() != PAIRING_CODE_LENGTH || !s.bytes().all(|b| PAIRING_CODE_ALPHABET.contains(&b)) {
+    let length = if owner {
+        OWNER_CODE_LENGTH
+    } else {
+        PAIRING_CODE_LENGTH
+    };
+    if s.len() != length || !s.bytes().all(|b| PAIRING_CODE_ALPHABET.contains(&b)) {
         return Err(invalid());
     }
     Ok(s)
@@ -211,6 +224,9 @@ fn visible(s: &AppState, r: &Value) -> Result<Value> {
             json!(access::offered(db, token)?),
         ))
     })?;
+    if r["state"] == "paired" && with_db(s, |db| owner::paired(db, text(r, "local_token_id")))? {
+        v["sameOwner"] = json!(true);
+    }
     if let Some(route) = ssh_route(s, text(r, "environment_id"))? {
         let (kind, address) = ssh::selected(s, &route);
         v["route"] = json!(kind);

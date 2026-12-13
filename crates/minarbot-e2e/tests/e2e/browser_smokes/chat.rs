@@ -2,12 +2,15 @@
 
 use super::*;
 
+mod agent_browser;
 mod computer;
 mod copy;
+mod drafts;
 mod frames;
 mod learning;
 mod links;
 mod markdown;
+mod private_inputs;
 mod remote;
 mod steps;
 mod timeline;

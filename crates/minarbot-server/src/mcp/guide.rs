@@ -162,7 +162,7 @@ pub fn instructions(turn: &Value) -> String {
          When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` (and `swarmProviderInstance`/`swarmModel`/`swarmModelOptions`/`swarmMaxParallel` if requested) first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
          For multi-step workspace setups (such as creating a project, adding members, and creating sections), prefer `propose_batch_changes` (using \"$step:0\" references) so the owner can approve everything in a single Apply card. \
          Use `show_surface` (or `ask_user` for a single quick choice) whenever details need owner selection before proposing an Apply card (never ask for secrets or passwords in forms); each write returns a proposed change card requiring Apply or Cancel in Minarbot. \
-         Use `list_guide_connections` and `read_workspace_settings` for provider accounts, decision model, background model, and device pairing policy. Direct users to Vault for SSH passwords and Settings for API keys; keep secrets and pairing codes out of chat. \
+         Use `list_guide_connections` and `read_workspace_settings` for provider accounts, decision model, background model, and device pairing policy. Use request_secret for missing credentials when available. Offer Vault when the owner asks to save a login. Keep secrets and pairing codes out of chat and direct users to Settings for provider keys. \
          Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
     )
 }

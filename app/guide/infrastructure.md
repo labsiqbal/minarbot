@@ -30,9 +30,13 @@ Apply runs the signed installer, pairs the VPS, and checks health. If setup fail
 
 Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTPS Serve. Use `configure_guide_remote_access` with the detected tailnet-only HTTPS origin. After Apply, restart Minarbot and check reachability again.
 
-[[settings.devices]] pairs a phone or another browser. **Pair a device** shows a QR code and a code valid for 2 minutes. The other device joins the same tailnet, opens the QR link (`/pair`), and enters the code and a device name. **Remote sign-in required** makes every remote browser pair first. **Paired devices** lists them with **Revoke**. Other Minarbot machines pair separately and keep working while sign-in is required.
+[[settings.devices]] pairs a phone or another browser. **Pair a device** shows a QR code and a code valid for 2 minutes. The other device joins the same tailnet, opens the QR link (`/pair`), and enters the code and a device name. In the Android app, **Scan QR code** on the connect screen reads the same QR code. **Remote sign-in required** makes every remote browser pair first. **Paired devices** lists them with **Revoke**. Other Minarbot machines pair separately and keep working while sign-in is required.
 
 For users without Tailscale or a custom HTTPS reverse proxy, an optional **minarbot.com** relay can bridge mobile pairing, push notifications, and signed webhook deliveries without opening inbound ports, while keeping direct LAN and Tailscale access completely free without an account.
+
+## Browser panel
+
+The Browser panel beside a chat shows web pages from a headless Chrome on the Minarbot host. Agents with **Web access** use it for pages that need no sign-in, such as checking a design, testing a web app from their `dev_server` or a quick look. Each agent gets its own tab with a fresh profile, which the user can watch and click in. It reaches public sites and the agent's own `dev_server` ports, not other local services, and closes after 10 minutes without use. Pages that need a sign-in, the Vault or private details belong in Computer; an agent with Computer chooses the browser for each action.
 
 ## Computer
 

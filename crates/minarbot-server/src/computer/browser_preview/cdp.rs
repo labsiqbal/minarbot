@@ -69,7 +69,7 @@ impl ProfileDir {
     }
 }
 
-pub(super) fn find_browser() -> Option<PathBuf> {
+pub(crate) fn find_browser() -> Option<PathBuf> {
     if let Some(bin) = program(&[
         "google-chrome",
         "google-chrome-stable",

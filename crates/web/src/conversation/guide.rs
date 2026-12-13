@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Handoff {
     id: String,
@@ -20,26 +20,6 @@ struct Handoff {
     target_status: String,
     summary: String,
     url: String,
-}
-
-impl Default for Handoff {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            kind: String::new(),
-            project: None,
-            project_name: String::new(),
-            section: None,
-            section_name: String::new(),
-            thread: None,
-            agent: String::new(),
-            agent_name: String::new(),
-            target_turn: String::new(),
-            target_status: String::new(),
-            summary: String::new(),
-            url: String::new(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -120,6 +100,8 @@ struct Screen {
 #[serde(rename_all = "camelCase")]
 struct Install {
     source: String,
+    #[serde(default)]
+    channel: String,
     expires_at: f64,
 }
 
@@ -159,8 +141,13 @@ fn install_command(install: Install, token: String, target: Value) -> impl IntoV
     let name = target["name"].as_str().unwrap_or_default();
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     let command = format!(
-        "curl -fsSL {} | sh -s -- --source {} --token {} --name {}{}",
+        "curl -fsSL {} | sh -s --{} --source {} --token {} --name {}{}",
         quote(&format!("{}/api/install/script", install.source)),
+        if install.channel == "nightly" {
+            " --channel nightly"
+        } else {
+            ""
+        },
         quote(&install.source),
         quote(&token),
         quote(name),
@@ -359,7 +346,10 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
     let notice = RwSignal::new(None::<String>);
     let link = RwSignal::new(None::<String>);
     let command = RwSignal::new(None::<(Install, String)>);
-    let blocked = move || chat.config.with_value(|config| config.archived) || busy.get();
+    // Changes to machine settings must be reviewed on the machine that
+    // proposed them. Agent access does not grant access to its settings.
+    let local = chat.machine().is_none();
+    let blocked = move || !local || chat.config.with_value(|config| config.archived) || busy.get();
     let review = move |action| {
         if untrack(blocked) || untrack(shown) != "pending" {
             return;
@@ -419,7 +409,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
             {(!fields.is_empty()).then(|| view! { <dl class="guide-change__fields">{fields.into_iter().map(|(key, value)| view! { <div><dt>{key}</dt><dd>{value}</dd></div> }).collect_view()}</dl> })}
             {move || (!error.with(String::is_empty)).then(|| view! { <kit::Alert tone="error">{error}</kit::Alert> })}
             {move || notice.get().map(|message| view! { <span role="status">{message}</span> })}
-            <Show when=move || shown() == "applied">
+            <Show when=move || local && shown() == "applied">
                 {move || if let Some((install, token)) = command.get() {
                     install_command(install, token, target.get_value()).into_any()
                 } else { match tool.get_value().as_str() {
@@ -438,7 +428,10 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                 };
                 view! { <a class="k-link" href=href target="_blank" rel="noopener noreferrer">{link_text}</a> }
             })}
-            <Show when=move || shown() == "pending">
+            <Show when=move || !local && shown() == "pending">
+                <p class="k-field__hint">"Review this change on the machine running the Chief of Staff."</p>
+            </Show>
+            <Show when=move || local && shown() == "pending">
                 <footer class="k-row-actions">
                     <kit::Button label=kit::text("Cancel") disabled=Signal::derive(blocked) on_click=move || review("cancel") />
                     <kit::Button label=kit::text("Apply") variant="primary" disabled=Signal::derive(blocked) on_click=move || review("apply") />
@@ -460,7 +453,9 @@ impl Actions {
     }
 }
 
-fn handoff_card(handoff: Handoff) -> impl IntoView {
+fn handoff_card(chat: Chat, handoff: Handoff) -> impl IntoView {
+    let href = chat.page(&handoff.url);
+    let can_open = !href.is_empty() && (chat.machine().is_none() || href != handoff.url);
     let kind_label = match handoff.kind.as_str() {
         "project_section" => "Project section",
         "project_thread" => "Project thread",
@@ -506,9 +501,9 @@ fn handoff_card(handoff: Handoff) -> impl IntoView {
             {(!handoff.summary.is_empty()).then(|| view! {
                 <p class="vulp-handoff__summary">{handoff.summary}</p>
             })}
-            {(!handoff.url.is_empty()).then(|| view! {
+            {can_open.then(|| view! {
                 <footer class="vulp-handoff__foot">
-                    <a class="k-link" href=handoff.url>{open_label}</a>
+                    <a class="k-link" href=href>{open_label}</a>
                 </footer>
             })}
         </article>
@@ -558,11 +553,11 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             </div>
         })}
         <For each=move || handoffs.get() key=|handoff| handoff.id.clone()
-            children=handoff_card />
+            children=move |handoff| handoff_card(chat, handoff) />
         <For each=move || changes.get().into_iter().filter(|change| protocol::id(&change.id)) key=|change| change.id.clone()
             children=move |change| proposal(chat, row, change) />
         <div class="k-row-actions guide-screen-links" hidden=move || screens.with(Vec::is_empty)>
-            {move || screens.get().into_iter().filter_map(|id| screen(&id, None)).collect_view()}
+            {move || chat.machine().is_none().then(|| screens.get().into_iter().filter_map(|id| screen(&id, None)).collect_view())}
         </div>
     }
 }

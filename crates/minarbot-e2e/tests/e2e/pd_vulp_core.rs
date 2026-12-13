@@ -190,9 +190,14 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
         "unexpected Vulp panel metadata: {panel}"
     );
 
-    // Interactive chat UI tools (show_surface, render_component, ask_user) are offered and work on Vulp.
+    // Direct conversations with the Chief of Staff support private requests too.
     let offered = offered_tools.lock().map_err(|_| "tools lock")?.clone();
-    for tool in ["show_surface", "render_component", "ask_user"] {
+    for tool in [
+        "show_surface",
+        "render_component",
+        "ask_user",
+        "request_secret",
+    ] {
         ensure!(
             offered.iter().any(|name| name == tool),
             "Vulp missing interactive UI tool {tool}: {offered:?}"

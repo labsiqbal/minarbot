@@ -7,6 +7,7 @@ use crate::{
     AppState,
 };
 use futures_util::future::join_all;
+use minarbot_launcher::channel::Channel;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, io::Read, path::Path, time::Duration};
@@ -49,7 +50,7 @@ pub(super) struct SshHost {
     pub target: String,
 }
 
-type TsSnap = (HashSet<String>, Vec<TsPeer>);
+pub(super) type TsSnap = (HashSet<String>, Vec<TsPeer>);
 
 fn norm(s: &str) -> String {
     s.trim().trim_end_matches('.').to_ascii_lowercase()
@@ -77,8 +78,8 @@ fn add_origin(keys: &mut HashSet<String>, raw: &str) {
 fn paired_keys(state: &AppState) -> crate::computer::Result<HashSet<String>> {
     let (m, r) = with_db(state, |db| {
         Ok((
-            rows(db, "SELECT name,origin FROM paired_machines", [])?,
-            rows(db, "SELECT data FROM ssh_machine_routes", [])?,
+            rows(db, "SELECT name,origin FROM paired_machines WHERE state='paired'", [])?,
+            rows(db, "SELECT data FROM ssh_machine_routes JOIN paired_machines USING(environment_id) WHERE state='paired'", [])?,
         ))
     })?;
     let mut keys = HashSet::new();
@@ -118,23 +119,27 @@ pub(super) async fn discover(state: &AppState) -> crate::computer::Result<Value>
     let paired = paired_keys(state)?;
     let (ts, (ssh_hosts, known, has_ssh)) = tokio::join!(read_ts(), async { read_ssh() });
     let mut devices = build_candidates(ts.as_ref(), &ssh_hosts, &known, local_ts.as_deref());
-    probe_https(&mut devices, &own_id).await;
-    probe_ssh(&mut devices, &own_id).await;
+    probe_https(&mut devices, &own_id, state.config.channel).await;
+    probe_ssh(&mut devices, &own_id, state.config.channel).await;
     devices.retain(|d| !d.is_self);
     for d in &mut devices {
         let hit = |s: &str| paired.contains(&s.to_ascii_lowercase());
-        d.paired = d.origin.as_deref().is_some_and(hit)
-            || d.ssh_target.as_deref().is_some_and(hit)
-            || hit(&d.host)
-            || hit(&d.name)
-            || d.ips.iter().any(|i| paired.contains(i));
+        d.paired = match &d.origin {
+            Some(origin) => hit(origin),
+            None => {
+                d.ssh_target.as_deref().is_some_and(hit)
+                    || hit(&d.host)
+                    || hit(&d.name)
+                    || d.ips.iter().any(|i| paired.contains(i))
+            }
+        };
     }
     sort_devices(&mut devices);
     let ssh_ok = has_ssh || devices.iter().any(|d| d.ssh_target.is_some());
     Ok(json!({"tailscaleAvailable": ts.is_some(), "sshAvailable": ssh_ok, "devices": devices}))
 }
 
-async fn read_ts() -> Option<TsSnap> {
+pub(super) async fn read_ts() -> Option<TsSnap> {
     let mut cmd = Command::new("tailscale");
     cmd.args(["status", "--json"]);
     let out = ssh::output(cmd, &[], Duration::from_secs(2)).await.ok()?;
@@ -411,10 +416,12 @@ pub(super) fn build_candidates(
     out
 }
 
-async fn env_at(
+/// The identity a Minarbot at `base` publishes: id, machine name, version and
+/// its HTTPS origin (`base` when it names none).
+pub(super) async fn env_at(
     client: &reqwest::Client,
     base: String,
-) -> Option<(String, Option<String>, String)> {
+) -> Option<(String, String, Option<String>, String)> {
     let r = client
         .get(format!("{base}/api/environment"))
         .send()
@@ -426,7 +433,7 @@ async fn env_at(
     let val: Value =
         serde_json::from_slice(&r.bytes().await.ok().filter(|b| b.len() <= 8192)?).ok()?;
     let id = val["id"].as_str().filter(|s| !s.is_empty())?.to_owned();
-    let _ = val["name"].as_str().filter(|s| !s.is_empty())?;
+    let name = val["name"].as_str().filter(|s| !s.is_empty())?.to_owned();
     let ver = val["version"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -436,10 +443,21 @@ async fn env_at(
         .and_then(|o| machine_origin(o).ok())
         .filter(|o| o.starts_with("https://"))
         .unwrap_or(base);
-    Some((id, ver, orig))
+    Some((id, name, ver, orig))
 }
 
-async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str) {
+fn discovery_addresses(dns: &str, channel: Channel) -> [String; 2] {
+    [
+        format!("https://{dns}:{}", channel.default_port()),
+        format!("https://{dns}"),
+    ]
+}
+
+fn matches_channel(version: Option<&str>, channel: Channel) -> bool {
+    version.is_some_and(|v| v.contains("-nightly.")) == (channel == Channel::Nightly)
+}
+
+async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str, channel: Channel) {
     let Ok(c) = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -462,17 +480,16 @@ async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str) {
     let futs = targets.into_iter().map(|(i, dns)| {
         let c = &c;
         async move {
-            (
-                i,
-                tokio::join!(
-                    env_at(c, format!("https://{dns}")),
-                    env_at(c, format!("https://{dns}:4317"))
-                ),
-            )
+            let [dedicated, shared] = discovery_addresses(&dns, channel);
+            (i, tokio::join!(env_at(c, dedicated), env_at(c, shared)))
         }
     });
     for (i, (a, b)) in join_all(futs).await {
-        let Some((id, ver, orig)) = a.or(b) else {
+        let Some((id, _, ver, orig)) = [a, b]
+            .into_iter()
+            .flatten()
+            .find(|(_, _, version, _)| matches_channel(version.as_deref(), channel))
+        else {
             continue;
         };
         if id == own_id {
@@ -487,9 +504,13 @@ async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str) {
     }
 }
 
-async fn probe_ssh(devs: &mut [DiscoveredDevice], own_id: &str) {
+async fn probe_ssh(devs: &mut [DiscoveredDevice], own_id: &str, channel: Channel) {
     let opts = "-T -oBatchMode=yes -oConnectTimeout=2 -oStrictHostKeyChecking=yes -oUpdateHostKeys=no -oControlMaster=no -oControlPath=none -oPermitLocalCommand=no -oForwardAgent=no -oForwardX11=no -oClearAllForwardings=yes";
-    let remote = "curl -fsS --max-time 1 http://127.0.0.1:4317/api/environment 2>/dev/null || true";
+    let remote = format!(
+        "curl -fsS --max-time 1 http://127.0.0.1:{}/api/environment 2>/dev/null || true",
+        channel.default_port()
+    );
+    let remote = remote.as_str();
     let ok_cand = |d: &DiscoveredDevice| {
         !d.is_self
             && !d.minarbot_detected
@@ -523,7 +544,9 @@ async fn probe_ssh(devs: &mut [DiscoveredDevice], own_id: &str) {
         let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) else {
             continue;
         };
-        if val["name"].as_str().is_none_or(str::is_empty) {
+        if val["name"].as_str().is_none_or(str::is_empty)
+            || !matches_channel(val["version"].as_str(), channel)
+        {
             continue;
         }
         if val["id"].as_str() == Some(own_id) {
@@ -556,6 +579,27 @@ pub(super) fn sort_devices(devices: &mut [DiscoveredDevice]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_prefers_the_matching_channel_over_the_shared_port() -> crate::computer::Result<()>
+    {
+        let nightly = Some("0.33.3-nightly.20261212.74");
+        let stable = Some("0.33.3");
+        assert!(matches_channel(nightly, Channel::Nightly));
+        assert!(matches_channel(stable, Channel::Stable));
+        assert!(!matches_channel(nightly, Channel::Stable));
+        assert!(!matches_channel(stable, Channel::Nightly));
+        assert!(!matches_channel(None, Channel::Nightly));
+        assert_eq!(
+            discovery_addresses("home", Channel::Nightly),
+            ["https://home:4318", "https://home"]
+        );
+        assert_eq!(
+            discovery_addresses("home", Channel::Stable),
+            ["https://home:4317", "https://home"]
+        );
+        Ok(())
+    }
 
     #[test]
     fn tailscale_status_excludes_self_and_mobile_and_trims_dns(

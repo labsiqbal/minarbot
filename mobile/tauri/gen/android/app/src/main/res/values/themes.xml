@@ -1,6 +1,14 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.minarbot_mobile" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+        <!-- The window shows through only while the splash hands over to the page: keep it
+             the splash colour, so the handover never flashes light. -->
+        <item name="android:windowBackground">@color/minarbot_launch</item>
+    </style>
+    <!-- The launch splash: the Minarbot icon on the web client's dark default background. -->
+    <style name="Theme.minarbot_mobile.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/minarbot_launch</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.minarbot_mobile</item>
     </style>
 </resources>

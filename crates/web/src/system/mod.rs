@@ -16,7 +16,10 @@ use wasm_bindgen::JsValue;
 
 pub fn panel(route: SettingsRoute) -> AnyView {
     match route {
-        SettingsRoute::Machines => machines::panel().into_any(),
+        SettingsRoute::Machines => match crate::settings::remote_id() {
+            Some(id) => machines::remote(id).into_any(),
+            None => machines::panel().into_any(),
+        },
         SettingsRoute::Devices => devices::panel().into_any(),
         SettingsRoute::Computer => computer::panel().into_any(),
         SettingsRoute::Updates => updates::panel(),

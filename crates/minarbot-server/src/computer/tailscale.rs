@@ -95,11 +95,14 @@ async fn status(args: &[&str]) -> Result<Value> {
 }
 
 async fn serve(port: u16, target: &str) -> Result<()> {
-    if !run(&["serve", "--bg", &format!("--https={port}"), target])
-        .await?
-        .status
-        .success()
-    {
+    let result = run(&["serve", "--bg", &format!("--https={port}"), target]).await?;
+    if !result.status.success() {
+        let reason = String::from_utf8_lossy(&result.stderr).to_ascii_lowercase();
+        if reason.contains("access denied") || reason.contains("permission denied") {
+            return Err(error(409, format!(
+                "Tailscale needs administrator permission. Run this on this machine, then try again.\nsudo tailscale serve --bg --https={port} {target}"
+            )));
+        }
         return Err(error(
             409,
             "Tailscale Serve failed. Check HTTPS certificates and Tailscale operator permissions.",
@@ -170,12 +173,11 @@ fn address(origin: &str) -> Option<(String, u16)> {
     Some((url.host_str()?.to_owned(), url.port().unwrap_or(443)))
 }
 
-async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
-    let _guard = state.computer.tailscale.change.lock().await;
+async fn apply(state: &AppState, enabled: bool) -> Result<()> {
     let stored = state.computer.tailscale.origin();
     if enabled {
-        if let Some(origin) = stored.as_deref() {
-            return crate::auth::pairing::issue_for(state, origin);
+        if stored.is_some() {
+            return Ok(());
         }
         let name = dns_name(&status(&["status", "--json"]).await?).ok_or_else(|| {
             error(
@@ -218,7 +220,7 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
             }
             return Err(failure);
         }
-        return crate::auth::pairing::issue_for(state, &origin);
+        return Ok(());
     }
     if let Some(origin) = stored {
         let managed = {
@@ -243,7 +245,7 @@ async fn apply(state: &AppState, enabled: bool) -> Result<Value> {
             .write()
             .map_err(|_| Failure::storage())? = None;
     }
-    Ok(json!({"enabled":false}))
+    Ok(())
 }
 
 pub(super) async fn handle(state: &AppState, request: Request) -> Result<Response> {
@@ -265,10 +267,25 @@ pub(super) async fn handle(state: &AppState, request: Request) -> Result<Respons
             let body = super::body(request, 64).await?;
             let enabled = body["enabled"]
                 .as_bool()
-                .filter(|_| crate::files::keys(&body, &["enabled"]))
+                .filter(|_| crate::files::keys(&body, &["enabled", "browserCode"]))
                 .ok_or_else(|| error(400, "Invalid Tailscale setting."))?;
-            let pairing = apply(state, enabled).await?;
-            json!({"enabled":enabled,"available":true,"origin":state.computer.tailscale.origin(),"pairing":enabled.then_some(pairing)})
+            let browser_code = match body.get("browserCode") {
+                None => true,
+                Some(Value::Bool(value)) => *value,
+                _ => return Err(error(400, "Invalid Tailscale setting.")),
+            };
+            let _guard = state.computer.tailscale.change.lock().await;
+            apply(state, enabled).await?;
+            let origin = state.computer.tailscale.origin();
+            let pairing = if enabled && browser_code {
+                Some(crate::auth::pairing::issue_for(
+                    state,
+                    origin.as_deref().ok_or_else(Failure::storage)?,
+                )?)
+            } else {
+                None
+            };
+            json!({"enabled":enabled,"available":true,"origin":origin,"pairing":pairing})
         }
         _ => return Err(error(405, "Method not allowed.")),
     };

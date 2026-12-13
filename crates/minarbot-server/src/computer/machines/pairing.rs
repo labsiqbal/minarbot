@@ -1,22 +1,34 @@
 //! Pairing codes, pairing and unpairing with another machine.
 
 use super::{
-    code, credential,
+    checked_code, credential,
     credentials::{authorize, crypt, issue, now, queue_revoke, revoke},
     descriptor, environment, fields, hash,
     health::check_machine,
-    invalid, machine_origin, no_secrets, prior, public_origin, random, receipt, request_id,
+    invalid, machine_origin, no_secrets, owner, prior, public_origin, random, receipt, request_id,
     requests::{connection, peer_client, remote, RemoteRequest},
     roster::{agents, cache_provider_report, provider_report},
     row,
     ssh_routes::{remove_ssh, ssh_route},
-    tx, visible, with_db, PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH, PEER_AGENTS,
+    tx, visible, with_db, OWNER_CODE_LENGTH, PAIRING_CODE_ALPHABET, PAIRING_CODE_LENGTH,
+    PEER_AGENTS,
 };
 use crate::computer::{error, ssh, Result};
 use crate::files::{one, text};
 use crate::AppState;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
+
+// Loopback only reaches another instance on this host. A peer on another
+// machine would call itself when it tries to confirm the return connection.
+fn local_only(origin: &str) -> bool {
+    url::Url::parse(origin).is_ok_and(|url| match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(host)) => host.trim_end_matches('.') == "localhost",
+        None => false,
+    })
+}
 
 async fn confirm(s: &AppState, r: &Value) -> Result<Value> {
     if r["state"] == "paired" {
@@ -45,13 +57,28 @@ async fn confirm(s: &AppState, r: &Value) -> Result<Value> {
         )?;
         Ok(())
     })?;
-    visible(s, &row(s, text(r, "environment_id"))?)
+    let machine = text(r, "environment_id");
+    check_machine(
+        s,
+        &row(s, machine)?,
+        &peer_client()?,
+        RemoteRequest::Standard,
+    )
+    .await?;
+    s.events.machines_changed();
+    visible(s, &row(s, machine)?)
 }
 pub(super) async fn add(s: &AppState, v: &Value) -> Result<Value> {
-    fields(v, &["id", "origin", "code"])?;
+    fields(v, &["id", "origin", "code", "sameOwner"])?;
     let id = request_id(&v["id"])?;
     let origin = machine_origin(text(v, "origin"))?;
-    let code = code(&v["code"]).map_err(|_| error(400, "Enter the 12-character pairing code."))?;
+    let owned = v["sameOwner"] == true;
+    let code = checked_code(&v["code"], owned).map_err(|_| {
+        error(
+            400,
+            "Enter the 12-character pairing code or the 16-character code for your own machine.",
+        )
+    })?;
     let fingerprint = hash(&json!({"origin":origin,"code":code}));
     if let Some(prior) = prior(s, &id, &fingerprint)? {
         let r = row(s, text(&prior, "environment_id")).map_err(|_| {
@@ -62,28 +89,44 @@ pub(super) async fn add(s: &AppState, v: &Value) -> Result<Value> {
         })?;
         return confirm(s, &r).await;
     }
-    if environment(s)?["origin"] == origin
-        || with_db(s, |db| {
-            one(
-                db,
-                "SELECT 1 FROM paired_machines WHERE origin=?",
-                [&origin],
-            )
-        })?
-        .is_some()
-    {
-        return Err(error(409, "Machine is already paired or is this machine."));
+    let local = environment(s)?;
+    if local_only(text(&local, "origin")) && !local_only(&origin) {
+        return Err(error(409, "This machine only has a local address. Turn on Tailscale HTTPS on this machine or configure a reachable HTTPS address, then try again."));
+    }
+    if local["origin"] == origin {
+        return Err(error(
+            409,
+            "Enter the address of the other machine. This address belongs to the current machine.",
+        ));
+    }
+    if let Some(existing) = with_db(s, |db| {
+        one(
+            db,
+            "SELECT state,environment_id FROM paired_machines WHERE origin=?",
+            [&origin],
+        )
+    })? {
+        if existing["state"] == "pending" {
+            return Err(error(409, "An earlier pairing is incomplete. Unpair this machine first, then create a new code on the other machine."));
+        }
+        if owned {
+            return owner::upgrade(s, &id, text(&existing, "environment_id"), &code).await;
+        }
+        return Err(error(409, "This machine is already paired."));
     }
     receipt(s, &id, &fingerprint, None, &Value::Null)?;
-    let response = remote(
-        s,
-        &origin,
-        "/api/pairing/redeem",
-        None,
-        Some(&json!({"code":code,"returnPairing":environment(s)?})),
-    )
-    .await?;
-    fields(&response, &["environment", "token"])?;
+    let mut offer = json!({"code":code,"returnPairing":local});
+    if owned {
+        offer["sameOwner"] = json!(true);
+    }
+    let response = remote(s, &origin, "/api/pairing/redeem", None, Some(&offer)).await?;
+    fields(&response, &["environment", "token", "sameOwner"])?;
+    if (response["sameOwner"] == true) != owned {
+        return Err(error(
+            409,
+            "The two machines chose different access. Create a new code and try again.",
+        ));
+    }
     let peer = descriptor(&response["environment"])?;
     let token = credential(&response["token"])?;
     if peer["id"] == environment(s)?["id"] || peer["origin"] != origin {
@@ -103,6 +146,9 @@ pub(super) async fn add(s: &AppState, v: &Value) -> Result<Value> {
         let enc = crypt(s, &token, &origin, true)?;
         let enc_back = crypt(s, &back, &format!("{origin}:return"), true)?;
         tx(s, |db| {
+            if owned {
+                owner::grant(db, text(&issued, "id"))?;
+            }
             db.execute(
                 "INSERT INTO paired_machines VALUES(?,?,?,?,?,?,'pending','offline',?,NULL,'[]',1)",
                 params![
@@ -142,15 +188,7 @@ pub(super) async fn add(s: &AppState, v: &Value) -> Result<Value> {
             409,
             "Return pairing is not confirmed. Retry the same request or unpair this machine.",
         )
-    })?;
-    check_machine(
-        s,
-        &row(s, text(&peer, "id"))?,
-        &peer_client()?,
-        RemoteRequest::Standard,
-    )
-    .await?;
-    visible(s, &row(s, text(&peer, "id"))?)
+    })
 }
 pub(super) async fn redeem(
     s: &AppState,
@@ -158,11 +196,16 @@ pub(super) async fn redeem(
     route: Option<&ssh::Route>,
     requested: Option<&str>,
 ) -> Result<Value> {
+    let owned = v["sameOwner"] == true;
     let (peer, code) = (|| {
-        fields(v, &["code", "returnPairing"])?;
-        let c = code(&v["code"])?;
+        fields(v, &["code", "returnPairing", "sameOwner"])?;
+        let c = checked_code(&v["code"], owned)?;
         let p = descriptor(&v["returnPairing"])?;
-        if p["id"] == environment(s)?["id"] || route.is_none() && p["origin"] == public_origin(s) {
+        let own = public_origin(s);
+        if p["id"] == environment(s)?["id"]
+            || route.is_none()
+                && (p["origin"] == own || (!local_only(&own) && local_only(text(&p, "origin"))))
+        {
             return Err(invalid());
         }
         Ok((p, c))
@@ -197,7 +240,10 @@ pub(super) async fn redeem(
                 "Peer token service is unavailable. Create a new code and try again.",
             )
         })?;
-    with_db(s, |db| {
+    tx(s, |db| {
+        if owned {
+            owner::grant(db, text(&issued, "id"))?;
+        }
         db.execute(
             "INSERT INTO peer_pairing_pending VALUES(?,?,?,?,?,?)",
             params![
@@ -211,7 +257,12 @@ pub(super) async fn redeem(
         )?;
         Ok(())
     })?;
-    Ok(json!({"environment":route_environment(s, route, requested)?,"token":issued["token"]}))
+    let mut result =
+        json!({"environment":route_environment(s, route, requested)?,"token":issued["token"]});
+    if owned {
+        result["sameOwner"] = json!(true);
+    }
+    Ok(result)
 }
 pub(super) fn route_environment(
     s: &AppState,
@@ -313,12 +364,20 @@ pub(super) async fn reciprocal(
             ],
         )?;
         cache_provider_report(db, text(&peer, "id"), providers.as_ref())?;
+        if owner::paired(db, text(&auth, "id"))? && roster["agentAccess"] == true {
+            db.execute(
+                "INSERT OR REPLACE INTO computer_peer_access VALUES(?,1)",
+                [text(&auth, "id")],
+            )?;
+        }
         db.execute(
             "DELETE FROM peer_pairing_pending WHERE token_id=?",
             [text(&auth, "id")],
         )?;
-        Ok(json!({"ok":true}))
-    })
+        Ok(())
+    })?;
+    s.events.machines_changed();
+    Ok(json!({"ok":true}))
 }
 
 pub(super) async fn unpair(s: &AppState, v: &Value) -> Result<Value> {
@@ -350,6 +409,7 @@ pub(super) async fn unpair(s: &AppState, v: &Value) -> Result<Value> {
         Ok(())
     })?;
     if let Some(r) = r {
+        s.events.machines_changed();
         let _ = revoke(s, text(&r, "local_token_id")).await;
         if let Ok(token) = crypt(s, text(&r, "token"), text(&r, "origin"), false) {
             if !managed {
@@ -404,13 +464,14 @@ pub(super) async fn unpair_remote(s: &AppState, v: &Value, header: Option<&str>)
         queue_revoke(db, id)?;
         Ok(())
     })?;
+    s.events.machines_changed();
     let _ = revoke(s, id).await;
     Ok(json!({"ok":true}))
 }
 
 /// Maps random bytes to pairing-code letters. 256 byte values split evenly over the
 /// 32 letters, so every byte is used and each letter is equally likely.
-pub(super) fn code_from(bytes: [u8; PAIRING_CODE_LENGTH]) -> String {
+pub(super) fn code_from<const N: usize>(bytes: [u8; N]) -> String {
     bytes
         .iter()
         .map(|b| char::from(PAIRING_CODE_ALPHABET[usize::from(*b) % PAIRING_CODE_ALPHABET.len()]))
@@ -423,7 +484,23 @@ pub(crate) fn pairing_code(
     now: i64,
     commit: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<Value> {
-    let code = code_from(random::<PAIRING_CODE_LENGTH>()?);
+    new_code(db, id, now, false, commit)
+}
+
+pub(super) fn new_code(
+    db: &Connection,
+    id: &str,
+    now: i64,
+    owned: bool,
+    commit: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Value> {
+    // Distinct code lengths bind the choice to the stored digest. Neither
+    // end can upgrade a shared code by changing a request flag.
+    let code = if owned {
+        code_from(random::<OWNER_CODE_LENGTH>()?)
+    } else {
+        code_from(random::<PAIRING_CODE_LENGTH>()?)
+    };
     let expires = now + 600000;
     crate::computer::transaction(db, |db| {
         if one(db, "SELECT 1 FROM pairing_codes WHERE id=?", [&id])?.is_some() {

@@ -2,7 +2,7 @@
 //! with the full interface. The owner of the agents grants it per machine,
 //! which adds a scope to the peer token issued to that machine. The other
 //! machine then forwards its browser's agent requests here with that token,
-//! and they run as the local owner's requests, limited to agent routes.
+//! and they run as the local owner's requests on allowed routes.
 
 use super::{
     credentials::{authorize, crypt},
@@ -35,12 +35,37 @@ const FORWARD_HEADER: &str = "x-minarbot-agent-access";
 /// Sent with roster reads by machines that understand `agentAccess` and
 /// `hidden`; older machines reject unknown roster fields.
 pub(super) const ROSTER_HEADER: &str = "x-minarbot-roster";
+pub(super) const CHANGED_HEADER: &str = "x-minarbot-access-changed";
 pub(super) const ACCESS_OFF: &str =
     "Agent access is off. Turn it on for this machine in Settings > Machines on the paired machine.";
 
 /// A forwarded request that the pairing gate treats as the local owner's.
 #[derive(Clone)]
-pub(crate) struct Forwarded;
+pub(crate) struct Forwarded(String);
+
+impl Forwarded {
+    pub(crate) fn token_id(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn owner_active(&self, db: &Connection, now: i64) -> Result<bool> {
+        Ok(self.active(db, now)? && super::owner::paired(db, &self.0)?)
+    }
+
+    /// A stream can outlive the grant that opened it. Check again under the
+    /// same database lock used to read each batch of conversation updates.
+    pub(crate) fn active(&self, db: &Connection, now: i64) -> Result<bool> {
+        Ok(one(
+            db,
+            "SELECT 1 FROM paired_machines m JOIN mcp_server_tokens t ON m.local_token_id=t.id
+             WHERE m.state='paired' AND t.id=?1 AND t.kind='peer' AND t.revoked IS NULL
+             AND (t.expires IS NULL OR t.expires>?2)
+             AND EXISTS(SELECT 1 FROM json_each(t.scopes) WHERE value=?3)",
+            params![self.0, now, AGENT_ACCESS_SCOPE],
+        )?
+        .is_some())
+    }
+}
 
 /// Whether a request may be forwarded: the agents, projects, rooms, swarms,
 /// conversations, files and approvals, and what their forms read. Settings,
@@ -172,7 +197,7 @@ pub(super) fn set_agent_access(s: &AppState, v: &Value) -> Result<Value> {
         .as_bool()
         .ok_or_else(|| error(400, "Agent access setting is invalid."))?;
     let fingerprint = hash(&json!({"agentAccess":machine,"allowed":allowed}));
-    tx(s, |db| {
+    let changed = tx(s, |db| {
         let token = one(
             db,
             "SELECT t.id,t.scopes FROM paired_machines m
@@ -185,10 +210,11 @@ pub(super) fn set_agent_access(s: &AppState, v: &Value) -> Result<Value> {
             if old["request"] != fingerprint {
                 return Err(error(409, "Request ID was already used."));
             }
-            return Ok(());
+            return Ok(false);
         }
         let mut scopes: Vec<String> =
             serde_json::from_str(text(&token, "scopes")).map_err(|_| Failure::storage())?;
+        let changed = scopes.iter().any(|scope| scope == AGENT_ACCESS_SCOPE) != allowed;
         scopes.retain(|scope| scope != AGENT_ACCESS_SCOPE);
         if allowed {
             scopes.push(AGENT_ACCESS_SCOPE.into());
@@ -202,9 +228,36 @@ pub(super) fn set_agent_access(s: &AppState, v: &Value) -> Result<Value> {
             "INSERT INTO machine_commands VALUES(?,?,?,NULL)",
             params![id, fingerprint, machine],
         )?;
-        Ok(())
+        Ok(changed)
     })?;
-    visible(s, &row(s, &machine)?)
+    let peer = row(s, &machine)?;
+    let result = visible(s, &peer)?;
+    if changed {
+        s.events.machines_changed();
+        let state = s.clone();
+        tokio::spawn(async move {
+            // Older or offline peers still refresh at their next health check.
+            let _ = notify_change(&state, &peer).await;
+        });
+    }
+    Ok(result)
+}
+
+pub(super) async fn notify_change(s: &AppState, peer: &Value) -> Result<()> {
+    let origin = text(peer, "origin");
+    let machine = text(peer, "environment_id");
+    let route = connection(s, origin, machine, &peer_client()?, RemoteRequest::Probe).await?;
+    let token = crypt(s, text(peer, "token"), origin, false)?;
+    route
+        .request(
+            s,
+            super::PEER_AGENTS,
+            Some(&token),
+            None,
+            RemoteRequest::AccessChanged,
+        )
+        .await?;
+    Ok(())
 }
 
 /// The machine id and the `/api/...` path of a forwarding request
@@ -216,7 +269,7 @@ pub(in crate::computer) fn forward_target(path: &str) -> Option<(&str, String)> 
 }
 
 /// Whether a request changes the agent list a paired machine reports.
-fn roster_change(method: &Method, path: &str) -> bool {
+pub(crate) fn roster_change(method: &Method, path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     *method == Method::POST
         && matches!(
@@ -280,11 +333,19 @@ pub(in crate::computer) async fn forward(
     {
         return Err(error(403, "Request must originate from Minarbot."));
     }
-    if !forwardable(&method, path) {
+    let settings = !forwardable(&method, path);
+    if settings && !super::owner::settings(&method, path) {
         return Err(error(404, "Route not found."));
     }
     let machine = request_id(&json!(machine))?;
     let paired = row(s, &machine)?;
+    if settings
+        && !with_db(s, |db| {
+            super::owner::paired(db, text(&paired, "local_token_id"))
+        })?
+    {
+        return Err(error(404, "Route not found."));
+    }
     if paired["state"] != "paired" {
         return Err(error(409, "Pair this machine again to use its agents."));
     }
@@ -347,8 +408,11 @@ pub(in crate::computer) async fn forward(
     })?;
     // Agent changes show in the sidebar's roster at once, not at the next
     // health check.
-    if response.status().is_success() && roster_change(&method_name, path) {
+    if response.status().is_success()
+        && (roster_change(&method_name, path) || settings && method_name == Method::POST)
+    {
         let _ = super::health::check_machine(s, &paired, &client, RemoteRequest::Standard).await;
+        s.events.machines_changed();
     }
     let mut builder = Response::builder().status(response.status().as_u16());
     for name in RESPONSE_HEADERS {
@@ -402,7 +466,11 @@ async fn admit(s: &AppState, request: &mut Request) -> Result<()> {
     if !paired || !scoped {
         return Err(Failure::new(403, "agent_access_off", ACCESS_OFF));
     }
-    if !forwardable(request.method(), request.uri().path()) {
+    let settings = super::owner::settings(request.method(), request.uri().path())
+        && auth["scopes"]
+            .as_array()
+            .is_some_and(|scopes| scopes.contains(&json!(super::owner::SETTINGS)));
+    if !forwardable(request.method(), request.uri().path()) && !settings {
         return Err(error(404, "Route not found."));
     }
     let host = s
@@ -429,7 +497,9 @@ async fn admit(s: &AppState, request: &mut Request) -> Result<()> {
     headers.insert(header::HOST, value(host)?);
     headers.insert(header::ORIGIN, value(&s.origin)?);
     headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
-    request.extensions_mut().insert(Forwarded);
+    request
+        .extensions_mut()
+        .insert(Forwarded(text(&auth, "id").to_owned()));
     Ok(())
 }
 

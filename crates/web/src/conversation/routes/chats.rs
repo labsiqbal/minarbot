@@ -135,41 +135,37 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
     }
     // Routines run on the machine that runs the agent and are managed there.
     let upcoming = (!agent.builtin && chat.machine().is_none()).then(|| agent.id.clone());
-    let agent_base = if chat.machine().is_none() {
-        crate::workspace_route::agent_path(&agent.id, Some(&agent.name))
-    } else {
-        format!("/agents/{}", agent.id)
-    };
-    let base = StoredValue::new(chat.page(&agent_base));
+    let base = StoredValue::new(crate::machine_scope::agent_on(
+        chat.machine().as_deref(),
+        &agent.id,
+        &agent.name,
+    ));
     let api = StoredValue::new(chat.api(&format!("/api/agents/{}/threads", agent.id)));
-    let threads = RwSignal::new(Vec::<Thread>::new());
+    let list = crate::connection_ui::query::<Vec<Thread>>(move || api.get_value());
+    let threads = Signal::derive(move || list.data.get().unwrap_or_default());
     let error = RwSignal::new(String::new());
     let show_archived = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let current = config.thread.map(|thread| thread.id);
     let main = current.is_none();
-    let load = move || {
-        let path = api.get_value();
-        leptos::task::spawn_local(async move {
-            match get::<Vec<Thread>>(&path).await {
-                Ok(rows) => {
-                    threads.try_set(rows);
-                }
-                Err(reason) => {
-                    error.try_set(reason.message);
-                }
-            }
-        });
-    };
-    load();
-    let owner = StoredValue::new(agent.id.clone());
-    let key = StoredValue::new(format!("minarbot:thread-command:{}", owner.get_value()));
+    let load = move || list.reload.run(());
+    let owner = chat
+        .machine()
+        .map_or_else(|| agent.id.clone(), |id| format!("{id}:{}", agent.id));
+    let key = StoredValue::new(format!("minarbot:thread-command:{owner}"));
     let pending = RwSignal::new(saved(&key.get_value()));
     let selected = StoredValue::new(current.clone());
     let thread_cache = use_context::<ThreadCache>();
     let conversation_reload = use_context::<ConversationReload>();
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     let editing = RwSignal::new(None::<(Thread, &'static str)>);
+    // A fork or rename can come from another open Minarbot.
+    list.poll(5_000, move || {
+        chat.details.get_untracked()
+            && chat.tab.get_untracked() == "chats"
+            && !busy.get_untracked()
+            && editing.with_untracked(Option::is_none)
+    });
     let new_name = RwSignal::new(String::new());
     let open_action = Callback::new(move |(thread, action): (Thread, &'static str)| {
         if thread.active && action == "delete" {
@@ -348,6 +344,7 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
                         disabled=move || busy.get() || pending.with(Option::is_some) on:click=move |_| create()><span class="appearance-icon" inner_html=icons.attach></span></button>
                 </div>
             </div>
+            <p class="message-error" role="alert" hidden=move || list.error.with(String::is_empty)>{list.error}</p>
             <p class="message-error" role="alert" hidden=move || error.with(String::is_empty)>{error}</p>
             <div class="k-row-actions" hidden=move || pending.with(Option::is_none)>
                 <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=busy on:click=move |_| execute(None)>"Retry change"</button>

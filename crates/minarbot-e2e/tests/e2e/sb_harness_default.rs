@@ -363,6 +363,7 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
         .collect();
     for name in [
         "run_shell",
+        "request_secret",
         "verify_result",
         "create_text_file",
         "read_workspace_file",
@@ -466,6 +467,55 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
         workspace.join("result").exists(),
         "denied command removed the file"
     );
+    // The coding provider gets a scoped reference, even when Computer is off.
+    let ask = rpc(
+        &app,
+        "request_secret",
+        json!({"kind":"login","origin":"https://example.org","reason":"Check bookings."}),
+    );
+    let respond = async {
+        let row = app
+            .wait_row(&format!("{path}/turns"), &turn, |row| {
+                row["harnessApprovals"].as_array().is_some_and(|cards| {
+                    cards
+                        .iter()
+                        .any(|card| card["kind"] == "secret" && card["state"] == "approval")
+                })
+            })
+            .await?;
+        let card = row["harnessApprovals"]
+            .as_array()
+            .and_then(|cards| cards.iter().find(|card| card["kind"] == "secret"))
+            .ok_or("Missing private card")?;
+        app.post_expect(
+            "/api/secret-requests/respond",
+            json!({
+                "id":new_id(),"turn":turn,"approval":card["id"],"revision":card["revision"],
+                "decision":"once","username":"sample-user-0271","password":"sample-pw-0237"
+            }),
+            200,
+        )
+        .await
+    };
+    let (answer, receipt) = tokio::try_join!(ask, respond)?;
+    ensure!(
+        answer["structuredContent"]["status"] == "provided"
+            && answer["structuredContent"]["secretRef"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("once:")),
+        "The coding provider did not receive a one-use reference"
+    );
+    let history = app
+        .row(&format!("{path}/turns"), &turn)
+        .await?
+        .ok_or("turn")?;
+    for output in [answer, receipt, history] {
+        let raw = output.to_string();
+        ensure!(
+            !raw.contains("sample-user-0271") && !raw.contains("sample-pw-0237"),
+            "Private login escaped into the coding provider response or transcript"
+        );
+    }
     rpc(
         &app,
         "ask_user",

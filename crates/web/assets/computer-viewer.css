@@ -44,3 +44,16 @@
 .right-panel__computer .computer-viewer__actions { gap: 4px; }
 .right-panel__computer .computer-viewer__actions .k-btn { padding-inline: 10px; }
 .computer-viewer__toolbar[hidden] { display: none; }
+
+/* Touch targets fit a phone's toolbar. */
+@media (any-pointer: coarse), (max-width: 767px) {
+  .computer-viewer__actions { max-width: 100%; }
+  .computer-viewer__clipboard-label { display: none; }
+  .computer-viewer__actions :is(.k-btn, .k-icon-btn) { min-height: 40px; }
+}
+@media (max-width: 600px) {
+  .computer-viewer__identity { flex-basis: 100%; }
+  .computer-viewer__actions { gap: 4px; }
+  .computer-viewer__actions .k-btn { padding-inline: 9px; }
+  .computer-viewer__meta { flex-wrap: wrap; row-gap: 0; }
+}

@@ -90,9 +90,49 @@ async fn computer_screen_goes_live_and_reconnects_after_the_desktop_hangs_up() -
         page.click("button", "Reconnect").await?;
         live(page).await?;
         ensure!(desktop.accepted() == 2, "connections: {}", desktop.accepted());
+        phone_controls(page).await?;
         Ok(())
     })
     .await
+}
+
+/// On a phone the owner takes control to tap; text goes through chat, so the
+/// toolbar has no keyboard and its controls stay on one row.
+async fn phone_controls(page: &Browser) -> Result<()> {
+    page.phone(375, 812).await?;
+    page.click("button", "Take control").await?;
+    let dialog = page.find("dialog", "Take control?").await?;
+    let take = page.find_in("button", "Take control", Some(dialog)).await?;
+    page.click_element(take).await?;
+    page.gone("dialog", "Take control?").await?;
+    page.find("button", "Hand back to agent").await?;
+    live(page).await?;
+    page.gone("button", "Keyboard").await?;
+    let aligned = page
+        .evaluate(
+            "(() => {
+            const paste = document.querySelector('[aria-label=\"Paste clipboard\"]');
+            const menu = document.querySelector('.computer-actions');
+            const screen = document.querySelector('.computer-viewer__screen');
+            if (!paste || !menu || !screen) return false;
+            const key = paste.getBoundingClientRect(), more = menu.getBoundingClientRect();
+            return Math.abs(key.top - more.top) < 3 && more.right <= innerWidth &&
+                screen.getBoundingClientRect().bottom <= innerHeight;
+        })()",
+        )
+        .await?;
+    ensure!(
+        aligned == true,
+        "Computer controls wrap or overlap on a phone"
+    );
+    if let Some(dir) = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS") {
+        page.screenshot(&std::path::PathBuf::from(dir).join("computer-phone.png"))
+            .await?;
+    }
+    page.click("button", "Hand back to agent").await?;
+    page.find("button", "Take control").await?;
+    live(page).await?;
+    Ok(())
 }
 
 #[tokio::test]

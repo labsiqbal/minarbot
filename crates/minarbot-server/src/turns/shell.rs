@@ -31,7 +31,7 @@ pub fn decide(db: &Connection, turn: &str, approval: &str, v: &Value) -> Result<
     }
     let row = one(
         db,
-        "SELECT * FROM harness_approvals WHERE id=? AND turn=?",
+        "SELECT * FROM harness_approvals WHERE id=? AND turn=? AND kind NOT IN('secret','form','surface')",
         [approval, turn],
     )?
     .filter(|r| r["state"] == "approval" && r["revision"] == v["revision"])
@@ -300,7 +300,13 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     let command = string(&args, "command");
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
     let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));
-    if !closed(&args, &["command", "check", "cwd", "timeoutMs"])
+    let private = args.get("secretRef").is_some();
+    if !closed(
+        &args,
+        &["command", "check", "cwd", "timeoutMs", "secretRef"],
+    ) || private
+        && (!cwd.is_empty()
+            || !crate::computer::vault::requests::is_reference(string(&args, "secretRef")))
         || command.trim().is_empty()
         || command.contains('\0')
         || command.encode_utf16().count() > 16000
@@ -337,7 +343,8 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         let stdout: std::os::fd::OwnedFd =
             writer.try_clone().map_err(|_| Failure::storage())?.into();
         let stderr: std::os::fd::OwnedFd = writer.into();
-        let mut child = Command::new("/usr/bin/bwrap")
+        let mut sandbox = Command::new("/usr/bin/bwrap");
+        sandbox
             .kill_on_drop(true)
             .env_clear()
             .args([
@@ -390,23 +397,35 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                 "TMPDIR",
                 "/tmp",
                 "/bin/sh",
-                "-s",
-            ])
+            ]);
+        let input = if private {
+            let (wrapper, input) = state.turns.private_inputs(string(turn, "id"))?.shell(
+                string(turn, "agent"),
+                string(&args, "secretRef"),
+                command,
+            )?;
+            sandbox.args(["-c", &wrapper, "minarbot", command]);
+            input
+        } else {
+            sandbox.arg("-s");
+            format!("{command}\n").into_bytes()
+        };
+        let mut child = sandbox
             .stdin(Stdio::piped())
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr))
             .spawn()
             .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+        // The command holds the output pipe's write ends; the read below
+        // ends only when every one of them is closed.
+        drop(sandbox);
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(format!("{}\n", command).as_bytes())
-                .await
-                .map_err(|_| {
-                    error(
-                        503,
-                        "Shell execution failed. Inspect workspace effects before retrying.",
-                    )
-                })?;
+            stdin.write_all(&input).await.map_err(|_| {
+                error(
+                    503,
+                    "Shell execution failed. Inspect workspace effects before retrying.",
+                )
+            })?;
         }
         let read = async {
             let mut bytes = Vec::new();
@@ -446,7 +465,12 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
             }
         };
         let exit = child.wait().await.map_err(|_| Failure::storage())?;
-        let mut result = json!({"exitCode":exit.code(),"output":String::from_utf8_lossy(&bytes),"timedOut":timed_out,"truncated":truncated});
+        let output = if private {
+            "Private command output hidden.".into()
+        } else {
+            String::from_utf8_lossy(&bytes)
+        };
+        let mut result = json!({"exitCode":exit.code(),"output":output,"timedOut":timed_out,"truncated":truncated});
         if args["check"] == true {
             result["check"] = json!(true);
         }

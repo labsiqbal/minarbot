@@ -163,24 +163,15 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         specs.retain(|t| t["function"]["name"] != "delegate_task");
         specs.splice(0..0, super::coordination::tools(db, turn)?);
     }
-    if state.computer.enabled()
-        && exists(
-            db,
-            "SELECT 1 FROM agent_computers WHERE agent=? AND enabled=1",
-            [string(turn, "agent")],
-        )?
-    {
-        specs.extend(
-            crate::computer::actions::tools(state.computer.width, state.computer.height)
-                .as_array()
-                .ok_or_else(Failure::storage)?
-                .iter()
-                .cloned(),
-        );
-    }
+    crate::computer::panel_browser::extend_specs(state, db, turn, &mut specs)?;
     specs.extend(crate::mcp::execution::specs()?);
     if crate::files::rich_html::available(state, turn) {
         specs.extend(crate::files::components::specs());
+        if crate::computer::vault::requests::available(db, turn)? {
+            specs.push(crate::computer::vault::requests::spec(
+                bound && crate::platform::LINUX_SANDBOX,
+            ));
+        }
     }
     specs.extend(crate::computer::craft::specs(state));
     specs.extend(super::learning::tool_specs());
@@ -407,32 +398,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         return crate::files::writes::execute(db, &binding, string(turn, "id"), call, actions);
     }
     if crate::computer::actions::is_computer_tool(name) {
-        let (outputs, actions) = {
-            let guard = state.database.lock().map_err(|_| Failure::storage())?;
-            let db = &guard.connection;
-            (
-                db.query_row(
-                    "SELECT count(*) FROM generated_files WHERE turn=?",
-                    [string(turn, "id")],
-                    |r| r.get::<_, i64>(0),
-                )?,
-                db.query_row(
-                    "SELECT count(*) FROM coordination WHERE turn=?",
-                    [string(turn, "id")],
-                    |r| r.get::<_, i64>(0),
-                )?,
-            )
-        };
-        return crate::computer::control::action(
-            state,
-            string(turn, "agent"),
-            string(turn, "id"),
-            call,
-            &args,
-            outputs,
-            actions,
-        )
-        .await;
+        return crate::computer::panel_browser::run(state, turn, call, args).await;
     }
     data::avatar::run(state, |db, avatar| {
     let result = transaction(db, || {
@@ -761,66 +727,4 @@ fn file_tool(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn channel_without_project_uses_agent_managed_workspace() -> crate::db::Result<()> {
-        let scratch =
-            std::env::temp_dir().join(format!("minarbot-tools-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&scratch)?;
-        let config: crate::config::Config =
-            serde_json::from_value(json!({"database": scratch.join("data/minarbot.sqlite")}))?;
-        let database = crate::db::open(&config.database, false, 0)?;
-        crate::files::init(&database.connection)?;
-        crate::data::initialize(&database)?;
-        crate::turns::initialize(&database.connection).map_err(|e| e.message)?;
-        crate::connectors::initialize(&database.connection).map_err(|e| e.message)?;
-        crate::automation::initialize(&database.connection).map_err(|e| e.message)?;
-        crate::harness::initialize(&database.connection).map_err(|e| e.message)?;
-        crate::mcp::initialize(&database.connection).map_err(|e| e.message)?;
-        crate::computer::initialize(&database.connection)?;
-
-        let agent = uuid::Uuid::new_v4().to_string();
-        let turn_id = uuid::Uuid::new_v4().to_string();
-        let channel = uuid::Uuid::new_v4().to_string();
-        database.connection.execute_batch(&format!(
-            "INSERT INTO agents(id,name,model,instructions) VALUES('{agent}','Fixture','','');
-             INSERT INTO channels(id,name,instructions,lead) VALUES('{channel}','Fixture','','{agent}');
-             INSERT INTO channel_members(channel,agent) VALUES('{channel}','{agent}');
-             INSERT INTO turns(id,agent,channel,text,status,created) VALUES('{turn_id}','{agent}','{channel}','Message','queued','2026-01-01T00:00:00.000Z');"
-        ))?;
-        let state = AppState {
-            database: Arc::new(crate::db::Shared::new(database)),
-            computer: Arc::new(crate::computer::Manager::new(&config)?),
-            config: Arc::new(config),
-            origin: "http://127.0.0.1".into(),
-            auth: None,
-            events: crate::events::Hub::new(),
-            turns: crate::turns::Runtime::default(),
-            trial_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        };
-        let guard = state
-            .database
-            .lock()
-            .map_err(|_| "Database lock poisoned")?;
-        let turn = one(
-            &guard.connection,
-            "SELECT * FROM turns WHERE id=?",
-            [&turn_id],
-        )
-        .map_err(|e| e.message)?
-        .ok_or("Turn missing")?;
-        let binding = workspace(&state, &guard.connection, &turn)
-            .map_err(|e| e.message)?
-            .ok_or("Workspace missing")?;
-        assert_eq!(
-            binding.directory,
-            scratch.join("data/agent-workspaces").join(&agent)
-        );
-        assert!(binding.write && binding.managed);
-        let _ = std::fs::remove_dir_all(&scratch);
-        Ok(())
-    }
-}
+mod tests;
