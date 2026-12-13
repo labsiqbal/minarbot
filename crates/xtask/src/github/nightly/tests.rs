@@ -60,7 +60,7 @@ impl Fixture {
             public,
             signer,
         };
-        for target in TARGETS {
+        for target in platforms().0 {
             fixture.package(target, &fixture.info, false)?;
         }
         Ok(fixture)
@@ -144,15 +144,13 @@ fn signs_a_complete_nightly_with_the_installers_primary_archive_and_platform_dig
         manifest["size"],
         fs::metadata(&build.archives[0].path)?.len()
     );
-    assert_eq!(build.archives.len(), 4);
+    assert_eq!(build.archives.len(), 3);
     assert_eq!(build.feeds.len(), 2);
-    assert_eq!(
-        manifest["assets"]
-            .as_object()
-            .ok_or("Missing assets.")?
-            .len(),
-        4
-    );
+    let assets = manifest["assets"].as_object().ok_or("Missing assets.")?;
+    assert_eq!(assets.len(), 3);
+    assert!(!assets
+        .keys()
+        .any(|name| name.ends_with("-macos-x86_64.tar.gz")));
     for asset in &build.archives {
         assert_eq!(manifest["assets"][&asset.name]["sha256"], asset.hash);
         assert_eq!(
@@ -180,11 +178,13 @@ fn refuses_missing_mixed_relabelled_and_corrupt_runtimes_before_signing() -> Res
         assert!(!stage.path().join(FEED[1]).exists());
         Ok(())
     };
-    let target = TARGETS[3];
+    let (targets, _) = platforms();
+    let target = targets[2];
+    assert_eq!(target, "macos-aarch64");
     let path = fixture.path(target);
     fs::remove_file(&path)?;
-    fails("four Nightly runtimes")?;
-    fs::copy(fixture.path(TARGETS[2]), &path)?;
+    fails("linux-x86_64, linux-aarch64, macos-aarch64 Nightly runtimes")?;
+    fs::copy(fixture.path(targets[1]), &path)?;
     fails("Wrong executable")?;
     fixture.package(target, &fixture.info, true)?;
     fails("file manifest")?;
@@ -194,6 +194,9 @@ fn refuses_missing_mixed_relabelled_and_corrupt_runtimes_before_signing() -> Res
     fixture.package(target, &different, false)?;
     fails("does not match")?;
     fixture.package(target, &fixture.info, false)?;
+    fixture.package("macos-x86_64", &fixture.info, false)?;
+    fails("Only Stable builds the Intel Mac")?;
+    fs::remove_file(fixture.path("macos-x86_64"))?;
     fs::write(
         fixture
             .directory
@@ -299,7 +302,7 @@ fn refuses_downgrades_and_conflicts_but_accepts_identical_retries() -> Result<()
 fn accepts_direct_workflow_downloads_without_merging_duplicate_filenames() -> Result<()> {
     let fixture = Fixture::new()?;
     let dir = fixture.directory.path();
-    for target in TARGETS {
+    for target in platforms().0 {
         let part = dir.join(format!("runtime-{target}"));
         fs::create_dir(&part)?;
         let source = fixture.path(target);
@@ -310,8 +313,8 @@ fn accepts_direct_workflow_downloads_without_merging_duplicate_filenames() -> Re
     }
     let stage = scratch("nightly-gh-")?;
     let build = fixture.build(stage.path())?;
-    assert_eq!(build.archives.len(), 4);
-    fs::copy(&build.archives[0].path, fixture.path(TARGETS[0]))?;
+    assert_eq!(build.archives.len(), 3);
+    fs::copy(&build.archives[0].path, fixture.path("linux-x86_64"))?;
     assert!(artifacts(dir).is_err_and(|e| e.to_string().contains("duplicate")));
     Ok(())
 }
@@ -320,7 +323,7 @@ fn accepts_direct_workflow_downloads_without_merging_duplicate_filenames() -> Re
 fn checks_desktop_feeds_before_signing_and_keeps_their_mutable_names_separate() -> Result<()> {
     let fixture = Fixture::new()?;
     let dir = fixture.directory.path();
-    for platform in desktop::PLATFORMS {
+    let desktop_build = |platform: &str| -> Result<()> {
         let [sig, installer, feed] = desktop::tauri_names(VERSION, platform);
         fs::write(dir.join(sig), "fixture signature")?;
         fs::write(dir.join(&installer), "fixture installer")?;
@@ -329,16 +332,25 @@ fn checks_desktop_feeds_before_signing_and_keeps_their_mutable_names_separate() 
             "url": format!("https://github.com/labsiqbal/minarbot/releases/download/nightly/{installer}"),
             "signature":"fixture signature"
         }).to_string())?;
+        Ok(())
+    };
+    let (targets, platforms) = platforms();
+    assert!(!platforms.contains(&"darwin-x86_64"));
+    for platform in &platforms {
+        desktop_build(platform)?;
     }
     let stage = scratch("nightly-desktop-")?;
     let build = fixture.build(stage.path())?;
-    assert_eq!(
-        build.archives.len(),
-        TARGETS.len() + desktop::PLATFORMS.len() * 2
-    );
-    assert_eq!(build.feeds.len(), FEED.len() + desktop::PLATFORMS.len());
+    assert_eq!(build.archives.len(), targets.len() + platforms.len() * 2);
+    assert_eq!(build.feeds.len(), FEED.len() + platforms.len());
     assert!(build.archives.iter().all(|a| a.name.contains(VERSION)));
-    let [_, _, feed] = desktop::tauri_names(VERSION, desktop::PLATFORMS[0]);
+    desktop_build("darwin-x86_64")?;
+    let intel = scratch("intel-desktop-")?;
+    assert!(fixture.build(intel.path()).is_err());
+    for name in desktop::tauri_names(VERSION, "darwin-x86_64") {
+        fs::remove_file(dir.join(name))?;
+    }
+    let [_, _, feed] = desktop::tauri_names(VERSION, platforms[0]);
     fs::write(dir.join(feed), "{}")?;
     let bad = scratch("invalid-desktop-")?;
     assert!(fixture.build(bad.path()).is_err());

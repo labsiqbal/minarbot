@@ -115,6 +115,9 @@ def signed_archive(stage, base, system, arch, tag, embedded, channel='stable'):
     asset = manifest.get('assets', {}).get(name)
     if asset is None and system == 'linux' and arch == 'x86_64' and manifest.get('archive') == name:
         asset = manifest
+    # Only Stable builds the Intel Mac.
+    require(asset is not None or channel != 'nightly' or (system, arch) != ('macos', 'x86_64'),
+            'Nightly has no Intel Mac build. Install Stable by running the installer without --channel nightly.')
     require(asset is not None, f'Release does not contain {name}.')
     digest, size = asset.get('sha256', ''), asset.get('size', 0)
     require(re.fullmatch(r'[a-f0-9]{64}', digest) and type(size) is int and 0 < size <= LIMIT,

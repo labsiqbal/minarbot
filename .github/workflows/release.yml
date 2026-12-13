@@ -35,9 +35,10 @@ jobs:
       release_version: ${{ steps.meta.outputs.release_version }}
       notes: ${{ steps.meta.outputs.notes }}
       build_desktop: ${{ steps.meta.outputs.build_desktop }}
+      runtimes: ${{ steps.meta.outputs.runtimes }}
     steps:
       # A manual Nightly rebuild packages main even when testing the
-      # workflow from a branch. Pin all four runners to the same commit.
+      # workflow from a branch. Pin every build job to the same commit.
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.channel == 'nightly' && 'refs/heads/main' || github.sha }}
@@ -85,33 +86,69 @@ jobs:
             build_desktop="true"
           fi
 
+          # Only Stable builds the Intel Mac, the slowest runner.
+          # `cargo xtask release --sign-nightly` expects the other three.
+          runtimes='{"platform":"linux-x86_64","runner":"ubuntu-22.04"}'
+          runtimes+=',{"platform":"linux-aarch64","runner":"ubuntu-22.04-arm"}'
+          runtimes+=',{"platform":"macos-aarch64","runner":"macos-15"}'
+          if [[ "${channel}" == "stable" ]]; then
+            runtimes+=',{"platform":"macos-x86_64","runner":"macos-15-intel"}'
+          fi
+
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "should_build=${should_build}"
             echo "channel=${channel}"
             echo "release_version=${release_version}"
             echo "build_desktop=${build_desktop}"
+            echo "runtimes=[${runtimes}]"
             echo "notes<<EOF"
             echo "${notes}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+  # The web client is wasm32 and reads no channel, version or host setting,
+  # so one build serves every platform.
+  web-client:
+    name: Web client
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    concurrency:
+      group: release-${{ github.ref }}-web-client
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-web-client
+          workspaces: |
+            . -> target
+            crates/web -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # A tarball keeps app/dist exactly as built, whatever the artifact
+      # upload does with file modes, hidden files or empty directories.
+      - name: Build web client
+        run: |
+          cargo xtask leptos
+          tar -cf web-client.tar -C app dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-client
+          path: web-client.tar
+          if-no-files-found: error
+
   runtime:
     name: Runtime and desktop (${{ matrix.platform }})
-    needs: prepare
+    needs: [prepare, web-client]
     if: needs.prepare.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x86_64
-            runner: ubuntu-22.04
-          - platform: linux-aarch64
-            runner: ubuntu-22.04-arm
-          - platform: macos-aarch64
-            runner: macos-15
-          - platform: macos-x86_64
-            runner: macos-15-intel
+        include: ${{ fromJSON(needs.prepare.outputs.runtimes) }}
     concurrency:
       group: release-${{ github.ref }}-${{ matrix.platform }}
       cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
@@ -129,10 +166,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.platform }}
-          workspaces: |
-            . -> target
-            crates/web -> target
+          workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-client
+          path: ${{ runner.temp }}/web-client
+      - name: Unpack web client
+        run: tar -xf "$RUNNER_TEMP/web-client/web-client.tar" -C app
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -145,7 +186,6 @@ jobs:
           sudo apt-get install -y -- "${packages[@]}"
       - name: Build runtime
         run: |
-          cargo xtask leptos
           cargo build --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages
           cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
@@ -251,8 +291,15 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
+      # The platform builds only: every runtime already holds the web client.
       - uses: actions/download-artifact@v8
         with:
+          pattern: runtime-*
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
           path: ${{ runner.temp }}/artifacts
           merge-multiple: true
       - name: Publish channel release or draft

@@ -502,20 +502,22 @@ pub fn preview(releases: &Path, directory: &Path, info: &Info) -> Result<()> {
     Ok(())
 }
 
-fn ci_names(version: &str) -> Vec<String> {
-    TARGETS
+/// The runtime archives, then the desktop installers, signatures and feeds of
+/// one CI build. Stable passes every platform; Nightly skips the Intel Mac.
+fn ci_names(version: &str, targets: &[&str], platforms: &[&str]) -> Vec<String> {
+    targets
+        .iter()
         .map(|target| format!("minarbot-{version}-{target}.tar.gz"))
-        .into_iter()
         .chain(
-            desktop::PLATFORMS
-                .into_iter()
+            platforms
+                .iter()
                 .flat_map(|platform| desktop::tauri_names(version, platform)),
         )
         .collect()
 }
 
-fn verify_ci_tauri(directory: &Path, version: &str) -> Result<()> {
-    for platform in desktop::PLATFORMS {
+fn verify_ci_tauri(directory: &Path, version: &str, platforms: &[&str]) -> Result<()> {
+    for platform in platforms {
         desktop::verify_feed(directory, version, platform)?;
     }
     Ok(())
@@ -589,8 +591,8 @@ pub fn draft_ci(root: &Path, directory: &Path, notes: String) -> Result<()> {
         notes,
     )?;
     let tag = format!("v{}", info.version);
-    let names = ci_names(&info.version);
-    verify_ci_tauri(directory, &info.version)?;
+    let names = ci_names(&info.version, &TARGETS, &desktop::PLATFORMS);
+    verify_ci_tauri(directory, &info.version, &desktop::PLATFORMS)?;
     let entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
     for entry in entries {
         let name = entry.file_name();
@@ -680,7 +682,7 @@ pub fn sign_ci(root: &Path, version: &str, key: &Path, public_key: &[u8]) -> Res
         return Err("Draft version does not match the release commit.".into());
     }
     let draft = check_draft(root, &tag, Some(draft), &info)?;
-    let names = ci_names(version);
+    let names = ci_names(version, &TARGETS, &desktop::PLATFORMS);
     let required: Vec<&str> = names
         .iter()
         .map(String::as_str)
@@ -709,7 +711,7 @@ pub fn sign_ci(root: &Path, version: &str, key: &Path, public_key: &[u8]) -> Res
         command.args(["--pattern", name]);
     }
     output(&mut command)?;
-    verify_ci_tauri(directory, version)?;
+    verify_ci_tauri(directory, version, &desktop::PLATFORMS)?;
     let (mut assets, summary) = ci_assets(directory, &names)?;
     assets.push(Asset::read(directory.join(CHECKSUMS))?);
     for asset in &assets {
