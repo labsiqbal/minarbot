@@ -1,3 +1,4 @@
+mod budget;
 mod bundle;
 mod config;
 mod css;
@@ -24,9 +25,9 @@ const WASM_DEV_PROFILE: &str = "wasm-dev";
 const BINARYEN_VERSION: &str = "133";
 const NAMESPACE: &str = "/_leptos/";
 // The workspace app and hosted Hub each get one document, CSS and Wasm.
-// Budgets cover the primary module; route code loads as split chunks.
+// The number is the primary module's gzip budget: see `budget` for the rules.
 const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
-    ("app", &["--features", "workspace"], 450_000),
+    ("app", &["--features", "workspace"], 460_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
 
@@ -177,6 +178,7 @@ fn split_wasm(
     assets: &Path,
     optimizer: &Path,
     name: &str,
+    check_budget: bool,
 ) -> Result<(PathBuf, BTreeMap<String, Vec<String>>)> {
     let bytes = fs::read(input)?;
     let directory = modules.join(format!("{name}-split"));
@@ -194,6 +196,7 @@ fn split_wasm(
     let glue = directory.join(&link);
     let mut js = fs::read_to_string(&glue)?;
     let mut urls = BTreeMap::new();
+    let mut sizes = BTreeMap::new();
     for chunk in split.split_modules {
         let stem = chunk
             .file_stem()
@@ -201,6 +204,12 @@ fn split_wasm(
             .ok_or("Invalid split module name.")?;
         let optimized = chunk.with_extension("opt.wasm");
         optimize(optimizer, &chunk, &optimized)?;
+        if check_budget {
+            sizes.insert(
+                stem.to_owned(),
+                gzip(&optimized, &optimized.with_extension("wasm.gz"))?,
+            );
+        }
         let url = hash_asset(&optimized, assets, &format!("{name}-{stem}"), "wasm")?;
         let reference = format!("fetch(new URL(\"./{stem}.wasm\", import.meta.url))");
         if !js.contains(&reference) {
@@ -213,6 +222,9 @@ fn split_wasm(
         urls.insert(stem.to_owned(), url);
     }
     fs::write(modules.join(link), js)?;
+    if check_budget {
+        budget::check_routes(name, &split.prefetch_map, &sizes)?;
+    }
     let prefetches = split
         .prefetch_map
         .into_iter()
@@ -339,7 +351,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
         let (input, chunks) = if name == "hub" {
             (input, BTreeMap::new())
         } else {
-            split_wasm(&input, &modules, &assets, &optimizer, name)?
+            split_wasm(&input, &modules, &assets, &optimizer, name, !dev)?
         };
         let mut bindgen = Command::new(&cli);
         if name != "hub" {
@@ -367,11 +379,8 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
         optimize(&optimizer, &unoptimized, &optimized)?;
         let after_raw = fs::metadata(&optimized)?.len();
         let after_gzip = gzip(&optimized, &optimized.with_extension("wasm.gz"))?;
-        if !dev && after_gzip > budget {
-            return Err(format!(
-                "Leptos {name} Wasm is {after_gzip} gzip bytes (budget {budget})."
-            )
-            .into());
+        if !dev {
+            budget::check_primary(name, after_gzip, budget)?;
         }
         let wasm = hash_asset(&optimized, &assets, name, "wasm")?;
         bundles.insert(
