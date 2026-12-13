@@ -150,6 +150,7 @@ pub struct ConversationConfig {
     /// The paired machine the agent runs on; `base` already goes through it.
     pub machine: Option<String>,
     pub scope: String,
+    pub installation: String,
     pub name: String,
     pub agent: Option<Agent>,
     pub thread: Option<Thread>,
