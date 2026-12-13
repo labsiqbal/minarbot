@@ -167,7 +167,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          cargo xtask desktop --runtime artifacts/*-${{ matrix.platform }}.tar.gz --output desktop-output
+          cargo xtask desktop --runtime artifacts/*-${{ matrix.platform }}.tar.gz \
+            --output desktop-output --version "$MINARBOT_RELEASE_VERSION"
       - name: Check macOS app signature
         if: runner.os == 'macOS' && needs.prepare.outputs.build_desktop == 'true'
         run: |
@@ -181,6 +182,7 @@ jobs:
           name: desktop-${{ matrix.platform }}
           path: |
             desktop-output/*.AppImage
+            desktop-output/*.deb
             desktop-output/*.dmg
             desktop-output/Minarbot-Tauri-*.sig
             desktop-output/tauri-latest-*.json
@@ -214,7 +216,7 @@ jobs:
         run: |
           $archives = @(Get-ChildItem runtime -Filter '*-linux-x86_64.tar.gz' -File)
           if ($archives.Count -ne 1) { throw 'Expected one Linux x86_64 runtime archive.' }
-          cargo xtask desktop --runtime ($archives[0].FullName) --output desktop-output
+          cargo xtask desktop --runtime ($archives[0].FullName) --output desktop-output --version $env:MINARBOT_RELEASE_VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         with:

@@ -132,12 +132,14 @@ irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps
 
 | Platform | Prebuilt Signed Release | Build from Source | Notes |
 | --- | --- | --- | --- |
-| **Linux `x86_64`** | Server tarball + Tauri `.AppImage` on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) | Supported | Targets Ubuntu 22.04+ (`GLIBC 2.35+`), Debian 12+, Arch/Omarchy, Fedora |
+| **Linux `x86_64`** | Server tarball, desktop `.deb` and `.AppImage` on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) | Supported | Targets Ubuntu 22.04+ (`GLIBC 2.35+`), Debian 12+, Arch/Omarchy, Fedora |
 | **Windows 11 `x64`** | Automated WSL 2 installer (`install.ps1`) | Supported | Runs the Linux server inside WSL 2 Ubuntu |
 | **Linux `aarch64`** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Full server & launcher support |
 | **macOS (`arm64` / `x86_64`)** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 
-> **Linux Desktop AppImage tip:** Download the **Stable** (`Minarbot-Tauri-*-linux-x86_64.AppImage`, Warm Ember icon) or **Nightly** (`Minarbot-Tauri-*-nightly-*-linux-x86_64.AppImage`, Midnight Moonlight icon) `.AppImage` from [Releases](https://github.com/labsiqbal/minarbot/releases), run `chmod +x`, and launch them side-by-side (`StartupWMClass=minarbot-nightly` separates the Nightly window from Stable; prefix with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE).
+On Debian, Ubuntu or Linux Mint, download the `Minarbot-Tauri-*-linux-x86_64.deb` for your channel and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
+
+Stable (Warm Ember icon) and Nightly (Midnight Moonlight icon) can run side by side. Nightly filenames contain `-nightly.`. Download either channel from [Releases](https://github.com/labsiqbal/minarbot/releases).
 
 ---
 

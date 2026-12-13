@@ -112,14 +112,28 @@ async function dictation() {
     const record = async mimeType => {
         const recorder = new MediaRecorder(stream, {mimeType, audioBitsPerSecond: 64000});
         const chunks = [];
-        recorder.ondataavailable = event => chunks.push(event.data);
+        const firstChunk = new Promise(resolve => {
+            recorder.ondataavailable = event => {
+                if (event.data.size) {
+                    chunks.push(event.data);
+                    resolve();
+                }
+            };
+        });
         const stopped = new Promise((resolve, reject) => {
             recorder.onstop = resolve;
             recorder.onerror = event => reject(event.error);
         });
         recorder.start(1000);
-        await sleep(1100);
-        recorder.stop();
+        try {
+            const capture = Promise.race([firstChunk, stopped.then(() => {
+                throw new Error("MediaRecorder stopped before its first chunk");
+            })]);
+            await timeout(capture, 6000, "MediaRecorder did not deliver its first chunk");
+            await sleep(1100);
+        } finally {
+            if (recorder.state !== "inactive") recorder.stop();
+        }
         await timeout(stopped, 5000, "MediaRecorder did not stop");
         const blob = new Blob(chunks, {type: recorder.mimeType});
         if (!blob.size) throw new Error("MediaRecorder returned an empty blob");

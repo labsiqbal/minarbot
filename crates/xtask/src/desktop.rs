@@ -11,6 +11,8 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
+mod debian;
+#[cfg(target_os = "linux")]
 mod gstreamer;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -21,9 +23,11 @@ const SIGNING_ENV: [&str; 3] = [
     "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
 ];
 const GITHUB: &str = "https://github.com/labsiqbal/minarbot/releases";
+const DEB: &str = "linux-x86_64-deb";
 #[cfg(unix)]
-pub const PLATFORMS: [&str; 5] = [
+pub const PLATFORMS: [&str; 6] = [
     "linux-x86_64",
+    DEB,
     "linux-aarch64",
     "darwin-x86_64",
     "darwin-aarch64",
@@ -48,19 +52,33 @@ fn platform() -> Result<&'static str> {
 }
 
 pub fn tauri_names(version: &str, platform: &str) -> [String; 3] {
-    let extension = if platform.starts_with("linux-") {
+    let extension = if platform == DEB {
+        "deb"
+    } else if platform.starts_with("linux-") {
         "AppImage"
     } else if platform.starts_with("darwin-") {
         "dmg"
     } else {
         "exe"
     };
-    let name = format!("Minarbot-Tauri-{version}-{platform}.{extension}");
+    let target = platform.strip_suffix("-deb").unwrap_or(platform);
+    let name = format!("Minarbot-Tauri-{version}-{target}.{extension}");
     [
         format!("{name}.sig"),
         name,
         format!("tauri-latest-{platform}.json"),
     ]
+}
+
+pub fn bundle_platforms(platform: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(platform).chain((platform == "linux-x86_64").then_some(DEB))
+}
+
+#[cfg(unix)]
+pub fn release_names(version: &str, platform: &str) -> Vec<String> {
+    bundle_platforms(platform)
+        .flat_map(|platform| tauri_names(version, platform))
+        .collect()
 }
 
 fn run(command: &mut Command) -> Result<()> {
@@ -166,6 +184,44 @@ fn assert_signature(public: &str, artifact: &Path, signature: &str, version: &st
     Ok(())
 }
 
+fn build_binary(
+    tauri: &Path,
+    target: &Path,
+    settings: &Value,
+    runtime_sha256: &str,
+    fixture: Option<&Fixture>,
+    debug: bool,
+) -> Result<()> {
+    // The CLI's build command probes npm for JS packages. This desktop embeds static assets.
+    let mut build = cargo();
+    without_signing_env(&mut build)
+        .current_dir(tauri)
+        .env("CARGO_TARGET_DIR", target)
+        .env("TAURI_CONFIG", settings.to_string())
+        .env("MINARBOT_DESKTOP_RUNTIME_SHA256", runtime_sha256)
+        .env_remove("MINARBOT_DESKTOP_FIXTURE_PORT")
+        .args([
+            "build",
+            "--locked",
+            "--bins",
+            "--features",
+            "tauri/custom-protocol",
+        ]);
+    if cfg!(target_os = "macos") {
+        let base: Value = serde_json::from_slice(&fs::read(tauri.join("tauri.conf.json"))?)?;
+        if let Some(minimum) = base["bundle"]["macOS"]["minimumSystemVersion"].as_str() {
+            build.env("MACOSX_DEPLOYMENT_TARGET", minimum);
+        }
+    }
+    if let Some(fixture) = fixture {
+        build.env("MINARBOT_DESKTOP_FIXTURE_PORT", fixture.port.to_string());
+    }
+    if !debug {
+        build.arg("--release");
+    }
+    run(&mut build)
+}
+
 fn build_tauri(
     root: &Path,
     binary: &Path,
@@ -175,14 +231,6 @@ fn build_tauri(
     fixture: Option<&Fixture>,
 ) -> Result<()> {
     let platform = platform()?;
-    #[cfg(target_os = "linux")]
-    let plugins = gstreamer::stage()?;
-    let bundle = match env::consts::OS {
-        "linux" => "appimage",
-        "macos" => "dmg",
-        _ => "nsis",
-    };
-    let [signature_name, artifact_name, feed_name] = tauri_names(version, platform);
     let target = env::var_os("MINARBOT_TAURI_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("desktop/tauri/target"));
@@ -212,10 +260,13 @@ fn build_tauri(
     } else {
         "latest/download"
     };
-    let endpoint = fixture.map_or_else(
-        || Ok::<_, url::ParseError>(format!("{GITHUB}/{release_path}/{feed_name}")),
-        |fixture| Ok(fixture.feed.join(&feed_name)?.into()),
-    )?;
+    let endpoint = |platform| {
+        let [_, _, feed] = tauri_names(version, platform);
+        fixture.map_or_else(
+            || Ok::<_, url::ParseError>(format!("{GITHUB}/{release_path}/{feed}")),
+            |fixture| Ok(fixture.feed.join(&feed)?.into()),
+        )
+    };
     PublicKey::decode(&decoded(&public)?)?;
     let mut runtime_file = fs::File::open(runtime)?;
     if !(1..=(1 << 30)).contains(&runtime_file.metadata()?.len()) {
@@ -223,6 +274,7 @@ fn build_tauri(
     }
     let mut hash = Sha256::new();
     io::copy(&mut (&mut runtime_file).take((1 << 30) + 1), &mut hash)?;
+    let runtime_sha256 = format!("{:x}", hash.finalize());
     let mut resources = serde_json::Map::new();
     resources.insert(
         runtime.to_str().ok_or("Invalid runtime path.")?.into(),
@@ -243,7 +295,7 @@ fn build_tauri(
         "bundle": {"resources": resources},
         "plugins": {"updater": {
             "pubkey": public.trim(),
-            "endpoints": [endpoint],
+            "endpoints": [endpoint(platform)?],
             "requireSignedVersion": true,
             "dangerousInsecureTransportProtocol": fixture.is_some()
         }}
@@ -256,100 +308,114 @@ fn build_tauri(
             "icons/nightly-icon.icns"
         ]);
     }
-    let config = tempfile::Builder::new().suffix(".json").tempfile()?;
-    serde_json::to_writer(config.as_file(), &overrides)?;
+    if platform == "linux-x86_64" {
+        overrides["plugins"]["updater"]["debEndpoint"] = json!(endpoint(DEB)?);
+    }
 
-    // The CLI's build command probes npm for JS packages. This desktop embeds static assets.
     let tauri = root.join("desktop/tauri");
-    let mut build = cargo();
-    without_signing_env(&mut build)
-        .current_dir(&tauri)
-        .env("CARGO_TARGET_DIR", &target)
-        .env("TAURI_CONFIG", overrides.to_string())
-        .env(
-            "MINARBOT_DESKTOP_RUNTIME_SHA256",
-            format!("{:x}", hash.finalize()),
-        )
-        .env_remove("MINARBOT_DESKTOP_FIXTURE_PORT")
-        .args([
-            "build",
-            "--locked",
-            "--bins",
-            "--features",
-            "tauri/custom-protocol",
-        ]);
-    if cfg!(target_os = "macos") {
-        let base: Value = serde_json::from_slice(&fs::read(tauri.join("tauri.conf.json"))?)?;
-        if let Some(minimum) = base["bundle"]["macOS"]["minimumSystemVersion"].as_str() {
-            build.env("MACOSX_DEPLOYMENT_TARGET", minimum);
-        }
-    }
-    if let Some(fixture) = fixture {
-        build.env("MINARBOT_DESKTOP_FIXTURE_PORT", fixture.port.to_string());
-    }
-    if !debug {
-        build.arg("--release");
-    }
-    run(&mut build)?;
+    build_binary(&tauri, &target, &overrides, &runtime_sha256, fixture, debug)?;
 
-    let mut package = cli(root, binary);
-    without_signing_env(&mut package)
-        .env("CARGO_TARGET_DIR", &target)
-        .args(["bundle", "--ci", "--bundles", bundle, "--config"])
-        .arg(config.path());
-    #[cfg(target_os = "linux")]
-    package
-        .env("GSTREAMER_PLUGINS_DIR", plugins.path())
-        .env("GSTREAMER_VERSION", "1.0");
-    if debug {
-        package.arg("--debug");
-    }
-    run(&mut package)?;
-    let extension = artifact_name
-        .rsplit_once('.')
-        .ok_or("Missing bundle extension.")?
-        .1;
-    let bundled = find_bundle(
-        &target
-            .join(if debug { "debug" } else { "release" })
-            .join("bundle")
-            .join(bundle),
-        extension,
-        version,
-    )?;
+    let profile = target.join(if debug { "debug" } else { "release" });
+    let bundle_dir = profile.join("bundle");
     let stage = tempfile::tempdir_in(output)?;
-    let artifact = stage.path().join(&artifact_name);
-    fs::copy(bundled, &artifact)?;
-    let mut sign = cli(root, binary);
-    sign.env("TAURI_SIGNING_PRIVATE_KEY", key.trim())
-        .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
-        .args(["signer", "sign", "--app-version", version])
-        .arg(&artifact);
-    if fixture.is_some() {
-        sign.env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
-    }
-    run(&mut sign)?;
-    let signature_path = stage.path().join(&signature_name);
-    let signature = fs::read_to_string(signature_path)?;
-    assert_signature(&public, &artifact, &signature, version)?;
-    let url = match fixture {
-        None => {
-            if nightly_channel {
-                format!("{GITHUB}/download/nightly/{artifact_name}")
-            } else {
-                format!("{GITHUB}/download/v{version}/{artifact_name}")
+    for platform in bundle_platforms(platform) {
+        let bundle = match platform {
+            DEB => "deb",
+            _ if cfg!(target_os = "linux") => "appimage",
+            _ if cfg!(target_os = "macos") => "dmg",
+            _ => "nsis",
+        };
+        #[cfg(target_os = "linux")]
+        let deb = (platform == DEB)
+            .then(|| debian::bundle_settings(&overrides, nightly_channel))
+            .transpose()?;
+        let settings = &overrides;
+        #[cfg(target_os = "linux")]
+        let settings = if let Some(deb) = &deb {
+            // Tauri looks for the bundled runtime under the compiled product name.
+            if !nightly_channel {
+                build_binary(&tauri, &target, deb, &runtime_sha256, fixture, debug)?;
             }
+            let name = deb["mainBinaryName"]
+                .as_str()
+                .ok_or("Missing Debian executable name.")?;
+            fs::copy(profile.join("minarbot-desktop-tauri"), profile.join(name))?;
+            deb
+        } else {
+            settings
+        };
+        let config = tempfile::Builder::new().suffix(".json").tempfile()?;
+        serde_json::to_writer(config.as_file(), settings)?;
+        let mut package = cli(root, binary);
+        without_signing_env(&mut package)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["bundle", "--ci", "--bundles", bundle, "--config"])
+            .arg(config.path());
+        #[cfg(target_os = "linux")]
+        let plugins = if bundle == "appimage" {
+            let plugins = gstreamer::stage()?;
+            package
+                .env("GSTREAMER_PLUGINS_DIR", plugins.path())
+                .env("GSTREAMER_VERSION", "1.0");
+            Some(plugins)
+        } else {
+            None
+        };
+        if debug {
+            package.arg("--debug");
         }
-        Some(fixture) => fixture.feed.join(&artifact_name)?.into(),
-    };
-    fs::write(
-        stage.path().join(&feed_name),
-        serde_json::to_vec_pretty(&json!({
-            "version": version, "url": url, "signature": signature.trim(),
-        }))?,
-    )?;
-    for name in [signature_name, artifact_name, feed_name] {
-        fs::rename(stage.path().join(&name), output.join(name))?;
+        run(&mut package)?;
+        #[cfg(target_os = "linux")]
+        drop(plugins);
+
+        let [signature_name, artifact_name, feed_name] = tauri_names(version, platform);
+        let extension = artifact_name
+            .rsplit_once('.')
+            .ok_or("Missing bundle extension.")?
+            .1;
+        let bundled = if platform == DEB {
+            let product = settings["productName"]
+                .as_str()
+                .ok_or("Missing Debian product name.")?;
+            bundle_dir
+                .join(bundle)
+                .join(format!("{product}_{version}_amd64.deb"))
+        } else {
+            find_bundle(&bundle_dir.join(bundle), extension, version)?
+        };
+        let artifact = stage.path().join(&artifact_name);
+        fs::copy(bundled, &artifact)?;
+        let mut sign = cli(root, binary);
+        sign.env("TAURI_SIGNING_PRIVATE_KEY", key.trim())
+            .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
+            .args(["signer", "sign", "--app-version", version])
+            .arg(&artifact);
+        if fixture.is_some() {
+            sign.env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+        }
+        run(&mut sign)?;
+        let signature_path = stage.path().join(&signature_name);
+        let signature = fs::read_to_string(signature_path)?;
+        assert_signature(&public, &artifact, &signature, version)?;
+        let url = match fixture {
+            None => {
+                if nightly_channel {
+                    format!("{GITHUB}/download/nightly/{artifact_name}")
+                } else {
+                    format!("{GITHUB}/download/v{version}/{artifact_name}")
+                }
+            }
+            Some(fixture) => fixture.feed.join(&artifact_name)?.into(),
+        };
+        fs::write(
+            stage.path().join(&feed_name),
+            serde_json::to_vec_pretty(&json!({
+                "version": version, "url": url, "signature": signature.trim(),
+            }))?,
+        )?;
+    }
+    for name in bundle_platforms(platform).flat_map(|target| tauri_names(version, target)) {
+        fs::rename(stage.path().join(&name), output.join(&name))?;
     }
     Ok(())
 }
@@ -382,7 +448,7 @@ pub fn release(
     output: &Path,
     version: &str,
     dry: bool,
-) -> Result<[String; 3]> {
+) -> Result<Vec<String>> {
     let binary = install_cli(root)?;
     let temp = tempfile::tempdir()?;
     let fixture = if dry {
@@ -399,7 +465,7 @@ pub fn release(
         None
     };
     build_tauri(root, &binary, runtime, output, version, fixture.as_ref())?;
-    Ok(tauri_names(version, platform()?))
+    Ok(release_names(version, platform()?))
 }
 
 pub fn command(args: &[String]) -> Result<()> {
@@ -509,5 +575,30 @@ fn mac_feed_matches_artifact_architecture() -> Result<()> {
         .to_string(),
     )?;
     verify_feed(directory.path(), nightly_ver, "linux-x86_64")?;
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn deb_feed_matches_its_signed_package() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let version = "2.0.0";
+    let [signature, artifact, feed] = tauri_names(version, DEB);
+    let [_, appimage, appimage_feed] = tauri_names(version, "linux-x86_64");
+    assert_ne!(feed, appimage_feed);
+    assert_eq!(artifact, "Minarbot-Tauri-2.0.0-linux-x86_64.deb");
+    fs::write(directory.path().join(signature), "Debian package signature")?;
+    let path = directory.path().join(feed);
+    let metadata = |name| {
+        json!({
+            "version": version,
+            "url": format!("{GITHUB}/download/v{version}/{name}"),
+            "signature": "Debian package signature",
+        })
+    };
+    fs::write(&path, metadata(&artifact).to_string())?;
+    verify_feed(directory.path(), version, DEB)?;
+    fs::write(&path, metadata(&appimage).to_string())?;
+    assert!(verify_feed(directory.path(), version, DEB).is_err());
     Ok(())
 }

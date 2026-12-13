@@ -7,6 +7,13 @@ use std::{
 
 const PLUGINS: &str = include_str!("../../../../desktop/tauri/appimage-gstreamer.txt");
 
+pub(super) fn packages() -> Result<BTreeSet<&'static str>> {
+    Ok(parse_plugins(PLUGINS)?
+        .into_iter()
+        .map(|group| group.package)
+        .collect())
+}
+
 pub(super) fn stage() -> Result<tempfile::TempDir> {
     let source = env::var_os("GSTREAMER_PLUGINS_DIR")
         .filter(|path| !path.is_empty())
@@ -176,7 +183,15 @@ mod tests {
 
     #[test]
     fn checked_in_list_is_valid() -> Result<()> {
-        parse_plugins(PLUGINS)?;
+        let packages = packages()?;
+        assert!(packages.contains(&"gstreamer1.0-pipewire"));
+        assert_eq!(
+            packages
+                .iter()
+                .filter(|&&package| package == "gstreamer1.0-plugins-base")
+                .count(),
+            1
+        );
         Ok(())
     }
 }

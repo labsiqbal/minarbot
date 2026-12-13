@@ -379,7 +379,7 @@ fn run_build(root: &Path, covered: bool) -> Result<()> {
     Ok(())
 }
 
-type DesktopBuilder = fn(&Path, &Path, &Path, &str, bool) -> Result<[String; 3]>;
+type DesktopBuilder = fn(&Path, &Path, &Path, &str, bool) -> Result<Vec<String>>;
 
 fn build_desktop(
     root: &Path,
