@@ -549,18 +549,19 @@ fn desktop_tile(
 fn swarm_row(s: MonitorSwarm) -> impl IntoView {
     let (badge_label, badge_cls) = swarm_tag(&s.honest_status);
     let mut segs: Vec<&'static str> = Vec::new();
-    for _ in 0..s.done.clamp(0, 20) {
-        segs.push("is-done");
-    }
-    for _ in 0..s.running.clamp(0, 20) {
-        segs.push("is-working");
-    }
-    for _ in 0..s.failed.clamp(0, 20) {
-        segs.push("is-danger");
-    }
-    for _ in 0..s.stopped.clamp(0, 20) {
-        segs.push("is-pending");
-    }
+    segs.extend(std::iter::repeat_n("is-done", s.done.clamp(0, 20) as usize));
+    segs.extend(std::iter::repeat_n(
+        "is-working",
+        s.running.clamp(0, 20) as usize,
+    ));
+    segs.extend(std::iter::repeat_n(
+        "is-danger",
+        s.failed.clamp(0, 20) as usize,
+    ));
+    segs.extend(std::iter::repeat_n(
+        "is-pending",
+        s.stopped.clamp(0, 20) as usize,
+    ));
     if segs.is_empty() {
         segs.push("is-pending");
     }

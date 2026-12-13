@@ -9,6 +9,8 @@ use std::{
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{KeyboardEvent, MessageEvent, MouseEvent, WebSocket, WheelEvent};
 
+type ResizeTimer = Rc<RefCell<Option<(i32, Closure<dyn FnMut()>)>>>;
+
 const LIVE_W: f64 = 1280.0;
 const LIVE_H: f64 = 800.0;
 const MIN_STAGE_PX: f64 = 100.0;
@@ -439,7 +441,7 @@ pub(super) fn viewport(
         let Some(el) = stage_ref.get() else {
             return;
         };
-        let timer: Rc<RefCell<Option<(i32, Closure<dyn FnMut()>)>>> = Rc::new(RefCell::new(None));
+        let timer: ResizeTimer = Rc::new(RefCell::new(None));
         let timer_for_cb = Rc::clone(&timer);
         let on_resize = Closure::<dyn FnMut()>::new(move || {
             if let Some((id, _)) = timer_for_cb.borrow_mut().take() {
