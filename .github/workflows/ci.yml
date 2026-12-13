@@ -243,6 +243,9 @@ jobs:
       - name: Restore web client
         id: client-cache
         if: needs.changes.outputs.run_leptos == 'true'
+        # A stalled download counts as a miss: the build below then runs.
+        timeout-minutes: 3
+        continue-on-error: true
         uses: actions/cache/restore@v6
         with:
           path: app/dist
@@ -259,6 +262,11 @@ jobs:
       # its own later pushes, which then skip this five-minute build.
       - name: Save web client
         if: needs.changes.outputs.run_leptos == 'true' && steps.client-cache.outputs.cache-hit != 'true'
+        # The cache only saves time. An upload that stalls or fails must not
+        # hold up or fail the job: the first run of this step hung at 82%
+        # until the run was cancelled.
+        timeout-minutes: 3
+        continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: app/dist
