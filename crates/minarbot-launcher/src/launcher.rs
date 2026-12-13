@@ -7,7 +7,7 @@ use nix::{
 };
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     rc::Rc,
     time::Duration,
@@ -103,7 +103,8 @@ impl Launcher {
             None => Ok(true),
         }
     }
-    pub(crate) async fn exit_reason(&self) -> String {
+    /// The last error the stopped server printed, read to the end of its stderr.
+    pub(crate) async fn server_error(&self) -> Option<String> {
         let (stderr, failure) = match self.child.borrow_mut().as_mut() {
             Some(child) => (child.stderr.take(), child.failure.clone()),
             None => (None, Rc::default()),
@@ -113,7 +114,10 @@ impl Launcher {
             let _ = timeout(Duration::from_secs(1), stderr).await;
         }
         let failure = failure.borrow().clone();
-        match failure {
+        failure
+    }
+    pub(crate) async fn exit_reason(&self) -> String {
+        match self.server_error().await {
             Some(message) => format!("Candidate exited before becoming healthy: {message}"),
             None => "Candidate exited before becoming healthy.".into(),
         }
@@ -121,18 +125,30 @@ impl Launcher {
     pub(crate) async fn worker(&self, operation: &str) -> Result<()> {
         let attempt = self.attempt()?;
         path_for(&self.config.releases, &attempt.from)?;
-        let database = self.config.data.join(DATABASE_NAME);
-        let destination = self
-            .config
+        let action = if operation == "snapshot" {
+            "Snapshot"
+        } else {
+            "Snapshot restore"
+        };
+        self.backup(operation, &self.snapshot(&attempt.id), action)
+            .await
+    }
+    /// The database snapshot taken before update `id`.
+    pub(crate) fn snapshot(&self, id: &str) -> PathBuf {
+        self.config
             .data
             .join(".updates")
-            .join(&attempt.id)
-            .join(DATABASE_NAME);
+            .join(id)
+            .join(DATABASE_NAME)
+    }
+    /// Runs this executable's `--backup` mode on the live database while no server runs.
+    pub(crate) async fn backup(&self, operation: &str, path: &Path, action: &str) -> Result<()> {
+        let database = self.config.data.join(DATABASE_NAME);
         let mut worker = Command::new(&self.executable)
             .arg("--backup")
             .arg(operation)
             .arg(database)
-            .arg(destination)
+            .arg(path)
             .env_clear()
             .env(
                 "PATH",
@@ -147,11 +163,6 @@ impl Launcher {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
-        let action = if operation == "snapshot" {
-            "Snapshot"
-        } else {
-            "Snapshot restore"
-        };
         let mut stderr = worker
             .stderr
             .take()

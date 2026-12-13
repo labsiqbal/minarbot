@@ -1,4 +1,7 @@
-use crate::{files::remove, Result};
+use crate::{
+    files::{durable, remove},
+    Result,
+};
 use std::{
     fs,
     os::unix::{fs::PermissionsExt, net::SocketAddr},
@@ -6,13 +9,19 @@ use std::{
 };
 use tokio::net::UnixListener;
 
+/// Names the control socket for the command line, which cannot guess a socket placed in
+/// a temporary folder (always on macOS, and on Linux for a long data path).
+pub const POINTER: &str = "launcher-socket";
+
 struct SocketPath {
     path: PathBuf,
+    pointer: PathBuf,
     temporary: Option<PathBuf>,
 }
 
 impl Drop for SocketPath {
     fn drop(&mut self) {
+        let _ = remove(&self.pointer);
         let _ = remove(&self.path);
         if let Some(directory) = &self.temporary {
             let _ = fs::remove_dir_all(directory);
@@ -36,9 +45,14 @@ impl ControlSocket {
             remove(&path)?;
             None
         };
-        let path = SocketPath { path, temporary };
+        let path = SocketPath {
+            pointer: data.join(POINTER),
+            path,
+            temporary,
+        };
         let listener = UnixListener::bind(&path.path)?;
         fs::set_permissions(&path.path, fs::Permissions::from_mode(0o600))?;
+        durable(&path.pointer, path.path.as_os_str().as_encoded_bytes())?;
         Ok(Self { listener, path })
     }
 

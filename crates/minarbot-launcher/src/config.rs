@@ -10,11 +10,16 @@ use std::{
 };
 
 pub struct Config {
+    /// The launcher.json this configuration came from.
+    pub path: PathBuf,
     pub data: PathBuf,
     pub releases: PathBuf,
     pub channel: Channel,
     pub port: u16,
     pub timeout: Duration,
+    /// How long after an update the launcher returns to the previous release by itself
+    /// when the new server stops.
+    pub probation: Duration,
     pub env: BTreeMap<String, String>,
 }
 impl Config {
@@ -30,6 +35,7 @@ impl Config {
                 "channel",
                 "port",
                 "trialTimeoutMs",
+                "probationMs",
             ]
             .contains(&key.as_str())
         }) || !value["dataDir"]
@@ -62,6 +68,13 @@ impl Config {
         let timeout = number("trialTimeoutMs", 120_000)?;
         if !(1..=65535).contains(&port) || !(500..=1_800_000).contains(&timeout) {
             return Err("Invalid launcher port or trial timeout.".into());
+        }
+        // Ten minutes covers the work a server starts once an update commits (schedulers,
+        // automations, maintenance passes every minute) without taking the owner back
+        // after real work on the new version has begun.
+        let probation = number("probationMs", 600_000)?;
+        if !(1_000..=86_400_000).contains(&probation) {
+            return Err("Invalid launcher probation.".into());
         }
         let data = absolute(Path::new(
             value["dataDir"]
@@ -104,11 +117,13 @@ impl Config {
         }
         env.remove("MINARBOT_UPDATE_TRIAL");
         Ok(Self {
+            path: absolute(path)?,
             channel,
             data,
             releases,
             port: port as u16,
             timeout: Duration::from_millis(timeout),
+            probation: Duration::from_millis(probation),
             env,
         })
     }

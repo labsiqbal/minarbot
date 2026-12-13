@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 mod backup;
+mod cli;
 mod control;
 mod health;
 mod launcher;
 mod prune;
+mod returning;
 mod runtime;
 mod state;
 #[cfg(test)]
@@ -15,10 +17,9 @@ use minarbot_launcher::{
     config::Config,
     files::{self, *},
 };
-use state::{finished, valid_request_id, State};
+use state::finished;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
     path::Path,
     rc::Rc,
     time::Duration,
@@ -30,39 +31,28 @@ use tokio::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const USAGE: &str = "Usage: minarbot-launcher --config CONFIG.json [--return | --check RELEASE]";
 pub(crate) use state::timestamp;
 
-async fn launch(mut config: Config) -> Result<()> {
+pub(crate) enum Mode {
+    Serve,
+    Return,
+}
+async fn launch(config: Config) -> Result<()> {
     mkdir(&config.data)?;
     mkdir(&config.releases)?;
-    let _lease = lease(
+    let lease = lease(
         &config.data.join(".launcher-lock.sqlite"),
         "Another launcher owns this data directory.",
     )?;
-    let state_path = config.data.join("update-state.json");
-    let state = if state_path.exists() {
-        private_file(&state_path)?;
-        serde_json::from_value::<State>(json(&state_path)?)
-            .map_err(|_| "Invalid launcher state.")?
-    } else {
-        State {
-            protocol: 1,
-            current: selection(&config.releases, "current")?
-                .ok_or("Select an installed release with the current symlink first.")?,
-            previous: None,
-            receipts: BTreeMap::new(),
-            last_attempt: None,
-        }
-    };
-    if state.protocol != 1
-        || !release_id(&state.current)
-        || state.previous.as_ref().is_some_and(|v| !release_id(v))
-        || state.last_attempt.as_ref().is_some_and(|a| {
-            !valid_request_id(&a.id) || !release_id(&a.from) || !release_id(&a.target)
-        })
-    {
-        return Err("Invalid launcher state.".into());
-    }
+    run(config, lease, Mode::Serve).await
+}
+pub(crate) async fn run(
+    mut config: Config,
+    _lease: rusqlite::Connection,
+    mode: Mode,
+) -> Result<()> {
+    let state = state::load(&config)?;
     let socket = runtime::ControlSocket::bind(&config.data)?;
     config.env.insert(
         "MINARBOT_LAUNCHER_SOCKET".into(),
@@ -79,13 +69,27 @@ async fn launch(mut config: Config) -> Result<()> {
         fatal: Notify::new(),
     });
     launcher.save()?;
+    if let Mode::Return = mode {
+        println!("{}", cli::go_back_here(&launcher).await?);
+        return Ok(());
+    }
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let result = async {
-        if launcher.state.borrow().last_attempt.as_ref().is_some_and(|a| !finished(&a.status)) {
+        let (unfinished, returning) = {
+            let state = launcher.state.borrow();
+            (
+                state.last_attempt.as_ref().is_some_and(|a| !finished(&a.status)),
+                state.last_return.as_ref().is_some_and(|r| r.status == "returning"),
+            )
+        };
+        if unfinished {
             launcher.busy.set(true); launcher.rollback("Launcher restarted during trial.").await?; launcher.busy.set(false);
+        } else if returning {
+            launcher.busy.set(true); launcher.go_back().await?; launcher.busy.set(false);
         } else {
             let current = launcher.state.borrow().current.clone(); verify(&launcher.config.releases, &current)?; select(&launcher.config.releases, "current", &current)?; launcher.start(&current, false)?;
+            launcher.prune();
         }
         let mut clients = JoinSet::new(); let mut tick = tokio::time::interval(Duration::from_millis(50));
         loop {
@@ -95,7 +99,15 @@ async fn launch(mut config: Config) -> Result<()> {
                 _ = launcher.fatal.notified() => return Err("Update rollback failed. Server remains stopped.".into()),
                 accepted = socket.listener.accept() => { let (socket, _) = accepted?; clients.spawn_local(control::control(launcher.clone(), socket)); },
                 Some(_) = clients.join_next(), if !clients.is_empty() => {},
-                _ = tick.tick() => { if !launcher.busy.get() && launcher.child_exited()? { return Err("Managed server exited.".into()); } },
+                _ = tick.tick() => {
+                    if !launcher.busy.get() && launcher.child_exited()? {
+                        // Soon after an update, go back instead of restarting the new release.
+                        let Some(elapsed) = launcher.on_probation() else { return Err("Managed server exited.".into()) };
+                        if let Err(error) = launcher.return_automatically(elapsed).await {
+                            return Err(format!("Managed server exited. Could not go back: {error}").into());
+                        }
+                    }
+                },
             }
         }
         Ok(())
@@ -121,13 +133,19 @@ async fn main() {
             Path::new(&args[3]),
         )
         .map_err(backup::safe_error)
-    } else if args.len() == 2 && args[0] == "--config" {
-        match Config::load(Path::new(&args[1])) {
-            Ok(config) => LocalSet::new().run_until(launch(config)).await,
-            Err(error) => Err(error),
+    } else if (2..=4).contains(&args.len()) && args[0] == "--config" {
+        let rest: Vec<_> = args[2..].iter().map(|arg| arg.to_string_lossy()).collect();
+        match (Config::load(Path::new(&args[1])), rest.as_slice()) {
+            (Err(error), _) => Err(error),
+            (Ok(config), []) => LocalSet::new().run_until(launch(config)).await,
+            (Ok(config), [check, id]) if check == "--check" => cli::check(&config, id),
+            (Ok(config), [back]) if back == "--return" => {
+                LocalSet::new().run_until(cli::go_back(config)).await
+            }
+            _ => Err(USAGE.into()),
         }
     } else {
-        Err("Usage: minarbot-launcher --config CONFIG.json".into())
+        Err(USAGE.into())
     };
     if let Err(error) = result {
         eprintln!("[minarbot-launcher] {error}");

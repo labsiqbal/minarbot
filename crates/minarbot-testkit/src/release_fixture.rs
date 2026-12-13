@@ -66,12 +66,27 @@ pub fn native_server(version: &str, mode: &str) -> Result<PathBuf> {
     Ok(binary)
 }
 
-/// Copy the contract fixture to `<directory>/bin/minarbot-server` (0700).
+/// Copy the contract fixture to `<directory>/bin/minarbot-server` (0700) and
+/// ship the built launcher beside it, as a release does.
 pub fn install_native(directory: &Path, version: &str, mode: &str) -> Result<()> {
     let binary = native_server(version, mode)?;
     fs::create_dir_all(directory.join("bin"))?;
     let target = directory.join("bin/minarbot-server");
     fs::copy(binary, &target)?;
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
+    ship_launcher(directory)
+}
+
+/// Write `<directory>/bin/minarbot-launcher` (0700), which runs the built
+/// launcher. An update runs the candidate's launcher in its start-up check.
+pub fn ship_launcher(directory: &Path) -> Result<()> {
+    let launcher = crate::launcher_process::launcher_binary()?;
+    fs::create_dir_all(directory.join("bin"))?;
+    let target = directory.join("bin/minarbot-launcher");
+    fs::write(
+        &target,
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", launcher.display()),
+    )?;
     fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }

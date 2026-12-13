@@ -12,7 +12,7 @@ impl Launcher {
     pub(crate) fn request(self: &Rc<Self>, request: Value) -> Result<Value> {
         let keys = if request["type"] == "apply" {
             &["type", "id", "target", "version"][..]
-        } else if request["type"] == "trial" {
+        } else if request["type"] == "trial" || request["type"] == "return" {
             &["type", "id"][..]
         } else {
             &["type"][..]
@@ -27,6 +27,7 @@ impl Launcher {
         }
         match request["type"].as_str() {
             Some("apply") => self.accept(&request),
+            Some("return") => self.request_return(request["id"].as_str().unwrap_or_default()),
             Some("trial") => {
                 let id = request["id"]
                     .as_str()
@@ -47,6 +48,7 @@ impl Launcher {
                     .ok_or("Invalid launcher state.")?
                     .remove("receipts");
                 value["releasePublicKey"] = json!(minarbot_launcher::RELEASE_PUBLIC_KEY);
+                value["canReturn"] = json!(self.can_return());
                 Ok(value)
             }
             _ => Err("Unknown control request.".into()),

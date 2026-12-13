@@ -54,19 +54,56 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
                 return Err("Invalid update snapshot.".into());
             }
             drop(snapshot);
-            let staged = source
-                .parent()
-                .ok_or("Invalid database path")?
-                .join(".update-restore.sqlite");
-            durable_copy(destination, &staged)?;
-            for suffix in ["-wal", "-shm", "-journal"] {
-                remove(&sidecar(&source, suffix))?;
+            replace(&source, destination)
+        }
+        // Keeps a whole copy of the live database before a return restores the snapshot,
+        // so data saved since the update is never lost. An existing copy is complete
+        // (it is renamed into place) and the database has not changed since.
+        "set-aside" => {
+            if destination.exists() {
+                return Ok(());
             }
-            fs::rename(staged, &source)?;
-            sync_dir(source.parent().ok_or("Invalid database path")?)
+            let temp = destination.with_extension("tmp.sqlite");
+            let result = (|| {
+                let live = Connection::open(&source)?;
+                let mut copy = Connection::open(&temp)?;
+                rusqlite::backup::Backup::new(&live, &mut copy)?.run_to_completion(
+                    i32::MAX,
+                    Duration::from_millis(10),
+                    None,
+                )?;
+                drop(copy);
+                durable_copy(&temp, destination)
+            })();
+            let _ = fs::remove_file(temp);
+            result
+        }
+        // Puts a set-aside database back when the previous release cannot start on the
+        // restored snapshot either, so the release that keeps running has its own data.
+        "reinstate" => {
+            let copy = Connection::open_with_flags(destination, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let integrity: String = copy.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            if integrity != "ok" {
+                return Err("Invalid set-aside database.".into());
+            }
+            drop(copy);
+            replace(&source, destination)
         }
         _ => Err("Unknown update backup operation.".into()),
     }
+}
+/// Replaces the live database with a copy of `with`, dropping its WAL files.
+fn replace(source: &Path, with: &Path) -> Result<()> {
+    let staged = source
+        .parent()
+        .ok_or("Invalid database path")?
+        .join(".update-restore.sqlite");
+    durable_copy(with, &staged)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        remove(&sidecar(source, suffix))?;
+    }
+    fs::rename(staged, source)?;
+    sync_dir(source.parent().ok_or("Invalid database path")?)
 }
 fn snapshot(source: &Path, target: &Path) -> Result<()> {
     let source = Connection::open(source)?;

@@ -1,17 +1,21 @@
 //! An update: snapshot the data, try the new release, then commit or roll back.
 use crate::{
     launcher::Launcher,
-    state::{timestamp, valid_request_id, Attempt},
+    state::{timestamp, valid_request_id, Attempt, Commit},
     Result,
 };
 use minarbot_launcher::{
-    files::{release_id, remove, select, sidecar, verify},
+    files::{path_for, release_id, remove, select, sidecar, verify},
     DATABASE_NAME,
 };
 use nix::sys::statvfs::statvfs;
 use serde_json::{json, Value};
-use std::{fs, rc::Rc, time::Duration};
-use tokio::time::sleep;
+use std::{fs, process::Stdio, rc::Rc, time::Duration};
+use tokio::{
+    io::AsyncReadExt,
+    process::Command,
+    time::{sleep, timeout},
+};
 
 impl Launcher {
     pub(crate) async fn rollback(&self, reason: &str) -> Result<()> {
@@ -53,21 +57,82 @@ impl Launcher {
             return Ok(());
         }
         let attempt = self.attempt()?;
+        // `current` keeps naming the running release until the commit, so a restart in
+        // the middle of the trial starts that release's launcher, which rolls back.
         select(&self.config.releases, "trial", &attempt.target)?;
-        select(&self.config.releases, "current", &attempt.target)?;
         self.phase("starting", None)?;
+        self.check_launcher(&attempt.target).await?;
         self.start(&attempt.target, true)?;
         self.phase("verifying", None)?;
         self.health(&attempt.target).await?;
+        // `current` moves before the commit is saved, so a finished update always names
+        // the selected release. A restart between the two finds an unfinished attempt,
+        // and the new release's launcher, already checked, rolls it back.
+        let releases = &self.config.releases;
+        select(releases, "current", &attempt.target)?;
+        select(releases, "previous", &attempt.from)?;
         {
             let mut state = self.state.borrow_mut();
             state.previous = Some(attempt.from.clone());
-            state.current = attempt.target;
+            state.current = attempt.target.clone();
+            state.last_commit = Some(Commit {
+                id: attempt.id,
+                from: attempt.from.clone(),
+                target: attempt.target.clone(),
+                committed: timestamp()?,
+            });
         }
-        select(&self.config.releases, "previous", &attempt.from)?;
         self.phase("done", None)?;
-        remove(&self.config.releases.join("trial"))?;
+        if let Err(error) = remove(&releases.join("trial")) {
+            eprintln!("[minarbot-launcher] Could not remove the trial selection: {error}");
+        }
+        self.prune();
         Ok(())
+    }
+    /// Runs the new release's own launcher through its start-up checks with this
+    /// install's configuration, because that launcher starts the service from now on.
+    async fn check_launcher(&self, id: &str) -> Result<()> {
+        let launcher = path_for(&self.config.releases, id)?.join("bin/minarbot-launcher");
+        let failed =
+            |detail: String| format!("The new launcher failed its start-up check: {detail}");
+        let mut check = Command::new(&launcher)
+            .arg("--config")
+            .arg(&self.config.path)
+            .arg("--check")
+            .arg(id)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| failed(error.to_string()))?;
+        let mut stderr = check
+            .stderr
+            .take()
+            .ok_or("Missing launcher check stderr.")?;
+        let mut diagnostic = String::new();
+        let result = timeout(self.config.timeout, async {
+            tokio::try_join!(check.wait(), stderr.read_to_string(&mut diagnostic))
+        })
+        .await;
+        match result {
+            Ok(Ok((status, _))) if status.success() => Ok(()),
+            Ok(Ok((status, _))) => {
+                let detail: String = diagnostic
+                    .lines()
+                    .rev()
+                    .find(|line| !line.trim().is_empty())
+                    .map(|line| line.trim().trim_start_matches("[minarbot-launcher] "))
+                    .unwrap_or(&status.to_string())
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(300)
+                    .collect();
+                Err(failed(detail).into())
+            }
+            Ok(Err(error)) => Err(failed(error.to_string()).into()),
+            Err(_) => Err(failed("timed out".into()).into()),
+        }
     }
     pub(crate) fn accept(self: &Rc<Self>, request: &Value) -> Result<Value> {
         let id = request["id"].as_str().ok_or("Invalid update request.")?;
