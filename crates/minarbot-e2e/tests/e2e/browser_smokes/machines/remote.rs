@@ -411,12 +411,30 @@ async fn remote_chat_follows_the_grant_on_the_host_without_reloading() -> Result
         other.click("link", "Pair a machine").await?;
         other.click("button", "Open Studio").await?;
         page.expect_clean("before revoking access")?;
+        let path = page.url().await?;
+        let machine = path
+            .split_once("/machines/")
+            .and_then(|(_, rest)| rest.split('/').next())
+            .ok_or("no machine in the chat URL")?
+            .to_owned();
         other.click("switch", "Agent access").await?;
         page.find("textbox", "Message Ezra on Workshop").await?;
         page.wait_no_text("Aster").await?;
         page.wait_no_text("Full chat from Studio").await?;
         page.wait_text("Limited message").await?;
         same_document(page, "losing agent access").await?;
+        // The host refuses at once and this machine hears of it a moment
+        // later, so the open chat's reads in between are refused. Nothing
+        // else may fail.
+        let forwarded = format!("/api/machines/{machine}/forward/");
+        let problems = page.take_problems();
+        ensure!(
+            problems.iter().all(
+                |problem| problem.starts_with("HTTP 403: GET ") && problem.contains(&forwarded)
+            ),
+            "losing agent access: page problems:\n  {}",
+            problems.join("\n  ")
+        );
         Ok(())
     })
     .await

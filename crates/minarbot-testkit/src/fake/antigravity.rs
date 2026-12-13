@@ -19,8 +19,9 @@ fn append_log(dir: Option<&Path>, entry: &Value) {
         Some(dir) => dir.join("agy-log.jsonl"),
         None => PathBuf::from("agy-log.jsonl"),
     };
+    // One write per line, so a test reading the log never sees half an entry.
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{entry}");
+        let _ = file.write_all(format!("{entry}\n").as_bytes());
     }
 }
 

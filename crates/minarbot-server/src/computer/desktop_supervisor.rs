@@ -278,7 +278,7 @@ impl Supervisor {
         Ok(())
     }
 
-    fn launch_chrome(&mut self, binary: &str, no_sandbox: bool) -> Result<Arc<Mutex<Vec<u8>>>> {
+    fn launch_chrome(&mut self, binary: &str, no_sandbox: bool) -> Result<Diagnostics> {
         let mut command = self.command("sh");
         let connection = cdp::Connection::configure(&mut command, binary)?;
         command.args([
@@ -304,7 +304,7 @@ impl Supervisor {
         }
         let mut child = command.arg("about:blank").stderr(Stdio::piped()).spawn()?;
         self.connection = Some(connection);
-        let mut stderr = child
+        let stderr = child
             .stderr
             .take()
             .ok_or("Chrome diagnostics unavailable.")?;
@@ -313,23 +313,7 @@ impl Supervisor {
             child,
             critical: false,
         });
-        let diagnostics = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let captured = diagnostics.clone();
-        tokio::spawn(async move {
-            let mut chunk = [0u8; 4096];
-            while let Ok(size) = stderr.read(&mut chunk).await {
-                if size == 0 {
-                    break;
-                }
-                let Ok(mut bytes) = captured.lock() else {
-                    break;
-                };
-                bytes.extend_from_slice(&chunk[..size]);
-                let excess = bytes.len().saturating_sub(16_384);
-                bytes.drain(..excess);
-            }
-        });
-        Ok(diagnostics)
+        Ok(capture_diagnostics(stderr))
     }
 
     async fn start(&mut self) -> Result<()> {
@@ -412,16 +396,10 @@ impl Supervisor {
         let diagnostics = self.launch_chrome(binary, root)?;
         if let Err(error) = self.wait_for(&search, true).await {
             self.check()?;
-            let sandbox_failure = diagnostics.lock().is_ok_and(|bytes| {
-                let message = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
-                message.contains("failed to move to new namespace")
-                    || message.contains("no usable sandbox")
-                    || message.lines().any(|line| {
-                        line.contains("zygote_host_impl_linux")
-                            && line.contains("operation not permitted")
-                    })
-            });
-            if !sandbox_failure {
+            if !diagnostics
+                .lock()
+                .is_ok_and(|bytes| sandbox_failure(&bytes))
+            {
                 return Err(error);
             }
             if let Some(previous) = self.programs.last_mut() {
@@ -707,9 +685,59 @@ pub(crate) async fn run() -> Result<()> {
     result
 }
 
+/// The last 16 KiB Chrome wrote to stderr.
+pub(crate) type Diagnostics = Arc<Mutex<Vec<u8>>>;
+
+/// Keeps the last 16 KiB Chrome wrote to stderr.
+pub(crate) fn capture_diagnostics(
+    mut stderr: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+) -> Diagnostics {
+    let diagnostics = Diagnostics::default();
+    let captured = diagnostics.clone();
+    tokio::spawn(async move {
+        let mut chunk = [0u8; 4096];
+        while let Ok(size) = stderr.read(&mut chunk).await {
+            if size == 0 {
+                break;
+            }
+            let Ok(mut bytes) = captured.lock() else {
+                break;
+            };
+            bytes.extend_from_slice(&chunk[..size]);
+            let excess = bytes.len().saturating_sub(16_384);
+            bytes.drain(..excess);
+        }
+    });
+    diagnostics
+}
+
+/// Whether Chrome reported that its sandbox cannot start on this host, where
+/// it keeps running without ever opening a page.
+pub(crate) fn sandbox_failure(diagnostics: &[u8]) -> bool {
+    let message = String::from_utf8_lossy(diagnostics).to_ascii_lowercase();
+    message.contains("failed to move to new namespace")
+        || message.contains("no usable sandbox")
+        || message.lines().any(|line| {
+            line.contains("zygote_host_impl_linux") && line.contains("operation not permitted")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chrome_sandbox_failures_are_recognised_in_its_diagnostics() {
+        assert!(sandbox_failure(
+            b"[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!"
+        ));
+        assert!(sandbox_failure(
+            b"[1:1:FATAL:credentials.cc(131)] Check failed: . : Failed to move to new namespace"
+        ));
+        assert!(!sandbox_failure(
+            b"[1:1:ERROR:bus.cc(407)] Failed to connect to the bus"
+        ));
+    }
 
     #[test]
     fn seed_desktop_writes_artcraft_launchers_and_refreshes_existing_panel() -> Result<()> {

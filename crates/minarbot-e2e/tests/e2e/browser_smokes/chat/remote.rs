@@ -120,6 +120,7 @@ async fn a_paired_machines_agents_open_with_the_full_ui() -> Result<()> {
         // panel may still be loading and moving the composer, so the button
         // is clicked in place rather than at its position.
         let restore = page.find("button", "Restore").await?;
+        page.evaluate("window.beforeRestore = true").await?;
         page.on(restore, "function() { this.click(); }").await?;
         until_value(
             "restored on the other machine",
@@ -131,6 +132,19 @@ async fn a_paired_machines_agents_open_with_the_full_ui() -> Result<()> {
                         .any(|item| item["id"] == agent.as_str() && item["hidden"] == false)
                 })
             },
+        )
+        .await?;
+        // Restoring reloads the open conversation too, after the other
+        // machine has saved it; a menu opened before that reload closes.
+        until_value(
+            "conversation reloaded after restoring",
+            || async {
+                Ok(page
+                    .evaluate("window.beforeRestore === undefined")
+                    .await
+                    .unwrap_or_default())
+            },
+            |reloaded| *reloaded == true,
         )
         .await?;
         page.find("textbox", "Message Remote Agent").await?;

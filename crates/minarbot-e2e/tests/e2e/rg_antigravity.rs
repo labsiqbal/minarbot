@@ -122,7 +122,14 @@ async fn antigravity_fake_peer_runs_turns_resumes_auto_approves_own_mcp_and_canc
     app.wait_row(&turns_path, &t3, |row| row["status"] == "cancelled")
         .await?;
 
-    let events = read_agy_log(&workspace)?;
+    // The turn shows `cancelled` as soon as the owner cancels; the harness
+    // gets `session/cancel` after that, when the turn's run stops.
+    let events = until_value(
+        "session/cancel in the ACP log",
+        || async { read_agy_log(&workspace) },
+        |events| events.iter().any(|e| e["event"] == "session/cancel"),
+    )
+    .await?;
     ensure!(
         events.iter().any(|e| e["event"] == "session/new")
             && events.iter().any(|e| e["event"] == "session/load")
