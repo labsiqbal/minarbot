@@ -16,8 +16,8 @@ use minarbot_testkit::{
 };
 
 const MODELS: [&str; 2] = ["smoke-fast", "smoke-deep"];
-
 mod chat;
+mod minarbots;
 
 async fn continue_setup(page: &Browser) -> Result<()> {
     let button = page.find("button", "Continue").await?;

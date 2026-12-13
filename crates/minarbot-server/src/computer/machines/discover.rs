@@ -49,7 +49,7 @@ pub(super) struct SshHost {
     pub target: String,
 }
 
-type TsSnap = (HashSet<String>, Vec<TsPeer>);
+pub(super) type TsSnap = (HashSet<String>, Vec<TsPeer>);
 
 fn norm(s: &str) -> String {
     s.trim().trim_end_matches('.').to_ascii_lowercase()
@@ -134,7 +134,7 @@ pub(super) async fn discover(state: &AppState) -> crate::computer::Result<Value>
     Ok(json!({"tailscaleAvailable": ts.is_some(), "sshAvailable": ssh_ok, "devices": devices}))
 }
 
-async fn read_ts() -> Option<TsSnap> {
+pub(super) async fn read_ts() -> Option<TsSnap> {
     let mut cmd = Command::new("tailscale");
     cmd.args(["status", "--json"]);
     let out = ssh::output(cmd, &[], Duration::from_secs(2)).await.ok()?;
@@ -411,10 +411,12 @@ pub(super) fn build_candidates(
     out
 }
 
-async fn env_at(
+/// The identity a Minarbot at `base` publishes: id, machine name, version and
+/// its HTTPS origin (`base` when it names none).
+pub(super) async fn env_at(
     client: &reqwest::Client,
     base: String,
-) -> Option<(String, Option<String>, String)> {
+) -> Option<(String, String, Option<String>, String)> {
     let r = client
         .get(format!("{base}/api/environment"))
         .send()
@@ -426,7 +428,7 @@ async fn env_at(
     let val: Value =
         serde_json::from_slice(&r.bytes().await.ok().filter(|b| b.len() <= 8192)?).ok()?;
     let id = val["id"].as_str().filter(|s| !s.is_empty())?.to_owned();
-    let _ = val["name"].as_str().filter(|s| !s.is_empty())?;
+    let name = val["name"].as_str().filter(|s| !s.is_empty())?.to_owned();
     let ver = val["version"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -436,7 +438,7 @@ async fn env_at(
         .and_then(|o| machine_origin(o).ok())
         .filter(|o| o.starts_with("https://"))
         .unwrap_or(base);
-    Some((id, ver, orig))
+    Some((id, name, ver, orig))
 }
 
 async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str) {
@@ -472,7 +474,7 @@ async fn probe_https(devs: &mut [DiscoveredDevice], own_id: &str) {
         }
     });
     for (i, (a, b)) in join_all(futs).await {
-        let Some((id, ver, orig)) = a.or(b) else {
+        let Some((id, _, ver, orig)) = a.or(b) else {
             continue;
         };
         if id == own_id {

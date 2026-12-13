@@ -1,5 +1,6 @@
 //! The app's own Android code (`NativePlugin.kt`): push registration, the
-//! system bar colours, Back and the resume signal. It exposes no JavaScript
+//! system bar colours, Back, the resume signal, the launch splash and the QR
+//! code scanner. It exposes no JavaScript
 //! commands, so no webview can call it; only Rust does. The one thing a page can
 //! do is ask for the bars to be painted again (`MinarbotBars.changed()`).
 
@@ -37,6 +38,42 @@ pub fn init() -> TauriPlugin<Wry> {
             Ok(())
         })
         .build()
+}
+
+/// Ends the launch splash: the page the owner should see is ready.
+#[cfg(target_os = "android")]
+pub fn ready(app: &AppHandle) {
+    let Some(handle) = handle(app) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = handle
+            .run_mobile_plugin_async::<serde_json::Value>("ready", serde_json::json!({}))
+            .await
+        {
+            log::warn!("Could not end the splash: {error}");
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn ready(_app: &AppHandle) {}
+
+/// Opens Google's code scanner and returns the scanned text, or `None` when
+/// the owner closed it.
+#[cfg(target_os = "android")]
+pub async fn scan(app: &AppHandle) -> crate::connection::Result<Option<String>> {
+    let handle = handle(app).ok_or("The native plugin is not loaded.")?;
+    let reply = handle
+        .run_mobile_plugin_async::<serde_json::Value>("scan", serde_json::json!({}))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(reply["value"].as_str().map(str::to_owned))
+}
+
+#[cfg(not(target_os = "android"))]
+pub async fn scan(_app: &AppHandle) -> crate::connection::Result<Option<String>> {
+    Err("Scanning needs the Android app.".into())
 }
 
 /// Calls `on_resume` each time the owner returns to the app. Tauri does not report

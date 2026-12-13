@@ -1,0 +1,4 @@
+<resources>
+    <!-- The web client's dark default background, behind the launch icon. -->
+    <color name="minarbot_launch">#111113</color>
+</resources>

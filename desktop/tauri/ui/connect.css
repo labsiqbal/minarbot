@@ -11,6 +11,9 @@ input::placeholder { color: #a5a5b0; }
 button { width: 100%; min-height: 44px; margin-top: 20px; padding: 12px; border: 0; border-radius: 24px; background: #a5a9ff; color: #14182a; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 button:hover { background: #8c91ee; }
 button:disabled { opacity: .65; cursor: wait; }
+button.secondary { margin-top: 12px; background: transparent; color: inherit; border: 1px solid #52525b; }
+button.secondary:hover { background: #1c1c20; }
+button[hidden] { display: none; }
 input:focus-visible, button:focus-visible { outline: 2px solid #a5a9ff; outline-offset: 3px; }
 #error { min-height: 24px; margin: 12px 0; color: #ffa6b5; }
 ::selection { background: #4f55d9; color: #fff; }
@@ -22,4 +25,6 @@ input:focus-visible, button:focus-visible { outline: 2px solid #a5a9ff; outline-
   input::placeholder { color: #656575; }
   input:focus-visible, button:focus-visible { outline-color: #4148a9; }
   #error { color: #9f1239; }
+  button.secondary { border-color: #777786; }
+  button.secondary:hover { background: #ececf1; }
 }

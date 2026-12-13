@@ -47,7 +47,10 @@ pub(in crate::computer) async fn handle_route(
     if request.uri().query().is_some() {
         return Err(error(400, "Machine routes do not accept query parameters."));
     }
-    if path == "/api/machines/discover" {
+    if matches!(
+        path.as_str(),
+        "/api/machines/discover" | "/api/machines/minarbots"
+    ) {
         if method != Method::GET {
             return Err(error(405, "Method not allowed."));
         }
@@ -58,10 +61,12 @@ pub(in crate::computer) async fn handle_route(
             ));
         }
         crate::files::origin(s, &request)?;
-        return Ok(crate::json_response(
-            200,
-            super::discover::discover(s).await?,
-        ));
+        let found = if path == "/api/machines/discover" {
+            super::discover::discover(s).await?
+        } else {
+            super::installations::installations(s).await?
+        };
+        return Ok(crate::json_response(200, found));
     }
     if method == Method::GET {
         let value = match path.as_str() {
