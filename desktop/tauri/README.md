@@ -47,8 +47,8 @@ FFmpeg, PipeWire, pipewire-pulse, WirePlumber and the PulseAudio client tools
 (`pactl`, `paplay` and `parec`).
 
 ```sh
-xvfb-run -a cargo run -p xtask --example appimage_media -- \
-  <fixture.AppImage> <new-log-directory>
+xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' \
+  cargo run -p xtask --example appimage_media -- <fixture.AppImage> <new-log-directory>
 ```
 
 The probe extracts the fixture and launches its `AppRun` with a disposable

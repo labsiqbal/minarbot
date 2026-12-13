@@ -3,7 +3,9 @@
 libgstreamer1.0-0 libgstcoreelements.so # Queues, filters, type finding and download buffering for WebKit media.
 gstreamer1.0-plugins-base libgstapp.so # Moves microphone and decoded media buffers between WebKit and GStreamer.
 gstreamer1.0-plugins-base libgstaudioconvert.so+libgstaudioresample.so # Match microphone, playback and Web Audio sample formats and rates.
+gstreamer1.0-plugins-base libgstaudiorate.so # Supplies audiorate, which WebKit's MediaRecorder pipeline requires for microphone audio.
 gstreamer1.0-plugins-base libgstencoding.so # Builds the encoder and muxer pipeline for MediaRecorder.
+gstreamer1.0-plugins-base libgstgio.so # Lets Web Audio decode the in-memory recording for transcription.
 gstreamer1.0-plugins-base libgstogg.so # Opens Ogg attachments and muxes the Ogg Opus dictation fallback.
 gstreamer1.0-plugins-base libgstopus.so # Encodes dictation and decodes Ogg or WebM Opus audio.
 gstreamer1.0-plugins-base libgstplayback.so+libgsttypefindfunctions.so # Finds media types and builds playback and Web Audio decoding pipelines.
@@ -16,6 +18,7 @@ gstreamer1.0-plugins-good libgstaudioparsers.so # Parses AAC and MP3 audio frame
 gstreamer1.0-plugins-good libgstautodetect.so # Selects the audio sink available on the desktop.
 gstreamer1.0-plugins-good libgstdeinterlace.so+libgstvideofilter.so # WebKit's deinterlacing and color controls for video playback.
 gstreamer1.0-plugins-good libgstid3demux.so+libgstmpg123.so # Reads tags and decodes audio in MP3 attachments.
+gstreamer1.0-plugins-good libgstinterleave.so # Splits channels with deinterleave when Web Audio decodes a recording for transcription.
 gstreamer1.0-plugins-good libgstisomp4.so # Reads tutorial MP4 and MP4, M4A and MOV attachments. Muxes AAC dictation.
 gstreamer1.0-plugins-good libgstmatroska.so # Reads WebM attachments and muxes WebM Opus dictation.
 gstreamer1.0-plugins-good libgstpulseaudio.so # Microphone capture and playback through PulseAudio or PipeWire's PulseAudio server.

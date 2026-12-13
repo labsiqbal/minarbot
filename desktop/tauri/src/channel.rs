@@ -150,12 +150,7 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
             let configured = configured.clone();
             webkit2gtk::glib::MainContext::default().spawn_local(async move {
                 if receive.await.unwrap_or(false)
-                    && view.is_visible().unwrap_or(false)
-                    && notification_allowed(
-                        view.url().ok().as_ref(),
-                        &configured,
-                        view.is_focused().unwrap_or(false),
-                    )
+                    && wait_for_permission_focus(&view, &configured).await
                 {
                     request.allow();
                 } else {
@@ -169,6 +164,58 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
 }
 
 #[cfg(target_os = "linux")]
+async fn wait_for_permission_focus(view: &WebviewWindow, configured: &Url) -> bool {
+    use std::time::{Duration, Instant};
+
+    // GTK can report the Minarbot window inactive until the window manager
+    // processes the dialog closing. Give it a short time to return focus.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        match permission_after_prompt(
+            view.url().ok().as_ref(),
+            configured,
+            view.is_visible().unwrap_or(false),
+            view.is_focused().unwrap_or(false),
+            Instant::now() >= deadline,
+        ) {
+            PermissionDecision::Allow => return true,
+            PermissionDecision::Deny => return false,
+            PermissionDecision::WaitForFocus => {
+                webkit2gtk::glib::timeout_future(Duration::from_millis(10)).await;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum PermissionDecision {
+    Allow,
+    Deny,
+    WaitForFocus,
+}
+
+#[cfg(target_os = "linux")]
+fn permission_after_prompt(
+    current: Option<&Url>,
+    configured: &Url,
+    visible: bool,
+    focused: bool,
+    expired: bool,
+) -> PermissionDecision {
+    if expired
+        || !visible
+        || !current.is_some_and(|url| crate::connection::same_origin(url, configured))
+    {
+        PermissionDecision::Deny
+    } else if focused {
+        PermissionDecision::Allow
+    } else {
+        PermissionDecision::WaitForFocus
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn audio_only(audio: bool, video: bool, display: bool) -> bool {
     audio && !video && !display
 }
@@ -176,6 +223,39 @@ fn audio_only(audio: bool, video: bool, display: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn permission_waits_briefly_for_the_visible_server_to_regain_focus() -> Result<()> {
+        let server = crate::connection::origin("https://server.example:4317")?;
+        let page = server.join("/agents/voice")?;
+        let decide = |visible, focused, expired| {
+            permission_after_prompt(Some(&page), &server, visible, focused, expired)
+        };
+        assert_eq!(decide(true, false, false), PermissionDecision::WaitForFocus);
+        assert_eq!(decide(true, true, false), PermissionDecision::Allow);
+        assert_eq!(decide(true, false, true), PermissionDecision::Deny);
+        assert_eq!(decide(true, true, true), PermissionDecision::Deny);
+        assert_eq!(decide(false, false, false), PermissionDecision::Deny);
+        assert_eq!(decide(false, true, false), PermissionDecision::Deny);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn permission_denies_a_missing_or_changed_server_without_waiting() -> Result<()> {
+        let server = crate::connection::origin("https://server.example:4317")?;
+        let other = Url::parse("https://server.example:4318/")?;
+        for current in [None, Some(&other)] {
+            for focused in [false, true] {
+                assert_eq!(
+                    permission_after_prompt(current, &server, true, focused, false),
+                    PermissionDecision::Deny
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
