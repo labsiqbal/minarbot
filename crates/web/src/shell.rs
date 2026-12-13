@@ -12,6 +12,8 @@ use wasm_bindgen::JsCast;
 #[cfg(feature = "workspace")]
 pub(crate) mod agents_board;
 mod attention;
+#[cfg(feature = "workspace")]
+mod minarbots;
 mod phone;
 mod remote_guide;
 mod remote_projects;

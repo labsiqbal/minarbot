@@ -19,7 +19,16 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState
 import com.google.firebase.FirebaseApp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.firebase.messaging.FirebaseMessaging
 
 @InvokeArg
@@ -29,7 +38,7 @@ class SystemBarsArgs {
 }
 
 /**
- * Minarbot's Android code. Rust calls `register` and `systemBars` and listens for
+ * Minarbot's Android code. Rust calls `register`, `systemBars`, `ready` and `scan` and listens for
  * `tap`, `token`, `resume`, `pause` and `bars`; no webview has a permission for it.
  *
  * Back asks the page first (`minarbot:back`): the web client closes its top menu,
@@ -139,6 +148,70 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
             activity.window.decorView.setBackgroundColor(args.color)
             invoke.resolve()
         }
+    }
+
+    /** The page the owner should see is ready: the launch splash ends. */
+    @Command
+    fun ready(invoke: Invoke) {
+        MainActivity.pageReady()
+        invoke.resolve()
+    }
+
+    /**
+     * Scans a QR code with Google's scanner, which needs no camera permission. Play services
+     * downloads the scanner on first use, since an APK installed outside the Play Store does not
+     * trigger it.
+     */
+    @Command
+    fun scan(invoke: Invoke) {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        val scanner = GmsBarcodeScanning.getClient(activity, options)
+        val modules = ModuleInstall.getClient(activity)
+        val unavailable = { message: String? ->
+            invoke.reject("The QR code scanner is unavailable: $message")
+        }
+        val listener = object : InstallStatusListener {
+            override fun onInstallStatusUpdated(update: ModuleInstallStatusUpdate) {
+                when (update.installState) {
+                    InstallState.STATE_COMPLETED -> {
+                        modules.unregisterListener(this)
+                        startScan(scanner, invoke)
+                    }
+                    InstallState.STATE_CANCELED, InstallState.STATE_FAILED -> {
+                        modules.unregisterListener(this)
+                        unavailable("Google Play services could not download it.")
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        val request = ModuleInstallRequest.newBuilder().addApi(scanner).setListener(listener).build()
+        modules.installModules(request)
+            .addOnSuccessListener { response ->
+                if (response.areModulesAlreadyInstalled()) {
+                    modules.unregisterListener(listener)
+                    startScan(scanner, invoke)
+                }
+            }
+            .addOnFailureListener { error ->
+                modules.unregisterListener(listener)
+                unavailable(error.message)
+            }
+    }
+
+    private fun startScan(scanner: GmsBarcodeScanner, invoke: Invoke) {
+        scanner.startScan()
+            .addOnSuccessListener { code ->
+                val reply = JSObject()
+                code.rawValue?.let { reply.put("value", it) }
+                invoke.resolve(reply)
+            }
+            .addOnCanceledListener { invoke.resolve(JSObject()) }
+            .addOnFailureListener { error ->
+                invoke.reject("The QR code scanner is unavailable: ${error.message}")
+            }
     }
 
     private fun configured(): Boolean =

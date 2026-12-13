@@ -38,6 +38,19 @@
 #appearance-dialog .k-alert > .appearance-icon > svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
 #appearance-dialog .app-settings__search .appearance-icon svg { width: 14px; height: 14px; }
 #appearance-fallback { min-height: 100%; }
+/* While the app downloads, only the logo shows; the status and help appear
+   when loading is slow or fails, so a quick start shows no text at all. */
+.app-boot {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  height: 100%; padding: 24px; text-align: center; color: var(--color-text-secondary); font-size: 14px;
+}
+.app-boot__logo { width: 56px; height: 56px; }
+.app-boot__status, .app-boot__help { margin: 0; opacity: 0; animation: app-boot-reveal 200ms var(--ease-out) forwards; }
+.app-boot__status { animation-delay: 3s; }
+.app-boot__help { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 360px; animation-delay: 8s; }
+.app-boot.is-stuck :is(.app-boot__status, .app-boot__help) { animation-delay: 0s; }
+@keyframes app-boot-reveal { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .app-boot__status, .app-boot__help { animation-duration: 1ms; } }
 #appearance-fallback .k-btn { text-decoration: none; }
 
 dialog.k-dialog:modal { overflow: visible; }

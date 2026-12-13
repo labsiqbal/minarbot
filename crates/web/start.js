@@ -13,6 +13,7 @@ for (const cache of ['default', 'reload']) {
     break;
   } catch {
     if (status) status.textContent = `Retrying ${title}…`;
+    fallback.classList.add('is-stuck');
   }
 }
 
@@ -37,4 +38,7 @@ if (glue) {
     glue = undefined;
   }
 }
-if (!glue && status) status.textContent = `${title} could not load. Reload this page to retry.`;
+if (!glue && status) {
+  status.textContent = `${title} could not load. Reload this page to retry.`;
+  fallback.classList.add('is-stuck');
+}

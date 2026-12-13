@@ -127,6 +127,8 @@ fn fill_form_script(saved: &str, recent: &[String], status: &str, error: &str) -
             if (status) status.textContent = {status};
             const error = document.querySelector('#error');
             if (error) error.textContent = {error};
+            const scan = document.querySelector('#scan');
+            if (scan) scan.hidden = false;
             if (!input) return;
             const recent = {recent};
             const existing = document.querySelector('#minarbot-recent-servers');
@@ -261,6 +263,44 @@ async fn connect_server(
     show_server(app, url, generation).map_err(|error| error.to_string())
 }
 
+/// Scans a QR code, such as the one in Settings > Devices, and returns the
+/// server origin it names for the form to connect to; `None` when the owner
+/// closed the scanner.
+#[tauri::command]
+async fn scan_server(webview: WebviewWindow) -> std::result::Result<Option<String>, String> {
+    if webview.label() != WINDOW || !webview.url().is_ok_and(|url| connect_page(&url)) {
+        return Err("Untrusted connection window.".into());
+    }
+    let Some(text) = native::scan(webview.app_handle())
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(None);
+    };
+    scanned_origin(&text)
+        .map(|url| Some(url.to_string()))
+        .map_err(|error| error.to_string())
+}
+
+/// The server origin of a scanned link: Settings > Devices shows `<origin>/pair`.
+fn scanned_origin(text: &str) -> Result<Url> {
+    let url = Url::parse(text.trim()).map_err(|_| "This QR code is not a Minarbot address.")?;
+    address(&url.origin().ascii_serialization())
+}
+
+/// A link from the web client's Minarbot menu: the origin of another Minarbot
+/// to connect to, marked with `#minarbot-switch`. Other links keep their usual
+/// handling.
+fn switch_target(target: &Url) -> Option<Url> {
+    if target.fragment() != Some("minarbot-switch")
+        || target.path() != "/"
+        || target.query().is_some()
+    {
+        return None;
+    }
+    address(&target.origin().ascii_serialization()).ok()
+}
+
 /// Coming back to the app: check the server is still there, and let the web client catch up.
 fn resumed(app: &AppHandle) {
     log::info!("Resumed");
@@ -347,11 +387,20 @@ fn navigation(app: &AppHandle, target: &Url) -> bool {
     if connect_page(target) {
         return true;
     }
-    let allowed = app
+    let server = app
         .try_state::<Phone>()
         .and_then(|state| state.server.lock().ok().map(|server| server.clone()))
-        .flatten()
-        .is_some_and(|server| same_origin(target, &server));
+        .flatten();
+    let allowed = server
+        .as_ref()
+        .is_some_and(|server| same_origin(target, server));
+    if !allowed {
+        if let Some(other) = switch_target(target) {
+            // Another Minarbot from the menu: check it, then open it in the app.
+            start_connection(app, other);
+            return false;
+        }
+    }
     if !allowed && external(target) {
         if let Err(error) = app.opener().open_url(target.as_str(), None::<&str>) {
             log::warn!("Could not open {target}: {error}");
@@ -368,11 +417,15 @@ fn page_loaded(window: &WebviewWindow, url: &Url) {
             log::error!("Could not fill the connect form: {error}");
         }
         let state = app.state::<Phone>();
-        if state.reopen.swap(false, Ordering::SeqCst) {
-            let saved = state.saved.lock().ok().and_then(|saved| saved.clone());
-            if let Some(saved) = saved {
-                start_connection(app, saved);
-            }
+        let saved = state
+            .reopen
+            .swap(false, Ordering::SeqCst)
+            .then(|| state.saved.lock().ok().and_then(|saved| saved.clone()))
+            .flatten();
+        match saved {
+            // The splash stays until the saved server's page is ready.
+            Some(saved) => start_connection(app, saved),
+            None => native::ready(app),
         }
         return;
     }
@@ -385,6 +438,7 @@ fn page_loaded(window: &WebviewWindow, url: &Url) {
     };
     if same_origin(url, &server) {
         log::info!("Opened {}", server.origin().ascii_serialization());
+        end_splash_when_ready(window);
         native::watch_theme(window);
         let state = app.state::<Phone>();
         state.push.deliver(window, &server);
@@ -397,6 +451,40 @@ fn page_loaded(window: &WebviewWindow, url: &Url) {
             open_route(app, &path);
         }
     }
+}
+
+/// True once the web client shows its page: the startup page is gone, the
+/// app shows text and no lazy route is still loading. A page without the web
+/// client counts as ready.
+const PAGE_READY: &str = "(() => {
+  const startup = document.getElementById('appearance-fallback');
+  const root = document.getElementById('leptos-root');
+  if (!startup || !root) return true;
+  if (!startup.hidden) return root.hasAttribute('data-pairing');
+  return root.innerText.trim() !== '' && ![...root.querySelectorAll('[role=status]')]
+    .some(status => status.textContent.startsWith('Loading '));
+})()";
+
+/// Checks the server page every 150 ms and ends the launch splash once it is
+/// ready. The Android side ends the splash after 10 seconds regardless.
+fn end_splash_when_ready(window: &WebviewWindow) {
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..60 {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let send = Mutex::new(Some(send));
+            let asked = window.eval_with_callback(PAGE_READY, move |result| {
+                if let Some(send) = send.lock().ok().and_then(|mut send| send.take()) {
+                    let _ = send.send(result == "true");
+                }
+            });
+            if asked.is_ok() && receive.await.unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        native::ready(window.app_handle());
+    });
 }
 
 fn setup(app: &mut tauri::App) -> Result<()> {
@@ -495,7 +583,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(native::init())
-        .invoke_handler(tauri::generate_handler![connect_server])
+        .invoke_handler(tauri::generate_handler![connect_server, scan_server])
         .setup(|app| {
             if let Err(error) = setup(app) {
                 log::error!("Minarbot could not start: {error}");
@@ -588,7 +676,7 @@ mod tests {
         assert_eq!(capability["webviews"], serde_json::json!([WINDOW]));
         assert_eq!(
             capability["permissions"],
-            serde_json::json!(["allow-connect-server"])
+            serde_json::json!(["allow-connect-server", "allow-scan-server"])
         );
         // A capability without `remote` applies only to the bundled origin, never the server page.
         assert!(capability.get("remote").is_none());
@@ -597,6 +685,45 @@ mod tests {
             config["app"]["security"]["capabilities"],
             serde_json::json!(["connect"])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn scanned_codes_connect_to_their_origin() -> Result<()> {
+        assert_eq!(
+            scanned_origin("https://nuc.example.ts.net:4317/pair")?.as_str(),
+            "https://nuc.example.ts.net:4317/"
+        );
+        assert_eq!(
+            scanned_origin(" https://nuc.example.ts.net/ ")?.as_str(),
+            "https://nuc.example.ts.net/"
+        );
+        for invalid in [
+            "Minarbot",
+            "http://server.example:4317/pair",
+            "mailto:me@example.com",
+        ] {
+            assert!(scanned_origin(invalid).is_err(), "{invalid}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_marked_menu_links_switch_minarbot() -> Result<()> {
+        let target = Url::parse("https://nuc.example.ts.net:4318/#minarbot-switch")?;
+        assert_eq!(
+            switch_target(&target).map(String::from),
+            Some("https://nuc.example.ts.net:4318/".into())
+        );
+        for other in [
+            "https://nuc.example.ts.net:4318/",
+            "https://nuc.example.ts.net:4318/#other",
+            "https://nuc.example.ts.net:4318/agents#minarbot-switch",
+            "https://nuc.example.ts.net:4318/?next=x#minarbot-switch",
+            "http://nuc.example.ts.net:4318/#minarbot-switch",
+        ] {
+            assert!(switch_target(&Url::parse(other)?).is_none(), "{other}");
+        }
         Ok(())
     }
 

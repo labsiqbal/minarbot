@@ -592,8 +592,7 @@ pub(crate) fn WorkspaceShell(
             <aside class="sidebar bs-root" node_ref=sidebar tabindex="-1" aria-label="Workspace navigation" hidden=hidden>
                 <div class="sidebar__titlebar">
                     {vulpine_brand_crest()}
-                    <span class="sidebar__bots-label">"Minarbot"</span>
-                    <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
+                    {minarbot_title(is_nightly)}
                     <div class="sidebar__controls">
                         {sidebar_rows::history_nav_arrows(router)}
                         <button type="button" class="k-icon-btn" aria-label="Quick switcher (Ctrl/Cmd+K)" title="Quick switcher (Ctrl/Cmd+K)"
@@ -740,5 +739,19 @@ pub(crate) fn WorkspaceShell(
                 {phone_tabs()}
             </Show>
         </div>
+    }
+}
+
+#[cfg(feature = "workspace")]
+fn minarbot_title(is_nightly: impl Fn() -> bool + Send + Sync + Copy + 'static) -> impl IntoView {
+    super::minarbots::minarbot_menu(is_nightly)
+}
+
+/// The hosted Hub has no other Minarbots to switch to.
+#[cfg(not(feature = "workspace"))]
+fn minarbot_title(is_nightly: impl Fn() -> bool + Send + Sync + Copy + 'static) -> impl IntoView {
+    view! {
+        <span class="sidebar__bots-label">"Minarbot"</span>
+        <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
     }
 }

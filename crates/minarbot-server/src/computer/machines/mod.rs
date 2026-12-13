@@ -16,6 +16,7 @@ mod access;
 mod credentials;
 mod discover;
 mod health;
+mod installations;
 mod owner;
 mod pairing;
 mod peer_agents;

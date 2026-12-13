@@ -19,6 +19,7 @@ const MODELS: [&str; 2] = ["smoke-fast", "smoke-deep"];
 mod agent_permissions;
 mod chat;
 mod machines;
+mod minarbots;
 mod settings;
 
 async fn continue_setup(page: &Browser) -> Result<()> {
