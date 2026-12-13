@@ -180,7 +180,7 @@ flowchart LR
 
 ## Remote Access, Mobile Pairing & Optional Relay
 
-Minarbot is local-first and works offline with zero account required:
+Minarbot is local-first with zero account required. The workspace runs on your own machine; agents need an internet connection to reach their AI engine unless they use a local model:
 
 1. **Direct LAN or Tailscale (100% Free, Zero Account):** Turn on Tailscale HTTPS Serve (or ask **Minarbot Guide** in-app to configure it), then open **Settings -> Devices -> Pair a device** and scan the QR code from your phone or remote browser.
 2. **Optional `minarbot.com` Relay:** If you prefer not to manage Tailscale, tunnels, or TLS certificates, an optional low-cost hosted relay lets you pair your mobile app, receive push notifications, and accept signed GitHub/Linear/Sentry webhooks without opening inbound ports—while all agents, files, Vault secrets, and CLI sign-ins stay on your machine.
@@ -210,7 +210,7 @@ Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4
 | `crates/minarbot-launcher` | Supervisor, Ed25519-verified atomic updates, channel isolation, and automatic rollback |
 | `crates/minarbot-codegraph` | Incremental Tree-sitter symbol graph and search engine |
 | `crates/minarbot-memory` | Conversation fact extraction, consolidation, and standing-question memory |
-| `crates/web` | Leptos WASM workspace and Hub UI (`~428 KB` gzipped core + 28 lazy chunks) |
+| `crates/web` | Leptos WASM workspace and Hub UI (`~455 KB` gzipped core + 31 lazy routes) |
 | `desktop/tauri` & `mobile` | Tauri v2 desktop and mobile clients |
 | `crates/minarbot-testkit` & `crates/minarbot-e2e` | Hermetic fake peers (`Codex`, `Claude`, `Antigravity`, `Pi`, `OpenAI`) and end-to-end test suite |
 | `crates/xtask` & `scripts` | Build, Wasm/file-size/resource gates, installers, and release packaging |
