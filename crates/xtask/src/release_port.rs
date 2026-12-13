@@ -339,14 +339,14 @@ fn desktop_fixture(
         fs::write(output.join(signature), "fixture signature")?;
         fs::write(output.join(&artifact), version)?;
         fs::write(
-        output.join(feed),
-        json!({
-            "version": version,
-            "url": format!("https://github.com/labsiqbal/minarbot/releases/download/v{version}/{artifact}"),
-            "signature": "fixture signature",
-        })
-        .to_string(),
-    )?;
+            output.join(feed),
+            json!({
+                "version": version,
+                "url": format!("https://github.com/labsiqbal/minarbot/releases/download/v{version}/{artifact}"),
+                "signature": "fixture signature",
+            })
+            .to_string(),
+        )?;
     }
     Ok(super::desktop::release_names(version, &platform))
 }
