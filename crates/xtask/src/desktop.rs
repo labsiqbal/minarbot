@@ -10,6 +10,9 @@ use std::{
     process::Command,
 };
 
+#[cfg(target_os = "linux")]
+mod gstreamer;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CLI_VERSION: &str = "2.12.6";
 const SIGNING_ENV: [&str; 3] = [
@@ -172,6 +175,8 @@ fn build_tauri(
     fixture: Option<&Fixture>,
 ) -> Result<()> {
     let platform = platform()?;
+    #[cfg(target_os = "linux")]
+    let plugins = gstreamer::stage()?;
     let bundle = match env::consts::OS {
         "linux" => "appimage",
         "macos" => "dmg",
@@ -292,6 +297,10 @@ fn build_tauri(
         .env("CARGO_TARGET_DIR", &target)
         .args(["bundle", "--ci", "--bundles", bundle, "--config"])
         .arg(config.path());
+    #[cfg(target_os = "linux")]
+    package
+        .env("GSTREAMER_PLUGINS_DIR", plugins.path())
+        .env("GSTREAMER_VERSION", "1.0");
     if debug {
         package.arg("--debug");
     }

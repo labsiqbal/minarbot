@@ -30,6 +30,40 @@ cargo xtask desktop --runtime <runtime.tar.gz> --output <output> \
 
 Use separate output directories. Serve the generated feed and artifact from the feed port. The configured fixture port overrides fresh Unix installs. On Windows WSL uses port 4317 inside the disposable VM. Set `HOME` to the disposable Windows profile before launch. Set `MINARBOT_DESKTOP_FIXTURE_HOME` equal to the disposable `HOME` when launching the fixture.
 
+### Linux AppImage media
+
+[`appimage-gstreamer.txt`](appimage-gstreamer.txt) lists the plugins Minarbot
+ships for tutorial playback, dictation, live conversations and media previews.
+Each entry names the package that supplies the files and explains what uses
+them. The Linux release workflow installs the packages from this list. On a
+local build, install the same packages before running `cargo xtask desktop`.
+For a custom GStreamer installation, set `GSTREAMER_PLUGINS_DIR` to its
+GStreamer 1.0 plugin directory.
+
+When changing the list, build baseline and candidate fixture AppImages from
+the same desktop source and runtime archive. Run the probe for each image
+from the repository root. It needs Xvfb, D-Bus, Openbox, xdotool, bubblewrap,
+FFmpeg, PipeWire, pipewire-pulse, WirePlumber and the PulseAudio client tools
+(`pactl`, `paplay` and `parec`).
+
+```sh
+xvfb-run -a cargo run -p xtask --example appimage_media -- \
+  <fixture.AppImage> <new-log-directory>
+```
+
+The probe extracts the fixture and launches its `AppRun` with a disposable
+profile and GStreamer registry. It masks the host plugin directories with
+empty tmpfs mounts and records the WebKit and plugin libraries loaded in the
+server webview. A private D-Bus session and audio server let the probe use
+the native microphone prompt and measure sound from the webview.
+Compare the five results and their format details in
+`results.json`, and check `webview-maps.txt` and `gstreamer.log` for the
+libraries and plugins used.
+
+Before release, record dictation with a real microphone and check that the
+transcript reaches the composer. Make a GPT-Live call with a configured
+OpenAI key, then speak and confirm Minarbot hears you and plays the reply.
+
 ### Packaged acceptance matrix
 
 Run in clean users or snapshots with disposable data and keys. For each OS, record the OS and webview versions and save the version N installer for rollback.
