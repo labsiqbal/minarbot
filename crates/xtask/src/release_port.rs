@@ -291,9 +291,11 @@ fn desktop_build_follows_dirty_guard_and_packages_release_version_without_changi
     let directory = releases.join(".github").join(&info.id);
     let ready: release::Ready = serde_json::from_slice(&fs::read(directory.join("ready.json"))?)?;
     let platform = format!("linux-{}", std::env::consts::ARCH);
-    let [_, image, _] = super::desktop::tauri_names("1.0.1", &platform);
-    assert_eq!(fs::read_to_string(directory.join(image))?, "1.0.1");
-    super::desktop::verify_feed(&directory, "1.0.1", &platform)?;
+    for target in super::desktop::bundle_platforms(&platform) {
+        let [_, installer, _] = super::desktop::tauri_names("1.0.1", target);
+        assert_eq!(fs::read_to_string(directory.join(installer))?, "1.0.1");
+        super::desktop::verify_feed(&directory, "1.0.1", target)?;
+    }
     assert_eq!(
         ready.release,
         super::sha256(&releases.join(&info.id).join("release.json"))?
@@ -302,7 +304,16 @@ fn desktop_build_follows_dirty_guard_and_packages_release_version_without_changi
         "release": ready.release, "desktop": ["old-image", "old-feed"], "tauri": {}
     });
     assert!(serde_json::from_value::<release::Ready>(older).is_err());
-    assert_eq!(ready.tauri.len(), 3);
+    assert_eq!(
+        ready
+            .tauri
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>(),
+        super::desktop::release_names("1.0.1", &platform)
+            .into_iter()
+            .collect()
+    );
     for (name, hash) in ready.tauri {
         assert_eq!(hash, super::sha256(&directory.join(name))?);
     }
@@ -319,14 +330,15 @@ fn desktop_fixture(
     output: &Path,
     version: &str,
     dry: bool,
-) -> Result<[String; 3]> {
+) -> Result<Vec<String>> {
     assert!(!dry);
     assert!(fs::metadata(runtime)?.len() > 0);
-    let names = super::desktop::tauri_names(version, &format!("linux-{}", std::env::consts::ARCH));
-    let [signature, artifact, feed] = &names;
-    fs::write(output.join(signature), "fixture signature")?;
-    fs::write(output.join(artifact), version)?;
-    fs::write(
+    let platform = format!("linux-{}", std::env::consts::ARCH);
+    for platform in super::desktop::bundle_platforms(&platform) {
+        let [signature, artifact, feed] = super::desktop::tauri_names(version, platform);
+        fs::write(output.join(signature), "fixture signature")?;
+        fs::write(output.join(&artifact), version)?;
+        fs::write(
         output.join(feed),
         json!({
             "version": version,
@@ -335,7 +347,8 @@ fn desktop_fixture(
         })
         .to_string(),
     )?;
-    Ok(names)
+    }
+    Ok(super::desktop::release_names(version, &platform))
 }
 
 #[test]

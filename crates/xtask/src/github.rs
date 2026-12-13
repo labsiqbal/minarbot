@@ -398,11 +398,13 @@ fn publish(
     let mut desktop = Vec::new();
     if !ready.tauri.is_empty() {
         let platform = format!("linux-{}", env::consts::ARCH);
-        let names = desktop::tauri_names(&info.version, &platform);
+        let names = desktop::release_names(&info.version, &platform);
         if ready.tauri.len() != names.len() {
             return Err("Missing staged Tauri release assets.".into());
         }
-        desktop::verify_feed(&directory, &info.version, &platform)?;
+        for target in desktop::bundle_platforms(&platform) {
+            desktop::verify_feed(&directory, &info.version, target)?;
+        }
         for name in names {
             let asset = Asset::read(directory.join(&name))?;
             if ready.tauri.get(&name) != Some(&asset.hash) {
@@ -491,7 +493,7 @@ pub fn preview(releases: &Path, directory: &Path, info: &Info) -> Result<()> {
     let value = runtime_manifest(info, &asset)?;
     files::durable(&directory.join(SIGNED[0]), &serde_json::to_vec(&value)?)?;
     let mut names = vec![asset.name, SIGNED[0].into(), SIGNED[1].into()];
-    let tauri = desktop::tauri_names(&info.version, &format!("linux-{}", env::consts::ARCH));
+    let tauri = desktop::release_names(&info.version, &format!("linux-{}", env::consts::ARCH));
     if tauri.iter().all(|name| directory.join(name).is_file()) {
         names.extend(tauri);
     }

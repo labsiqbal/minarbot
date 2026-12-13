@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod launch;
+use launch::Installation;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type MediaSamples = BTreeMap<String, (&'static str, Vec<u8>)>;
 const PAGE: &str = include_str!("../../../../desktop/tauri/media-probe/probe.html");
@@ -58,7 +61,7 @@ struct Audio {
 }
 
 impl Audio {
-    fn command(&self, program: &str) -> Command {
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
         let mut command = Command::new(program);
         command
             .env_clear()
@@ -95,32 +98,20 @@ impl Audio {
         command
     }
 
-    fn start(&self, log: &Path) -> Result<Vec<Process>> {
-        let mut children = Vec::new();
-        for daemon in ["pipewire", "pipewire-pulse"] {
-            let file = fs::File::create(log.join(format!("{daemon}.log")))?;
-            children.push(spawn(self.command(daemon).stderr(file))?);
-        }
-        children.push(spawn(
-            self.command("bwrap")
-                .args([
-                    "--die-with-parent",
-                    "--ro-bind",
-                    "/",
-                    "/",
-                    "--dev",
-                    "/dev",
-                    "--bind",
-                ])
-                .arg(&self.home)
-                .arg(&self.home)
-                .args(["--", "wireplumber"])
-                .stderr(fs::File::create(log.join("wireplumber.log"))?),
-        )?);
+    fn start(&self, log: &Path, installed: bool) -> Result<Vec<Process>> {
+        let mut children = if installed {
+            vec![spawn(
+                self.command("pulseaudio")
+                    .args(["--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no"])
+                    .stderr(fs::File::create(log.join("pulseaudio.log"))?),
+            )?]
+        } else {
+            launch::pipewire(self, log)?
+        };
         wait_for(Duration::from_secs(8), || {
             output(self.command("pactl").arg("info")).ok()
         })
-        .ok_or("Private PipeWire PulseAudio socket did not start")?;
+        .ok_or("Private PulseAudio socket did not start")?;
         for sink in ["probe_input", "probe_output"] {
             output(self.command("pactl").args([
                 "load-module",
@@ -146,7 +137,7 @@ impl Audio {
             )
             .ok()
         })
-        .ok_or("WirePlumber did not select the private microphone and sink")?;
+        .ok_or("Could not select the private microphone and sink")?;
         // A clocked tone distinguishes a captured microphone track from silence.
         children.push(spawn(
             self.command("paplay")
@@ -277,8 +268,8 @@ fn start_monitor(state: &Server) -> Result<()> {
         .lock()
         .map_err(|_| "Recording lock poisoned")?;
     *recording = None;
-    let file = fs::File::create(state.audio.home.join("monitor.pcm"))?;
-    *recording = Some(spawn(
+    let path = state.audio.home.join("monitor.pcm");
+    let capture = spawn(
         state
             .audio
             .command("parec")
@@ -290,8 +281,13 @@ fn start_monitor(state: &Server) -> Result<()> {
                 "--rate=48000",
                 "--channels=1",
             ])
-            .stdout(file),
-    )?);
+            .stdout(fs::File::create(&path)?),
+    )?;
+    wait_for(Duration::from_secs(3), || {
+        fs::metadata(&path).ok().filter(|file| file.len() >= 2)
+    })
+    .ok_or("The playback monitor did not start recording")?;
+    *recording = Some(capture);
     Ok(())
 }
 
@@ -411,99 +407,6 @@ fn wait_for<T>(timeout: Duration, mut check: impl FnMut() -> Option<T>) -> Optio
     }
 }
 
-fn host_plugin_dirs() -> Result<BTreeSet<PathBuf>> {
-    let mut dirs = BTreeSet::new();
-    for parent in [
-        "/lib",
-        "/lib64",
-        "/usr/lib",
-        "/usr/lib64",
-        "/usr/local/lib",
-        "/usr/local/lib64",
-    ] {
-        let Ok(entries) = fs::read_dir(parent) else {
-            continue;
-        };
-        let candidates = entries
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.path());
-        for candidate in std::iter::once(PathBuf::from(parent)).chain(candidates) {
-            let plugins = candidate.join("gstreamer-1.0");
-            if plugins.is_dir() {
-                dirs.insert(plugins.canonicalize()?);
-            }
-        }
-    }
-    if dirs.is_empty() {
-        return Err("Could not identify a host GStreamer directory to mask.".into());
-    }
-    Ok(dirs)
-}
-
-fn webview_maps(appdir: &Path) -> Result<BTreeSet<String>> {
-    let mut maps = BTreeSet::new();
-    for entry in fs::read_dir("/proc")?.filter_map(std::result::Result::ok) {
-        let dir = entry.path();
-        let Ok(mappings) = fs::read_to_string(dir.join("maps")) else {
-            continue;
-        };
-        if !mappings
-            .lines()
-            .any(|line| line.contains("libwebkit2gtk") && line.contains(&*appdir.to_string_lossy()))
-        {
-            continue;
-        }
-        let executable = fs::read_link(dir.join("exe"))?;
-        if !executable.ends_with("WebKitWebProcess") {
-            continue;
-        }
-        let mut masked_mounts = BTreeSet::new();
-        for line in fs::read_to_string(dir.join("mountinfo"))?.lines() {
-            if line.contains(" - tmpfs ") {
-                if let Some(mount) = line.split_whitespace().nth(4) {
-                    masked_mounts.insert(PathBuf::from(mount));
-                }
-            }
-        }
-        let mut evidence = format!(
-            "PID {} ({})\n",
-            entry.file_name().to_string_lossy(),
-            executable.display()
-        );
-        let process_env = fs::read(dir.join("environ"))?;
-        for entry in process_env
-            .split(|byte| *byte == 0)
-            .filter(|entry| entry.starts_with(b"GST_PLUGIN_") || entry.starts_with(b"GST_REGISTRY"))
-        {
-            evidence.push_str(&String::from_utf8_lossy(entry));
-            evidence.push('\n');
-        }
-        for host in host_plugin_dirs()? {
-            if !masked_mounts.contains(&host) {
-                return Err(format!("Host plugins visible to webview: {}", host.display()).into());
-            }
-            evidence.push_str(&format!("Masked {} with tmpfs\n", host.display()));
-        }
-        for path in mappings
-            .lines()
-            .filter_map(|line| line.splitn(6, ' ').nth(5))
-            .map(str::trim)
-        {
-            if path.contains("/gstreamer-1.0/")
-                || path.contains("libwebkit2gtk")
-                || path.contains("libgstreamer-1.0.so")
-            {
-                if !Path::new(path).starts_with(appdir) {
-                    return Err(format!("Webview mapped a host library: {path}").into());
-                }
-                maps.insert(path.to_owned());
-            }
-        }
-        maps.insert(evidence);
-    }
-    Ok(maps)
-}
-
 fn window(pattern: &str) -> Option<String> {
     output(Command::new("xdotool").args(["search", "--onlyvisible", "--name", pattern]))
         .ok()?
@@ -545,7 +448,12 @@ fn allow_microphone(window: &str) -> Result<()> {
     )
 }
 
-fn run_probes(events: mpsc::Receiver<Event>, appdir: &Path, logs: &Path) -> Result<()> {
+fn run_probes(
+    events: mpsc::Receiver<Event>,
+    installation: &Installation,
+    home: &Path,
+    logs: &Path,
+) -> Result<()> {
     if !matches!(events.recv_timeout(Duration::from_secs(30))?, Event::Ready) {
         return Err("Expected the server webview to load the probe page".into());
     }
@@ -559,7 +467,7 @@ fn run_probes(events: mpsc::Receiver<Event>, appdir: &Path, logs: &Path) -> Resu
         let mut dialog_clicked = false;
         let event = wait_for(Duration::from_secs(115), || {
             let check = (|| {
-                evidence.extend(webview_maps(appdir)?);
+                evidence.extend(installation.webview_maps(home)?);
                 if let Some(dialog) = window("Minarbot.* microphone$") {
                     if !dialog_clicked {
                         allow_microphone(&dialog)?;
@@ -599,28 +507,41 @@ fn run_probes(events: mpsc::Receiver<Event>, appdir: &Path, logs: &Path) -> Resu
         .any(|line| line.ends_with("/libgstcoreelements.so"))
         || !evidence.iter().any(|line| line.contains("libwebkit2gtk"))
     {
-        return Err("Did not see packaged WebKit and GStreamer plugins in /proc maps".into());
+        return Err("Did not see WebKit and GStreamer plugins in the probe webview maps".into());
     }
-    println!("Confirmed packaged WebKit and GStreamer in /proc maps. Host plugins masked.");
+    match installation {
+        Installation::AppImage(_) => {
+            println!("Confirmed bundled WebKit and GStreamer in /proc maps. Host plugins masked.");
+        }
+        Installation::Deb => println!("Confirmed system WebKit and GStreamer in /proc maps."),
+    }
     Ok(())
 }
 
 pub fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let appimage = fs::canonicalize(
+    let input = args.next().ok_or("Pass a fixture AppImage or --installed followed by its executable, and a new log directory.")?;
+    let installed = input == "--installed";
+    let executable = if installed {
         args.next()
-            .ok_or("Pass a fixture AppImage and new log directory.")?,
-    )?;
+            .ok_or("Pass the installed fixture executable.")?
+            .into()
+    } else {
+        PathBuf::from(input)
+    };
+    let executable = executable.canonicalize()?;
     let logs = PathBuf::from(args.next().ok_or("Pass a new log directory.")?);
     if args.next().is_some() || env::var_os("DISPLAY").is_none() {
-        return Err("Run under xvfb-run with a fixture AppImage and a new log directory.".into());
+        return Err(
+            "Run the media probe under xvfb-run with a fixture and a new log directory.".into(),
+        );
     }
     if window("^Minarbot( Nightly)?( microphone)?$").is_some() {
         return Err("Use a fresh Xvfb display for the probe.".into());
     }
     fs::create_dir(&logs)?;
     let logs = logs.canonicalize()?;
-    // Keep everything writable by the AppImage in this disposable directory.
+    // Keep the desktop profile and its audio session in this disposable directory.
     let temporary = tempfile::Builder::new()
         .prefix("minarbot-media-")
         .tempdir_in("/tmp")?;
@@ -671,48 +592,20 @@ pub fn run() -> Result<()> {
         audio.runtime.join("bus").exists().then_some(())
     })
     .ok_or("Could not start the private D-Bus session")?;
-    let _audio = audio.start(&logs)?;
+    let _audio = audio.start(&logs, installed)?;
     let _wm = spawn(
         audio
             .command("openbox")
             .stdout(Stdio::null())
             .stderr(fs::File::create(logs.join("window-manager.log"))?),
     )?;
-    let extract_log = fs::File::create(logs.join("extract.log"))?;
-    let status = audio
-        .command(appimage.to_str().ok_or("Invalid AppImage path")?)
-        .current_dir(temporary.path())
-        .arg("--appimage-extract")
-        .stdout(extract_log)
-        .status()?;
-    if !status.success() {
-        return Err(format!("AppImage extraction failed: {status}").into());
-    }
-    let appdir = temporary.path().join("squashfs-root");
     let tutorial = fs::read("crates/web/public/videos/settings.mp4")?;
     let (send, events) = mpsc::channel();
-    let mut command = audio.command("bwrap");
-    command
-        .args([
-            "--die-with-parent",
-            "--unshare-pid",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/dev/shm",
-        ])
-        .arg("--bind")
-        .arg(temporary.path())
-        .arg(temporary.path())
-        .arg("--bind")
-        .arg(media_tmp)
-        .arg("/var/tmp");
-    for dir in host_plugin_dirs()? {
-        command.arg("--tmpfs").arg(dir);
-    }
+    let (installation, mut command) = if installed {
+        (Installation::Deb, audio.command(&executable))
+    } else {
+        launch::appimage(&audio, &executable, temporary.path(), &media_tmp, &logs)?
+    };
     command
         .env("MINARBOT_DESKTOP_FIXTURE_HOME", &home)
         .env("GST_REGISTRY_1_0", home.join("cache/fixture-registry.bin"))
@@ -722,8 +615,6 @@ pub fn run() -> Result<()> {
             "2,GST_PLUGIN_LOADING:6,GST_ELEMENT_FACTORY:4,downloadbuffer:5",
         )
         .env("GST_DEBUG_NO_COLOR", "1")
-        .arg("--")
-        .arg(appdir.join("AppRun"))
         .stdout(fs::File::create(logs.join("desktop.log"))?)
         .stderr(fs::File::create(logs.join("gstreamer.log"))?);
     println!("Fixture launch HOME={} probe port={port}", home.display());
@@ -747,5 +638,5 @@ pub fn run() -> Result<()> {
             .await
         })
     });
-    run_probes(events, &appdir, &logs)
+    run_probes(events, &installation, &home, &logs)
 }

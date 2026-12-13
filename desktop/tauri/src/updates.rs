@@ -48,9 +48,16 @@ pub fn check(app: &AppHandle, manual: bool) {
     });
 }
 
-fn disabled_reason(appimage: bool, has_feed: bool) -> Option<&'static str> {
-    if cfg!(target_os = "linux") && !appimage {
-        Some("Updates require an installed AppImage.")
+fn deb_installation() -> bool {
+    cfg!(target_os = "linux")
+        && tauri::utils::platform::bundle_type() == Some(tauri::utils::config::BundleType::Deb)
+}
+
+fn disabled_reason(appimage: bool, deb: bool, has_feed: bool) -> Option<&'static str> {
+    if cfg!(target_os = "linux") && !appimage && !deb {
+        Some("Install the AppImage or Debian package from Minarbot Releases to get in-app updates.")
+    } else if deb && !has_feed {
+        Some("This install has no update feed. Download the latest Debian package from Minarbot Releases and install it with apt.")
     } else if !has_feed {
         Some("This build has no update feed.")
     } else {
@@ -59,14 +66,19 @@ fn disabled_reason(appimage: bool, has_feed: bool) -> Option<&'static str> {
 }
 
 async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<()> {
-    let has_feed = app
-        .config()
-        .plugins
-        .0
-        .get("updater")
-        .and_then(|config| config["endpoints"].as_array())
-        .is_some_and(|endpoints| !endpoints.is_empty());
-    if let Some(reason) = disabled_reason(std::env::var_os("APPIMAGE").is_some(), has_feed) {
+    let deb = deb_installation();
+    let config = app.config().plugins.0.get("updater");
+    let deb_endpoint = config
+        .and_then(|config| config["debEndpoint"].as_str())
+        .filter(|endpoint| !endpoint.is_empty());
+    let has_feed = if deb {
+        deb_endpoint.is_some()
+    } else {
+        config
+            .and_then(|config| config["endpoints"].as_array())
+            .is_some_and(|endpoints| !endpoints.is_empty())
+    };
+    if let Some(reason) = disabled_reason(std::env::var_os("APPIMAGE").is_some(), deb, has_feed) {
         if manual {
             super::report(app, reason);
         }
@@ -77,10 +89,12 @@ async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<
         return Ok(());
     }
     if ready.is_none() {
-        let updater = app
-            .updater_builder()
-            .timeout(Duration::from_secs(10))
-            .build()?;
+        let mut builder = app.updater_builder().timeout(Duration::from_secs(10));
+        if deb {
+            let endpoint = deb_endpoint.ok_or("Missing Debian update feed.")?.parse()?;
+            builder = builder.endpoints(vec![endpoint])?;
+        }
+        let updater = builder.build()?;
         let Some(update) = updater.check().await? else {
             if manual {
                 super::report(app, "Minarbot Desktop is up to date.");
@@ -95,6 +109,14 @@ async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<
     };
     let (action, message) = if cfg!(target_os = "macos") {
         ("Open Disk Image", format!("Minarbot {} is verified. Quit Minarbot and replace it in Applications from the disk image.", update.version))
+    } else if deb {
+        (
+            "Install and Restart",
+            format!(
+                "Minarbot {} is verified and ready to install. Your system may ask for an administrator password.",
+                update.version
+            ),
+        )
     } else {
         (
             "Restart to Update",
@@ -117,7 +139,15 @@ async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<
         update.verify(bytes)?;
         #[cfg(target_os = "linux")]
         {
-            install_appimage(bytes)?;
+            if deb {
+                if let Err(error) = update.install(bytes) {
+                    eprintln!("Minarbot desktop package update failed: {error}");
+                    super::report(app, "Could not install the update. Download the latest Debian package from Minarbot Releases and run sudo apt install ./<package>.deb.");
+                    return Ok(());
+                }
+            } else {
+                install_appimage(bytes)?;
+            }
             app.request_restart();
         }
         #[cfg(windows)]
@@ -341,15 +371,17 @@ mod tests {
     #[tokio::test]
     async fn disabled_and_concurrent_checks_skip_and_failures_can_retry() -> Result<()> {
         assert_eq!(
-            disabled_reason(true, false),
+            disabled_reason(true, false, false),
             Some("This build has no update feed.")
         );
         #[cfg(target_os = "linux")]
         assert_eq!(
-            disabled_reason(false, true),
-            Some("Updates require an installed AppImage.")
+            disabled_reason(false, false, true),
+            Some("Install the AppImage or Debian package from Minarbot Releases to get in-app updates.")
         );
-        assert_eq!(disabled_reason(true, true), None);
+        assert_eq!(disabled_reason(true, false, true), None);
+        assert_eq!(disabled_reason(false, true, true), None);
+        assert!(disabled_reason(false, true, false).is_some());
 
         let state = Updates::default();
         let (started, start) = tokio::sync::oneshot::channel();

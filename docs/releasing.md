@@ -9,6 +9,8 @@ Minarbot ships two side-by-side release channels from a trunk-based `main` branc
 
 Linux runtime and desktop builds target **Ubuntu 22.04 (`GLIBC 2.35`)** so binaries run cleanly across Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora, and rolling distributions such as Arch and Omarchy.
 
+Build the Linux runtime and desktop in an Ubuntu 22.04 environment when releasing from a newer Linux host. Both the desktop executable and its embedded runtime use the build environment's system libraries.
+
 ## Local and signed release builds
 
 Run from a clean checkout at the release commit, whose `app/package.json` holds the base release version. For `--desktop`, install the [Tauri build prerequisites](../desktop/tauri/README.md#build-and-release). Keep any branch named in a shipped issue's claim comment until after the release, unless a pull request merged it.
@@ -20,13 +22,15 @@ cargo xtask release --releases ~/.local/share/minarbot-build/releases \
 
 `cargo xtask release` verifies the GitHub CI checks of the release commit. When the CI `linux` job passed, it reuses those checks and runs the production Leptos WASM build, locked release build, resource budgets, and production environment gates. Pass `--local-gates` to run every gate locally (for example during a GitHub Actions outage). Use `--no-github` for a local-only release feed. Omit `--no-image` and set `MINARBOT_GHCR_USER` and `MINARBOT_GHCR_TOKEN` to publish the Computer container image alongside the release.
 
+Linux x86_64 desktop releases include a signed `.deb` and AppImage built from the same runtime archive. Each has a `.sig` and its own updater feed. Debian, Ubuntu and Linux Mint users can download the `.deb` for their channel and run `sudo apt install ./<filename>.deb`. Use `cargo xtask release --desktop --dry-run` to rehearse staging and signing with a disposable key.
+
 ## CI packaging, drafts, and Nightly stamping
 
 - **Package a built runtime archive:**
   ```sh
   cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
   ```
-  When `MINARBOT_RELEASE_VERSION` is set (for example `0.28.0-nightly.20261209.1`), `xtask` stamps the staged `package.json` and `release.json` without dirtying the tracked Git checkout. Set `MINARBOT_CHANNEL=nightly` when running `cargo xtask desktop` so the desktop build uses the Midnight Moonlight icon, `com.minarbot.desktop.nightly` identifier, `:4318` isolation, and `releases/download/nightly/...` updater feed URLs.
+  When `MINARBOT_RELEASE_VERSION` is set (for example `0.28.0-nightly.20261209.1`), `xtask` stamps the staged `package.json` and `release.json` without dirtying the tracked Git checkout. Pass the same version to `cargo xtask desktop --version "$MINARBOT_RELEASE_VERSION"` and set `MINARBOT_CHANNEL=nightly` for the Midnight Moonlight icon, `com.minarbot.desktop.nightly` identifier, `:4318` isolation, and Nightly updater feeds.
 - **Upload and sign a Stable CI draft:**
   CI uploads unsigned draft archives and `ci-checksums.json` via `cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"`. Finalize and publish the draft locally with your offline Ed25519 signing key:
   ```sh

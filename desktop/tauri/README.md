@@ -6,11 +6,19 @@ Tauri keeps the connect form and server content in distinct webviews. The bundle
 
 On Linux and macOS, the desktop verifies the embedded runtime and starts the normal Minarbot launcher on loopback. **Stable** uses port `4317`, `~/.local/share/minarbot`, and `~/.config/minarbot/launcher.json` like `install.sh`; **Nightly** (`MINARBOT_CHANNEL=nightly`) uses port `4318`, `~/.local/share/minarbot-nightly`, and `~/.config/minarbot-nightly/launcher.json` alongside `MINARBOT_CHANNEL=nightly` server branding. An existing healthy install remains owned by its original launcher. A launcher the desktop starts stops when the desktop quits. Windows uses `install.ps1 -NoOpen` with the bundled Linux archive. Each Tauri executable pins the SHA-256 of its bundled runtime.
 
+## Install on Linux
+
+On Debian, Ubuntu or Linux Mint on x86_64, download the `.deb` for Stable or Nightly and run `sudo apt install ./<filename>.deb`. Apt installs the system WebKitGTK and media dependencies. The packages are named `minarbot-tauri` and `minarbot-nightly`, so you can install both. On other distributions, download the AppImage and make it executable with `chmod +x ./<filename>.AppImage`.
+
+Live conversation and read aloud depend on the browser APIs available in your system WebKitGTK.
+
+**Check for Updates** uses `tauri-latest-linux-x86_64-deb.json` for Debian packages. Minarbot verifies the package signature and signed version before offering **Install and Restart**. Tauri runs `dpkg -i` through system authentication and may ask for an administrator password. If installation fails, download the new package from Releases and install it with `sudo apt install ./<filename>.deb`. Apt can fetch any new dependencies. Each channel checks its own Releases feed.
+
 ## Build and release
 
 1. Build the server, launcher and web app. Package the runtime with `cargo xtask release --pack-ci target/release --output artifacts --notes '<notes>'`.
 2. Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, including WebKitGTK 4.1 on Linux. Set `MINARBOT_TAURI_UPDATER_PUBKEY` to the Tauri signer's public key. Set `TAURI_SIGNING_PRIVATE_KEY` and, for a password-protected key, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-3. From the repository root, run `cargo xtask desktop --runtime <platform-runtime.tar.gz> --output desktop-output`. Cargo installs `tauri-cli` 2.12.6 in `target/tauri-cli` on first use. Windows uses the Linux x86_64 archive. On Linux, `cargo xtask release --desktop --dry-run` stages the AppImage with disposable signing credentials. The release workflow stages each installer, signature and `tauri-latest-<platform>.json` feed. Finalize the draft with `cargo xtask release --sign-ci <version>`.
+3. From the repository root, run `cargo xtask desktop --runtime <platform-runtime.tar.gz> --output desktop-output`. Cargo installs `tauri-cli` 2.12.6 in `target/tauri-cli` on first use. Windows uses the Linux x86_64 archive. On Linux x86_64, build both the runtime and desktop in Ubuntu 22.04 for releases. `cargo xtask release --desktop --dry-run` stages and verifies the AppImage and `.deb` with disposable signing credentials. The release workflow stages each installer, signature and `tauri-latest-*.json` feed. Finalize the draft with `cargo xtask release --sign-ci <version>`.
 4. Verify `latest.json.sig` against the existing Minarbot release key and check the Tauri installer SHA-256 against its `assets` entry before the one-time install. Keep the previous installer for rollback. Back up the dedicated Tauri updater key and password separately from the server key. For key rotation, deliver a verified installer with the replacement public key and rehearse migration from a build pinned to the prior key before changing the main feed.
 
 ### Fixture builds
@@ -60,6 +68,8 @@ Compare the five results and their format details in
 `results.json`, and check `webview-maps.txt` and `gstreamer.log` for the
 libraries and plugins used.
 
+For the installed package, use a clean Ubuntu 22.04 or 24.04 container or VM. Install the fixture with apt, then run the probe as a regular user with `--installed <fixture-executable> <new-log-directory>` in place of the AppImage arguments. This mode uses a private PulseAudio session and records system WebKitGTK and GStreamer from the webview. Record all five rows in `results.json` and check them against the installed WebKitGTK version.
+
 Before release, record dictation with a real microphone and check that the
 transcript reaches the composer. Make a GPT-Live call with a configured
 OpenAI key, then speak and confirm Minarbot hears you and plays the reply.
@@ -69,6 +79,7 @@ OpenAI key, then speak and confirm Minarbot hears you and plays the reply.
 Run in clean users or snapshots with disposable data and keys. For each OS, record the OS and webview versions and save the version N installer for rollback.
 
 - **Linux / WebKitGTK**. Copy N into a clean `Applications` directory and set executable permission. Launch under an isolated D-Bus session and Xvfb. Confirm onboarding opens, `/api/environment` answers on the fixture port, and the launcher selection and database appear in the expected paths. Relaunch and confirm the same server identity. Choose a different server via the connect form, test a redirect and a non-HTTP URL, then switch back through Servers. Use native clipboard, menu and notification checks below.
+- **Linux / Debian package**. Install N with apt in a clean Ubuntu container or VM. Repeat the Linux runtime and media checks, then serve N+1 from the Debian fixture feed. Check that a wrong signature leaves N installed. With the correct signature, choose **Install and Restart**, authorize the installation and check `dpkg-query -W minarbot-tauri` reports N+1 after relaunch.
 - **macOS / WKWebView**. On Intel and Apple silicon, run `codesign --verify --deep --strict` on the mounted `Minarbot Tauri.app`. Drag the app into Applications and open through Finder. Exercise the system's ad-hoc Gatekeeper flow as needed. Confirm first launch connects locally, and quit/reopen uses the same server identity. Repeat with a preinstalled healthy `install.sh` service and confirm it remains running when Tauri quits. For an update, choose **Open Disk Image**, quit, replace the app in Applications, and reopen. Try a bad signature and substituted DMG and confirm neither opens. Restore the N app and confirm saved servers and local data still open.
 - **Windows / WebView2 and WSL 2**. On Windows 11 x64, install N through NSIS as a standard user. Confirm WebView2 boots, and verify the clean profile reports WSL missing before Ubuntu is installed. Run `wsl --install -d Ubuntu`, complete Ubuntu user setup, and test the missing dependencies message before installing `curl python3 openssl`. Retry **Servers > Start WSL Server** and verify localhost forwarding and the launcher. Repeat with an already running WSL install, its server stopped, and with a different program holding the forwarded port. Verify an altered archive fails the digest check. Use **Restart to Update**, then reinstall N on a disposable snapshot and verify settings and WSL data persist.
 
