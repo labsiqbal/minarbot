@@ -1,5 +1,5 @@
 use super::permission_fields::{
-    agent_permission_field, default_model_options, normalize_swarm_model_options,
+    agent_permission_field, normalize_swarm_model_options, reset_provider_options,
     swarm_permission_field,
 };
 use super::providers::{
@@ -424,7 +424,7 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
                     models.data.set(None);
                     provider_instance.set(event_target_value(&event));
                     model.set(String::new());
-                    model_options.set(default_model_options());
+                    model_options.update(reset_provider_options);
                     model_edited.set(false);
                 }>
                 <option value="">{move || if !remote.get() && instances.busy.get() { "Loading providers..." } else { "Choose a provider" }}</option>
