@@ -210,7 +210,7 @@ Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4
 | `crates/minarbot-launcher` | Supervisor, Ed25519-verified atomic updates, channel isolation, and automatic rollback |
 | `crates/minarbot-codegraph` | Incremental Tree-sitter symbol graph and search engine |
 | `crates/minarbot-memory` | Conversation fact extraction, consolidation, and standing-question memory |
-| `crates/web` | Leptos WASM workspace and Hub UI (`~428 KB` gzipped core + 28 lazy chunks) |
+| `crates/web` | Leptos WASM workspace and Hub UI (`~455 KB` gzipped core + 31 lazy routes) |
 | `desktop/tauri` & `mobile` | Tauri v2 desktop and mobile clients |
 | `crates/minarbot-testkit` & `crates/minarbot-e2e` | Hermetic fake peers (`Codex`, `Claude`, `Antigravity`, `Pi`, `OpenAI`) and end-to-end test suite |
 | `crates/xtask` & `scripts` | Build, Wasm/file-size/resource gates, installers, and release packaging |
