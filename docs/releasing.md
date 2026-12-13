@@ -7,6 +7,8 @@ Minarbot ships two side-by-side release channels from a trunk-based `main` branc
 | **Stable** | Tagged releases (`v*`) | `127.0.0.1:4317` | `~/.local/share/minarbot` | `minarbot.service` | `Minarbot` (Warm Ember) · `releases/latest/download/latest.json` & `tauri-latest-*.json` |
 | **Nightly** | Merged commits on `main` | `127.0.0.1:4318` | `~/.local/share/minarbot-nightly` | `minarbot-nightly.service` | `Minarbot Nightly` (Moonlight) · `releases/download/nightly/nightly.json` & `tauri-latest-*.json` |
 
+Stable builds the runtime for Linux x86_64, Linux aarch64, Apple silicon and Intel Macs, plus the desktop apps for those platforms and Windows. Nightly builds the same set without the Intel Mac, the slowest build. On an Intel Mac, `install.sh --channel nightly` stops and points to Stable, a Nightly server's update check reports that the release is unavailable on this platform, and a Minarbot Nightly desktop app stays on its last Intel build. Use Stable there.
+
 Linux runtime and desktop builds target **Ubuntu 22.04 (`GLIBC 2.35`)** so binaries run cleanly across Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Fedora, and rolling distributions such as Arch and Omarchy.
 
 Build the Linux runtime and desktop in an Ubuntu 22.04 environment when releasing from a newer Linux host. Both the desktop executable and its embedded runtime use the build environment's system libraries.
@@ -30,6 +32,7 @@ Linux x86_64 desktop releases include a signed `.deb` and AppImage built from th
   ```sh
   cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
   ```
+  It packages the web client already in `app/dist`, so run `cargo xtask leptos` first. The release workflow builds the client once on Linux and unpacks that build on every platform runner: the client is WebAssembly and the same for all of them.
   When `MINARBOT_RELEASE_VERSION` is set (for example `0.28.0-nightly.20261209.1`), `xtask` stamps the staged `package.json` and `release.json` without dirtying the tracked Git checkout. Pass the same version to `cargo xtask desktop --version "$MINARBOT_RELEASE_VERSION"` and set `MINARBOT_CHANNEL=nightly` for the Midnight Moonlight icon, `com.minarbot.desktop.nightly` identifier, `:4318` isolation, and Nightly updater feeds.
 - **Upload and sign a Stable CI draft:**
   CI uploads unsigned draft archives and `ci-checksums.json` via `cargo xtask release --draft-ci artifacts --notes "$RELEASE_NOTES"`. Finalize and publish the draft locally with your offline Ed25519 signing key:
@@ -58,6 +61,6 @@ cargo xtask release --sign-nightly "$artifacts" --dry-run
 cargo xtask release --sign-nightly "$artifacts"
 ```
 
-Both commands use the same Ed25519 key as `--sign-ci`. The dry run checks the four runtimes, their platform binaries, file hashes, version and commit, plus any desktop build. It signs in a temporary directory and checks the current release without uploading anything. Review the version, commit and notes before publishing.
+Both commands use the same Ed25519 key as `--sign-ci`. The dry run checks the three Nightly runtimes (Linux x86_64, Linux aarch64 and Apple silicon), their platform binaries, file hashes, version and commit, plus any desktop build. It signs in a temporary directory and checks the current release without uploading anything. Review the version, commit and notes before publishing.
 
 Publication verifies the uploaded archives before replacing `nightly.json` and `nightly.json.sig`. The previous archives stay available for clients that have already read the old feed. If interrupted, rerun the command with the same artifacts. An older build cannot replace a newer Nightly.

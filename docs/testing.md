@@ -35,6 +35,10 @@ single required check for GitHub Auto-Merge. In `profile.ci`, process-spawning s
 (`minarbot-launcher` and `e2e`) retry up to twice with a 2 s fixed backoff to
 absorb shared-runner jitter while keeping deterministic unit tests at zero
 retries. `cargo test` works the same locally.
+The `linux` job restores the Leptos client from a cache keyed on a hash of every
+file its build reads and runs `cargo xtask leptos` only when that key is new.
+When the client build starts reading a file outside the key's paths, add it
+to the key in `.github/workflows/ci.yml`.
 To repeat one CI shard:
 
 ```sh

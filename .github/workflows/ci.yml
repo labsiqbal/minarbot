@@ -214,9 +214,63 @@ jobs:
       - if: needs.changes.outputs.run_file_size == 'true'
         run: cargo xtask file-size
       # The e2e browser smokes serve the built client in the runner's Chrome.
-      - name: Build Leptos web client
+      # A run whose client inputs match an earlier build reuses that build's
+      # app/dist. The key hashes every tracked file the build reads:
+      # - crates/web: the crate, its Cargo.lock and rust-toolchain.toml, styles,
+      #   HTML, start.js, assets, public/ and vendor/;
+      # - crates/shared: sources the web crate includes by path;
+      # - crates/xtask: the build driver, its pinned wasm-bindgen and Binaryen
+      #   versions and checksums, the CSS, theme and bundle steps, and the size
+      #   budgets;
+      # - the root Cargo.toml, Cargo.lock and rust-toolchain.toml, which build
+      #   xtask, and .cargo/config.toml, which Cargo also reads inside crates/web;
+      # - .gitattributes, which shapes the checked-out files.
+      # The key also names the runner, its image and the wasm-release profile:
+      # change it if this job ever builds with --dev. The build reads neither
+      # app/package.json nor a channel or version variable.
+      - name: Hash web client inputs
+        id: client-key
         if: needs.changes.outputs.run_leptos == 'true'
+        run: |
+          set -euo pipefail
+          inputs=(crates/web crates/shared crates/xtask Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml .gitattributes)
+          # Stop rather than cache under a key that lost an input.
+          git ls-files --error-unmatch -- "${inputs[@]}" > /dev/null
+          hash=$(git ls-files --stage -- "${inputs[@]}" | sha256sum | cut -d' ' -f1)
+          echo "key=leptos-client-v2-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-image}-wasm-release-${hash}" >> "$GITHUB_OUTPUT"
+      # Exact key only, without restore-keys: a near match would be a stale
+      # client that lets the smokes pass against old code.
+      - name: Restore web client
+        id: client-cache
+        if: needs.changes.outputs.run_leptos == 'true'
+        # A stalled download counts as a miss: the build below then runs.
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: app/dist
+          key: ${{ steps.client-key.outputs.key }}
+      # `cargo xtask leptos` checks the Wasm size budgets before it writes
+      # app/dist, and the budgets are part of the key, so a restored client
+      # passed the same budgets for the same inputs.
+      - name: Build Leptos web client
+        if: needs.changes.outputs.run_leptos == 'true' && steps.client-cache.outputs.cache-hit != 'true'
         run: cargo xtask leptos
+      # Saved right after the build, so a later test failure keeps it. Pull
+      # requests save too: the client is about 12 MB, not the gigabytes of
+      # the target directories above, and a pull request's entry serves only
+      # its own later pushes, which then skip this five-minute build.
+      - name: Save web client
+        if: needs.changes.outputs.run_leptos == 'true' && steps.client-cache.outputs.cache-hit != 'true'
+        # The cache only saves time. An upload that stalls or fails must not
+        # hold up or fail the job: the first run of this step hung at 82%
+        # until the run was cancelled.
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: app/dist
+          key: ${{ steps.client-key.outputs.key }}
       # Workspace-wide builds keep dependency features identical to the cached ones.
       - name: Build workspace
         if: >-

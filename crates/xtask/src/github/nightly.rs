@@ -9,6 +9,20 @@ mod tests;
 
 const CHANNEL: &str = "nightly";
 const FEED: [&str; 2] = ["nightly.json", "nightly.json.sig"];
+/// The Intel Mac runtime and desktop app, which only Stable builds.
+const STABLE_ONLY: [&str; 2] = ["macos-x86_64", "darwin-x86_64"];
+
+/// The runtime targets and desktop platforms a Nightly build covers.
+fn platforms() -> (Vec<&'static str>, Vec<&'static str>) {
+    let nightly = |names: &[&'static str]| {
+        names
+            .iter()
+            .copied()
+            .filter(|name| !STABLE_ONLY.contains(name))
+            .collect()
+    };
+    (nightly(&TARGETS), nightly(&desktop::PLATFORMS))
+}
 
 fn main_commit(root: &Path) -> Result<String> {
     let reference: Reference = serde_json::from_str(&gh(
@@ -97,13 +111,18 @@ fn prepare(
     if version.split_once('-').map(|(base, _)| base) != package["version"].as_str() {
         return Err("Nightly version does not match app/package.json on main.".into());
     }
-    let mut names = ci_names(version);
-    let desktop = entries.len() > TARGETS.len();
+    let (targets, platforms) = platforms();
+    let mut names = ci_names(version, &targets, &platforms);
+    let desktop = entries.len() > targets.len();
     if !desktop {
-        names.truncate(TARGETS.len());
+        names.truncate(targets.len());
     }
     if entries.len() != names.len() || !names.iter().all(|name| entries.contains_key(name)) {
-        return Err("Expected four Nightly runtimes and, if present, the complete desktop build from one run.".into());
+        return Err(format!(
+            "Expected the {} Nightly runtimes and, if present, the complete desktop build from one run. Only Stable builds the Intel Mac.",
+            targets.join(", ")
+        )
+        .into());
     }
     // Use the same private copies for validation, signing and upload.
     for name in &names {
@@ -115,7 +134,7 @@ fn prepare(
         fs::copy(source, stage.join(name))?;
     }
     let mut info = None;
-    for (target, name) in TARGETS.iter().zip(&names) {
+    for (target, name) in targets.iter().zip(&names) {
         let identity = runtime::verify(&stage.join(name), target)?;
         let expected = match &info {
             Some(expected) => expected,
@@ -132,7 +151,7 @@ fn prepare(
     }
     let info = info.ok_or("Missing runtime metadata.")?;
     if desktop {
-        verify_ci_tauri(stage, version)?;
+        verify_ci_tauri(stage, version, &platforms)?;
     }
     let (assets, summary) = ci_assets(stage, &names)?;
     let manifest = ci_manifest(&info, &names[0], summary)?;
