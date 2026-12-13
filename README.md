@@ -180,7 +180,7 @@ flowchart LR
 
 ## Remote Access, Mobile Pairing & Optional Relay
 
-Minarbot is local-first and works offline with zero account required:
+Minarbot is local-first with zero account required. The workspace runs on your own machine; agents need an internet connection to reach their AI engine unless they use a local model:
 
 1. **Direct LAN or Tailscale (100% Free, Zero Account):** Turn on Tailscale HTTPS Serve (or ask **Minarbot Guide** in-app to configure it), then open **Settings -> Devices -> Pair a device** and scan the QR code from your phone or remote browser.
 2. **Optional `minarbot.com` Relay:** If you prefer not to manage Tailscale, tunnels, or TLS certificates, an optional low-cost hosted relay lets you pair your mobile app, receive push notifications, and accept signed GitHub/Linear/Sentry webhooks without opening inbound ports—while all agents, files, Vault secrets, and CLI sign-ins stay on your machine.
