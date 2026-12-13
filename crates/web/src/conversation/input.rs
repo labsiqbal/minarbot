@@ -104,9 +104,9 @@ pub(super) fn question(
         .collect::<Vec<_>>();
     let answer = question["answer"].as_str().map(str::to_owned);
     let endpoint = StoredValue::new(format!("{path}/questions/{id}/answer"));
-    let key = StoredValue::new(format!("minarbot:answer:{id}"));
-    let draft_key = StoredValue::new(format!("minarbot:answer:{id}:draft"));
-    let pilot = StoredValue::new(format!("minarbot:leptos-action:{}", endpoint.get_value()));
+    let key = StoredValue::new(chat.key(&format!("answer:{id}")));
+    let draft_key = StoredValue::new(chat.key(&format!("answer:{id}:draft")));
+    let pilot = StoredValue::new(chat.key(&format!("answer-action:{}", endpoint.get_value())));
     let recovered = if answer.is_some() {
         let _ = remove(&key.get_value());
         let _ = remove(&pilot.get_value());

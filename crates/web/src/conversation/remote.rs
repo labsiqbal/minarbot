@@ -235,8 +235,8 @@ fn turn(item: Message, name: &str, latest: bool) -> impl IntoView {
     }
 }
 
-pub(super) fn page(machine: String, agent: String) -> impl IntoView {
-    let key = format!("minarbot:remote-message:{machine}:{agent}");
+pub(super) fn page(machine: String, agent: String, installation: String) -> impl IntoView {
+    let key = format!("minarbot:installation:{installation}:remote-message:{machine}:{agent}");
     let recovery = restore(&key, &machine, &agent);
     let invalid = RwSignal::new(recovery.is_err());
     let pending = RwSignal::new(recovery.ok().flatten());

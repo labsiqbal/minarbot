@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Handoff {
     id: String,
@@ -20,26 +20,6 @@ struct Handoff {
     target_status: String,
     summary: String,
     url: String,
-}
-
-impl Default for Handoff {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            kind: String::new(),
-            project: None,
-            project_name: String::new(),
-            section: None,
-            section_name: String::new(),
-            thread: None,
-            agent: String::new(),
-            agent_name: String::new(),
-            target_turn: String::new(),
-            target_status: String::new(),
-            summary: String::new(),
-            url: String::new(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

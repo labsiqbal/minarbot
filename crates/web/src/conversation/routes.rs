@@ -144,8 +144,12 @@ fn inbox_view(agent: String) -> crate::lazy_view::ChunkView {
 }
 
 #[leptos::wasm_split::wasm_split(remote, wasm_split_path = leptos::wasm_split, fallible)]
-fn remote_view(machine: String, agent: String) -> crate::lazy_view::ChunkView {
-    Ok(remote::page(machine, agent).into_any())
+fn remote_view(
+    machine: String,
+    agent: String,
+    installation: String,
+) -> crate::lazy_view::ChunkView {
+    Ok(remote::page(machine, agent, installation).into_any())
 }
 
 fn chat_view(config: ConversationConfig, restore_focus: bool) -> impl IntoView {
@@ -172,7 +176,7 @@ pub fn standalone() -> impl IntoView {
     }
     let config = RwSignal::new(None);
     // A paired machine's agent without agent access: its messaging view.
-    let messaging = RwSignal::new(None::<(String, String)>);
+    let messaging = RwSignal::new(None::<(String, String, String)>);
     let directory_cache = RwSignal::new(None);
     let thread_cache = RwSignal::new(None::<(f64, Thread)>);
     provide_context(thread_cache);
@@ -275,8 +279,8 @@ pub fn standalone() -> impl IntoView {
                 return;
             }
             match result {
-                Ok(Loaded::Messaging(machine, agent)) => {
-                    messaging.set(Some((machine, agent)));
+                Ok(Loaded::Messaging(machine, agent, installation)) => {
+                    messaging.set(Some((machine, agent, installation)));
                 }
                 Ok(Loaded::Conversation(value)) => {
                     let value = *value;
@@ -324,9 +328,9 @@ pub fn standalone() -> impl IntoView {
             inert=move || workflow.with(Option::is_some)>
             {move || if deleting() {
                 view! { <main class="chat chat--empty bs-root"><p class="empty-chat__sub" role="status">"Deleting agent..."</p></main> }.into_any()
-            } else if let Some((machine, agent)) = messaging.get() {
+            } else if let Some((machine, agent, installation)) = messaging.get() {
                 crate::lazy_view::load("remote agent", move || {
-                    remote_view(machine.clone(), agent.clone())
+                    remote_view(machine.clone(), agent.clone(), installation.clone())
                 }).into_any()
             } else {
                 config.get().map(|config| chat_view(config, restore_conversation_focus.get_untracked())).into_any()
