@@ -33,11 +33,11 @@ struct Target {
     title: String,
 }
 
-struct Tab {
+pub(super) struct Tab {
     id: String,
-    session: String,
-    url: String,
-    title: String,
+    pub(super) session: String,
+    pub(super) url: String,
+    pub(super) title: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -73,13 +73,13 @@ struct Snapshot {
     elements: HashMap<String, u64>,
 }
 
-pub(super) struct Browser {
-    cdp: Connection,
+pub(in crate::computer) struct Browser {
+    pub(super) cdp: Connection,
     profile: String,
     file: PathBuf,
     saved: Vec<u8>,
-    tabs: HashMap<String, Tab>,
-    active: Option<String>,
+    pub(super) tabs: HashMap<String, Tab>,
+    pub(super) active: Option<String>,
     snapshot: Option<Snapshot>,
     epoch: u64,
     hovered: Option<(String, Value)>,
@@ -534,7 +534,7 @@ impl Browser {
         .await
     }
 
-    fn invalidate(&mut self) {
+    pub(super) fn invalidate(&mut self) {
         self.snapshot = None;
     }
 

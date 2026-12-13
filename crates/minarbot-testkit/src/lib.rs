@@ -58,6 +58,7 @@ pub mod release_fixture;
 pub mod restore;
 pub mod server;
 pub mod signing;
+pub mod socket;
 pub mod stub;
 pub mod task_bridge;
 pub mod upload;

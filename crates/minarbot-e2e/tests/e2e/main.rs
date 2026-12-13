@@ -74,6 +74,7 @@ mod rg_mcp_feature_tools;
 mod rg_mcp_server;
 mod rg_mcp_workflow_writes;
 mod rg_openai_compatible;
+mod rg_panel_browser;
 mod rg_reliability;
 mod rg_self_verification;
 mod rg_support;

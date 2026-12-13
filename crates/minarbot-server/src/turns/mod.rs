@@ -70,6 +70,7 @@ pub struct Runtime {
     pub(crate) media: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     pub(crate) swarm: crate::swarm::Runtime,
     pub dev_servers: dev_server::DevServers,
+    pub(crate) panel_browsers: crate::computer::panel_browser::Browsers,
     wake: Arc<Notify>,
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
@@ -82,6 +83,7 @@ impl Runtime {
             media: Default::default(),
             swarm: crate::swarm::Runtime::new(),
             dev_servers: Default::default(),
+            panel_browsers: Default::default(),
             wake: Default::default(),
             requested_pass: Default::default(),
             scheduled: Default::default(),
@@ -183,6 +185,7 @@ pub fn stop(state: &AppState) -> Result<()> {
     }
     state.turns.swarm.stop_all();
     state.turns.dev_servers.stop_all();
+    state.turns.panel_browsers.stop_all();
     if let Ok(active) = state.turns.active.lock() {
         for cancel in active.values() {
             cancel.cancel.send_replace(true);
@@ -232,6 +235,7 @@ pub fn start(state: AppState) -> Result<tokio::task::JoinHandle<()>> {
 fn maintain(state: &AppState) -> Result<()> {
     if pending(state) {
         state.turns.dev_servers.stop_all();
+        state.turns.panel_browsers.stop_all();
         return Ok(());
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -260,6 +264,7 @@ fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
     maintain(state)?;
     if pending(state) {
         state.turns.dev_servers.stop_all();
+        state.turns.panel_browsers.stop_all();
         return Ok(());
     }
     let roots = room::settlements(reader)?;

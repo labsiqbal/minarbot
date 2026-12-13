@@ -670,7 +670,7 @@ where
     }
 }
 
-fn find_browser() -> Result<PathBuf> {
+pub fn find_browser() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("MINARBOT_CHROME") {
         let path = PathBuf::from(path);
         return if path.is_file() {

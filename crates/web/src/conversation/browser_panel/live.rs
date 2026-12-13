@@ -27,14 +27,14 @@ fn measure_stage(stage_ref: NodeRef<leptos::html::Div>) -> Option<(u32, u32)> {
     Some(((w as u32).clamp(320, 2560), (h as u32).clamp(240, 1600)))
 }
 
-fn key_modifiers(alt: bool, ctrl: bool, meta: bool, shift: bool) -> i64 {
+pub(super) fn key_modifiers(alt: bool, ctrl: bool, meta: bool, shift: bool) -> i64 {
     (if alt { 1 } else { 0 })
         | (if ctrl { 2 } else { 0 })
         | (if meta { 4 } else { 0 })
         | (if shift { 8 } else { 0 })
 }
 
-fn virtual_key_code(key: &str) -> i64 {
+pub(super) fn virtual_key_code(key: &str) -> i64 {
     match key {
         "Backspace" => 8,
         "Tab" => 9,

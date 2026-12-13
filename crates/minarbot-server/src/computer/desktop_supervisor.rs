@@ -1,4 +1,5 @@
-mod browser;
+pub(crate) mod browser;
+mod browser_view;
 pub(crate) mod cdp;
 
 use super::browser_actions;
