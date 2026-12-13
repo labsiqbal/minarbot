@@ -41,7 +41,8 @@ Code search, memory and the computer are Minarbot's own and always on, with noth
 
 Others join only when the owner invites them.
 An invited person can read the context the owner shares, and works with their own agents from their own device or with the owner's agents.
-The self-hosted Minarbot core is 100% free and open source under Apache-2.0, with zero paywalled workspace features and complete offline, LAN, and Tailscale operation without any account.
+The self-hosted Minarbot core is 100% free and open source under Apache-2.0, with zero paywalled workspace features, and it runs on the owner's machines over LAN or Tailscale without any account.
+Agents reach their AI engine over the internet unless the owner connects a local model.
 For owners who prefer not to manage Tailscale, tunnels, or TLS certificates, an optional low-cost `minarbot.com` relay can forward mobile pairing, push notifications, and signed webhooks while all agents, data, and secrets remain on the owner's machines.
 
 ### Scope
