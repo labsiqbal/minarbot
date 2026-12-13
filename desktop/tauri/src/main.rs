@@ -226,6 +226,8 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
         open_external(target);
         NewWindowResponse::Deny
     });
+    #[cfg(target_os = "linux")]
+    let next = next.initialization_script(include_str!("linux-microphone.js"));
     #[cfg(not(target_os = "linux"))]
     let next = next.on_permission_request(move |webview, kind| {
         channel::capture_response(webview, kind, &capture_origin)
