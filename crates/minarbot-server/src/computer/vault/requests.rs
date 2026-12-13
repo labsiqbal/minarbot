@@ -34,7 +34,7 @@ pub(crate) fn spec(shell: bool) -> Value {
         "kind": {"type":"string","enum":["login","secret","code"]},
         "reason": {"type":"string","minLength":1,"maxLength":240,"description":"Tell the owner what needs access. Never include values."},
         "origin": {"type":"string","minLength":1,"maxLength":2000,"description":"Exact HTTPS site origin, without a path or query. Required for browser use and for Vault."},
-        "entry": {"type":"string","pattern":"^[a-z0-9-]{1,64}$","description":"A public name for a new Vault entry. Never include a username, password or token."},
+        "entry": {"type":"string","pattern":"^[a-z0-9-]{1,64}$","description":"Optional default name for a new Vault entry, such as example-org. The owner can change it. Never include a username, password or token."},
         "suggestSave": {"type":"boolean","description":"Set only when the owner asks to reuse these details. Only the owner can choose to save."}
     });
     let mut description = "Ask the owner privately in this chat. Use login for username and password together, secret for one hidden value, code for a one-time code that cannot be saved. No Computer window or focused field is needed to ask. Wait for a decision. For browser sign-in, pass the returned secretRef as computer_fill_secret.entry on the requested origin, with one attempt per field during this task. A saved entry can be used later with its granted tools. Stop on decline or expiry.".to_owned();
@@ -52,71 +52,108 @@ pub(crate) fn spec(shell: bool) -> Value {
         "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
 }
 
+/// Lowercase letters, digits and single hyphens, as Vault names require.
+fn slug(raw: &str) -> String {
+    let mut name = String::new();
+    for c in raw.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
+        }
+    }
+    name.truncate(64);
+    name.trim_end_matches('-').to_owned()
+}
+
+/// Each refusal names the field to change, so the model can retry the call.
 fn public_prompt(args: &Value) -> Result<Value> {
-    let reason = data::field(args, "reason", 240)?;
+    const FIELDS: [&str; 6] = [
+        "kind",
+        "reason",
+        "origin",
+        "entry",
+        "suggestSave",
+        "command",
+    ];
+    let refuse = |message: String| Err(error(400, message));
+    let Some(object) = args.as_object() else {
+        return refuse("Pass request_secret arguments as an object.".into());
+    };
+    let unknown = object
+        .keys()
+        .filter(|key| !FIELDS.contains(&key.as_str()))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        return refuse(format!(
+            "Remove {}. request_secret accepts only {}.",
+            unknown.join(", "),
+            FIELDS.join(", ")
+        ));
+    }
     let kind = string(args, "kind");
+    if !matches!(kind, "login" | "secret" | "code") {
+        return refuse("Set kind to login, secret or code.".into());
+    }
+    let reason = data::field(args, "reason", 240)?;
+    let public = |s: &str| {
+        !s.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    };
+    if !public(&reason) {
+        return refuse("Write reason on one line without control characters.".into());
+    }
     let site = match args.get("origin") {
         None => None,
         Some(Value::String(url)) => {
             let site = origin(url)?;
-            if url != &site && url != &format!("{site}/") {
-                return Err(error(
-                    400,
-                    "Use the exact site origin without a path, query or fragment.",
+            let exact = url.trim_end_matches('/');
+            if !exact.eq_ignore_ascii_case(&site) || url.len() > site.len() + 1 {
+                return refuse(format!(
+                    "Set origin to the exact site origin {site}, without a path, query or fragment."
                 ));
             }
             Some(site)
         }
-        _ => return Err(error(400, "Invalid site origin.")),
+        _ => return refuse("Set origin to a site origin such as https://example.org.".into()),
     };
-    let command = args.get("command").map(|_| string(args, "command"));
-    let public = |s: &str| {
-        !s.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    let command = match args.get("command") {
+        None => None,
+        Some(Value::String(c))
+            if !c.trim().is_empty() && public(c) && c.encode_utf16().count() <= 2000 =>
+        {
+            Some(c.clone())
+        }
+        _ => return refuse("Set command to one line of at most 2000 characters.".into()),
     };
-    if !closed(
-        args,
-        &[
-            "kind",
-            "reason",
-            "origin",
-            "entry",
-            "suggestSave",
-            "command",
-        ],
-    ) || !matches!(kind, "login" | "secret" | "code")
-        || (kind == "code" && (args["suggestSave"] == true || args.get("entry").is_some()))
-        || !public(&reason)
-        || command
-            .is_some_and(|c| c.trim().is_empty() || !public(c) || c.encode_utf16().count() > 2000)
-        || (site.is_none()
-            && (command.is_none() || args.get("entry").is_some() || args["suggestSave"] == true))
-        || args
-            .get("entry")
-            .is_some_and(|v| !v.as_str().is_some_and(valid_name))
-        || args.get("suggestSave").is_some_and(|v| !v.is_boolean())
-    {
-        return Err(error(
-            400,
-            "Supply a private request for a site or an exact workspace command.",
-        ));
+    let save = match args.get("suggestSave") {
+        None => false,
+        Some(Value::Bool(save)) => *save,
+        _ => return refuse("Set suggestSave to true or false.".into()),
+    };
+    if site.is_none() && command.is_none() {
+        return refuse("Set origin to the HTTPS site that needs these details.".into());
     }
-    let entry = args["entry"]
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            let name = site
-                .as_deref()
-                .and_then(|s| s.split_once("://"))
-                .map_or("", |(_, host)| host);
-            let name = name
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .take(64)
-                .collect::<String>();
-            name.trim_matches('-').to_owned()
-        });
+    if site.is_none() && save {
+        return refuse("Vault needs a site. Set origin or leave out suggestSave.".into());
+    }
+    // One-time codes are never saved, so a suggested name has no use.
+    let save = save && kind != "code";
+    let entry = match args.get("entry") {
+        None => String::new(),
+        Some(Value::String(name)) => slug(name),
+        _ => return refuse("Set entry to a short public name, or leave it out.".into()),
+    };
+    // The owner chooses the final name on the card; this is only its default.
+    let entry = if entry.is_empty() || !valid_name(&entry) {
+        site.as_deref()
+            .and_then(|s| s.split_once("://"))
+            .map_or_else(String::new, |(_, host)| slug(host))
+    } else {
+        entry
+    };
     Ok(
-        json!({"kind":kind,"reason":reason,"origin":site,"command":command,"entry":entry,"suggestSave":args["suggestSave"]==true}),
+        json!({"kind":kind,"reason":reason,"origin":site,"command":command,"entry":entry,"suggestSave":save}),
     )
 }
 
@@ -331,15 +368,47 @@ mod tests {
         }
         for bad in [
             json!({"kind":"login","reason":"Sign in."}),
-            json!({"kind":"code","reason":"Verify.","origin":"https://example.org","suggestSave":true}),
-            json!({"kind":"code","reason":"Verify.","origin":"https://example.org","entry":"otp"}),
             json!({"kind":"secret","reason":"Check.","command":"read\nmore"}),
             json!({"kind":"secret","reason":"Check.","command":"cat\u{202e}test"}),
             json!({"kind":"secret","reason":"Check.","command":"verify","suggestSave":true}),
             json!({"kind":"login","reason":"Sign in.","origin":"https://example.org","password":"no"}),
+            json!({"kind":"login","reason":"Sign in.","origin":"https://example.org","entry":7}),
         ] {
             assert!(public_prompt(&bad).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn loose_names_become_vault_names_and_refusals_name_the_field() -> Result<()> {
+        let login = |entry: &str| json!({"kind":"login","reason":"Sign in.","origin":"https://Example.org/","suggestSave":true,"entry":entry});
+        for (entry, expected) in [
+            ("Login example.org", "login-example-org"),
+            ("example.org", "example-org"),
+            ("  --  ", "example-org"),
+            ("bookings", "bookings"),
+        ] {
+            assert_eq!(public_prompt(&login(entry))?["entry"], expected);
+        }
+        let code = json!({"kind":"code","reason":"Verify.","origin":"https://example.org","suggestSave":true,"entry":"otp"});
+        assert_eq!(public_prompt(&code)?["suggestSave"], false);
+        let refusal = |args: Value| {
+            public_prompt(&args)
+                .err()
+                .map(|failure| failure.message)
+                .unwrap_or_default()
+        };
+        assert!(refusal(json!({"kind":"login","reason":"Sign in.","origin":"https://example.org","username":"x"}))
+            .starts_with("Remove username."));
+        assert!(refusal(
+            json!({"kind":"login","reason":"Sign in.","origin":"https://example.org/login"})
+        )
+        .contains("https://example.org, without a path"));
+        assert!(refusal(json!({"kind":"login","reason":"Sign in."})).contains("origin"));
+        assert!(refusal(
+            json!({"kind":"password","reason":"Sign in.","origin":"https://example.org"})
+        )
+        .contains("kind"));
         Ok(())
     }
 
