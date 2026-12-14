@@ -250,6 +250,16 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
              CREATE TABLE skill_proposal_installations( proposal TEXT PRIMARY KEY REFERENCES skill_proposals(id) ON DELETE CASCADE, library_revision INTEGER NOT NULL, install_revision INTEGER NOT NULL, prior_version INTEGER, prior_enabled INTEGER, applied_install_revision INTEGER ) STRICT;
              CREATE TABLE learning_runs( agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE, last_run_at INTEGER NOT NULL, scored_count INTEGER NOT NULL DEFAULT 0, proposals_created INTEGER NOT NULL DEFAULT 0 ) STRICT;",
         )?;
+        // What open work and conversation pages read turns by (#227).
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/turn-indexes.sql"
+        ))?;
+        // A start replaces an earlier attention view with the one that
+        // starts from the open requests (#227).
+        db.execute_batch("DROP VIEW conversation_attention")?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/attention-view.sql"
+        ))?;
     }
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))

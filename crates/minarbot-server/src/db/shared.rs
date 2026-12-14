@@ -3,7 +3,10 @@
 
 use super::Database;
 use rusqlite::Connection;
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, MutexGuard, OnceLock, PoisonError,
+};
 
 thread_local! {
     /// Addresses of the `Shared` databases this thread holds.
@@ -17,7 +20,21 @@ thread_local! {
 /// A panic while the database is held costs only the work that panicked: the
 /// guard rolls back a transaction left open, by rusqlite or by hand, and the
 /// next caller gets the connection as if the work had never started.
-pub struct Shared(std::sync::Mutex<Database>);
+pub struct Shared {
+    database: std::sync::Mutex<Database>,
+    changes: Changes,
+}
+
+/// What `Shared::on_change` needs to tell a change from a commit that
+/// changed nothing.
+#[derive(Default)]
+struct Changes {
+    listener: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Set by the connection's commit hook.
+    committed: Arc<AtomicBool>,
+    /// The connection's `total_changes()` when a lock was last released.
+    seen: AtomicU64,
+}
 
 #[derive(Debug)]
 pub enum LockError {
@@ -36,11 +53,35 @@ impl std::error::Error for LockError {}
 
 impl Shared {
     pub fn new(database: Database) -> Self {
-        Self(std::sync::Mutex::new(database))
+        Self {
+            database: std::sync::Mutex::new(database),
+            changes: Changes::default(),
+        }
+    }
+
+    /// Calls `listener` when a lock is released after work under it
+    /// committed a change. A commit that changed no row calls nothing, so a
+    /// background loop that finds nothing to do wakes nobody. Rows changed
+    /// and rolled back call nothing either. Only the first listener counts.
+    pub fn on_change(&self, listener: impl Fn() + Send + Sync + 'static) -> super::Result<()> {
+        let mut guard = self.lock()?;
+        let committed = self.changes.committed.clone();
+        guard.connection.commit_hook(Some(move || {
+            committed.store(true, Ordering::Relaxed);
+            false
+        }))?;
+        self.changes
+            .seen
+            .store(guard.connection.total_changes(), Ordering::Relaxed);
+        let _ = self.changes.listener.set(Box::new(listener));
+        Ok(())
     }
 
     pub fn into_inner(self) -> Database {
-        let database = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let database = self
+            .database
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
         recover(&database.connection);
         database
     }
@@ -60,16 +101,20 @@ impl Shared {
             eprintln!("Minarbot: {error}");
             return Err(error);
         }
-        let guard = self.0.lock().unwrap_or_else(|poisoned| {
+        let guard = self.database.lock().unwrap_or_else(|poisoned| {
             // The panicking holder's guard rolled back already; this repeats
             // it in case that rollback failed, then forgets the panic.
             let guard = poisoned.into_inner();
             recover(&guard.connection);
-            self.0.clear_poison();
+            self.database.clear_poison();
             guard
         });
         let _ = HELD.try_with(|held| held.borrow_mut().push(address));
-        Ok(Guard { guard, address })
+        Ok(Guard {
+            guard,
+            address,
+            changes: &self.changes,
+        })
     }
 }
 
@@ -85,12 +130,20 @@ fn recover(connection: &Connection) {
 pub struct Guard<'a> {
     guard: MutexGuard<'a, Database>,
     address: usize,
+    changes: &'a Changes,
 }
 
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
             recover(&self.guard.connection);
+        }
+        if let Some(listener) = self.changes.listener.get() {
+            let total = self.guard.connection.total_changes();
+            let changed = self.changes.seen.swap(total, Ordering::Relaxed) != total;
+            if self.changes.committed.swap(false, Ordering::Relaxed) && changed {
+                listener();
+            }
         }
         let _ = HELD.try_with(|held| {
             let mut held = held.borrow_mut();

@@ -461,7 +461,7 @@ pub fn stop(
         return Err(error(409, "Discussion generation changed."));
     }
     db.execute("UPDATE room_discussions SET stopped=1 WHERE root=?", [root])?;
-    let rows=all(db,"WITH RECURSIVE tree(id) AS(SELECT turn FROM room_turns WHERE root=? UNION SELECT turn FROM room_dispatches WHERE root=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.id,t.status,t.paused FROM turns t JOIN tree ON t.id=tree.id ORDER BY t.seq",[root,root])?;
+    let rows=all(db,"WITH RECURSIVE tree(id) AS(SELECT turn FROM room_turns WHERE root=? UNION SELECT turn FROM room_dispatches WHERE root=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.id,t.status,t.paused FROM tree CROSS JOIN turns t ON t.id=tree.id ORDER BY t.seq",[root,root])?;
     let mut cancelled = Vec::new();
     for row in rows {
         if ["done", "cancelled"].contains(&string(&row, "status")) {

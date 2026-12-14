@@ -95,12 +95,11 @@ impl Hub {
     pub fn machines_changed(&self) {
         self.machines.send_replace(());
     }
-    pub fn watch(&self, db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    /// Announces `"database"` after each lock of `db` that committed a
+    /// change; see `Shared::on_change`.
+    pub fn watch(&self, db: &crate::db::Shared) -> crate::db::Result<()> {
         let hub = self.clone();
-        db.commit_hook(Some(move || {
-            hub.publish("database".to_owned());
-            false
-        }))
+        db.on_change(move || hub.publish("database".to_owned()))
     }
     pub fn publish(&self, scope: String) {
         let _ = self.changes.send(scope);
@@ -278,20 +277,61 @@ fn stream_response(body: Body) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    type TestResult = crate::db::Result<()>;
+
+    /// Runs `sql` under one lock and returns how many announcements followed.
+    fn announcements(
+        db: &crate::db::Shared,
+        listener: &mut broadcast::Receiver<String>,
+        sql: &str,
+    ) -> crate::db::Result<usize> {
+        db.lock()?.connection.execute_batch(sql)?;
+        let mut count = 0;
+        while let Ok(scope) = listener.try_recv() {
+            assert_eq!(scope, "database");
+            count += 1;
+        }
+        Ok(count)
+    }
+
     #[test]
-    fn committed_writes_broadcast_without_polling() -> Result<(), Box<dyn std::error::Error>> {
-        let mut db = rusqlite::Connection::open_in_memory()?;
-        db.execute_batch("CREATE TABLE records(id INTEGER)")?;
+    fn only_committed_changes_are_announced() -> TestResult {
+        let connection = rusqlite::Connection::open_in_memory()?;
+        connection.execute_batch("CREATE TABLE records(id INTEGER)")?;
+        let db = crate::db::Shared::new(crate::db::Database::unguarded(connection));
         let hub = Hub::new();
-        hub.watch(&mut db)?;
+        hub.watch(&db)?;
         let mut listener = hub.changes.subscribe();
-        db.execute_batch("BEGIN; INSERT INTO records VALUES(1); ROLLBACK")?;
-        assert!(matches!(
-            listener.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty)
-        ));
-        db.execute("INSERT INTO records VALUES(2)", [])?;
-        assert_eq!(listener.try_recv()?, "database");
+        // What background loops do when there is nothing to do.
+        let idle = [
+            "BEGIN IMMEDIATE; COMMIT",
+            "BEGIN IMMEDIATE; UPDATE records SET id=0 WHERE id<0; COMMIT",
+            "UPDATE records SET id=0 WHERE id<0",
+            "SELECT count(*) FROM records",
+            "BEGIN; INSERT INTO records VALUES(1); ROLLBACK",
+        ];
+        for sql in idle {
+            assert_eq!(announcements(&db, &mut listener, sql)?, 0, "{sql}");
+        }
+        assert_eq!(
+            announcements(&db, &mut listener, "INSERT INTO records VALUES(2)")?,
+            1
+        );
+        assert_eq!(
+            announcements(
+                &db,
+                &mut listener,
+                "BEGIN IMMEDIATE; INSERT INTO records VALUES(3); INSERT INTO records VALUES(4); COMMIT; UPDATE records SET id=5 WHERE id=4"
+            )?,
+            1,
+            "one announcement per lock"
+        );
+        // A DELETE without WHERE empties the table without visiting rows.
+        assert_eq!(announcements(&db, &mut listener, "DELETE FROM records")?, 1);
+        assert_eq!(
+            announcements(&db, &mut listener, "BEGIN IMMEDIATE; COMMIT")?,
+            0
+        );
         Ok(())
     }
 }

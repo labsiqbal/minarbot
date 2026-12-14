@@ -98,7 +98,20 @@ pub struct Database {
     _guard: Option<Connection>,
 }
 
+impl Database {
+    /// A database over `connection` without the server guard, for tests.
+    #[cfg(test)]
+    pub(crate) fn unguarded(connection: Connection) -> Self {
+        Self {
+            connection,
+            _guard: None,
+        }
+    }
+}
+
 mod shared;
+#[cfg(test)]
+mod statements_tests;
 pub use shared::{Guard, Shared};
 
 pub fn open(path: &Path, canonical_mode: bool, now: i64) -> Result<Database> {

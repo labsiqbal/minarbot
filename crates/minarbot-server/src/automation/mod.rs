@@ -104,7 +104,7 @@ fn rename_legacy_runs(db: &Connection) -> Result<()> {
     }
     let rows = all(
         db,
-        "SELECT id,name FROM threads WHERE id IN (SELECT t.thread FROM turns t JOIN routine_runs r ON r.turn=t.id) AND name GLOB '* [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:*Z'",
+        "SELECT id,name FROM threads WHERE id IN (SELECT t.thread FROM routine_runs r CROSS JOIN turns t ON t.id=r.turn) AND name GLOB '* [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:*Z'",
         [],
     )?;
     for row in rows {

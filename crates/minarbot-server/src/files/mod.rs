@@ -42,6 +42,7 @@ pub fn keys(value: &Value, allowed: &[&str]) -> bool {
         .as_object()
         .is_some_and(|v| v.keys().all(|k| allowed.contains(&k.as_str())))
 }
+#[track_caller]
 pub fn rows(db: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut statement = db.prepare(sql)?;
     let names: Vec<_> = statement.column_names().map(str::to_owned).collect();
@@ -63,6 +64,7 @@ pub fn rows(db: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(values)
 }
+#[track_caller]
 pub fn one(db: &Connection, sql: &str, params: impl Params) -> Result<Option<Value>> {
     Ok(rows(db, sql, params)?.into_iter().next())
 }

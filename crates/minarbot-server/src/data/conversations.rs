@@ -15,7 +15,7 @@ pub fn settings(db: &Connection, v: &Value, get: bool) -> Result<Value> {
     )
 }
 pub fn unfinished(db: &Connection, id: &str) -> Result<bool> {
-    exists(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE thread=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT 1 FROM turns t JOIN tree ON tree.id=t.id WHERE t.status IN('queued','running') OR t.paused=1 LIMIT 1",[id])
+    exists(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE thread=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT 1 FROM tree CROSS JOIN turns t ON t.id=tree.id WHERE t.status IN('queued','running') OR t.paused=1 LIMIT 1",[id])
 }
 pub(super) fn thread_automation(db: &Connection, id: &str) -> Result<Option<&'static str>> {
     if table(db, "workflow_steps")?

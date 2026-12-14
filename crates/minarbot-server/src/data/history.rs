@@ -135,6 +135,7 @@ pub fn read(
     id: &str,
     q: &[(String, String)],
 ) -> Result<Value> {
+    let _tables = super::tables::remember(db)?;
     owner(db, kind, id)?;
     let before = match param(q, "before") {
         None => 9_007_199_254_740_991,
@@ -673,7 +674,7 @@ fn room(db: &Connection, id: &str) -> Result<Value> {
     .unwrap_or(Value::Null);
     r["stopped"] = json!(discussion["stopped"] == 1);
     r["note"] = discussion["note"].clone();
-    r["active"]=json!(exists(db,"WITH RECURSIVE tree(id) AS(SELECT turn FROM room_turns WHERE root=? UNION SELECT turn FROM room_dispatches WHERE root=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT 1 FROM turns t JOIN tree ON t.id=tree.id WHERE t.status IN('queued','running') OR t.paused=1",[&root,&root])?);
+    r["active"]=json!(exists(db,"WITH RECURSIVE tree(id) AS(SELECT turn FROM room_turns WHERE root=? UNION SELECT turn FROM room_dispatches WHERE root=? UNION SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT 1 FROM tree CROSS JOIN turns t ON t.id=tree.id WHERE t.status IN('queued','running') OR t.paused=1",[&root,&root])?);
     r["messages"]=json!(all(db,"SELECT m.*,coalesce(a.name,'Deleted agent') AS name,a.role,target.name AS target_name FROM room_messages m LEFT JOIN agents a ON a.id=m.agent LEFT JOIN agents target ON target.id=m.target WHERE root=? ORDER BY m.seq",[&root])?);
     r["quiet"]=json!(all(db,"SELECT t.agent,coalesce(a.name,'Deleted agent') AS name,rt.silent FROM room_turns rt JOIN turns t ON t.id=rt.turn LEFT JOIN agents a ON a.id=t.agent WHERE root=? AND silent IS NOT NULL",[&root])?);
     Ok(r)
