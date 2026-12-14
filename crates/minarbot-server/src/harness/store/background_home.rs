@@ -1,7 +1,8 @@
 //! The Codex home of Minarbot's background calls (memory, summaries,
-//! checks): the owner's sign-in and nothing else, so such a call starts none
-//! of the tool servers in the owner's Codex configuration and loads none of
-//! the owner's global instructions.
+//! checks): the owner's sign-in and the settings that say which model
+//! provider Codex talks to ([`KEPT`]), and nothing else, so such a call
+//! starts none of the tool servers in the owner's Codex configuration and
+//! loads none of the owner's global instructions.
 //!
 //! The sign-in files are links to the owner's own, so a background call and
 //! the owner's Codex share one sign-in and one lock. Should Codex replace the
@@ -17,6 +18,28 @@ use std::path::{Path, PathBuf};
 
 /// The files of a Codex sign-in, linked from the owner's home.
 const SIGN_IN: [&str; 3] = ["auth.json", "auth.json.lock", "auth.lock"];
+
+/// The settings of the owner's `config.toml` a background call keeps: which
+/// model provider Codex talks to, where, and how it signs in there.
+const KEPT: [&str; 6] = [
+    "model_provider",
+    "model_providers",
+    "openai_base_url",
+    "chatgpt_base_url",
+    "cli_auth_credentials_store",
+    "forced_login_method",
+];
+
+/// The owner's Codex configuration cut down to [`KEPT`]; empty when it
+/// cannot be read as TOML.
+fn kept(owner: &str) -> String {
+    let Ok(document) = toml_edit::Document::parse(owner) else {
+        return String::new();
+    };
+    let mut document = document.into_mut();
+    document.retain(|name, _| KEPT.contains(&name));
+    document.to_string()
+}
 
 pub(super) struct Home {
     pub(super) path: PathBuf,
@@ -49,8 +72,8 @@ pub(super) fn codex(state: &crate::AppState, env: &mut HashMap<String, String>) 
     Ok(home)
 }
 
-/// The home for `source` inside `root`, with an empty configuration and
-/// links to the sign-in files `source` has.
+/// The home for `source` inside `root`, with the provider settings of its
+/// configuration and links to the sign-in files `source` has.
 pub(super) fn prepare(root: &Path, source: &Path) -> std::io::Result<Home> {
     use sha2::{Digest, Sha256};
     let digest = format!(
@@ -63,13 +86,16 @@ pub(super) fn prepare(root: &Path, source: &Path) -> std::io::Result<Home> {
         .mode(0o700)
         .create(&path)?;
     let config = path.join("config.toml");
-    if !config.exists() {
+    let settings = kept(&fs::read_to_string(source.join("config.toml")).unwrap_or_default());
+    if fs::read_to_string(&config).ok().as_deref() != Some(settings.as_str()) {
+        use std::io::Write;
         fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(&config)?;
+            .open(&config)?
+            .write_all(settings.as_bytes())?;
     }
     let home = Home {
         path,
@@ -167,6 +193,38 @@ mod tests {
         // A link left alone stays as it is.
         home.settle()?;
         assert_eq!(fs::read_to_string(owner.join("auth.json"))?, "refreshed");
+        Ok(())
+    }
+
+    #[test]
+    fn background_home_keeps_the_model_provider_the_owner_set_up() -> std::io::Result<()> {
+        let scratch = ProbeHome::new()?;
+        let owner = scratch.0.join("owner-codex");
+        fs::create_dir_all(&owner)?;
+        fs::write(
+            owner.join("config.toml"),
+            "model = \"big\"\nmodel_provider = \"local\"\nnotify = [\"beep\"]\n\n\
+             [model_providers.local]\nname = \"Local\"\nbase_url = \"http://127.0.0.1:9/v1\"\n\
+             env_key = \"LOCAL_KEY\"\n\n[mcp_servers.tool]\ncommand = \"x\"\n",
+        )?;
+        let root = scratch.0.join("homes");
+        let home = prepare(&root, &owner)?;
+        let config = fs::read_to_string(home.path.join("config.toml"))?;
+        for setting in [
+            "model_provider = \"local\"",
+            "[model_providers.local]",
+            "base_url = \"http://127.0.0.1:9/v1\"",
+            "env_key = \"LOCAL_KEY\"",
+        ] {
+            assert!(config.contains(setting), "{setting} missing in {config}");
+        }
+        for dropped in ["mcp_servers", "notify", "model = "] {
+            assert!(!config.contains(dropped), "{dropped} kept in {config}");
+        }
+        // A changed owner configuration reaches the next call.
+        fs::write(owner.join("config.toml"), "notify = [\"beep\"]\n")?;
+        let home = prepare(&root, &owner)?;
+        assert_eq!(fs::read_to_string(home.path.join("config.toml"))?, "");
         Ok(())
     }
 
