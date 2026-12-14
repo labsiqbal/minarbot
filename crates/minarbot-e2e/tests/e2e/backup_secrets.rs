@@ -95,6 +95,22 @@ async fn check_decisions(app: &Server) -> Result<minarbot_testkit::http::Reply> 
     .await
 }
 
+/// Pages that hide instance secrets from previews still load when a secret
+/// was cleared or cannot be read.
+async fn previews_load(app: &Server, problems: &mut Vec<String>) -> Result<()> {
+    for path in [
+        "/api/sidebar/summary",
+        "/api/agents/board",
+        "/api/vulp/monitor",
+    ] {
+        let reply = app.call(Method::GET, path, None).await?;
+        if reply.status != 200 {
+            problems.push(format!("{path}: {} {}", reply.status, reply.body));
+        }
+    }
+    Ok(())
+}
+
 fn says(reply: &minarbot_testkit::http::Reply, status: u16, text: &str) -> bool {
     reply.status == status
         && reply.body["error"]
@@ -258,6 +274,7 @@ async fn a_restore_without_the_passphrase_asks_for_every_secret_again() -> Resul
     if summary["reenter"] != listed || summary["unreadable"] != json!([]) {
         problems.push(format!("backup screen: {summary}"));
     }
+    previews_load(&copy, &mut problems).await?;
     ensure!(
         problems.is_empty(),
         "after a restore without the passphrase: {problems:?}"
@@ -310,6 +327,9 @@ async fn a_missing_key_file_can_be_cleared_from_the_backup_screen() -> Result<()
                 "protects": "Provider keys and the voice service key"}]),
         "unreadable: {summary}"
     );
+    let mut problems = Vec::new();
+    previews_load(&app, &mut problems).await?;
+    ensure!(problems.is_empty(), "with a missing key file: {problems:?}");
     app.post_expect("/api/backup/clear", json!({"id": new_id()}), 400)
         .await?;
     let cleared = app

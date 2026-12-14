@@ -326,6 +326,25 @@ pub(crate) fn launch_config_from_db(
     Ok(Some((kind, binary, args, environment)))
 }
 
+/// Every enabled instance's environment values, for redacting them from
+/// previews. An instance whose secrets were cleared by a restore, or whose
+/// key file is missing, has no readable secret to hide, so it is left out
+/// rather than failing the page that shows the previews.
+pub(crate) fn redaction_values(state: &AppState, db: &Connection) -> Result<Vec<String>> {
+    let mut values = Vec::new();
+    if !super::table(db, "provider_instances")? {
+        return Ok(values);
+    }
+    for r in all(db, "SELECT id FROM provider_instances WHERE enabled=1", [])? {
+        match launch_config_from_db(state, db, string(&r, "id")) {
+            Ok(config) => values.extend(config.into_iter().flat_map(|c| c.3.into_values())),
+            Err(failure) if matches!(failure.code, "secret_cleared" | "key_missing") => {}
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(values)
+}
+
 pub(crate) fn secret_environment_values(
     state: &AppState,
     db: &Connection,
