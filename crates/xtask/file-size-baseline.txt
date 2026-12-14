@@ -73,7 +73,7 @@
 940 crates/minarbot-server/src/turns/messaging.rs
 826 crates/minarbot-server/src/updates/archive.rs
 818 crates/minarbot-testkit/src/browser.rs
-908 crates/minarbot-testkit/src/fake/gateway.rs
+907 crates/minarbot-testkit/src/fake/gateway.rs
 1107 crates/minarbot-testkit/src/fake/native.rs
 919 crates/minarbot-testkit/src/server.rs
 1209 crates/minarbot-testkit/tests/fakes.rs

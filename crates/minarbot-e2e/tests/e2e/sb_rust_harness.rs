@@ -225,7 +225,7 @@ async fn call(app: &Server, token: &str, name: &str, args: Value) -> Result<Valu
     let (status, body) = rpc(app, token, name, args).await?;
     ensure!(status == 200, "{name}: {status} {body}");
     ensure!(body["result"]["isError"] != true, "{name}: {body}");
-    Ok(body["result"]["structuredContent"].clone())
+    Ok(minarbot_testkit::protocol::tool_object(&body["result"]))
 }
 
 #[tokio::test]

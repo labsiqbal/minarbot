@@ -52,7 +52,7 @@ fn a_small_upright_image_keeps_its_exact_bytes() -> Result {
     let mut bytes = Vec::new();
     DynamicImage::ImageRgb8(photo(64, 48))
         .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
-    let prepared = prepare(&bytes, TOOL_IMAGE_BYTES).ok_or("unread")?;
+    let prepared = prepare(&bytes).ok_or("unread")?;
     assert_eq!(prepared.mime, "image/png");
     assert_eq!(prepared.bytes, bytes);
     Ok(())
@@ -69,8 +69,7 @@ fn exif_orientation_turns_the_picture_upright() -> Result {
             Rgb([0, 0, 255])
         }
     });
-    let prepared =
-        prepare(&jpeg(&wide, 90, Some(orientation(6)))?, TOOL_IMAGE_BYTES).ok_or("unread")?;
+    let prepared = prepare(&jpeg(&wide, 90, Some(orientation(6)))?).ok_or("unread")?;
     let upright = decoded(&prepared)?.to_rgb8();
     assert_eq!(upright.dimensions(), (40, 80));
     // Turned clockwise, the left half becomes the top.
@@ -86,14 +85,14 @@ fn a_large_picture_fits_the_bound_and_the_budget() -> Result {
     let mut bytes = Vec::new();
     DynamicImage::ImageRgb8(photo(3000, 1000))
         .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
-    let prepared = prepare(&bytes, TOOL_IMAGE_BYTES).ok_or("unread")?;
+    let prepared = prepare(&bytes).ok_or("unread")?;
     let image = decoded(&prepared)?;
     assert!(image.width().max(image.height()) <= LONG_EDGE);
     assert!(u64::from(image.width()) * u64::from(image.height()) <= MAX_PIXELS);
     // The aspect ratio holds.
     assert_eq!(image.width() / image.height(), 3);
     assert!(
-        prepared.bytes.len() <= TOOL_IMAGE_BYTES,
+        prepared.bytes.len() <= IMAGE_BYTES,
         "{}",
         prepared.bytes.len()
     );
@@ -106,10 +105,10 @@ fn a_large_picture_fits_the_bound_and_the_budget() -> Result {
 fn a_phone_photo_of_three_and_a_half_megabytes_becomes_a_small_jpeg() -> Result {
     let bytes = jpeg(&photo(4032, 3024), 97, Some(orientation(6)))?;
     assert!(bytes.len() > 3_500_000, "fixture is {} bytes", bytes.len());
-    let prepared = prepare(&bytes, TOOL_IMAGE_BYTES).ok_or("unread")?;
+    let prepared = prepare(&bytes).ok_or("unread")?;
     assert_eq!(prepared.mime, "image/jpeg");
     assert!(
-        prepared.bytes.len() <= TOOL_IMAGE_BYTES,
+        prepared.bytes.len() <= IMAGE_BYTES,
         "{}",
         prepared.bytes.len()
     );
@@ -118,34 +117,6 @@ fn a_phone_photo_of_three_and_a_half_megabytes_becomes_a_small_jpeg() -> Result 
     assert!(image.height() > image.width());
     assert!(image.height() <= LONG_EDGE);
     assert!(u64::from(image.width()) * u64::from(image.height()) <= MAX_PIXELS);
-    Ok(())
-}
-
-#[test]
-fn a_picture_beside_a_prompt_keeps_more_than_one_in_a_tool_reply() -> Result {
-    // Fine detail in every pixel, as a page full of small text has: too much
-    // for either budget at full size.
-    let mut state: u64 = 7;
-    let detailed = RgbImage::from_fn(1400, 800, |_, _| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        let v = state.to_le_bytes();
-        Rgb([v[0], v[1], v[2]])
-    });
-    let bytes = jpeg(&detailed, 97, None)?;
-    let beside = prepare(&bytes, PROMPT_IMAGE_BYTES).ok_or("unread")?;
-    let reply = prepare(&bytes, TOOL_IMAGE_BYTES).ok_or("unread")?;
-    assert!(beside.bytes.len() <= PROMPT_IMAGE_BYTES);
-    assert!(reply.bytes.len() <= TOOL_IMAGE_BYTES);
-    assert!(
-        beside.bytes.len() > reply.bytes.len(),
-        "{} and {}",
-        beside.bytes.len(),
-        reply.bytes.len()
-    );
-    let (beside, reply) = (decoded(&beside)?, decoded(&reply)?);
-    assert!(beside.width() >= reply.width());
     Ok(())
 }
 
@@ -161,10 +132,10 @@ fn transparency_keeps_a_png() -> Result {
     });
     let mut bytes = Vec::new();
     DynamicImage::ImageRgba8(image).write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)?;
-    let prepared = prepare(&bytes, TOOL_IMAGE_BYTES).ok_or("unread")?;
+    let prepared = prepare(&bytes).ok_or("unread")?;
     assert_eq!(prepared.mime, "image/png");
     assert!(
-        prepared.bytes.len() <= TOOL_IMAGE_BYTES,
+        prepared.bytes.len() <= IMAGE_BYTES,
         "{}",
         prepared.bytes.len()
     );
@@ -176,11 +147,8 @@ fn transparency_keeps_a_png() -> Result {
 
 #[test]
 fn what_is_not_a_picture_is_refused() {
-    assert_eq!(prepare(b"%PDF-1.7", TOOL_IMAGE_BYTES), None);
-    assert_eq!(
-        prepare(&[0xff, 0xd8, 0xff, 0x00, 0x01], TOOL_IMAGE_BYTES),
-        None
-    );
+    assert_eq!(prepare(b"%PDF-1.7"), None);
+    assert_eq!(prepare(&[0xff, 0xd8, 0xff, 0x00, 0x01]), None);
 }
 
 #[tokio::test]
@@ -197,13 +165,13 @@ async fn messages_and_tool_results_carry_prepared_images() -> Result {
     let parts = prepared[1]["content"].as_array().ok_or("parts")?;
     let url = parts[1]["image_url"]["url"].as_str().ok_or("url")?;
     let data = url.strip_prefix("data:image/jpeg;base64,").ok_or("mime")?;
-    assert!(STANDARD.decode(data)?.len() <= PROMPT_IMAGE_BYTES);
+    assert!(STANDARD.decode(data)?.len() <= IMAGE_BYTES);
     assert_eq!(parts[2], json!({"type":"text","text":UNREADABLE}));
 
     let reply = content(json!({"content":[{"type":"text","text":"{}"},{"type":"image","mimeType":"image/jpeg","data":STANDARD.encode(&big)}]})).await;
     assert_eq!(reply["content"][0], json!({"type":"text","text":"{}"}));
     assert_eq!(reply["content"][1]["mimeType"], "image/jpeg");
     let data = reply["content"][1]["data"].as_str().ok_or("data")?;
-    assert!(data.len() <= base64_len(TOOL_IMAGE_BYTES));
+    assert!(data.len() <= base64_len(IMAGE_BYTES));
     Ok(())
 }

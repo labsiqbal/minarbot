@@ -46,3 +46,20 @@ pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
 pub fn digest_command(value: &Value) -> String {
     sha256_hex(canonical_json(value))
 }
+
+/// The object a `tools/call` result carries: its `structuredContent`, else
+/// the JSON of its only text block, which is how Minarbot answers an engine
+/// session. `Null` when it carries neither.
+pub fn tool_object(result: &Value) -> Value {
+    if result["structuredContent"].is_object() {
+        return result["structuredContent"].clone();
+    }
+    match result["content"].as_array().map(Vec::as_slice) {
+        Some([only]) if only["type"] == "text" => only["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object)
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}

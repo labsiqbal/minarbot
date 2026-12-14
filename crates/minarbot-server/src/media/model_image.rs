@@ -17,14 +17,11 @@ pub(crate) const LONG_EDGE: u32 = 1568;
 /// The most pixels of a prepared image: Claude reads about 1.15 megapixels
 /// and scales larger pictures down to that.
 pub(crate) const MAX_PIXELS: u64 = 1_150_000;
-/// The most bytes of one image sent beside a prompt. A screenshot full of
-/// text or a detailed photo at the size bounds above is 215-240 KiB as a JPEG
-/// of quality 85, so this keeps that quality, and seven such images still fit
-/// an engine's input line.
-pub(crate) const PROMPT_IMAGE_BYTES: usize = 300 * 1024;
-/// The most bytes of one image in a tool reply. As base64 it stays well under
-/// the 256 KiB a reply through Claude Code's stdio tool bridge may hold.
-pub(crate) const TOOL_IMAGE_BYTES: usize = 160 * 1024;
+/// The most bytes of one prepared image. A screenshot full of text or a
+/// detailed photo at the size bounds above is 215-240 KiB as a JPEG of
+/// quality 85, so this keeps that quality, and the images of one prompt
+/// still fit an engine's input line.
+pub(crate) const IMAGE_BYTES: usize = 300 * 1024;
 /// The most images one prompt carries: four attachments and the last three
 /// screenshots.
 pub(crate) const PROMPT_IMAGES: usize = 7;
@@ -52,11 +49,11 @@ pub(crate) const fn base64_len(bytes: usize) -> usize {
     bytes.div_ceil(3) * 4
 }
 
-/// `bytes` prepared for a model within `budget` bytes, or `None` when they
-/// are not a PNG, JPEG or WebP image that decodes. An upright picture within
-/// the size bounds and the budget keeps its exact bytes. This decodes the
-/// image, so call it off the async runtime ([`prepare_owned`]).
-pub(crate) fn prepare(bytes: &[u8], budget: usize) -> Option<ModelImage> {
+/// `bytes` prepared for a model, or `None` when they are not a PNG, JPEG or
+/// WebP image that decodes. An upright picture within the size bounds and
+/// the byte budget keeps its exact bytes. This decodes the image, so call it
+/// off the async runtime ([`prepare_owned`]).
+pub(crate) fn prepare(bytes: &[u8]) -> Option<ModelImage> {
     let format = image::guess_format(bytes).ok()?;
     let mime = match format {
         ImageFormat::Png => "image/png",
@@ -77,7 +74,7 @@ pub(crate) fn prepare(bytes: &[u8], budget: usize) -> Option<ModelImage> {
     let fitted = fit(width, height);
     if orientation == image::metadata::Orientation::NoTransforms
         && fitted == (width, height)
-        && bytes.len() <= budget
+        && bytes.len() <= IMAGE_BYTES
     {
         return Some(ModelImage {
             mime,
@@ -94,8 +91,8 @@ pub(crate) fn prepare(bytes: &[u8], budget: usize) -> Option<ModelImage> {
         } else {
             original.resize_exact(width, height, FilterType::CatmullRom)
         };
-        let encoded = encode(&image, photo, budget)?;
-        if encoded.bytes.len() <= budget || width.max(height) <= SMALLEST_EDGE {
+        let encoded = encode(&image, photo)?;
+        if encoded.bytes.len() <= IMAGE_BYTES || width.max(height) <= SMALLEST_EDGE {
             return Some(encoded);
         }
         width = (width * 3 / 4).max(1);
@@ -122,8 +119,8 @@ fn fit(width: u32, height: u32) -> (u32, u32) {
 /// The smallest encoding of `image` among those that keep it intact: PNG
 /// when it has transparency, otherwise JPEG at falling quality and, for a
 /// picture that came as a PNG such as a screenshot, PNG when that is smaller.
-/// The quality stops falling at the first encoding within `budget`.
-fn encode(image: &DynamicImage, photo: bool, budget: usize) -> Option<ModelImage> {
+/// The quality stops falling at the first encoding within the byte budget.
+fn encode(image: &DynamicImage, photo: bool) -> Option<ModelImage> {
     let transparent = image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p[3] < 255);
     if transparent {
         return png(&DynamicImage::ImageRgba8(image.to_rgba8()));
@@ -144,7 +141,10 @@ fn encode(image: &DynamicImage, photo: bool, budget: usize) -> Option<ModelImage
                 bytes,
             });
         }
-        if best.as_ref().is_some_and(|best| best.bytes.len() <= budget) {
+        if best
+            .as_ref()
+            .is_some_and(|best| best.bytes.len() <= IMAGE_BYTES)
+        {
             break;
         }
     }
@@ -163,18 +163,18 @@ fn png(image: &DynamicImage) -> Option<ModelImage> {
 }
 
 /// [`prepare`] on a blocking thread, at most two at a time.
-pub(crate) async fn prepare_owned(bytes: Vec<u8>, budget: usize) -> Option<ModelImage> {
+pub(crate) async fn prepare_owned(bytes: Vec<u8>) -> Option<ModelImage> {
     let _slot = DECODERS.acquire().await.ok()?;
-    crate::supervisor::spawn_blocking("model image", move || prepare(&bytes, budget))
+    crate::supervisor::spawn_blocking("model image", move || prepare(&bytes))
         .await
         .ok()
         .flatten()
 }
 
-/// The image of a `data:` URL, prepared to go beside a prompt.
+/// The image of a `data:` URL, prepared.
 async fn prepare_data_url(url: &str) -> Option<ModelImage> {
     let (_, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
-    prepare_owned(STANDARD.decode(data).ok()?, PROMPT_IMAGE_BYTES).await
+    prepare_owned(STANDARD.decode(data).ok()?).await
 }
 
 /// The data URL of `image`.
@@ -225,7 +225,7 @@ pub(crate) async fn content(mut result: Value) -> Value {
     };
     for block in blocks.iter_mut().filter(|block| block["type"] == "image") {
         let image = match block["data"].as_str().map(|data| STANDARD.decode(data)) {
-            Some(Ok(bytes)) => prepare_owned(bytes, TOOL_IMAGE_BYTES).await,
+            Some(Ok(bytes)) => prepare_owned(bytes).await,
             _ => None,
         };
         *block = match image {

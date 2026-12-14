@@ -1,21 +1,36 @@
 use super::*;
 use crate::data::transaction;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::mcp::secrets::redact;
+
+/// The most stream segments one engine call keeps. Each tool call and each
+/// text block of a call is a segment; a long task has thousands. When a new
+/// one would pass this count, the oldest are folded (see [`Snapshot::fold`]),
+/// so memory, the stored stream and every reading of it stay bounded.
+pub const SEGMENTS: usize = 512;
+/// The newest segments a fold leaves as they are.
+const KEEP: usize = SEGMENTS / 2;
 
 pub struct Snapshot {
     state: AppState,
     call: i64,
     turn: String,
+    /// The segments in order. Each has an `ordinal`, its row in
+    /// `provider_stream_segments`; folding leaves gaps but never moves one.
     segments: Vec<Value>,
     dirty: BTreeSet<usize>,
+    /// Ordinals whose rows the next flush deletes.
+    removed: Vec<i64>,
+    next_ordinal: i64,
+    /// Identities of segments folded away, whose later updates change only
+    /// the step record.
+    folded: HashSet<String>,
     revision: i64,
     last: Instant,
     secrets: Vec<String>,
     closed: bool,
     private: bool,
-    pruned: bool,
     join_tail: bool,
     pass_floor: usize,
 }
@@ -27,12 +42,14 @@ impl Snapshot {
             turn: turn.into(),
             segments: Vec::new(),
             dirty: BTreeSet::new(),
+            removed: Vec::new(),
+            next_ordinal: 0,
+            folded: HashSet::new(),
             revision: 0,
             last: Instant::now() - Duration::from_secs(1),
             secrets,
             closed: false,
             private: false,
-            pruned: false,
             join_tail: false,
             pass_floor: 0,
         }
@@ -54,7 +71,97 @@ impl Snapshot {
             .map(|s| string(s, "text"))
             .unwrap_or("")
     }
+    /// Where the joined answer of [`Snapshot::finish`] starts: after the last
+    /// tool call, and never before the current pass.
+    fn tail(&self) -> usize {
+        self.segments
+            .iter()
+            .rposition(|s| s["kind"] != "text")
+            .map(|i| i + 1)
+            .unwrap_or(0)
+            .max(self.pass_floor)
+    }
+    /// Appends `segment` with the next ordinal, folding first when the call
+    /// already holds [`SEGMENTS`].
+    fn push(&mut self, mut segment: Value) -> Result<usize> {
+        if self.segments.len() >= SEGMENTS {
+            self.fold()?;
+        }
+        segment["ordinal"] = json!(self.next_ordinal);
+        self.next_ordinal += 1;
+        self.segments.push(segment);
+        Ok(self.segments.len() - 1)
+    }
+    /// Folds the oldest segments, up to the newest [`KEEP`] and never into the
+    /// answer's tail, into at most two: their text blocks joined into one, in
+    /// the place of the first, then their last tool call. The steps themselves stay in
+    /// `harness_steps`; the client shows a step without a segment of its own
+    /// just before the next one that has one, so a folded run keeps its place.
+    fn fold(&mut self) -> Result<()> {
+        let end = (self.segments.len() - KEEP).min(if self.join_tail {
+            self.tail()
+        } else {
+            self.segments.len() - 1
+        });
+        if end < 3 {
+            return Ok(());
+        }
+        // Dirty indexes are about to move.
+        self.flush()?;
+        let region: Vec<Value> = self.segments.drain(..end).collect();
+        let texts: Vec<&Value> = region
+            .iter()
+            .filter(|s| s["kind"] == "text" && !string(s, "text").trim().is_empty())
+            .collect();
+        let mut kept = Vec::new();
+        if let Some(first) = texts.first() {
+            // The joined text is no engine message any more, so a late update
+            // to the first one must not replace it.
+            let mut merged = (*first).clone();
+            merged["id"] = json!(format!("folded-text-{}", first["ordinal"]));
+            merged["text"] = json!(texts
+                .iter()
+                .map(|s| string(s, "text").trim())
+                .collect::<Vec<_>>()
+                .join("\n\n"));
+            kept.push(merged);
+        }
+        if let Some(tool) = region.iter().rfind(|s| s["kind"] == "tool") {
+            kept.push(tool.clone());
+        }
+        kept.sort_by_key(|s| s["ordinal"].as_i64());
+        for segment in &region {
+            if !kept.iter().any(|k| k["id"] == segment["id"]) {
+                self.folded.insert(string(segment, "id").to_owned());
+            }
+            if !kept.iter().any(|k| k["ordinal"] == segment["ordinal"]) {
+                self.removed
+                    .push(segment["ordinal"].as_i64().unwrap_or_default());
+            }
+        }
+        let count = kept.len();
+        self.segments.splice(0..0, kept);
+        // Only the joined text changed; the kept tool call is as stored.
+        if let Some(index) = self.segments[..count]
+            .iter()
+            .position(|s| s["kind"] == "text")
+        {
+            self.dirty.insert(index);
+        }
+        self.pass_floor = if self.pass_floor >= end {
+            self.pass_floor - end + count
+        } else {
+            self.pass_floor.min(count)
+        };
+        Ok(())
+    }
     pub fn text(&mut self, value: &str, id: Option<&str>, replace: bool) -> Result<()> {
+        if id.is_some_and(|id| id.len() > 300) {
+            return Err(error(502, "Invalid harness text identity."));
+        }
+        if id.is_some_and(|id| self.folded.contains(id)) {
+            return Ok(());
+        }
         let index = if let Some(index) =
             id.and_then(|id| self.segments.iter().position(|s| s["id"] == id))
         {
@@ -64,17 +171,15 @@ impl Snapshot {
             index
         } else if id.is_none()
             && self.segments.last().is_some_and(|s| {
-                s["kind"] == "text"
-                    && string(s, "id") == format!("text-{}", self.segments.len() - 1)
+                s["kind"] == "text" && string(s, "id") == format!("text-{}", s["ordinal"])
             })
         {
             self.segments.len() - 1
         } else {
-            if self.segments.len() >= 512 || id.is_some_and(|id| id.len() > 300) {
-                return Err(error(502, "Agent engine stream has too many segments."));
-            }
-            self.segments.push(json!({"id":id.map(str::to_owned).unwrap_or_else(||format!("text-{}",self.segments.len())),"kind":"text","text":"","state":"","final":0}));
-            self.segments.len() - 1
+            let id = id
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("text-{}", self.next_ordinal));
+            self.push(json!({"id":id,"kind":"text","text":"","state":"","final":0}))?
         };
         let next = if replace {
             value.to_owned()
@@ -102,6 +207,16 @@ impl Snapshot {
         }
         Ok(())
     }
+    /// The recorded name and state of a step whose segment was folded away.
+    fn folded_step(&self, id: &str) -> Result<Value> {
+        let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
+        Ok(crate::data::one(
+            &guard.connection,
+            "SELECT name AS text,state FROM harness_steps WHERE turn=? AND id=?",
+            [&self.turn, id],
+        )?
+        .unwrap_or(Value::Null))
+    }
     pub fn tool(
         &mut self,
         id: &str,
@@ -122,7 +237,15 @@ impl Snapshot {
             .segments
             .iter()
             .position(|segment| segment["id"] == key);
-        let previous = existing.map(|index| &self.segments[index]);
+        let folded = existing.is_none() && self.folded.contains(&key);
+        let recorded = if folded {
+            self.folded_step(id)?
+        } else {
+            Value::Null
+        };
+        let previous = existing
+            .map(|index| &self.segments[index])
+            .or(folded.then_some(&recorded));
         let name = crate::turns::diagnostics::text(
             if name.is_empty() {
                 previous
@@ -164,15 +287,12 @@ impl Snapshot {
                 | "aborted"
         );
         self.flush()?;
-        let index = if let Some(index) = existing {
-            index
-        } else {
-            if self.segments.len() >= 512 {
-                return Err(error(502, "Agent engine stream has too many segments."));
-            }
-            self.segments
-                .push(json!({"id":key,"kind":"tool","text":name,"state":state,"final":0}));
-            self.segments.len() - 1
+        let index = match existing {
+            Some(index) => Some(index),
+            None if folded => None,
+            None => Some(
+                self.push(json!({"id":key,"kind":"tool","text":name,"state":state,"final":0}))?,
+            ),
         };
         {
             let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
@@ -194,13 +314,18 @@ impl Snapshot {
                 Ok(())
             })?;
         }
+        let Some(index) = index else {
+            // A folded step: its record changed, so the turn did too.
+            let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
+            return self.state.events.turn(&guard.connection, &self.turn);
+        };
         self.segments[index]["text"] = json!(name);
         self.segments[index]["state"] = json!(state);
         self.dirty.insert(index);
         self.flush()
     }
     pub fn flush(&mut self) -> Result<()> {
-        if self.private || (self.dirty.is_empty() && !self.pruned) {
+        if self.private || (self.dirty.is_empty() && self.removed.is_empty()) {
             return Ok(());
         }
         self.revision += 1;
@@ -208,24 +333,24 @@ impl Snapshot {
         let db = &guard.connection;
         let now = crate::data::iso(db, self.state.config.now())?;
         transaction(db, || {
+            for ordinal in &self.removed {
+                db.execute(
+                    "DELETE FROM provider_stream_segments WHERE call=? AND ordinal=?",
+                    rusqlite::params![self.call, ordinal],
+                )?;
+            }
             for index in &self.dirty {
                 let s = &self.segments[*index];
                 // Only streaming text can end in the start of a secret; a tool
                 // name arrives whole.
                 let streaming = s["kind"] == "text" && s["final"] != 1;
-                db.execute("INSERT INTO provider_stream_segments(call,ordinal,id,kind,text,state,final,revision,started,finished) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call,ordinal) DO UPDATE SET text=excluded.text,state=excluded.state,final=excluded.final,revision=excluded.revision,started=coalesce(provider_stream_segments.started,excluded.started),finished=excluded.finished",rusqlite::params![self.call,*index as i64,string(s,"id"),string(s,"kind"),redact(string(s,"text"),&self.secrets,streaming),string(s,"state"),s["final"].as_i64(),self.revision,&now,&now])?;
-            }
-            if self.pruned {
-                db.execute(
-                    "DELETE FROM provider_stream_segments WHERE call=? AND ordinal>=?",
-                    rusqlite::params![self.call, self.segments.len() as i64],
-                )?;
+                db.execute("INSERT INTO provider_stream_segments(call,ordinal,id,kind,text,state,final,revision,started,finished) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call,ordinal) DO UPDATE SET id=excluded.id,text=excluded.text,state=excluded.state,final=excluded.final,revision=excluded.revision,started=coalesce(provider_stream_segments.started,excluded.started),finished=excluded.finished",rusqlite::params![self.call,s["ordinal"].as_i64(),string(s,"id"),string(s,"kind"),redact(string(s,"text"),&self.secrets,streaming),string(s,"state"),s["final"].as_i64(),self.revision,&now,&now])?;
             }
             db.execute("INSERT INTO provider_streams VALUES(?,?) ON CONFLICT(call) DO UPDATE SET text=excluded.text",rusqlite::params![self.call,redact(self.current(),&self.secrets,self.segments.last().is_none_or(|s|s["final"]!=1))])?;
             Ok(())
         })?;
         self.dirty.clear();
-        self.pruned = false;
+        self.removed.clear();
         self.last = Instant::now();
         self.state.events.turn(db, &self.turn)?;
         Ok(())
@@ -244,13 +369,7 @@ impl Snapshot {
             self.closed = true;
             return Ok(redact(&text, &self.secrets, false));
         }
-        let first_tail = self
-            .segments
-            .iter()
-            .rposition(|s| s["kind"] != "text")
-            .map(|i| i + 1)
-            .unwrap_or(0)
-            .max(self.pass_floor);
+        let first_tail = self.tail();
         let mut tail: Vec<&str> = self.segments[first_tail..]
             .iter()
             .map(|s| string(s, "text"))
@@ -271,10 +390,12 @@ impl Snapshot {
         if self.segments.len() > first_tail + 1 {
             self.segments[first_tail]["text"] = json!(text);
             self.segments[first_tail]["final"] = json!(1);
-            self.segments.truncate(first_tail + 1);
+            for segment in self.segments.drain(first_tail + 1..) {
+                self.removed
+                    .push(segment["ordinal"].as_i64().unwrap_or_default());
+            }
             self.dirty.retain(|&idx| idx < self.segments.len());
             self.dirty.insert(first_tail);
-            self.pruned = true;
         } else if let Some(last) = self.segments.last_mut() {
             last["final"] = json!(1);
             self.dirty.insert(self.segments.len() - 1);
@@ -296,237 +417,4 @@ impl Drop for Snapshot {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::data::all;
-
-    /// A database with one running turn and two pending provider calls.
-    fn fixture() -> crate::db::Result<(process::ProbeHome, AppState)> {
-        use std::sync::Arc;
-
-        let scratch = process::ProbeHome::new()?;
-        let config: crate::config::Config =
-            serde_json::from_value(json!({"database":scratch.0.join("state.sqlite")}))?;
-        let database = crate::db::open(&config.database, false, 0)?;
-        crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
-        database.connection.execute_batch("INSERT INTO agents(id,name,model,instructions) VALUES('agent','Test','','');
-            INSERT INTO turns(id,agent,text,status,created) VALUES('turn','agent','','running','');
-            INSERT INTO provider_calls(seq,turn,agent,model,origin,purpose,status,created)
-                VALUES (1,'turn','agent','','','completion','pending',''), (2,'turn','agent','','','completion','pending','');
-            CREATE TABLE room_turns (turn TEXT);
-            CREATE TABLE writes (n INTEGER);
-            CREATE TRIGGER stream_insert AFTER INSERT ON provider_streams BEGIN INSERT INTO writes VALUES (1); END;
-            CREATE TRIGGER stream_update AFTER UPDATE ON provider_streams BEGIN INSERT INTO writes VALUES (1); END;")?;
-        let state = AppState {
-            computer: Arc::new(crate::computer::Manager::new(&config)?),
-            config: Arc::new(config),
-            database: Arc::new(crate::db::Shared::new(database)),
-            origin: "http://127.0.0.1".to_owned(),
-            auth: None,
-            events: crate::events::Hub::new(),
-            turns: crate::turns::Runtime::default(),
-            trial_pending: Arc::default(),
-        };
-        Ok((scratch, state))
-    }
-
-    #[test]
-    fn snapshot_coalesces_writes_and_flushes_terminal_tails_without_subscribers(
-    ) -> crate::db::Result<()> {
-        let (_scratch, state) = fixture()?;
-        let read = |call: i64| -> crate::db::Result<(i64, String)> {
-            let db = state
-                .database
-                .lock()
-                .map_err(|_| "database lock poisoned")?;
-            Ok(db.connection.query_row(
-                "SELECT (SELECT count(*) FROM writes), text FROM provider_streams WHERE call=?",
-                [call],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?)
-        };
-        let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
-        writer.text("A", None, false).map_err(|e| e.message)?;
-        writer.last = Instant::now() + Duration::from_secs(60);
-        for _ in 0..199 {
-            writer.text("x", None, false).map_err(|e| e.message)?;
-        }
-        assert_eq!(read(1)?, (1, "A".to_owned()));
-        writer.last = Instant::now() - Duration::from_millis(40);
-        writer.text("x", None, false).map_err(|e| e.message)?;
-        assert_eq!(read(1)?, (2, format!("A{}", "x".repeat(200))));
-        writer
-            .tool("tool", "Read", "running", &Value::Null, &Value::Null)
-            .map_err(|e| e.message)?;
-        writer.last = Instant::now() + Duration::from_secs(60);
-        writer.text("Draft", None, false).map_err(|e| e.message)?;
-        assert_eq!(read(1)?, (3, String::new()));
-        writer.text("OK", None, true).map_err(|e| e.message)?;
-        assert_eq!(writer.finish().map_err(|e| e.message)?, "OK");
-        assert_eq!(read(1)?, (4, "OK".to_owned()));
-
-        let mut interrupted = Snapshot::new(&state, 2, "turn", Vec::new());
-        interrupted
-            .text("First", None, false)
-            .map_err(|e| e.message)?;
-        interrupted.last = Instant::now() + Duration::from_secs(60);
-        interrupted
-            .text(" buffered tail", None, false)
-            .map_err(|e| e.message)?;
-        assert_eq!(read(2)?, (5, "First".to_owned()));
-        drop(interrupted);
-        assert_eq!(read(2)?, (6, "First buffered tail".to_owned()));
-
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| "database lock poisoned")?;
-        let segments = all(&db.connection, "SELECT call,ordinal,kind,text,final FROM provider_stream_segments ORDER BY call,ordinal", []).map_err(|e| e.message)?;
-        assert_eq!(
-            json!(segments),
-            json!([
-                {"call":1,"ordinal":0,"kind":"text","text":format!("A{}", "x".repeat(200)),"final":0},
-                {"call":1,"ordinal":1,"kind":"tool","text":"Read","final":0},
-                {"call":1,"ordinal":2,"kind":"text","text":"OK","final":1},
-                {"call":2,"ordinal":0,"kind":"text","text":"First buffered tail","final":0}
-            ])
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn tool_names_keep_their_tail_when_it_starts_a_secret() -> crate::db::Result<()> {
-        let (_scratch, state) = fixture()?;
-        let secrets = vec!["e4W8sK3pPROJECT_CANARY".to_owned()];
-        let mut writer = Snapshot::new(&state, 1, "turn", secrets);
-        writer
-            .text("Before e", None, false)
-            .map_err(|e| e.message)?;
-        writer
-            .tool(
-                "room-file",
-                "create_text_file",
-                "running",
-                &Value::Null,
-                &Value::Null,
-            )
-            .map_err(|e| e.message)?;
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| "database lock poisoned")?;
-        let segments = all(
-            &db.connection,
-            "SELECT kind,text FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
-            [],
-        )
-        .map_err(|e| e.message)?;
-        // A streaming text tail that may begin a secret is still held back.
-        assert_eq!(
-            json!(segments),
-            json!([
-                {"kind":"text","text":"Before "},
-                {"kind":"tool","text":"create_text_file"}
-            ])
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn redact_masks_complete_escaped_and_partial_streaming_values() {
-        let secret = "PROJECT_CANARY_j4W8sK3p".to_owned();
-        let secrets = [secret.clone()];
-        assert_eq!(
-            redact(&format!("prefix {secret}"), &secrets, true),
-            "prefix [REDACTED]"
-        );
-        assert_eq!(
-            redact(&format!("prefix {}", &secret[..10]), &secrets, true),
-            "prefix "
-        );
-        assert_eq!(
-            redact(
-                r#"{"value":"line\nsecret"}"#,
-                &["line\nsecret".to_owned()],
-                false
-            ),
-            r#"{"value":"[REDACTED]"}"#
-        );
-    }
-
-    #[test]
-    fn snapshot_keeps_distinct_named_segments_and_joins_trailing_messages_on_finish(
-    ) -> crate::db::Result<()> {
-        let (_scratch, state) = fixture()?;
-        let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
-        writer.enable_tail_join();
-        writer
-            .text("Checking files.", Some("msg_1:text-0"), false)
-            .map_err(|e| e.message)?;
-        writer
-            .text("Checking files.", Some("msg_1:text-0"), true)
-            .map_err(|e| e.message)?;
-        writer
-            .tool("toolu_1", "Read", "completed", &Value::Null, &Value::Null)
-            .map_err(|e| e.message)?;
-        // Main answer streams in msg_2, then a Stop-hook verification addendum streams in msg_3.
-        writer
-            .text("TCP vs UDP main answer.", Some("msg_2:text-0"), false)
-            .map_err(|e| e.message)?;
-        writer
-            .text("TCP vs UDP main answer.", Some("msg_2:text-0"), true)
-            .map_err(|e| e.message)?;
-        writer
-            .text("The explanation is verified.", Some("msg_3:text-0"), false)
-            .map_err(|e| e.message)?;
-        // Anonymous follow-up must never concatenate onto a named segment without separator.
-        writer
-            .text("Extra note.", None, false)
-            .map_err(|e| e.message)?;
-        writer.flush().map_err(|e| e.message)?;
-
-        // Before finish, trailing messages stay distinct segments (no silent concatenation).
-        let live_segments = {
-            let db = state
-                .database
-                .lock()
-                .map_err(|_| "database lock poisoned")?;
-            all(
-                &db.connection,
-                "SELECT ordinal,id,kind,text FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
-                [],
-            )
-            .map_err(|e| e.message)?
-        };
-        assert_eq!(live_segments.len(), 5);
-        assert_eq!(live_segments[2]["text"], "TCP vs UDP main answer.");
-        assert_eq!(live_segments[3]["text"], "The explanation is verified.");
-        assert_eq!(live_segments[4]["text"], "Extra note.");
-
-        let reply = writer.finish().map_err(|e| e.message)?;
-        assert_eq!(
-            reply,
-            "TCP vs UDP main answer.\n\nThe explanation is verified.\n\nExtra note."
-        );
-
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| "database lock poisoned")?;
-        let final_segments = all(
-            &db.connection,
-            "SELECT ordinal,kind,text,final FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
-            [],
-        )
-        .map_err(|e| e.message)?;
-        assert_eq!(
-            json!(final_segments),
-            json!([
-                {"ordinal":0,"kind":"text","text":"Checking files.","final":0},
-                {"ordinal":1,"kind":"tool","text":"Read","final":0},
-                {"ordinal":2,"kind":"text","text":"TCP vs UDP main answer.\n\nThe explanation is verified.\n\nExtra note.","final":1}
-            ])
-        );
-        Ok(())
-    }
-}
+mod tests;

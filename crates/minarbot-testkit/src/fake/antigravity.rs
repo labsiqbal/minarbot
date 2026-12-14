@@ -25,6 +25,14 @@ fn append_log(dir: Option<&Path>, entry: &Value) {
     }
 }
 
+/// The folder where fake Antigravity records the sessions it started: a
+/// `session/load` of one it has no record of fails as `agy` does.
+fn sessions(workspace: Option<&Path>) -> PathBuf {
+    workspace
+        .unwrap_or(Path::new("."))
+        .join("fake-agy-sessions")
+}
+
 fn available_models() -> Value {
     json!({
         "currentModelId": "gemini-4-neon-high",
@@ -165,7 +173,23 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                         .as_str()
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
-                        .unwrap_or_else(|| format!("fake-agy-session-{counter}"));
+                        .unwrap_or_else(|| {
+                            format!("fake-agy-session-{}-{counter}", std::process::id())
+                        });
+                    let record = sessions(workspace.as_deref()).join(&session_id);
+                    if method == "session/load" && !record.exists() {
+                        // As `agy` 1.5 answers a session it does not have.
+                        out.send(&json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": {"code": -32002, "message": format!("Session not found: {session_id}")}
+                        }));
+                        continue;
+                    }
+                    if let Some(folder) = record.parent() {
+                        let _ = std::fs::create_dir_all(folder);
+                    }
+                    let _ = std::fs::write(&record, "");
                     current_session.clone_from(&session_id);
                     append_log(
                         workspace.as_deref(),

@@ -636,7 +636,7 @@ async fn native_setup(peer: &Shared) -> Result<()> {
     .await?;
     check(!body["result"].is_null(), body.to_string())?;
     check(
-        body["result"]["structuredContent"]["revision"] == 2,
+        crate::protocol::tool_object(&body["result"])["revision"] == 2,
         body.to_string(),
     )?;
     peer.finish(true);
@@ -1100,7 +1100,7 @@ fn run_workspace_shell(raw_config: &str) -> Result<()> {
         format!("run_shell failed: {receipt}"),
     )?;
     check(
-        receipt["structuredContent"]["exitCode"] == 0,
+        crate::protocol::tool_object(receipt)["exitCode"] == 0,
         format!("run_shell exit code: {receipt}"),
     )?;
     Ok(())
