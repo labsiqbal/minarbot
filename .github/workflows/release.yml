@@ -12,6 +12,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/web-client-key.sh
       - crates/xtask/src/release.rs
       - crates/xtask/src/release/**
       - crates/xtask/src/release_port.rs
@@ -54,6 +55,7 @@ jobs:
       build_desktop: ${{ steps.meta.outputs.build_desktop }}
       runtimes: ${{ steps.meta.outputs.runtimes }}
       runtime_platforms: ${{ steps.meta.outputs.runtime_platforms }}
+      desktop_builds: ${{ steps.meta.outputs.desktop_builds }}
       desktops: ${{ steps.meta.outputs.desktops }}
     steps:
       # A manual Nightly rebuild packages main even when testing the
@@ -117,6 +119,12 @@ jobs:
             runtime_platforms+=",macos-x86_64"
           fi
 
+          # Each desktop app is built on its own platform around that
+          # platform's runtime. The Windows installer carries the Linux
+          # x86_64 runtime.
+          desktop_builds="${runtimes}"
+          desktop_builds+=',{"platform":"windows-x86_64","runner":"windows-2025","runtime":"linux-x86_64"}'
+
           # Desktop bundles are built unsigned: the build embeds only the
           # updater's public key, and the owner's machine signs them.
           build_desktop="false"
@@ -137,6 +145,7 @@ jobs:
             echo "build_desktop=${build_desktop}"
             echo "runtimes=[${runtimes}]"
             echo "runtime_platforms=${runtime_platforms}"
+            echo "desktop_builds=[${desktop_builds}]"
             echo "desktops=${desktops}"
             echo "notes<<EOF"
             echo "${notes}"
@@ -158,19 +167,52 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+      # A Nightly or pull request build reuses the client of an earlier run
+      # whose inputs were the same; .github/web-client-key.sh lists them.
+      # A Stable release builds its client from the tag.
+      - name: Hash web client inputs
+        id: client-key
+        if: github.ref_type != 'tag'
+        run: |
+          key=$(.github/web-client-key.sh)
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+      # Exact key only, without restore-keys: a near match would ship a
+      # client built from other sources.
+      - name: Restore web client
+        id: client-cache
+        if: github.ref_type != 'tag'
+        # A stalled download counts as a miss: the build below then runs.
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: app/dist
+          key: ${{ steps.client-key.outputs.key }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.client-cache.outputs.cache-hit != 'true'
         with:
           shared-key: release-web-client
           workspaces: |
             . -> target
             crates/web -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build web client
+        if: steps.client-cache.outputs.cache-hit != 'true'
+        run: cargo xtask leptos
+      - name: Save web client
+        if: github.ref_type != 'tag' && steps.client-cache.outputs.cache-hit != 'true'
+        # The cache only saves time: an upload that stalls or fails must not
+        # hold up or fail the build.
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: app/dist
+          key: ${{ steps.client-key.outputs.key }}
       # A tarball keeps app/dist exactly as built, whatever the artifact
       # upload does with file modes, hidden files or empty directories.
-      - name: Build web client
-        run: |
-          cargo xtask leptos
-          tar -cf web-client.tar -C app dist
+      - name: Pack web client
+        run: tar -cf web-client.tar -C app dist
       - uses: actions/upload-artifact@v7
         with:
           name: web-client
@@ -178,7 +220,7 @@ jobs:
           if-no-files-found: error
 
   runtime:
-    name: Runtime and desktop (${{ matrix.platform }})
+    name: Runtime (${{ matrix.platform }})
     needs: [prepare, web-client]
     if: needs.prepare.outputs.should_build == 'true'
     strategy:
@@ -213,12 +255,7 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          .github/apt-install.sh libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev patchelf
-      - name: Install AppImage media plugins
-        if: runner.os == 'Linux' && needs.prepare.outputs.build_desktop == 'true'
-        run: |
-          mapfile -t packages < <(awk 'NF && $1 !~ /^#/ {print $1}' desktop/tauri/appimage-gstreamer.txt | sort -u)
-          sudo apt-get install -y -- "${packages[@]}"
+          .github/apt-install.sh libdbus-1-dev
       - name: Build runtime
         run: |
           cargo build --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages
@@ -236,15 +273,84 @@ jobs:
           path: artifacts/*.tar.gz
           if-no-files-found: error
           compression-level: 0
-      - name: Build desktop
-        if: needs.prepare.outputs.build_desktop == 'true'
-        env:
-          MINARBOT_TAURI_UPDATER_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
+
+  # Every desktop app builds beside the others once the runtimes are ready.
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    needs: [prepare, runtime]
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.build_desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.desktop_builds) }}
+    concurrency:
+      group: release-${{ github.ref }}-desktop-${{ matrix.platform }}
+      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+    runs-on: ${{ matrix.runner }}
+    # The Intel Mac builds only for Stable, so it finds no compiled cache: its
+    # desktop build alone took 37 minutes.
+    timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+      MINARBOT_TAURI_UPDATER_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
+      RUNTIME: ${{ matrix.runtime || matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+      # The root workspace builds xtask; desktop/tauri is its own workspace.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-desktop-${{ matrix.platform }}
+          workspaces: |
+            . -> target
+            desktop/tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # `cargo xtask desktop` installs the pinned Tauri CLI from source into
+      # target/tauri-cli unless that version is already there.
+      - name: Read the pinned Tauri CLI version
+        id: tauri-cli
         run: |
-          cargo xtask desktop --unsigned --runtime artifacts/*-${{ matrix.platform }}.tar.gz \
+          version=$(sed -n 's/^const CLI_VERSION: &str = "\(.*\)";$/\1/p' crates/xtask/src/desktop.rs)
+          test -n "${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Restore Tauri CLI
+        # The cache only saves time: a stalled download counts as a miss.
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache@v6
+        with:
+          path: target/tauri-cli
+          key: tauri-cli-${{ steps.tauri-cli.outputs.version }}-${{ matrix.runner }}-${{ runner.arch }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-${{ env.RUNTIME }}
+          path: runtime
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          .github/apt-install.sh libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev patchelf
+      - name: Install AppImage media plugins
+        if: runner.os == 'Linux'
+        run: |
+          mapfile -t packages < <(awk 'NF && $1 !~ /^#/ {print $1}' desktop/tauri/appimage-gstreamer.txt | sort -u)
+          sudo apt-get install -y -- "${packages[@]}"
+      - name: Build desktop
+        run: |
+          shopt -s nullglob
+          archives=(runtime/*-"${RUNTIME}".tar.gz)
+          if [[ "${#archives[@]}" -ne 1 ]]; then
+            echo "::error::Expected one ${RUNTIME} runtime archive, found ${#archives[@]}."
+            exit 1
+          fi
+          cargo xtask desktop --unsigned --runtime "${archives[0]}" \
             --output desktop-output --version "$MINARBOT_RELEASE_VERSION"
       - name: Check macOS app signature
-        if: runner.os == 'macOS' && needs.prepare.outputs.build_desktop == 'true'
+        if: runner.os == 'macOS'
         run: |
           volume=$(mktemp -d)
           hdiutil attach -nobrowse -mountpoint "$volume" desktop-output/Minarbot-Tauri-*.dmg
@@ -253,54 +359,20 @@ jobs:
       # Unpacks each AppImage and checks every binary inside, bundled
       # libraries included, before anything is uploaded.
       - name: Check the desktop bundles' GLIBC
-        if: runner.os == 'Linux' && needs.prepare.outputs.build_desktop == 'true'
+        if: runner.os == 'Linux'
         run: |
           shopt -s nullglob
           bundles=(desktop-output/*.AppImage desktop-output/*.deb)
           test "${#bundles[@]}" -gt 0
           cargo xtask glibc "${bundles[@]}"
       - uses: actions/upload-artifact@v7
-        if: needs.prepare.outputs.build_desktop == 'true'
         with:
           name: desktop-${{ matrix.platform }}
           path: |
             desktop-output/*.AppImage
             desktop-output/*.deb
             desktop-output/*.dmg
-          if-no-files-found: error
-          compression-level: 0
-
-  windows:
-    needs: [prepare, runtime]
-    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.build_desktop == 'true'
-    concurrency:
-      group: release-${{ github.ref }}-windows
-      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-    runs-on: windows-2025
-    timeout-minutes: 30
-    env:
-      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
-      MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.prepare.outputs.commit }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: runtime-linux-x86_64
-          path: runtime
-      - name: Build Windows NSIS installer
-        env:
-          MINARBOT_TAURI_UPDATER_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
-        run: |
-          $archives = @(Get-ChildItem runtime -Filter '*-linux-x86_64.tar.gz' -File)
-          if ($archives.Count -ne 1) { throw 'Expected one Linux x86_64 runtime archive.' }
-          cargo xtask desktop --unsigned --runtime ($archives[0].FullName) --output desktop-output --version $env:MINARBOT_RELEASE_VERSION
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: desktop-windows-x64
-          path: desktop-output/*.exe
+            desktop-output/*.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -309,8 +381,8 @@ jobs:
   # credentials, and --dry-run stops before the first upload.
   draft-check:
     name: Stable draft check
-    needs: [prepare, runtime, windows]
-    if: always() && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.channel == 'stable' && github.ref_type != 'tag' && needs.runtime.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    needs: [prepare, runtime, desktop]
+    if: always() && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.channel == 'stable' && github.ref_type != 'tag' && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -344,9 +416,9 @@ jobs:
     concurrency:
       group: release-publish-${{ needs.prepare.outputs.channel }}
       cancel-in-progress: false
-    needs: [prepare, runtime, windows]
+    needs: [prepare, runtime, desktop]
     # Nightly runs end here; a Stable draft comes only from a v* tag.
-    if: always() && needs.prepare.outputs.should_build == 'true' && (needs.prepare.outputs.channel == 'nightly' || github.ref_type == 'tag') && needs.runtime.result == 'success' && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    if: always() && needs.prepare.outputs.should_build == 'true' && (needs.prepare.outputs.channel == 'nightly' || github.ref_type == 'tag') && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-22.04
     permissions:
       contents: write

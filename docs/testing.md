@@ -40,7 +40,7 @@ retries. `cargo test` works the same locally.
 The `linux` job restores the Leptos client from a cache keyed on a hash of every
 file its build reads and runs `cargo xtask leptos` only when that key is new.
 When the client build starts reading a file outside the key's paths, add it
-to the key in `.github/workflows/ci.yml`.
+to `.github/web-client-key.sh`, which the release workflow uses too.
 To repeat one CI shard:
 
 ```sh
@@ -61,6 +61,31 @@ withholds a tail that could begin a secret, such as the turn's random
 base64url MCP token, so scripted partial text that a test matches exactly
 ends in a character outside that alphabet (`.` or a space). `crates/minarbot-e2e/tests/e2e/main.rs` is the only test binary, with
 one module per area.
+
+## Keeping CI and releases quick
+
+A change that adds a test, a crate, a top-level folder, a CI job or a release
+step keeps each of these true:
+
+- **Scope.** A pull request runs only the checks its files can break. The
+  `changes` job in `.github/workflows/ci.yml` maps each path to its checks, and
+  a path without a case runs everything. A new crate or folder gets its case in
+  the same change: `cargo test -p xtask ci_scope` fails until it has one.
+- **Layer.** A new test sits at the lowest layer that proves the behaviour
+  (see the top of this guide). A feature gets one or two e2e journeys.
+- **Cache.** A workflow step that compiles starts from a cache. Each Cargo
+  workspace a job builds is in that job's `Swatinem/rust-cache` `workspaces`, a
+  tool installed from source is cached under its pinned version, and a build
+  whose inputs can be hashed is skipped when the hash is unchanged, as the
+  web client is.
+- **Parallel.** A job `needs` only the jobs whose artifacts it downloads.
+- **Budget.** GitHub keeps 10 GB of caches per repository and evicts the least
+  recently used beyond that. Read
+  `gh api repos/labsiqbal/minarbot/actions/cache/usage` before adding a cache,
+  and let only `main` save a compiled `target` directory.
+- **Measured.** A pull request that changes a workflow states the job times
+  before and after, from
+  `gh run view <run> --json jobs -q '.jobs[] | [.name, .startedAt, .completedAt] | @tsv'`.
 
 ## Kit overview
 
