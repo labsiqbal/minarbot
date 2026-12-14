@@ -44,8 +44,9 @@ fn write_response(connection: &mut TcpStream, response: fmt::Arguments<'_>) -> i
 }
 /// `MINARBOT_FIXTURE_MODE` is a mode with `+` flags: `legacy` (no launcher health
 /// endpoint), `no-write` (the endpoint reports a database failure), `crashN` (exit N ms
-/// after listening), `schemaN` (refuse data with a newer `user_version`, else migrate it
-/// to N) and `mark` (write a row naming this version).
+/// after listening), `waitN` (start listening N ms after opening the data), `schemaN`
+/// (refuse data with a newer `user_version`, else migrate it to N) and `mark` (write a row
+/// naming this version).
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let version = env!("MINARBOT_FIXTURE_VERSION");
     let mut flags = env!("MINARBOT_FIXTURE_MODE").split('+');
@@ -78,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if result != 0 { return Err("Fixture database write failed".into()); }
     }
     if mode == "exit" { std::process::exit(1); }
+    if let Some(delay) = number("wait") { std::thread::sleep(std::time::Duration::from_millis(delay)); }
     let listener = TcpListener::bind(format!("127.0.0.1:{}", env::var("PORT")?))?;
     if let Some(delay) = number("crash") {
         std::thread::spawn(move || {

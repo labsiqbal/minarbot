@@ -7,79 +7,10 @@ use nix::{
     sys::signal::{kill, Signal},
     unistd::Pid,
 };
-use rusqlite::Connection;
-use serde_json::{json, Value};
-use std::{fs, path::Path, process::Output};
+use serde_json::json;
+use std::{fs, path::Path};
 use support::*;
 use uuid::Uuid;
-
-/// The launcher state file, read without a running launcher.
-fn state(f: &Fixture) -> Result<Value> {
-    files::json(&f.data.join("update-state.json"))
-}
-
-fn marks(database: &Path, version: &str) -> Result<i64> {
-    Ok(Connection::open(database)?.query_row(
-        "SELECT count(*) FROM data WHERE value=?",
-        [format!("written by {version}")],
-        |row| row.get(0),
-    )?)
-}
-
-fn user_version(database: &Path) -> Result<i64> {
-    Ok(Connection::open(database)?.pragma_query_value(None, "user_version", |r| r.get(0))?)
-}
-
-/// A scratch install with probation `probation_ms`, running `first` (mode) as 1.0.0.
-async fn install(
-    probation_ms: u64,
-    first: &str,
-) -> Result<(Fixture, Release, tokio::process::Child)> {
-    let mut f = Fixture::new(false)?;
-    f.settings["probationMs"] = json!(probation_ms);
-    f.settings["trialTimeoutMs"] = json!(10_000);
-    f.save()?;
-    let release = f.publish("1.0.0", first)?;
-    files::select(&f.releases, "current", &release.id)?;
-    let running = f.start(BIN)?;
-    f.ready(&release.version).await?;
-    Ok((f, release, running))
-}
-
-async fn update(f: &Fixture, version: &str, mode: &str) -> Result<Release> {
-    let next = f.publish(version, mode)?;
-    control(&f.socket(), &apply(&next)).await?;
-    f.outcome("done").await?;
-    Ok(next)
-}
-
-/// Waits for the last return to reach `status` through the control socket.
-async fn returned(f: &Fixture, status: &str) -> Result<Value> {
-    until_step(&format!("return {status}"), async |last| {
-        let value = match f.status().await {
-            Ok(value) => value,
-            Err(error) => {
-                *last = error.to_string();
-                return Ok(None);
-            }
-        };
-        *last = value["lastReturn"].to_string();
-        Ok((value["lastReturn"]["status"] == status).then_some(value))
-    })
-    .await
-}
-
-/// Runs `launcher --config <config> <args>` to completion.
-fn cli(f: &Fixture, launcher: &Path, args: &[&str]) -> Result<Output> {
-    Ok(std::process::Command::new(launcher)
-        .arg("--config")
-        .arg(&f.config)
-        .args(args)
-        .env_clear()
-        .env("HOME", &f.home)
-        .env("TMPDIR", &f.root.0)
-        .output()?)
-}
 
 #[tokio::test]
 async fn candidate_that_answers_but_cannot_write_rolls_back() -> Result<()> {
@@ -201,7 +132,7 @@ async fn refused_data_restores_the_snapshot_and_keeps_the_newer_database() -> Re
         aside,
         f.data.join(".updates").join(format!(
             "{}-newer.sqlite",
-            status["lastAttempt"]["id"].as_str().unwrap_or_default()
+            back["id"].as_str().unwrap_or_default()
         ))
     );
     f.ready(&first.version).await?;

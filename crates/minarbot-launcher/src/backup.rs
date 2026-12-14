@@ -57,12 +57,10 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
             replace(&source, destination)
         }
         // Keeps a whole copy of the live database before a return restores the snapshot,
-        // so data saved since the update is never lost. An existing copy is complete
-        // (it is renamed into place) and the database has not changed since.
+        // so data saved since the update is never lost. A copy is always made afresh and
+        // renamed over any file left by an earlier, unrecorded run of the same return:
+        // only the return's saved step says a copy is complete and current.
         "set-aside" => {
-            if destination.exists() {
-                return Ok(());
-            }
             let temp = destination.with_extension("tmp.sqlite");
             let result = (|| {
                 let live = Connection::open(&source)?;

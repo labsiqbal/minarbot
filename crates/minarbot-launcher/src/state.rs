@@ -6,7 +6,11 @@
 use crate::{launcher::Launcher, Result};
 use minarbot_launcher::{config::Config, files::*};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,9 +64,29 @@ pub(crate) struct Return {
     /// refused it and the snapshot from before the update was put back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) data: Option<String>,
-    /// Where the newer database went when the snapshot was restored.
+    /// Where this return copied the newer database before restoring the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) set_aside: Option<String>,
+    /// The last step done to the data, saved before the next one starts, so a restart
+    /// resumes after it. See [`Step`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) step: Option<Step>,
+}
+/// What a return has done to the data so far. Without a step the data is as the newer
+/// release left it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Step {
+    /// The live database is copied whole to `setAside`. Restoring the snapshot starts
+    /// only after this is saved, so the live database is the copy or the snapshot.
+    SetAside,
+    /// The snapshot replaced the live database.
+    Restored,
+    /// The previous release did not start on the snapshot either; the copy is being put
+    /// back. `failure` says why.
+    Reinstating,
+    /// The copy is the live database again and is removed next.
+    Reinstated,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +154,12 @@ pub(crate) fn load(config: &Config) -> Result<State> {
                 || !valid_request_id(&r.commit)
                 || !release(&r.from)
                 || !release(&r.to)
+                // A return puts back only its own copy.
+                || r.set_aside.as_ref().is_some_and(|path| {
+                    Path::new(path) != set_aside_path(config, &r.id)
+                })
+                || matches!(r.step, Some(Step::SetAside | Step::Restored | Step::Reinstating))
+                    && r.set_aside.is_none()
         })
     {
         return Err("Invalid launcher state.".into());
@@ -162,6 +192,14 @@ impl State {
             self.previous.as_deref() == Some(c.from.as_str()) && self.current == c.target
         })
     }
+}
+/// Where return `id` copies the newer database. Each return has its own copy, so a copy
+/// is never taken for one made before the data changed.
+pub(crate) fn set_aside_path(config: &Config, id: &str) -> PathBuf {
+    config
+        .data
+        .join(".updates")
+        .join(format!("{id}-newer.sqlite"))
 }
 pub(crate) fn valid_request_id(value: &str) -> bool {
     value.len() == 36

@@ -2,17 +2,23 @@
 //!
 //! One rule for every return: start the previous release on the database as it is.
 //! Only when that release refuses the data as coming from a newer version is the
-//! snapshot taken before the update restored, and the newer database is kept beside
-//! it first. If the previous release still cannot start, the release that ran before
-//! the return starts again on its own data.
+//! snapshot taken before the update restored, and the newer database is copied beside
+//! it first. If the previous release still cannot start, the copy is put back and the
+//! release that ran before the return starts again on its own data.
+//!
+//! Each step done to the data is saved before the next one starts (see `Step`), so a
+//! launcher killed at any point resumes the return after its last saved step, and the
+//! recorded outcome follows from what was done to the data, not from which release
+//! happened to start.
 use crate::{
     launcher::Launcher,
-    state::{parse_time, timestamp, valid_request_id, Return},
+    state::{parse_time, set_aside_path, timestamp, valid_request_id, Return, Step},
     Result,
 };
 use minarbot_launcher::{data_format::refuses_newer_data, files::*};
 use serde_json::{json, Value};
 use std::{
+    path::PathBuf,
     rc::Rc,
     time::{Duration, SystemTime},
 };
@@ -76,6 +82,7 @@ impl Launcher {
                 failure: None,
                 data: None,
                 set_aside: None,
+                step: None,
             });
         }
         self.save()
@@ -124,26 +131,37 @@ impl Launcher {
         self.spawn_return();
         Ok(())
     }
-    /// Runs the recorded return. A launcher stop leaves it recorded as `returning`, and
-    /// the next start runs it again: every step can repeat.
+    /// Runs the recorded return from its last saved step. A launcher stop leaves it
+    /// recorded as `returning`, and the next start resumes it after that step.
     pub(crate) async fn go_back(&self) -> Result<()> {
-        let back = self
-            .state
-            .borrow()
-            .last_return
-            .clone()
-            .ok_or("Invalid launcher state.")?;
+        let back = self.record()?;
         self.stop_child().await?;
-        let outcome = match self.try_release(&back.to).await {
-            Ok(()) => Ok("kept"),
-            Err(error) if refuses_newer_data(&error) => self.restore_for_return(&back).await,
-            Err(error) => Err(error),
-        };
+        let outcome = self.return_data(&back).await?;
         if self.stopping.get() {
             return self.stop_child().await;
         }
+        let step = self.record()?.step;
+        // Without a step the data was never replaced, and after `reinstated` the newer
+        // data is live again: a copy of it is not needed, even one left by an earlier
+        // run of this return that stopped before it was recorded.
+        let live_is_newer = matches!(step, None | Some(Step::Reinstated));
+        if live_is_newer {
+            match remove(&set_aside_path(&self.config, &back.id)) {
+                Ok(()) => {
+                    if let Some(record) = self.state.borrow_mut().last_return.as_mut() {
+                        record.set_aside = None;
+                    }
+                }
+                Err(error) => eprintln!("[minarbot-launcher] Could not remove a copy: {error}"),
+            }
+        }
         match outcome {
-            Ok(data) => {
+            Ok(()) => {
+                let data = if step == Some(Step::Restored) {
+                    "restored"
+                } else {
+                    "kept"
+                };
                 {
                     let mut state = self.state.borrow_mut();
                     state.current = back.to.clone();
@@ -177,52 +195,111 @@ impl Launcher {
                     record.finished = Some(timestamp()?);
                 }
                 if let Err(error) = self.save() {
+                    // A resumed return would replace the data the release started here
+                    // writes, unless the saved step leaves the newer data where it is.
+                    if !live_is_newer {
+                        return Err(format!("{failure}. Could not save it: {error}").into());
+                    }
                     eprintln!("[minarbot-launcher] {failure}. Could not save it: {error}");
                 }
                 self.start(&back.from, false)
             }
         }
     }
-    async fn restore_for_return(&self, back: &Return) -> std::result::Result<&'static str, String> {
-        let version = &back.version;
-        let snapshot = self.snapshot(&back.commit);
-        if !snapshot.is_file() {
-            return Err(format!(
-                "Minarbot {version} cannot open data from the newer version, and the snapshot taken before the update is gone."
-            ));
-        }
-        let aside = self
-            .config
-            .data
-            .join(".updates")
-            .join(format!("{}-newer.sqlite", back.commit));
-        self.backup("set-aside", &aside, "Keeping the newer data")
-            .await
-            .map_err(|e| e.to_string())?;
+    fn record(&self) -> Result<Return> {
+        Ok(self
+            .state
+            .borrow()
+            .last_return
+            .clone()
+            .ok_or("Invalid launcher state.")?)
+    }
+    /// Saves that the return reached `step`, before the next step starts. When it cannot
+    /// be saved the return stops here, and the next start resumes from the saved step.
+    fn reach(&self, step: Step, change: impl FnOnce(&mut Return)) -> Result<()> {
+        let saved = self.record()?;
         if let Some(record) = self.state.borrow_mut().last_return.as_mut() {
-            record.set_aside = Some(aside.to_string_lossy().into_owned());
+            record.step = Some(step);
+            change(record);
         }
-        self.save().map_err(|e| e.to_string())?;
-        let restored = match self.backup("restore", &snapshot, "Snapshot restore").await {
-            Ok(()) => self.try_release(&back.to).await,
-            Err(error) => Err(error.to_string()),
-        };
-        match restored {
-            Ok(()) => Ok("restored"),
-            Err(error) => {
-                if let Some(record) = self.state.borrow_mut().last_return.as_mut() {
-                    record.set_aside = None;
+        if let Err(error) = self.save() {
+            self.state.borrow_mut().last_return = Some(saved);
+            return Err(format!("Could not record the return: {error}").into());
+        }
+        Ok(())
+    }
+    /// Takes the data steps of the return, starting after the last one saved. `Ok(Ok)`
+    /// leaves the previous release running; `Ok(Err)` is a return that did not work,
+    /// with the newer data live again unless the failure says where it stays.
+    async fn return_data(&self, back: &Return) -> Result<std::result::Result<(), String>> {
+        loop {
+            if self.stopping.get() {
+                return Ok(Err("Launcher stopped while going back.".into()));
+            }
+            let record = self.record()?;
+            match record.step {
+                None => {
+                    let error = match self.try_release(&back.to).await {
+                        Ok(()) => return Ok(Ok(())),
+                        Err(error) => error,
+                    };
+                    if self.stopping.get() || !refuses_newer_data(&error) {
+                        return Ok(Err(error));
+                    }
+                    if !self.snapshot(&back.commit).is_file() {
+                        return Ok(Err(format!(
+                            "Minarbot {} cannot open data from the newer version, and the snapshot taken before the update is gone.",
+                            back.version
+                        )));
+                    }
+                    let aside = set_aside_path(&self.config, &back.id);
+                    if let Err(error) = self
+                        .backup("set-aside", &aside, "Keeping the newer data")
+                        .await
+                    {
+                        let _ = remove(&aside);
+                        return Ok(Err(error.to_string()));
+                    }
+                    self.reach(Step::SetAside, |record| {
+                        record.set_aside = Some(aside.to_string_lossy().into_owned());
+                    })?;
                 }
-                match self
-                    .backup("reinstate", &aside, "Putting the newer data back")
-                    .await
-                {
-                    Ok(()) => Err(error),
-                    Err(reinstate) => Err(format!(
-                        "{error}. {reinstate}; the newer data stays in {}",
-                        aside.display()
-                    )),
+                Some(Step::SetAside) => {
+                    let snapshot = self.snapshot(&back.commit);
+                    match self.backup("restore", &snapshot, "Snapshot restore").await {
+                        Ok(()) => self.reach(Step::Restored, |_| {})?,
+                        Err(error) => self.reach(Step::Reinstating, |record| {
+                            record.failure = Some(error.to_string());
+                        })?,
+                    }
                 }
+                Some(Step::Restored) => {
+                    let error = match self.try_release(&back.to).await {
+                        Ok(()) => return Ok(Ok(())),
+                        Err(error) => error,
+                    };
+                    if self.stopping.get() {
+                        return Ok(Err(error));
+                    }
+                    self.reach(Step::Reinstating, |record| {
+                        record.failure = Some(error);
+                    })?;
+                }
+                Some(Step::Reinstating) => {
+                    let aside = PathBuf::from(record.set_aside.ok_or("Invalid launcher state.")?);
+                    let failure = record.failure.unwrap_or_default();
+                    if let Err(error) = self
+                        .backup("reinstate", &aside, "Putting the newer data back")
+                        .await
+                    {
+                        return Ok(Err(format!(
+                            "{failure}. {error}; the newer data stays in {}",
+                            aside.display()
+                        )));
+                    }
+                    self.reach(Step::Reinstated, |_| {})?;
+                }
+                Some(Step::Reinstated) => return Ok(Err(record.failure.unwrap_or_default())),
             }
         }
     }
