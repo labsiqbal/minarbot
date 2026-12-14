@@ -287,7 +287,9 @@ jobs:
       group: release-${{ github.ref }}-desktop-${{ matrix.platform }}
       cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The Intel Mac builds only for Stable, so it finds no compiled cache: its
+    # desktop build alone took 37 minutes.
+    timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
     defaults:
       run:
         shell: bash
