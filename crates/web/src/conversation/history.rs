@@ -329,6 +329,35 @@ pub(super) fn find(
     let asked = StoredValue::new(0_u64);
     // The match the transcript last scrolled to.
     let shown = StoredValue::new(None::<String>);
+    // Highlights the query in the turns on screen and the match among them.
+    let paint = move || {
+        if chat.finding.try_get_untracked() != Some(true) {
+            return;
+        }
+        let (Some(id), Some(view)) = (target.get_untracked(), viewport.get_untracked()) else {
+            clear_matches();
+            return;
+        };
+        let Some(turn) = document()
+            .get_element_by_id(&format!("turn-{id}"))
+            .or_else(|| document().get_element_by_id(&format!("room-reply-{id}")))
+        else {
+            return;
+        };
+        let scroll = shown.with_value(|shown| shown.as_ref() != Some(&id));
+        shown.set_value(Some(id));
+        let ranges = find_matches(&view, &chat.query.get_untracked());
+        let current = ranges.iter().find(|range| {
+            range
+                .start_container()
+                .is_ok_and(|node| turn.contains(Some(&node)))
+        });
+        select_match(&view, current, scroll);
+        if current.is_none() && scroll {
+            // Its text differs on screen, as Markdown does: show the turn.
+            turn.scroll_into_view();
+        }
+    };
     let show = move |at: usize| {
         let Some(found) = found.with_untracked(|found| {
             found
@@ -345,6 +374,8 @@ pub(super) fn find(
         if chat.history.with_untracked(|pages| *pages != page) {
             chat.turns.set(None);
             chat.history.set(page);
+        } else {
+            paint();
         }
     };
     let load = move |query: String, before: Option<u64>| {
@@ -454,40 +485,11 @@ pub(super) fn find(
             Duration::from_millis(250),
         );
     });
-    // Highlights the query in the turns on screen and brings the match's
-    // turn into view once its page has loaded.
+    // Brings the match's turn into view once its page has loaded.
     Effect::new(move |_| {
         chat.turns.track();
-        let id = target.get();
-        let query = chat.query.get_untracked();
-        request_animation_frame(move || {
-            if chat.finding.try_get_untracked() != Some(true) {
-                return;
-            }
-            let (Some(id), Some(view)) = (id, viewport.get_untracked()) else {
-                clear_matches();
-                return;
-            };
-            let Some(turn) = document()
-                .get_element_by_id(&format!("turn-{id}"))
-                .or_else(|| document().get_element_by_id(&format!("room-reply-{id}")))
-            else {
-                return;
-            };
-            let scroll = shown.with_value(|shown| shown.as_ref() != Some(&id));
-            shown.set_value(Some(id));
-            let ranges = find_matches(&view, &query);
-            let current = ranges.iter().find(|range| {
-                range
-                    .start_container()
-                    .is_ok_and(|node| turn.contains(Some(&node)))
-            });
-            select_match(&view, current, scroll);
-            if current.is_none() && scroll {
-                // Its text differs on screen, as Markdown does: show the turn.
-                turn.scroll_into_view();
-            }
-        });
+        target.track();
+        request_animation_frame(paint);
     });
     on_cleanup(clear_matches);
     let close = move || {
