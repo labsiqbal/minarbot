@@ -47,6 +47,7 @@ fn provide_conversation_icons() -> Result<(), JsValue> {
 
 #[wasm_bindgen]
 pub fn mount_app() -> Result<(), JsValue> {
+    crate::failure::install();
     let document = document();
     let root = document
         .get_element_by_id("leptos-root")

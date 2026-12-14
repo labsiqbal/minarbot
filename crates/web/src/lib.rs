@@ -16,6 +16,7 @@ mod connection_ui;
 pub mod conversation;
 mod decision_model;
 mod email;
+mod failure;
 mod general;
 #[cfg(feature = "hub")]
 mod hub;
@@ -80,6 +81,7 @@ use web_sys::HtmlElement;
 #[cfg(feature = "hub")]
 #[wasm_bindgen]
 pub fn mount_hub() -> Result<(), JsValue> {
+    failure::install();
     let root = document()
         .get_element_by_id("leptos-root")
         .ok_or_else(|| JsValue::from_str("Hub document is incomplete"))?

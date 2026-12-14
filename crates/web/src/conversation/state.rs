@@ -1,5 +1,49 @@
 use super::*;
 
+thread_local! {
+    /// Draft checks that wait for a frame to paint.
+    static CHECKING: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+}
+
+/// Marks the draft as unchecked until the next frame has painted. A change to the draft,
+/// or showing a saved one, runs code that once stopped the client on some text; a mark still
+/// there at the next load means the draft stopped it, and the draft is then set aside rather
+/// than stopping the client again. A healthy draft is never marked across a reload.
+fn check_draft(mark: String) {
+    if !CHECKING.with_borrow_mut(|marks| marks.insert(mark.clone())) {
+        return;
+    }
+    if !save(&mark, "1") {
+        CHECKING.with_borrow_mut(|marks| marks.remove(&mark));
+        return;
+    }
+    // The second frame comes after every effect and frame callback of this change.
+    request_animation_frame(move || {
+        request_animation_frame(move || {
+            CHECKING.with_borrow_mut(|marks| marks.remove(&mark));
+            if !crate::failure::failed() {
+                let _ = remove(&mark);
+            }
+        });
+    });
+}
+
+/// The saved draft, or an empty one with `true` when the last attempt to show or change
+/// it stopped the client.
+fn restore_draft(key: &str, mark: String) -> (String, bool) {
+    if saved(&mark).is_some() {
+        let had_draft = saved(key).is_some_and(|draft| !draft.is_empty());
+        let _ = remove(key);
+        let _ = remove(&mark);
+        return (String::new(), had_draft);
+    }
+    let draft = saved(key).unwrap_or_default();
+    if !draft.is_empty() {
+        check_draft(mark);
+    }
+    (draft, false)
+}
+
 fn storage_key(config: &ConversationConfig, name: &str) -> String {
     match name {
         "focus" | "focus-card" | "right-panel" => format!("minarbot:{name}:{}", config.scope),
@@ -88,8 +132,9 @@ impl Chat {
                 let _ = workspace_root.try_set(root);
             }
         });
+        let (draft, set_aside) = restore_draft(&key("draft"), key("draft-check"));
         Self {
-            draft: RwSignal::new(saved(&key("draft")).unwrap_or_default()),
+            draft: RwSignal::new(draft),
             files: RwSignal::new(files),
             context: RwSignal::new(
                 pending
@@ -99,7 +144,11 @@ impl Chat {
             pending: RwSignal::new(pending),
             blocked: RwSignal::new(blocked),
             busy: RwSignal::new(false),
-            error: RwSignal::new(String::new()),
+            error: RwSignal::new(if set_aside {
+                "Your unsent message was cleared because Minarbot stopped while showing it.".into()
+            } else {
+                String::new()
+            }),
             read_error: RwSignal::new(String::new()),
             turns: RwSignal::new(None),
             latest: RwSignal::new(Vec::new()),
@@ -226,6 +275,7 @@ impl Chat {
     }
 
     pub(super) fn draft(self, text: String) {
+        check_draft(self.key("draft-check"));
         if !save(&self.key("draft"), &text) {
             self.error
                 .set("Draft was not saved. Copy your message before leaving.".into());
