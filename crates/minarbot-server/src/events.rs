@@ -95,12 +95,12 @@ impl Hub {
     pub fn machines_changed(&self) {
         self.machines.send_replace(());
     }
-    pub fn watch(&self, db: &rusqlite::Connection) {
+    pub fn watch(&self, db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
         let hub = self.clone();
         db.commit_hook(Some(move || {
             hub.publish("database".to_owned());
             false
-        }));
+        }))
     }
     pub fn publish(&self, scope: String) {
         let _ = self.changes.send(scope);
@@ -280,10 +280,10 @@ mod tests {
     use super::*;
     #[test]
     fn committed_writes_broadcast_without_polling() -> Result<(), Box<dyn std::error::Error>> {
-        let db = rusqlite::Connection::open_in_memory()?;
+        let mut db = rusqlite::Connection::open_in_memory()?;
         db.execute_batch("CREATE TABLE records(id INTEGER)")?;
         let hub = Hub::new();
-        hub.watch(&db);
+        hub.watch(&mut db)?;
         let mut listener = hub.changes.subscribe();
         db.execute_batch("BEGIN; INSERT INTO records VALUES(1); ROLLBACK")?;
         assert!(matches!(

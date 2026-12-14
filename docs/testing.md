@@ -37,6 +37,22 @@ single required check for GitHub Auto-Merge. In `profile.ci`, process-spawning s
 (`minarbot-launcher` and `e2e`) retry up to twice with a 2 s fixed backoff to
 absorb shared-runner jitter while keeping deterministic unit tests at zero
 retries. `cargo test` works the same locally.
+
+The `dependencies` job (`.github/workflows/dependencies.yml`) checks the four
+Cargo workspaces (the root, `crates/web`, `desktop/tauri`, `mobile/tauri`)
+against `deny.toml` with a pinned [cargo-deny](https://github.com/EmbarkStudios/cargo-deny):
+it fails on a crate with a RustSec advisory, a yanked version, a licence
+outside the allowed list, or a source other than crates.io. It runs on pull
+requests that touch a manifest, a lock file or `deny.toml`, on `main`, and
+daily on its own. To run it locally:
+
+```sh
+cargo deny --manifest-path <workspace>/Cargo.toml --config deny.toml --locked check
+```
+
+Fix a finding by updating the crate (`cargo update -p <crate>`, in the
+workspace whose lock file holds it). Add an exception to `deny.toml` only when
+no fixed release exists, with the reason it is safe to ship meanwhile.
 The `linux` job restores the Leptos client from a cache keyed on a hash of every
 file its build reads and runs `cargo xtask leptos` only when that key is new.
 When the client build starts reading a file outside the key's paths, add it

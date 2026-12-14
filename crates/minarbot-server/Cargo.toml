@@ -17,7 +17,7 @@ mail-parser = "0.11"
 html5ever = "0.40"
 regex = "1"
 ring = "0.17"
-curve25519-dalek = "4"
+curve25519-dalek = "5.1"
 axum = { version = "0.8", features = ["http1", "json", "tokio", "ws"] }
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 async-stream = "0.3"
@@ -29,7 +29,7 @@ tower-layer = "0.3"
 tower-service = "0.3"
 base64 = "0.22"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
-jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 rusqlite = { workspace = true, features = ["functions", "backup", "hooks"] }
 reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls", "stream"] }
 sha1 = "0.10"
@@ -63,7 +63,9 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# The Secret Service is reached over D-Bus in Rust (zbus), so the server does
+# not link the system libdbus and starts on machines without it.
+keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # keyring's native backend uses Apple Keychain via security-framework (MIT OR Apache-2.0).

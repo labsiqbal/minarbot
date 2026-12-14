@@ -9,8 +9,15 @@
 //! publishes none gets the canonical SPDX text of the license its Cargo.toml
 //! declares, marked as such. A package that declares no license and publishes
 //! no license file stops the release, as does any text that cannot be read.
+//!
+//! A package that builds or links native code (a `links` key) also carries
+//! the notice of the library it bundles, as [`native`] records it; a package
+//! [`native`] does not know stops the release.
+
+mod native;
 
 use super::*;
+use native::{native, Native};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The file a release writes inside `notices/`.
@@ -98,6 +105,8 @@ struct Package {
     source: String,
     license: Option<String>,
     license_file: Option<String>,
+    /// The native library the package declares with `links`.
+    links: Option<String>,
     /// The copyright holders a canonical license text stands in for.
     authors: Vec<String>,
     /// The package's source directory, which holds its Cargo.toml.
@@ -124,6 +133,15 @@ pub fn stage(root: &Path, directory: &Path) -> Result<()> {
 
 /// The notice for every artifact this repository has, or `None` without any.
 fn notice(root: &Path) -> Result<Option<String>> {
+    let linked_by = linked_by(root)?;
+    if linked_by.is_empty() {
+        return Ok(None);
+    }
+    render(&linked_by).map(Some)
+}
+
+/// The packages each artifact this repository has links.
+fn linked_by(root: &Path) -> Result<Vec<Linked>> {
     let mut linked_by = Vec::new();
     for artifact in &ARTIFACTS {
         let manifest = root.join(artifact.manifest);
@@ -147,10 +165,7 @@ fn notice(root: &Path) -> Result<Option<String>> {
             packages: linked(&metadata, artifact.package)?,
         });
     }
-    if linked_by.is_empty() {
-        return Ok(None);
-    }
-    render(&linked_by).map(Some)
+    Ok(linked_by)
 }
 
 /// The third-party packages `package` links: its normal dependencies,
@@ -205,6 +220,7 @@ fn linked(metadata: &Value, package: &str) -> Result<Vec<Package>> {
             source: source.to_owned(),
             license: text("license"),
             license_file: text("license_file"),
+            links: text("links"),
             authors: record["authors"]
                 .as_array()
                 .into_iter()
@@ -226,8 +242,37 @@ struct Text {
     text: String,
 }
 
-/// The license texts `package` ships with, or why there are none.
+/// The license texts `package` ships with, then those of the native library
+/// it bundles, or why there are none.
 fn texts(package: &Package) -> std::result::Result<Vec<Text>, String> {
+    let mut texts = own_texts(package)?;
+    let Some(links) = &package.links else {
+        return Ok(texts);
+    };
+    match native(&package.name) {
+        None => Err(format!(
+            "it builds or links native code (links = {links:?}); record where that code's \
+             notice is in crates/xtask/src/provenance/dependencies/native.rs"
+        )),
+        Some(Native::Notices(paths)) => {
+            for path in *paths {
+                let file = package.directory.join(path);
+                let text = fs::read(&file)
+                    .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+                texts.push(Text {
+                    origin: (*path).to_owned(),
+                    text: normalized(&String::from_utf8_lossy(&text)),
+                });
+            }
+            Ok(texts)
+        }
+        Some(Native::Covered | Native::System) => Ok(texts),
+    }
+}
+
+/// The license texts `package` publishes, or the canonical text of the
+/// license it declares.
+fn own_texts(package: &Package) -> std::result::Result<Vec<Text>, String> {
     let read = |path: &Path| {
         fs::read(path)
             .map(|bytes| normalized(&String::from_utf8_lossy(&bytes)))
