@@ -54,6 +54,12 @@ fn forget_session(
         "DELETE FROM harness_sessions WHERE agent=? AND conversation=? AND runtime=? AND workspace=? AND session=?",
         rusqlite::params![string(turn, "agent"), conversation, runtime, workspace.to_str(), id],
     )?;
+    // What the lost session had seen goes with it, so a session that takes
+    // its place gets the whole conversation.
+    db.connection.execute(
+        "DELETE FROM harness_session_context WHERE session=?1 AND NOT EXISTS(SELECT 1 FROM harness_sessions WHERE session=?1)",
+        [id],
+    )?;
     Ok(())
 }
 pub(super) fn save_session(

@@ -121,22 +121,15 @@ pub(super) async fn start(
     let reply = response(process, seq, method, params).await?;
     if let Some(failure) = reply.get("error") {
         return Err(match saved {
-            Some(id) if missing_thread(failure) => {
-                lost_session(state, turn, runtime, workspace, id)?
-            }
-            _ => rejected(method, failure),
+            // Codex cannot resume the saved thread: it has no record of it
+            // (deleted, or another home folder), the owner archived it, or its
+            // record no longer loads. Each later turn would fail the same way,
+            // so the conversation goes on in a new thread.
+            Some(id) => lost_session(state, turn, runtime, workspace, id)?,
+            None => rejected(method, failure),
         });
     }
     Ok(string(&reply["result"]["thread"], "id").into())
-}
-
-/// Whether Codex refused `thread/resume` because it has no record of the
-/// thread, as when its home folder changed or the thread was deleted.
-fn missing_thread(failure: &Value) -> bool {
-    failure["code"] == -32600
-        && failure["message"]
-            .as_str()
-            .is_some_and(|message| message.starts_with("no rollout found for thread id "))
 }
 
 /// Starts a Codex turn with the prompt and its attached images.
@@ -355,11 +348,7 @@ fn tool_item(ctx: &TurnContext<'_>, stream: &mut Stream, method: &str, item: &Va
             .filter(|value| !value.is_null())
             .cloned()
             .map(|error| json!({"error": error}))
-            .unwrap_or_else(|| {
-                item["result"]["structuredContent"]
-                    .as_object()
-                    .map_or_else(|| item["result"].clone(), |value| json!(value))
-            }),
+            .unwrap_or_else(|| mcp_result(&item["result"])),
         "dynamicToolCall" if completed => {
             json!({"content": item["contentItems"], "isError": item["success"] == false})
         }
@@ -383,4 +372,38 @@ fn tool_item(ctx: &TurnContext<'_>, stream: &mut Stream, method: &str, item: &Va
         )?;
     }
     Ok(())
+}
+
+/// The result an MCP tool call returned. Minarbot's own tools send an object
+/// result once, as the JSON text of their only content block.
+fn mcp_result(result: &Value) -> Value {
+    if result["structuredContent"].is_object() {
+        return result["structuredContent"].clone();
+    }
+    match result["content"].as_array().map(Vec::as_slice) {
+        Some([only]) if only["type"] == "text" => {
+            serde_json::from_str::<Value>(string(only, "text"))
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| result.clone())
+        }
+        _ => result.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_mcp_result_carried_once_as_text_still_shows_a_failed_command() {
+        let once =
+            json!({"content": [{"type": "text", "text": r#"{"output":"no","exitCode":1}"#}]});
+        assert_eq!(mcp_result(&once), json!({"output": "no", "exitCode": 1}));
+        assert!(crate::turns::diagnostics::tool_failed(&mcp_result(&once)));
+        let structured = json!({"content": [], "structuredContent": {"ok": true}});
+        assert_eq!(mcp_result(&structured), json!({"ok": true}));
+        let plain = json!({"content": [{"type": "text", "text": "plain words"}]});
+        assert_eq!(mcp_result(&plain), plain);
+    }
 }

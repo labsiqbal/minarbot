@@ -618,15 +618,14 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
                     {
                         return Err(tool_text(&result).into());
                     }
-                    // When Minarbot already parked the turn for the result
-                    // (`status: waiting`), it resumes the turn itself, like a
-                    // real harness that moves on; only a queued task is
-                    // waited for here.
+                    // Minarbot resumes a turn it parked (`status: waiting`)
+                    // itself; only a queued task is waited for here.
+                    let receipt = crate::protocol::tool_object(&result);
                     let legacy_wait = name == "delegate_task"
                         && args["wait"] == true
-                        && result["structuredContent"]["status"] != "waiting";
+                        && receipt["status"] != "waiting";
                     if legacy_wait {
-                        if let Some(task) = result["structuredContent"]["taskId"].as_str() {
+                        if let Some(task) = receipt["taskId"].as_str() {
                             let task = task.to_owned();
                             result = peer
                                 .rpc(

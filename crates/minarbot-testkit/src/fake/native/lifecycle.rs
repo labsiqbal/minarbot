@@ -1,7 +1,8 @@
-//! Engines that end badly, and the threads fake Codex keeps.
+//! Turns that run long or end badly, and the threads fake Codex keeps.
 //!
 //! | Keyword | Codex | Claude |
 //! |---|---|---|
+//! | `LONG_TASK <n>` | `n` finished shell items, then the default answer | `n` assistant messages of a text block and a `Bash` call with its result, then the default answer |
 //! | `EXIT_DURING_APPROVAL` | command approval, then exit 0 after 500 ms | `PreToolUse` hook for `Bash`, then exit 0 |
 //! | `CHATTER` | `thread/status/changed` every 50 ms, never finishing | `system` status every 50 ms |
 //! | `HOLD_DETACHED` | two logged descendants, one of them stubborn, in its own process group and orphaned; then wait | same |
@@ -11,14 +12,48 @@
 //! home (`CODEX_HOME`, else `~/.codex`), and leaves the home itself
 //! untouched. It refuses `thread/resume` of a thread it has no record of for
 //! that home the way Codex does: JSON-RPC error -32600, "no rollout found for
-//! thread id <id>".
+//! thread id <id>". A record that holds `archived` stands for a thread the
+//! owner archived, refused with Codex's -32600 "session <id> is archived".
 
 use super::{cwd, later, log, spawn_idle_child, uuid, Mode, Shared, LOG};
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
 
-/// Scripts a turn that ends badly. Returns whether `text` asked for one.
+/// Scripts a turn that runs long or ends badly. Returns whether `text` asked
+/// for one.
 pub(super) fn run(peer: &Shared, text: &str) -> bool {
+    if let Some(steps) = long_task(text) {
+        for step in 0..steps {
+            match peer.mode {
+                Mode::Codex => peer.notify(
+                    "item/completed",
+                    json!({"item": {"id": format!("long-{step}"), "type": "commandExecution",
+                        "command": format!("echo {step}"), "status": "completed",
+                        "aggregatedOutput": format!("{step}\n"), "exitCode": 0}}),
+                ),
+                Mode::Claude => {
+                    let tool = format!("long-{step}");
+                    peer.send(json!({
+                        "type": "assistant", "uuid": uuid(), "session_id": peer.session(),
+                        "parent_tool_use_id": null,
+                        "message": {"id": format!("long-message-{step}"), "role": "assistant",
+                            "type": "message", "model": "fake", "stop_reason": "tool_use",
+                            "content": [{"type": "text", "text": format!("Step {step}.")},
+                                {"type": "tool_use", "id": tool, "name": "Bash",
+                                 "input": {"command": format!("echo {step}")}}]},
+                    }));
+                    peer.send(json!({
+                        "type": "user", "uuid": uuid(), "session_id": peer.session(),
+                        "parent_tool_use_id": null,
+                        "message": {"role": "user", "content": [{"type": "tool_result",
+                            "tool_use_id": tool, "content": format!("{step}")}]},
+                    }));
+                }
+            }
+        }
+        peer.finish(true);
+        return true;
+    }
     if text.contains("EXIT_DURING_APPROVAL") {
         approval(peer);
         later(peer, Duration::from_millis(500), |_| std::process::exit(0));
@@ -101,10 +136,30 @@ pub(super) fn remember(id: &str) {
     }
 }
 
-/// Codex's error for a `thread/resume` of a thread it has no record of.
+/// The number of steps a `LONG_TASK <n>` turn takes.
+fn long_task(text: &str) -> Option<usize> {
+    let (_, rest) = text.split_once("LONG_TASK ")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Codex's error for a `thread/resume` of a thread it has no record of, or
+/// of one the owner archived.
 pub(super) fn resume_refused(method: Option<&str>, params: &Value) -> Option<Value> {
+    if method != Some("thread/resume") {
+        return None;
+    }
     let id = params["threadId"].as_str()?;
-    let known = threads().is_some_and(|folder| plain(id) && folder.join(id).exists());
-    (method == Some("thread/resume") && !known)
-        .then(|| json!({"code": -32600, "message": format!("no rollout found for thread id {id}")}))
+    let record = threads()
+        .filter(|_| plain(id))
+        .and_then(|folder| std::fs::read_to_string(folder.join(id)).ok());
+    match record.as_deref() {
+        None => {
+            Some(json!({"code": -32600, "message": format!("no rollout found for thread id {id}")}))
+        }
+        Some("archived") => Some(json!({"code": -32600, "message": format!(
+            "session {id} is archived. Run `codex unarchive {id}` to unarchive it first."
+        )})),
+        Some(_) => None,
+    }
 }

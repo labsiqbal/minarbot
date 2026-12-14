@@ -367,3 +367,44 @@ fn a_skipped_side_step_is_a_note_in_the_turn() -> Result<(), Box<dyn Error>> {
     assert_eq!(titles, turn.activity.notices);
     Ok(())
 }
+
+#[test]
+fn folded_steps_keep_their_place_before_the_next_step_with_a_segment() -> Result<(), Box<dyn Error>>
+{
+    let segment = |id: &str, kind: &str, text: &str| Segment {
+        seq: 1,
+        id: id.into(),
+        kind: kind.into(),
+        text: text.into(),
+        state: Some("completed".into()),
+        finished: 0,
+        started: None,
+        finished_at: None,
+    };
+    let mut turn = base_turn();
+    turn.reply = Some("Done.".into());
+    // A long turn folded steps a and b into the text before c.
+    turn.activity.stream = vec![
+        segment("msg_1:text-0", "text", "Earlier lines."),
+        segment("tool-c", "tool", "Bash"),
+        segment("msg_9:text-0", "text", "Later line."),
+        segment("tool-d", "tool", "Bash"),
+        segment("final", "text", "Done."),
+    ];
+    turn.activity.harness = ["a", "b", "c", "d"]
+        .iter()
+        .map(|id| serde_json::json!({"id": id, "name": "Bash", "state": "completed"}))
+        .collect();
+    let blocks = build(&turn);
+    let groups: Vec<Vec<&str>> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            TimelineBlock::Work(group) => {
+                Some(group.steps.iter().map(|step| step.id.as_str()).collect())
+            }
+            TimelineBlock::Commentary(_) => None,
+        })
+        .collect();
+    assert_eq!(groups, vec![vec!["a", "b", "c"], vec!["d"]]);
+    Ok(())
+}

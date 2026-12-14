@@ -218,6 +218,24 @@ fn take_meta<'a>(
     (h, t)
 }
 
+/// The step of a recorded harness or tool call with no stream segment.
+fn meta_step(meta: &StepMeta<'_>, turn_status: &str) -> TimelineStep {
+    let state = if meta.failed {
+        Some("failed")
+    } else {
+        meta.state.or(Some("completed"))
+    };
+    TimelineStep {
+        id: meta.id.to_owned(),
+        title: meta.title.clone(),
+        summary: meta.summary.clone(),
+        state: Some(step_state(state, turn_status)),
+        started: meta.started.clone(),
+        finished: meta.finished.clone(),
+        failed: meta.failed,
+    }
+}
+
 fn first_turn_start(activity: &Activity) -> Option<String> {
     activity
         .started_at
@@ -362,6 +380,22 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
             if hidden(&segment.text) || step_id == "verification-reminder" {
                 continue;
             }
+            // A step without a segment of its own, such as one a long turn
+            // folded away, comes just before the next step that has one.
+            let earlier = harness_meta
+                .iter()
+                .position(|meta| meta.id == step_id)
+                .map(|at| {
+                    harness_meta[..at]
+                        .iter_mut()
+                        .filter(|meta| !meta.used)
+                        .map(|meta| {
+                            meta.used = true;
+                            meta_step(meta, &turn.status)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             let (h, t) = take_meta(&mut harness_meta, &mut tool_meta, step_id, &segment.text);
             let failed =
                 h.as_ref().is_some_and(|m| m.failed) || t.as_ref().is_some_and(|m| m.failed);
@@ -426,6 +460,9 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
                 });
             }
             if let Some(group) = current_work.as_mut() {
+                for earlier in earlier {
+                    push_step(group, earlier);
+                }
                 push_step(group, step);
             }
         } else if segment.kind == "text" {
@@ -461,20 +498,7 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
         .chain(tool_meta)
         .filter(|m| !m.used)
     {
-        let state = if meta.failed {
-            Some("failed")
-        } else {
-            meta.state.or(Some("completed"))
-        };
-        let step = TimelineStep {
-            id: meta.id.to_owned(),
-            title: meta.title,
-            summary: meta.summary,
-            state: Some(step_state(state, &turn.status)),
-            started: meta.started.clone(),
-            finished: meta.finished.clone(),
-            failed: meta.failed,
-        };
+        let step = meta_step(&meta, &turn.status);
         if let Some(group) = current_work.as_mut() {
             push_step(group, step);
         } else if let Some(TimelineBlock::Work(group)) = blocks.last_mut() {

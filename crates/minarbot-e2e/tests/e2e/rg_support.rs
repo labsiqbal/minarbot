@@ -203,11 +203,11 @@ impl McpClient {
             .await
     }
 
-    /// Call a tool that must succeed; returns `structuredContent`.
+    /// Call a tool that must succeed; returns its result object.
     pub async fn call(&self, name: &str, args: Value) -> Result<Value> {
         let result = self.call_tool(name, args).await?;
         ensure!(result["isError"] != true, "{name} failed: {result}");
-        Ok(result["structuredContent"].clone())
+        Ok(minarbot_testkit::protocol::tool_object(&result))
     }
 }
 

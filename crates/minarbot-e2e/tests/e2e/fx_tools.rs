@@ -1705,7 +1705,7 @@ async fn synthetic_scenarios_record_panel_without_duplicate_writes_inline_links_
         .json()
         .await?;
     ensure!(
-        native["result"]["structuredContent"]["id"] == target.as_str(),
+        minarbot_testkit::protocol::tool_object(&native["result"])["id"] == target.as_str(),
         "native panel call {native}"
     );
     app.post(

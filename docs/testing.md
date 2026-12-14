@@ -122,7 +122,7 @@ step keeps each of these true:
 | `cli` | `Script` runs `minarbot-server script ...` and checks that the JSON `exitCode` equals the process status. It has `run`, `run_input`, `run_chunks`, `wait` and `use_url`. |
 | `canonical` | `Canonical` sets up the canonical schema, accounts and Clerk RS256 tokens (test-only key) for hosted-mode requests. |
 | `bridge` | Closure-backed bridges for computer, canonical, PDF and Composio test options. |
-| `protocol`, `image` | `digest_command`, `canonical_json` and `sha256_hex`; PNG builder and dimensions. |
+| `protocol`, `image` | `digest_command`, `canonical_json`, `sha256_hex` and `tool_object` (the object a `tools/call` result carries; an engine session gets it once, as text); PNG builder and dimensions. |
 | `parked` | `ParkedModel`: an OpenAI-compatible model whose routing closure answers a request at once or parks it under a key until `finish(key, Answer)`. Use it when a step must stay open while the test changes state. |
 | `webhook`, `upload` | `hmac_sha256_hex` and `HeldPost` (last body byte held back); `chunked_post`. |
 | `backup` | `download`/`download_with` (`POST /api/backup`, then its single-use link), `restore_workspace`, `restore_with` and `restore_attempt` (`minarbot-server restore workspace`, the passphrase on standard input or `Passphrase::Without`), `restore_into_new_root`, and `workspace_snapshot` for a database-only backup from an earlier release. The server option `testDataKeyring` keeps keyring entries in the data folder's own keyring store, so Vault keys survive a restart and a restore without touching a system keyring. |
@@ -263,7 +263,8 @@ name) and, where listed, end to end by an e2e module.
 | N30 | `EXIT_DURING_APPROVAL`: a shell approval request (Codex `requestApproval`, Claude `PreToolUse` hook), then exit 0 after 500 ms. Proven end to end only. | `harness::lifecycle::engine_exit_during_approval...` |
 | N31 | `CHATTER`: Codex `thread/status/changed` or Claude `system` status every 50 ms, never finishing. Proven end to end only. | `harness::lifecycle::stuck_turns...` |
 | N32 | `HOLD_DETACHED`: logs two descendants, one in its own process group whose parent has exited and which ignores SIGTERM, then waits. Proven end to end only. | `harness::lifecycle::a_killed_server...` |
-| N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>". Proven end to end only. | `harness::lifecycle::codex_thread_lost...` |
+| N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>", and of a record holding `archived` with `-32600` "session <id> is archived". Proven end to end only. | `harness::lifecycle::codex_thread_lost...`, `codex_thread_archived...` |
+| N34 | `LONG_TASK <n>`: Codex sends `n` finished shell items, Claude `n` assistant messages of a text block and a `Bash` call with its result; then the default answer. Proven end to end only. | `harness::lifecycle::a_long_task...` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |
