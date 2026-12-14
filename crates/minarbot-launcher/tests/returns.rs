@@ -350,3 +350,39 @@ async fn newer_data_is_recognised_by_its_schema_version() -> Result<()> {
     assert!(terminate(running, Signal::SIGTERM).await?.success());
     Ok(())
 }
+
+/// The launcher goes back by itself at most once per update: when that return fails and
+/// the new server stops again inside the window, the launcher stops instead of trying
+/// again.
+#[tokio::test]
+async fn an_automatic_return_that_fails_is_not_tried_again() -> Result<()> {
+    let (f, _first, mut running) = install(60_000, "healthy+schema1").await?;
+    update(&f, "1.0.1", "healthy+schema2+mark+crash4000").await?;
+    // Without the snapshot, the previous release cannot get data it opens.
+    let commit = state(&f)?["lastCommit"]["id"]
+        .as_str()
+        .ok_or("missing commit")?
+        .to_owned();
+    fs::remove_dir_all(f.data.join(".updates").join(&commit))?;
+    let exit = tokio::time::timeout(WAIT, running.wait()).await??;
+    assert!(!exit.success());
+    let mut log = String::new();
+    if let Some(mut stderr) = running.stderr.take() {
+        tokio::io::AsyncReadExt::read_to_string(&mut stderr, &mut log).await?;
+    }
+    assert!(
+        log.trim_end()
+            .ends_with("[minarbot-launcher] Managed server exited."),
+        "{log}"
+    );
+    let saved = state(&f)?;
+    let back = &saved["lastReturn"];
+    assert_eq!(
+        (&back["status"], &back["automatic"]),
+        (&json!("failed"), &json!(true))
+    );
+    assert_eq!(saved["current"], saved["lastCommit"]["target"]);
+    // The new release ran twice: its update, then again after the return failed.
+    assert_eq!(marks(&f.data.join(DATABASE_NAME), "1.0.1")?, 2);
+    Ok(())
+}
