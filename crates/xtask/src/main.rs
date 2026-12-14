@@ -33,6 +33,9 @@ mod provenance;
 #[cfg(all(unix, test))]
 mod release_port;
 
+#[cfg(test)]
+mod request_limits;
+
 #[cfg(unix)]
 mod served;
 

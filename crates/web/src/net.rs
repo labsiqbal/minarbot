@@ -12,6 +12,10 @@ use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, AbortSignal, RequestInit, Response};
 
+mod routes;
+
+pub(crate) use routes::{BACKUP, DICTATION_SECONDS};
+
 /// How long a kind of request may stay silent, in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Limit {
@@ -19,20 +23,26 @@ pub(crate) struct Limit {
     pub start: u32,
     /// Between two parts of the answer once it has started.
     pub idle: u32,
+    /// Whether the limit follows how busy the server is, see `patience`.
+    /// Limits of slow work (`routes`) do not.
+    pub stretches: bool,
 }
 
-/// Reads, polls included: the server answers them from its database at once,
-/// so ten seconds without a start means it or the link is stuck.
+/// Reads, polls included, of routes the server answers from its database,
+/// so ten seconds without a start means it or the link is stuck. Routes
+/// that do slower work on purpose get their own limit from `routes`.
 pub(crate) const READ: Limit = Limit {
     start: 10_000,
     idle: 15_000,
+    stretches: true,
 };
 
-/// Changes, such as sending a message: the server stores them before it
+/// Changes, such as saving settings: the server stores them before it
 /// answers, which can wait behind other writes.
 pub(crate) const WRITE: Limit = Limit {
     start: 20_000,
     idle: 15_000,
+    stretches: true,
 };
 
 /// Sending `bytes` of a file. The browser does not report upload progress,
@@ -40,7 +50,17 @@ pub(crate) const WRITE: Limit = Limit {
 pub(crate) fn upload(bytes: f64) -> Limit {
     Limit {
         start: WRITE.start + (bytes / 16.0).min(f64::from(u32::MAX / 2)) as u32,
-        idle: WRITE.idle,
+        ..WRITE
+    }
+}
+
+/// Dictating a recording of `bytes`: sending it, then the time the server
+/// allows dictation (`routes::DICTATION_SECONDS`).
+pub(crate) fn dictation(bytes: f64) -> Limit {
+    Limit {
+        start: upload(bytes).start.saturating_add(DICTATION_SECONDS * 1000),
+        stretches: false,
+        ..WRITE
     }
 }
 
@@ -80,17 +100,21 @@ impl Answer {
 thread_local! {
     /// Changes on their way to the server: a reload now could lose one.
     static WRITES: Cell<u32> = const { Cell::new(0) };
-    /// How many times its limit each request may take, see `patience`.
+    /// How many times its limit each plain read or write may take, see
+    /// `patience`.
     static PATIENCE: Cell<u32> = const { Cell::new(1) };
 }
 
 /// The most a request's limit is stretched on a slow server.
 const MOST_PATIENCE: u32 = 4;
 
-/// The next stretch of every limit after a request ended. A request that ran
-/// out of time doubles it, so a server that is busy but working still
-/// answers the retry; an answer that started within the plain limit returns
-/// it to one, so a stuck link is noticed quickly again.
+/// The next stretch of the plain limits (`READ`, `WRITE`, `upload`) after
+/// such a request ended. One that ran out of time doubles it, so a server
+/// that is busy but working still answers the retry; an answer that started
+/// within the plain limit returns it to one, so a stuck link is noticed
+/// quickly again. Requests with a limit of their own (`routes`) neither
+/// stretch nor are stretched: one slow piece of work leaves the limits of
+/// every other request alone.
 fn patience(current: u32, late: bool, started_in_limit: bool) -> u32 {
     if late {
         current.saturating_mul(2).min(MOST_PATIENCE)
@@ -103,11 +127,34 @@ fn patience(current: u32, late: bool, started_in_limit: bool) -> u32 {
 
 impl Limit {
     fn stretched(self, by: u32) -> Self {
+        if !self.stretches {
+            return self;
+        }
         Self {
             start: self.start.saturating_mul(by),
             idle: self.idle.saturating_mul(by),
+            ..self
         }
     }
+
+    /// The longer of the caller's limit and the route's own, which never
+    /// stretches.
+    fn at_least(self, route: Option<Self>) -> Self {
+        match route {
+            Some(route) => Self {
+                start: self.start.max(route.start),
+                idle: self.idle.max(route.idle),
+                stretches: false,
+            },
+            None => self,
+        }
+    }
+}
+
+/// The route's own limit, for work the server does slowly on purpose.
+fn route_limit(request: &web_sys::Request) -> Option<Limit> {
+    let url = web_sys::Url::new(&request.url()).ok()?;
+    routes::of(&request.method(), &url.pathname(), &url.search())
 }
 
 /// Whether a change is on its way to the server.
@@ -137,13 +184,14 @@ impl Drop for Writing {
 struct Deadline {
     controller: AbortController,
     late: Rc<Cell<bool>>,
+    stretches: bool,
     timer: Cell<i32>,
     fire: Closure<dyn FnMut()>,
     outer: Option<(AbortSignal, Closure<dyn FnMut()>)>,
 }
 
 impl Deadline {
-    fn new(outer: Option<&AbortSignal>) -> Option<Self> {
+    fn new(outer: Option<&AbortSignal>, stretches: bool) -> Option<Self> {
         let controller = AbortController::new().ok()?;
         let late = Rc::new(Cell::new(false));
         let fire = {
@@ -166,6 +214,7 @@ impl Deadline {
         Some(Self {
             controller,
             late,
+            stretches,
             timer: Cell::new(0),
             fire,
             outer,
@@ -185,10 +234,12 @@ impl Deadline {
         self.timer.set(timer);
     }
 
-    /// Why the request ended, noting a late one in `PATIENCE`.
+    /// Why the request ended, noting a late plain one in `PATIENCE`.
     fn ended(&self) -> Lost {
         if self.late.get() {
-            PATIENCE.set(patience(PATIENCE.get(), true, false));
+            if self.stretches {
+                PATIENCE.set(patience(PATIENCE.get(), true, false));
+            }
             Lost::Late
         } else {
             Lost::Connection
@@ -206,8 +257,9 @@ impl Drop for Deadline {
     }
 }
 
-/// Sends `request` and reads its whole answer within `limit`. `outer`
-/// aborts it early, as leaving a screen does.
+/// Sends `request` and reads its whole answer within `limit`, or the
+/// route's own limit when that is longer (`routes`). `outer` aborts it
+/// early, as leaving a screen does.
 pub(crate) async fn send(
     request: impl Into<web_sys::Request>,
     limit: Limit,
@@ -215,9 +267,9 @@ pub(crate) async fn send(
 ) -> Result<Answer, Lost> {
     let request: web_sys::Request = request.into();
     let _writing = Writing::start(&request.method());
-    let base = limit;
-    let limit = limit.stretched(PATIENCE.get());
-    let deadline = Deadline::new(outer).ok_or(Lost::Connection)?;
+    let base = limit.at_least(route_limit(&request));
+    let limit = base.stretched(PATIENCE.get());
+    let deadline = Deadline::new(outer, base.stretches).ok_or(Lost::Connection)?;
     let init = RequestInit::new();
     init.set_signal(Some(&deadline.controller.signal()));
     let request = web_sys::Request::new_with_request_and_init(&request, &init)
@@ -229,8 +281,10 @@ pub(crate) async fn send(
         .ok()
         .and_then(|value| value.dyn_into::<Response>().ok())
         .ok_or_else(|| deadline.ended())?;
-    let started_in_limit = js_sys::Date::now() - began <= f64::from(base.start);
-    PATIENCE.set(patience(PATIENCE.get(), false, started_in_limit));
+    if base.stretches {
+        let started_in_limit = js_sys::Date::now() - began <= f64::from(base.start);
+        PATIENCE.set(patience(PATIENCE.get(), false, started_in_limit));
+    }
     let headers = response.headers();
     if let Ok(Some(build)) = headers.get("minarbot-client") {
         crate::session::server_build(&build);
@@ -281,8 +335,21 @@ mod tests {
             READ.stretched(current),
             Limit {
                 start: 40_000,
-                idle: 60_000
+                idle: 60_000,
+                stretches: true
             }
         );
+    }
+
+    #[test]
+    fn a_slow_route_keeps_its_own_limit_and_never_stretches() {
+        let route = Some(routes::GIT);
+        assert_eq!(READ.at_least(route), routes::GIT);
+        assert_eq!(routes::GIT.stretched(MOST_PATIENCE), routes::GIT);
+        assert_eq!(WRITE.at_least(None), WRITE);
+        let big = upload(16_000_000.0);
+        assert_eq!(big.at_least(Some(routes::SEND)).start, big.start);
+        assert!(!big.at_least(Some(routes::SEND)).stretches);
+        assert_eq!(dictation(0.0).start, WRITE.start + DICTATION_SECONDS * 1000);
     }
 }

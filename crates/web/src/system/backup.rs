@@ -4,17 +4,11 @@ use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
-/// The server copies the whole database before the backup starts to arrive.
-const BACKUP: crate::net::Limit = crate::net::Limit {
-    start: 120_000,
-    idle: crate::net::READ.idle,
-};
-
 async fn download(signal: &web_sys::AbortSignal) -> Result<(), String> {
     let request = Request::post("/api/backup")
         .json(&json!({"id": uuid()?, "confirmed": true}))
         .map_err(|_| "Backup request could not be created.")?;
-    let response = crate::net::send(request, BACKUP, Some(signal))
+    let response = crate::net::send(request, crate::net::BACKUP, Some(signal))
         .await
         .map_err(|lost| match lost {
             crate::net::Lost::Connection => "Connection lost. Try downloading the backup again.",

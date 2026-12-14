@@ -126,7 +126,7 @@ pub(super) async fn transcribe(
         .header("x-voice-version", version)
         .body(body)
         .map_err(|_| "Transcription could not be started.".to_owned())?;
-    let limit = crate::net::upload(bytes.len() as f64);
+    let limit = crate::net::dictation(bytes.len() as f64);
     let answer = crate::net::send(request, limit, Some(&abort.signal())).await;
     let value: Value = read(answer).map_err(|e| e.message)?;
     value["text"]
