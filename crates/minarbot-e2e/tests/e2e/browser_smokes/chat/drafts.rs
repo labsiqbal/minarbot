@@ -95,3 +95,95 @@ async fn drafts_survive_reload_and_return_only_to_their_installation() -> Result
         Ok(())
     }).await
 }
+
+/// Closing the tab or the app loses its session storage and its memory, not
+/// what the owner was writing: the draft, its attachment and a send whose
+/// outcome is unknown are all there in the next tab.
+#[tokio::test]
+async fn draft_attachment_and_uncertain_send_survive_closing_the_tab() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    model.respond(|request| Reply::text(format!("Echo: {}", request.last_user_text().trim())));
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    let turns = format!("/api/agents/{agent}/turns");
+    let bytes = minarbot_testkit::image::png(40, 30, [40, 120, 220, 255])?
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let label = "Message Smoke Agent";
+    // What closing a tab leaves: storage that outlives it, in a new document.
+    let close_and_reopen = async |page: &Browser| -> Result<()> {
+        page.evaluate("sessionStorage.clear()").await?;
+        page.goto(&app.url(&format!("/agents/{agent}"))).await
+    };
+    browser::smoke("drafts-outlive-the-tab", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.find("textbox", label).await?;
+        page.evaluate(&format!(
+            "(() => {{ const data = new DataTransfer(); \
+             data.items.add(new File([new Uint8Array([{bytes}])], 'kept.png', {{ type: 'image/png' }})); \
+             const box = document.getElementById('message'); box.focus(); \
+             box.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); \
+             return true; }})()"
+        ))
+        .await?;
+        page.find("button", "Remove kept.png").await?;
+        page.fill("textbox", label, "Written before closing").await?;
+        close_and_reopen(page).await?;
+        let composer = page.find("textbox", label).await?;
+        ensure!(
+            page.on(composer, "function() { return this.value; }").await? == "Written before closing",
+            "the draft was lost with the tab"
+        );
+        page.find("button", "Remove kept.png").await?;
+        page.on(composer, "function() { this.focus(); }").await?;
+
+        // The connection drops as the message leaves: whether it arrived is unknown.
+        page.pause_requests(&format!("*{turns}")).await?;
+        page.key("Enter").await?;
+        let send = until("the send", || async {
+            let mut found = None;
+            for request in page.paused() {
+                if found.is_none() && request["request"]["method"] == "POST" {
+                    found = Some(request);
+                } else {
+                    page.resume(&request).await?;
+                }
+            }
+            Ok(found)
+        })
+        .await?;
+        page.fail(&send).await?;
+        page.stop_pausing().await?;
+        page.wait_text("Send outcome is uncertain").await?;
+        page.take_problems();
+        close_and_reopen(page).await?;
+        page.wait_text("Send outcome is uncertain").await?;
+        page.click("button", "Retry send").await?;
+        page.wait_text("Echo: Written before closing").await?;
+        page.wait_no_text("Send outcome is uncertain").await?;
+        let composer = page.find("textbox", label).await?;
+        ensure!(
+            page.on(composer, "function() { return this.value; }").await? == "",
+            "the sent draft came back"
+        );
+        let rows = app.get_expect(&turns, 200).await?;
+        let sent = rows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["text"] == "Written before closing")
+            .count();
+        ensure!(sent == 1, "{sent} messages saved for one send");
+        Ok(())
+    })
+    .await
+}

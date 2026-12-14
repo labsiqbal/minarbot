@@ -37,6 +37,18 @@ impl Browser {
         Ok(())
     }
 
+    /// Ends a paused request as a connection reset would, before the server
+    /// sees it.
+    pub async fn fail(&self, request: &Value) -> Result<()> {
+        let id = request["requestId"].as_str().ok_or("paused request id")?;
+        self.call(
+            "Fetch.failRequest",
+            json!({"requestId": id, "errorReason": "ConnectionReset"}),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Requests paused since the last call: each has `requestId` and
     /// `request` (`url`, `method`).
     pub fn paused(&self) -> Vec<Value> {

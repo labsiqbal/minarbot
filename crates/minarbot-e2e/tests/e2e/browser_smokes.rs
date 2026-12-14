@@ -20,8 +20,10 @@ mod agent_permissions;
 mod chat;
 mod machines;
 mod minarbots;
+mod network;
 mod phone;
 mod settings;
+mod update;
 
 async fn continue_setup(page: &Browser) -> Result<()> {
     let button = page.find("button", "Continue").await?;
@@ -908,14 +910,6 @@ async fn full_screen(page: &Browser, element: Element, step: &str) -> Result<()>
     )
     .await?;
     Ok(())
-}
-
-/// The phone app's Back button: true when the web client handled it.
-async fn phone_back(page: &Browser) -> Result<bool> {
-    Ok(page
-        .evaluate("!window.dispatchEvent(new CustomEvent('minarbot:back', { cancelable: true }))")
-        .await?
-        == json!(true))
 }
 
 async fn capture_themes(page: &Browser, artifacts: &std::path::Path, name: &str) -> Result<()> {

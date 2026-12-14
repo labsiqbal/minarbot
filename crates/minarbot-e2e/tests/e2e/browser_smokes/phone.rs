@@ -101,3 +101,11 @@ async fn phone_layout_pages_sheets_and_back() -> Result<()> {
     })
     .await
 }
+
+/// The phone app's Back button: true when the web client handled it.
+pub(super) async fn phone_back(page: &Browser) -> Result<bool> {
+    Ok(page
+        .evaluate("!window.dispatchEvent(new CustomEvent('minarbot:back', { cancelable: true }))")
+        .await?
+        == json!(true))
+}
