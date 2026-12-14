@@ -80,6 +80,34 @@ impl Answer {
 thread_local! {
     /// Changes on their way to the server: a reload now could lose one.
     static WRITES: Cell<u32> = const { Cell::new(0) };
+    /// How many times its limit each request may take, see `patience`.
+    static PATIENCE: Cell<u32> = const { Cell::new(1) };
+}
+
+/// The most a request's limit is stretched on a slow server.
+const MOST_PATIENCE: u32 = 4;
+
+/// The next stretch of every limit after a request ended. A request that ran
+/// out of time doubles it, so a server that is busy but working still
+/// answers the retry; an answer that started within the plain limit returns
+/// it to one, so a stuck link is noticed quickly again.
+fn patience(current: u32, late: bool, started_in_limit: bool) -> u32 {
+    if late {
+        current.saturating_mul(2).min(MOST_PATIENCE)
+    } else if started_in_limit {
+        1
+    } else {
+        current
+    }
+}
+
+impl Limit {
+    fn stretched(self, by: u32) -> Self {
+        Self {
+            start: self.start.saturating_mul(by),
+            idle: self.idle.saturating_mul(by),
+        }
+    }
 }
 
 /// Whether a change is on its way to the server.
@@ -157,8 +185,10 @@ impl Deadline {
         self.timer.set(timer);
     }
 
-    fn lost(&self) -> Lost {
+    /// Why the request ended, noting a late one in `PATIENCE`.
+    fn ended(&self) -> Lost {
         if self.late.get() {
+            PATIENCE.set(patience(PATIENCE.get(), true, false));
             Lost::Late
         } else {
             Lost::Connection
@@ -185,17 +215,22 @@ pub(crate) async fn send(
 ) -> Result<Answer, Lost> {
     let request: web_sys::Request = request.into();
     let _writing = Writing::start(&request.method());
+    let base = limit;
+    let limit = limit.stretched(PATIENCE.get());
     let deadline = Deadline::new(outer).ok_or(Lost::Connection)?;
     let init = RequestInit::new();
     init.set_signal(Some(&deadline.controller.signal()));
     let request = web_sys::Request::new_with_request_and_init(&request, &init)
         .map_err(|_| Lost::Connection)?;
     deadline.arm(limit.start);
+    let began = js_sys::Date::now();
     let response = JsFuture::from(window().fetch_with_request(&request))
         .await
         .ok()
         .and_then(|value| value.dyn_into::<Response>().ok())
-        .ok_or_else(|| deadline.lost())?;
+        .ok_or_else(|| deadline.ended())?;
+    let started_in_limit = js_sys::Date::now() - began <= f64::from(base.start);
+    PATIENCE.set(patience(PATIENCE.get(), false, started_in_limit));
     let headers = response.headers();
     if let Ok(Some(build)) = headers.get("minarbot-client") {
         crate::session::server_build(&build);
@@ -210,7 +245,7 @@ pub(crate) async fn send(
             deadline.arm(limit.idle);
             let part = JsFuture::from(reader.read())
                 .await
-                .map_err(|_| deadline.lost())?;
+                .map_err(|_| deadline.ended())?;
             if js_sys::Reflect::get(&part, &JsValue::from_str("done"))
                 .ok()
                 .and_then(|done| done.as_bool())
@@ -227,4 +262,27 @@ pub(crate) async fn send(
         status: response.status(),
         body,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_request_stretches_the_next_limits_until_answers_come_quickly() {
+        let mut current = 1;
+        for expected in [2, 4, 4] {
+            current = patience(current, true, false);
+            assert_eq!(current, expected);
+        }
+        assert_eq!(patience(current, false, false), 4);
+        assert_eq!(patience(current, false, true), 1);
+        assert_eq!(
+            READ.stretched(current),
+            Limit {
+                start: 40_000,
+                idle: 60_000
+            }
+        );
+    }
 }
