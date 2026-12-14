@@ -12,7 +12,6 @@ const MAX_TURN_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 pub struct Options {
     pub default_model: Option<String>,
     pub timeout: Option<u64>,
-    #[serde(skip)]
     pub turn_idle_timeout_ms: Option<u64>,
     #[serde(skip)]
     pub turn_max_ms: Option<u64>,
@@ -151,6 +150,12 @@ impl Options {
             .is_some_and(|value| !integer(value, 1, 32))
         {
             return Err("Concurrency must be an integer from 1 to 32".into());
+        }
+        if self
+            .turn_idle_timeout_ms
+            .is_some_and(|value| !(MIN_TURN_TIMEOUT_MS..=MAX_TURN_TIMEOUT_MS).contains(&value))
+        {
+            return Err("Turn idle timeout must be a valid timeout in milliseconds".into());
         }
         Ok(())
     }

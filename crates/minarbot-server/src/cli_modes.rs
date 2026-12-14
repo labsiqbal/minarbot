@@ -16,6 +16,9 @@ fn worker_threads_from(override_value: Option<&str>) -> usize {
 pub(crate) fn try_sync_subcommand() -> Option<db::Result<()>> {
     match std::env::args().nth(1).as_deref()? {
         cmd if cmd == mcp::guide_infra::ASKPASS_COMMAND => Some(mcp::guide_infra::askpass()),
+        crate::process_guard::ARGUMENT => {
+            crate::process_guard::run(&std::env::args_os().skip(2).collect::<Vec<_>>())
+        }
         "codegraph" => Some(mcp::codegraph::codegraph_command(
             &std::env::args().skip(2).collect::<Vec<_>>(),
         )),

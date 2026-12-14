@@ -6,7 +6,7 @@ const UNCERTAIN:&str="Connected app result is uncertain. Check the target app be
 fn num(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
-fn hash(value: &Value) -> String {
+pub(super) fn hash(value: &Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
 pub fn tool_name(slug: &str) -> String {
@@ -75,7 +75,7 @@ async fn environment_key(state: &AppState) -> Result<String> {
     }
     Ok(key)
 }
-async fn current(state: &AppState) -> Result<(String, Value)> {
+pub(super) async fn current(state: &AppState) -> Result<(String, Value)> {
     let row = one(
         &lock(state)?.connection,
         "SELECT revision,ciphertext FROM composio_settings WHERE id=1",
@@ -256,7 +256,7 @@ fn ready(key: &str) -> Result<()> {
     }
     Ok(())
 }
-fn page(v: &Value, limit: usize) -> Result<&Vec<Value>> {
+pub(super) fn page(v: &Value, limit: usize) -> Result<&Vec<Value>> {
     v["items"]
         .as_array()
         .filter(|rows| {
@@ -355,7 +355,7 @@ fn member(db: &Connection, project: &str, agent: &str) -> Result<()> {
     if !project.is_empty()&&!exists(db,"SELECT 1 FROM local_project_members m JOIN local_projects p ON p.id=m.project WHERE m.project=? AND m.agent=? AND p.deleted=0",[project,agent])?{return Err(error(403,"Agent is not an active project member."));}
     Ok(())
 }
-fn grants(db: &Connection, agent: &str, project: &str) -> Result<Value> {
+pub(super) fn grants(db: &Connection, agent: &str, project: &str) -> Result<Value> {
     member(db, project, agent)?;
     if !uuid(agent) || !exists(db, "SELECT 1 FROM agents WHERE id=?", [agent])? {
         return Err(error(404, "Agent not found."));
@@ -864,7 +864,7 @@ pub async fn route(
         _ => Err(error(404, "Route not found.")),
     }
 }
-fn turn_project(db: &Connection, turn: &str) -> Result<String> {
+pub(super) fn turn_project(db: &Connection, turn: &str) -> Result<String> {
     Ok(one(db,"SELECT coalesce(p.project,c.project,'') AS project FROM turns t LEFT JOIN local_project_threads p ON p.thread=t.thread LEFT JOIN channels c ON c.id=t.channel WHERE t.id=?",[turn])?.map(|r|string(&r,"project").to_owned()).unwrap_or_default())
 }
 fn scope_allowed(db: &Connection, tool: &Value, agent: &str, turn: &str) -> Result<bool> {
@@ -885,123 +885,6 @@ fn scope_allowed(db: &Connection, tool: &Value, agent: &str, turn: &str) -> Resu
         }
     }
     Ok(true)
-}
-pub async fn tools(state: &AppState, turn: &Value) -> Result<Vec<Value>> {
-    let agent = string(turn, "agent");
-    let project = turn_project(&lock(state)?.connection, string(turn, "id"))?;
-    let mut result = scoped_tools(state, agent, &project).await?;
-    let include = !project.is_empty()
-        && exists(
-            &lock(state)?.connection,
-            "SELECT 1 FROM local_projects WHERE id=? AND allow_installation_apps=1",
-            [&project],
-        )?;
-    if include {
-        for mut tool in scoped_tools(state, agent, "").await? {
-            if result.len() < 32 && !result.iter().any(|t| t["slug"] == tool["slug"]) {
-                tool["fingerprint"] = json!(hash(
-                    &json!({"fingerprint":tool["fingerprint"],"project":project})
-                ));
-                tool["project"] = json!(project);
-                tool["sourceProject"] = json!("");
-                result.push(tool);
-            }
-        }
-    }
-    if json!(result).to_string().len() > 256 * 1024 {
-        return Err(error(502, "Connected apps tool catalog exceeds 256 KB."));
-    }
-    Ok(result)
-}
-async fn scoped_tools(state: &AppState, agent: &str, project: &str) -> Result<Vec<Value>> {
-    let (key, _) = current(state).await?;
-    if key.is_empty() {
-        return Ok(vec![]);
-    }
-    let enabled = grants(&lock(state)?.connection, agent, project)?;
-    let enabled: Vec<Value> = enabled
-        .as_array()
-        .ok_or_else(Failure::storage)?
-        .iter()
-        .filter(|r| r["enabled"] == true)
-        .cloned()
-        .collect();
-    if enabled.is_empty() {
-        return Ok(vec![]);
-    }
-    let user = identity(&lock(state)?.connection, project)?;
-    let accounts = connections(state, project).await?;
-    let mut result = vec![];
-    for grant in enabled {
-        let toolkit = string(&grant, "toolkit");
-        let mut active: Vec<_> = accounts
-            .iter()
-            .filter(|r| r["toolkit"] == toolkit && r["status"] == "ACTIVE")
-            .collect();
-        active.sort_by_key(|r| string(r, "id"));
-        let Some(account) = active.first() else {
-            continue;
-        };
-        let response = request(
-            state,
-            &format!(
-                "/tools?toolkit_slug={}&limit=32&toolkit_versions=latest",
-                encode(toolkit)
-            ),
-            reqwest::Method::GET,
-            None,
-        )
-        .await?;
-        for row in page(&response, 32)? {
-            if row["toolkit"]["slug"] != toolkit || row["is_deprecated"] == true {
-                continue;
-            }
-            let slug = string(row, "slug");
-            let version = string(row, "version");
-            if slug.is_empty()
-                || slug.len() > 160
-                || !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                || version.is_empty()
-                || version.len() > 100
-                || version == "latest"
-                || !version
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-                || !row["input_parameters"].is_object()
-                || row["input_parameters"]["type"] != "object"
-                || row["input_parameters"].to_string().len() > 64000
-            {
-                return Err(error(502, "Invalid Composio tool metadata."));
-            }
-            let tags = row["tags"].as_array().cloned().unwrap_or_default();
-            let read = tags.contains(&json!("readOnlyHint"))
-                && !tags.iter().any(|t| {
-                    ["createHint", "updateHint", "destructiveHint"]
-                        .iter()
-                        .any(|s| t == s)
-                });
-            let mut tool = json!({"slug":slug,"name":row.get("name").unwrap_or(&row["slug"]),"toolkit":toolkit,"version":version,"parameters":row["input_parameters"],"description":string(row,"description").chars().take(2000).collect::<String>(),"account":account["id"],"readOnly":read,"installation":user});
-            if !project.is_empty() {
-                tool["project"] = json!(project);
-                tool["sourceProject"] = json!(project);
-            }
-            tool["fingerprint"] = json!(hash(&tool));
-            if result.iter().any(|t: &Value| t["slug"] == slug) {
-                return Err(error(502, "Duplicate Composio tool."));
-            }
-            result.push(tool);
-            if json!(result).to_string().len() > 256 * 1024 {
-                return Err(error(502, "Connected apps tool catalog exceeds 256 KB."));
-            }
-            if result.len() == 32 {
-                return Ok(result);
-            }
-        }
-    }
-    Ok(result)
-}
-pub fn specs(tools: &[Value]) -> Vec<Value> {
-    tools.iter().map(|t|json!({"type":"function","function":{"name":tool_name(string(t,"slug")),"description":format!("{}: {} Connected app action.",string(t,"toolkit"),if string(t,"description").is_empty(){string(t,"name")}else{string(t,"description")}),"parameters":t["parameters"]}})).collect()
 }
 fn validate(schema: &Value, value: &Value) -> bool {
     if let Some(options) = schema["enum"].as_array() {

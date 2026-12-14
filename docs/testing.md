@@ -219,6 +219,10 @@ name) and, where listed, end to end by an e2e module.
 | N27 | Codex `LARGE_ITEM`: an `imageGeneration` item with a 3.2 MB base64 `result`, then the default turn; a later `thread/resume` without `excludeTurns: true` returns that item in `thread.turns`. | `large_codex_image...` |
 | N28 | Codex `turn/steer` naming `fake-turn` while a turn runs answers `{turnId}` and logs `{steer, taken: true}`; after `turn/completed`, or in a `STEER_LATE` turn, it answers `-32600` "no active turn to steer". Proven end to end only. | `harness::steer::*::codex` |
 | N29 | Claude `user` input with a `uuid` while a reply runs: `command_lifecycle` `started` for it and a logged steer. Otherwise, or in a `STEER_LATE` turn, it starts the next reply once the current one sent its `result`. Proven end to end only. | `harness::steer::*::claude` |
+| N30 | `EXIT_DURING_APPROVAL`: a shell approval request (Codex `requestApproval`, Claude `PreToolUse` hook), then exit 0 after 500 ms. Proven end to end only. | `harness::lifecycle::engine_exit_during_approval...` |
+| N31 | `CHATTER`: Codex `thread/status/changed` or Claude `system` status every 50 ms, never finishing. Proven end to end only. | `harness::lifecycle::stuck_turns...` |
+| N32 | `HOLD_DETACHED`: logs two descendants, one in its own process group whose parent has exited and which ignores SIGTERM, then waits. Proven end to end only. | `harness::lifecycle::a_killed_server...` |
+| N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>". Proven end to end only. | `harness::lifecycle::codex_thread_lost...` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |

@@ -399,6 +399,17 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
                 continue;
             }
         }
+        // The last free place goes only to an agent with nothing running, so
+        // one agent's turns, stuck or not, never hold every place.
+        if capacity - reserved.len() == 1
+            && exists(
+                db,
+                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?)))",
+                params![agent, unavailable],
+            )?
+        {
+            continue;
+        }
         reserved.push(id.to_owned());
         selected.push(id.to_owned());
     }

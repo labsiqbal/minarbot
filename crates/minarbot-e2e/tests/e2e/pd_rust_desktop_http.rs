@@ -234,6 +234,16 @@ async fn harness_stdio_mcp_bridge_delivers_computer_images_input_scoped_access_a
     )
     .await?;
     app.wait_status(&turns, &turn, "running").await?;
+    let workspaces = app
+        .database()
+        .parent()
+        .ok_or("data dir")?
+        .join("agent-workspaces");
+    // The resumed run starts its engine before the next pause.
+    until("the resumed harness run", || async {
+        Ok((fakes::descendants(workspaces.join(&agent))?.len() == 2).then_some(()))
+    })
+    .await?;
     let resumed = bridge(&app, &mint_session(&app, &agent, &turn, &["computer:run"])?)?;
     let _ = resumed
         .call(
@@ -253,17 +263,7 @@ async fn harness_stdio_mcp_bridge_delivers_computer_images_input_scoped_access_a
         requested["computerWait"]
     );
     // Each pause stopped the harness run, descendants included.
-    let workspace = app
-        .database()
-        .parent()
-        .ok_or("data dir")?
-        .join("agent-workspaces")
-        .join(&agent);
-    let descendants: Vec<u64> = fakes::native_log(&workspace)?
-        .iter()
-        .filter(|row| row["type"] == "descendant")
-        .filter_map(|row| row["pid"].as_u64())
-        .collect();
+    let descendants = fakes::descendants(workspaces.join(&agent))?;
     ensure!(descendants.len() == 2, "descendants: {descendants:?}");
     for pid in descendants {
         until(

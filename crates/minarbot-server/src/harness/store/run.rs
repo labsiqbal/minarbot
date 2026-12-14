@@ -297,11 +297,16 @@ pub async fn run_with_override(
         tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Agent engine timed out. Check workspace changes before retrying; this turn was not replayed."))?
     } else {
         let active = config::ActiveClock::new(state, turn_id)?;
-        tokio::select! {
+        let result = tokio::select! {
             biased;
             failure = active.clock.expired() => return Err(failure),
             result = operation(Some(active.clock.clone())) => result,
+            never = super::stall::watch(state, turn_id, &active.clock) => match never {},
+        };
+        if result.is_ok() {
+            super::stall::settle(state, turn_id);
         }
+        result
     };
     let result = metered(state, turn_id, meter.as_ref(), result)?;
     drop(meter);

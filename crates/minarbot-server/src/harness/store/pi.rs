@@ -217,20 +217,21 @@ pub(super) async fn event(
         let allow = if value["method"] == "confirm" && value["title"] == "Minarbot tool approval" {
             let args: Value =
                 serde_json::from_str(string(value, "message")).map_err(|_| process::stopped())?;
-            approve(
-                state,
-                string(turn, "id"),
-                match string(&args, "toolName") {
-                    "bash" | "powershell" => "command",
-                    "read" | "write" | "edit" | "grep" | "find" | "ls" => "file",
-                    _ => "tool",
-                },
-                args["input"]["command"].as_str(),
-                "Pi: tool approval",
-                &args,
-                token,
-            )
-            .await?
+            process
+                .unless_gone(approve(
+                    state,
+                    string(turn, "id"),
+                    match string(&args, "toolName") {
+                        "bash" | "powershell" => "command",
+                        "read" | "write" | "edit" | "grep" | "find" | "ls" => "file",
+                        _ => "tool",
+                    },
+                    args["input"]["command"].as_str(),
+                    "Pi: tool approval",
+                    &args,
+                    token,
+                ))
+                .await??
         } else {
             false
         };
