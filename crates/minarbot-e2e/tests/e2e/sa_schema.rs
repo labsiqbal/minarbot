@@ -270,15 +270,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     if mode == Mode::Local {
         // Last, as a start makes them: triggers on the tables above.
         db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
+        // Every table a trigger is on exists once a server has started: a
+        // table made later would go without its triggers until the next start.
         for (_, sql) in turn_changes::turn_change_objects() {
-            let on = turn_changes::trigger_table(&sql);
-            if let Some(table) = on {
-                if db.scalar::<i64>("SELECT count(*) FROM sqlite_schema WHERE name=?", [table])?
-                    == 0
-                {
-                    continue;
-                }
-            }
             db.execute_batch(&sql)?;
         }
     }
