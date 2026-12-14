@@ -38,25 +38,31 @@ async fn machines_pair_with_a_machine_that_requires_browser_sign_in() -> Result<
         );
     }
 
-    // A browser B does not admit is shown the pairing page, and keeps none of
-    // the owner's saved data.
-    let page = b
-        .client()?
-        .get(format!("{}/", b.origin()))
-        .header("Origin", b.origin())
-        .send()
-        .await?;
-    ensure!(
-        page.status().as_u16() == 401
-            && page
-                .headers()
-                .get("clear-site-data")
-                .and_then(|v| v.to_str().ok())
-                == Some("\"storage\""),
-        "pairing page: {} {:?}",
-        page.status(),
-        page.headers()
-    );
+    // A browser whose device cookie B no longer admits is shown the pairing
+    // page and keeps none of the owner's saved data. One that sent no cookie,
+    // as a paired browser does when a link on another site opens Minarbot,
+    // keeps its data.
+    for (cookie, cleared) in [(Some("a".repeat(43)), true), (None, false)] {
+        let mut request = b
+            .client()?
+            .get(format!("{}/", b.origin()))
+            .header("Origin", b.origin());
+        if let Some(token) = &cookie {
+            request = request.header("Cookie", format!("__Host-minarbot-device={token}"));
+        }
+        let page = request.send().await?;
+        let clears = page
+            .headers()
+            .get("clear-site-data")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        ensure!(
+            page.status().as_u16() == 401 && clears.as_deref() == cleared.then_some("\"storage\""),
+            "pairing page with cookie {}: {} {clears:?}",
+            cookie.is_some(),
+            page.status()
+        );
+    }
 
     // Another machine reaches B's machine routes, which check it themselves.
     peer_call(&b, "/api/environment", None, None, 200).await?;

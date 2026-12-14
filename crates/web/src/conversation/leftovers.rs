@@ -3,8 +3,9 @@
 //! confirming removes them; a conversation deleted with a draft in it, here
 //! or on another device, would keep it forever. So each is noted with the
 //! time it was last saved, and a page load removes what nobody saved for
-//! `KEPT_DAYS`. Signing a device out clears the whole site's storage (the
-//! server's pairing page sends `Clear-Site-Data`).
+//! `KEPT_DAYS`. A device whose pairing ended loses the whole site's storage:
+//! the server's pairing page sends `Clear-Site-Data` to a browser whose
+//! device cookie it no longer admits.
 
 use std::collections::{BTreeMap, HashSet};
 
