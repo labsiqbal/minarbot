@@ -161,7 +161,6 @@ impl Chat {
             query: RwSignal::new(String::new()),
             finding: RwSignal::new(false),
             history: RwSignal::new(Vec::new()),
-            searched: RwSignal::new(false),
             move_focus: RwSignal::new(!focus.is_empty()),
             tab: RwSignal::new(tab),
             details: RwSignal::new(result.is_some() || restore_details()),
@@ -458,7 +457,6 @@ impl Chat {
     pub(super) fn focus_turn(self, id: &str) {
         if protocol::id(id) {
             self.finding.set(false);
-            self.searched.set(false);
             self.query.set(String::new());
             self.history.set(Vec::new());
             self.move_focus.set(true);

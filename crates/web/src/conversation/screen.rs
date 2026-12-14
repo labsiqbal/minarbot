@@ -316,7 +316,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                             <button type="button" class="link-btn" on:click=move |_| to_latest()>"Back to latest messages"</button>
                         </div>
                         <div class="history-navigation" aria-label="History navigation" node_ref=navigation tabindex="-1"
-                            hidden=move || !chat.focus.with(String::is_empty) || chat.finding.get() || chat.searched.get() || chat.before().is_none() && rows.with(|rows| rows.iter().filter(|turn| turn.history_page != Some(0)).count() < 100)>
+                            hidden=move || !chat.focus.with(String::is_empty) || chat.finding.get() || chat.before().is_none() && rows.with(|rows| rows.iter().filter(|turn| turn.history_page != Some(0)).count() < 100)>
                             <button type="button" class="link-btn" hidden=move || rows.with(|rows| rows.iter().filter(|turn| turn.history_page != Some(0)).count() < 100)
                                 on:click=move |_| {
                                     if let Some(seq) = rows.with_untracked(|rows| rows.iter().find(|turn| turn.history_page != Some(0)).map(|turn| turn.seq)) {
@@ -371,8 +371,9 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                                 let row = RwSignal::new(rows.with_untracked(|rows| rows.iter().find(|row| row.id == id).cloned()).unwrap_or_else(|| unreachable!()));
                                 let key = id.clone();
                                 Effect::new(move |_| {
-                                    if let Some(next) = rows.with(|rows| rows.iter().find(|row| row.id == key).cloned()) {
-                                        if row.with_untracked(|previous| *previous != next) { row.set(next); }
+                                    // Clones only a turn that changed.
+                                    if let Some(next) = rows.with(|rows| rows.iter().find(|row| row.id == key).filter(|next| row.with_untracked(|previous| previous != *next)).cloned()) {
+                                        row.set(next);
                                     }
                                 });
                                 let latest_id = id.clone();
