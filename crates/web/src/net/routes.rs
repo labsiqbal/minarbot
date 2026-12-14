@@ -93,8 +93,9 @@ pub(crate) const SEND: Limit = named(40);
 /// (`computer/hub.rs`).
 pub(crate) const HUB_LINK: Limit = named(50);
 
-/// A backup: the server copies the whole database before the file starts to
-/// arrive, with no bound of its own.
+/// A backup and its size: the server copies the whole database before it
+/// answers with the download link, and walks every agent folder to say how
+/// big the backup will be. Neither has a bound of its own.
 pub(crate) const BACKUP: Limit = named(120);
 
 /// The limit for `method` on `path` with `query`, when the server takes long
@@ -143,7 +144,7 @@ pub(crate) fn of(method: &str, path: &str, query: &str) -> Option<Limit> {
             | ["api", "agents" | "threads" | "channels", _, "turns", _, "edit"],
         ) => SEND,
         (true, ["api", "hub-link", ..]) => HUB_LINK,
-        (true, ["api", "backup"]) => BACKUP,
+        (_, ["api", "backup"]) => BACKUP,
         _ => return None,
     })
 }
@@ -212,6 +213,8 @@ mod tests {
                 Some(GIT),
             ),
             ("POST", "/api/backup", "", Some(BACKUP)),
+            ("GET", "/api/backup", "", Some(BACKUP)),
+            ("POST", "/api/backup/dismiss", "", None),
         ];
         for (method, path, query, expected) in cases {
             if of(method, path, query) != expected {

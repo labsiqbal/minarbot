@@ -143,6 +143,25 @@ fn unavailable() -> Failure {
     error(503, "Unlock the system keyring to use Vault.")
 }
 
+/// Vault has entries but its key is in neither the system keyring nor the data
+/// folder's keyring store.
+fn key_missing() -> Failure {
+    Failure::new(
+        409,
+        "key_missing",
+        "Vault entries cannot be read: the Vault key is missing from this computer's keyring. Restore it from a backup with its passphrase, or clear Vault in Settings > Backup & restore and save the entries again.",
+    )
+}
+
+fn stored_key(state: &AppState, name: &str) -> Result<Vec<u8>> {
+    let store = &state.config.remaining_data;
+    match store.read(name, false) {
+        Ok(None) => Err(key_missing()),
+        Ok(Some(_)) => store.key(name, false).map_err(|_| unavailable()),
+        Err(_) => Err(unavailable()),
+    }
+}
+
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::getrandom(&mut bytes).map_err(|_| Failure::storage())?;
@@ -200,7 +219,7 @@ pub(crate) fn load_key(state: &AppState, create: bool) -> Result<LessSafeKey> {
     {
         return Err(Failure::storage());
     }
-    let bytes = store.key(&name, false).map_err(|_| unavailable())?;
+    let bytes = stored_key(state, &name)?;
     Ok(LessSafeKey::new(
         UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| unavailable())?,
     ))
@@ -247,7 +266,7 @@ pub(super) fn key(state: &AppState, db: &Connection, create: bool) -> Result<Les
     {
         return Err(Failure::storage());
     }
-    let bytes = store.key(&name, false).map_err(|_| unavailable())?;
+    let bytes = stored_key(state, &name)?;
     Ok(LessSafeKey::new(
         UnboundKey::new(&AES_256_GCM, &bytes).map_err(|_| unavailable())?,
     ))

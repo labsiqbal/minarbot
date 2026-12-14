@@ -97,7 +97,8 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             };
-            let stopped = runner::stop_workers(state, swarm_id, name, reason.as_deref())?;
+            let reason = reason.as_deref().unwrap_or("Stopped by the owner.");
+            let stopped = runner::stop_workers(state, swarm_id, name, Some(reason))?;
             Ok(json_response(
                 200,
                 json!({

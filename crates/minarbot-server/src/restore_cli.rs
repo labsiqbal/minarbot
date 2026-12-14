@@ -147,6 +147,7 @@ enum Operation<'a> {
     Copy {
         source: &'a str,
         canonical: bool,
+        passphrase: bool,
     },
     Bootstrap,
     Reconcile(&'a str),
@@ -166,6 +167,7 @@ fn arguments(args: &[String]) -> Option<(&str, Operation<'_>)> {
             Operation::Copy {
                 source,
                 canonical: true,
+                passphrase: false,
             },
         )),
         ["workspace", source, "--db", db] => Some((
@@ -173,6 +175,15 @@ fn arguments(args: &[String]) -> Option<(&str, Operation<'_>)> {
             Operation::Copy {
                 source,
                 canonical: false,
+                passphrase: true,
+            },
+        )),
+        ["workspace", source, "--db", db, "--without-passphrase"] => Some((
+            db,
+            Operation::Copy {
+                source,
+                canonical: false,
+                passphrase: false,
             },
         )),
         ["bootstrap", "--db", db] => Some((db, Operation::Bootstrap)),
@@ -213,12 +224,31 @@ fn arguments(args: &[String]) -> Option<(&str, Operation<'_>)> {
 }
 
 async fn execute(database: &Path, operation: Operation<'_>) -> db::Result<Value> {
-    if let Operation::Copy { source, canonical } = operation {
-        return match workspace(Path::new(source), database, canonical)? {
+    if let Operation::Copy {
+        source,
+        canonical,
+        passphrase,
+    } = operation
+    {
+        let source = Path::new(source);
+        if !canonical && crate::backup::restore::is_archive(source)? {
+            let passphrase = passphrase
+                .then(crate::backup::passphrase::read)
+                .transpose()?;
+            return crate::backup::restore::archive(source, database, passphrase);
+        }
+        return match workspace(source, database, canonical)? {
             Some(proof) => Ok(
                 json!({"state":"read_only_recovery","bootstrapFile":save(database,"restore-bootstrap",&proof)?,"expiresAt":proof["expiresAt"]}),
             ),
-            None => Ok(json!({"state":"restored"})),
+            None => {
+                let restored = rusqlite::Connection::open_with_flags(
+                    database,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )?;
+                let reenter = crate::backup::clear::reentry(&restored)?;
+                Ok(json!({"state":"restored","keys":"left out","reenter":reenter}))
+            }
         };
     }
     let db = db::open_recovery(database, matches!(operation, Operation::Fence { .. })).map_err(
@@ -355,7 +385,7 @@ fn written(base: &Path, tag: &str, value: &Value) -> Result<PathBuf, Failure> {
 
 pub async fn run(args: &[String]) -> Value {
     let Some((database, operation)) = arguments(args) else {
-        return json!({"exitCode":2,"error":"Use restore workspace BACKUP --db NEW_DATABASE, restore --read-only BACKUP --db NEW_DATABASE, restore bootstrap --db DATABASE, restore reconcile --db DATABASE --bootstrap FILE, restore fence-request --db DATABASE --session FILE, or restore verify-fence/activation-plan/activate --db DATABASE --session FILE --evidence FILE [--plan FILE]."});
+        return json!({"exitCode":2,"error":"Use restore workspace BACKUP --db NEW_DATABASE [--without-passphrase], restore --read-only BACKUP --db NEW_DATABASE, restore bootstrap --db DATABASE, restore reconcile --db DATABASE --bootstrap FILE, restore fence-request --db DATABASE --session FILE, or restore verify-fence/activation-plan/activate --db DATABASE --session FILE --evidence FILE [--plan FILE]."});
     };
     let result = async {
         let database = absolute(Path::new(database))?;

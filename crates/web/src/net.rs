@@ -14,7 +14,7 @@ use web_sys::{AbortController, AbortSignal, RequestInit, Response};
 
 mod routes;
 
-pub(crate) use routes::{BACKUP, DICTATION_SECONDS};
+pub(crate) use routes::DICTATION_SECONDS;
 
 /// How long a kind of request may stay silent, in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq)]

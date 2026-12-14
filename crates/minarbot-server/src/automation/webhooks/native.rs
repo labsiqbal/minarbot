@@ -47,7 +47,8 @@ pub(super) fn configure(
     let fs = filters(&v["filters"])?;
     let fingerprint = secret
         .map(|secret| {
-            let key = crate::mcp::client::key(state, true, KEY).map_err(|_| secret_error())?;
+            let key = crate::mcp::client::key(state, true, KEY)
+                .map_err(|f| crate::backup::keys::keep_missing(f, secret_error))?;
             let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &key), secret.as_bytes());
             Ok::<_, Failure>(hex(tag.as_ref()))
         })
@@ -68,7 +69,7 @@ pub(super) fn configure(
                     &format!("{source}/{id}/{route}"),
                     KEY,
                 )
-                .map_err(|_| secret_error())?,
+                .map_err(|f| crate::backup::keys::keep_missing(f, secret_error))?,
             )
         } else {
             if rev == 0 {

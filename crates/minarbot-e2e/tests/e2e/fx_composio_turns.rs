@@ -161,7 +161,7 @@ async fn connected_app_failures_leave_the_turn_running_without_them() -> Result<
     ensure!(
         notes(&done)
             .iter()
-            .any(|note| note.contains("Stored Composio key is unavailable")),
+            .any(|note| note.contains("the key file state.sqlite.composio-key is missing")),
         "notes: {:?}",
         notes(&done)
     );

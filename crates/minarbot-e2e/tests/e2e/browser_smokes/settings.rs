@@ -1,6 +1,8 @@
 //! Settings opens as one floating dialog and keeps its navigation mounted.
 use super::*;
 
+mod backup;
+
 pub(super) async fn check_sections(page: &Browser) -> Result<()> {
     let nav = page.find("navigation", "Settings").await?;
     let floating = page

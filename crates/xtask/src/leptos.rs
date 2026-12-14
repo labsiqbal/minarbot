@@ -27,7 +27,7 @@ const NAMESPACE: &str = "/_leptos/";
 // The workspace app and hosted Hub each get one document, CSS and Wasm.
 // The number is the primary module's gzip budget: see `budget` for the rules.
 const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
-    ("app", &["--features", "workspace"], 462_000),
+    ("app", &["--features", "workspace"], 464_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
 

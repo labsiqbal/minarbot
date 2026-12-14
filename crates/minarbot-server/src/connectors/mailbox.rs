@@ -85,11 +85,13 @@ pub fn register(db: &Connection, agent: &str, name: &str) -> Result<()> {
 }
 
 fn key(state: &AppState, create: bool) -> Result<[u8; 32]> {
-    crate::mcp::client::key(state, create, KEY_SUFFIX).map_err(|_| {
-        error(
-            503,
-            "Agent email encryption key is unavailable on this install.",
-        )
+    crate::mcp::client::key(state, create, KEY_SUFFIX).map_err(|failure| {
+        crate::backup::keys::keep_missing(failure, || {
+            error(
+                503,
+                "Agent email encryption key is unavailable on this install.",
+            )
+        })
     })
 }
 

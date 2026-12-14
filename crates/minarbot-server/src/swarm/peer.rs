@@ -407,8 +407,8 @@ pub(crate) fn insert_spawned_workers(
                     id,swarm_id,name,role,brief,provider_instance,runtime,model,effort,
                     model_options,isolation,worktree_path,branch_name,read_only,spawned_by,depth,
                     worker_thread,wake_count,state,worker_turn,last_read_seq,last_post_seq,
-                    files_json,error,created_at,updated_at
-                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'working',?,0,0,'[]','',?,?)",
+                    files_json,error,reported,created_at,updated_at
+                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'working',?,0,0,'[]','',0,?,?)",
                 params![
                     worker_id,
                     ctx.swarm_id,
@@ -551,7 +551,7 @@ pub(crate) fn prepare_mention_wakeups(
             )?;
             let changed = db.execute(
                 "UPDATE swarm_workers
-                 SET state='working',worker_turn=?,worker_thread=?,wake_count=wake_count+1,updated_at=?
+                 SET state='working',worker_turn=?,worker_thread=?,wake_count=wake_count+1,reported=0,updated_at=?
                  WHERE swarm_id=? AND name=? AND state IN ('done','waiting') AND wake_count < ?",
                 params![
                     new_turn,

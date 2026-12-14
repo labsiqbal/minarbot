@@ -167,11 +167,13 @@ fn public_environment(raw: &str) -> Value {
     };
     Value::Array(values.into_iter().map(|value| {
         let secret = value["secret"] == true;
+        // A secret a restore cleared is empty: it shows as not set, to enter again.
+        let set = secret && value["value"].as_str().is_some_and(|v| !v.is_empty());
         json!({
             "name":value["name"],
             "value":if secret { Value::String(String::new()) } else { value["value"].clone() },
             "secret":secret,
-            "valueRedacted":secret
+            "valueRedacted":set
         })
     }).collect())
 }
@@ -259,10 +261,7 @@ pub(crate) fn secret_values(state: &AppState, id: &str) -> Result<Vec<String>> {
     values
         .iter()
         .filter(|value| value["secret"] == true)
-        .map(|value| {
-            provider_store::decrypt_secret(state, id, string(value, "value"))
-                .ok_or_else(Failure::storage)
-        })
+        .map(|value| provider_store::open_secret(state, id, string(value, "value")))
         .collect()
 }
 
@@ -291,7 +290,7 @@ pub(crate) fn launch_config_from_db(
         let name = string(&value, "name").to_owned();
         let raw = string(&value, "value");
         let resolved = if value["secret"] == true {
-            provider_store::decrypt_secret(state, id, raw).ok_or_else(Failure::storage)?
+            provider_store::open_secret(state, id, raw)?
         } else {
             raw.to_owned()
         };
@@ -327,6 +326,25 @@ pub(crate) fn launch_config_from_db(
     Ok(Some((kind, binary, args, environment)))
 }
 
+/// Every enabled instance's environment values, for redacting them from
+/// previews. An instance whose secrets were cleared by a restore, or whose
+/// key file is missing, has no readable secret to hide, so it is left out
+/// rather than failing the page that shows the previews.
+pub(crate) fn redaction_values(state: &AppState, db: &Connection) -> Result<Vec<String>> {
+    let mut values = Vec::new();
+    if !super::table(db, "provider_instances")? {
+        return Ok(values);
+    }
+    for r in all(db, "SELECT id FROM provider_instances WHERE enabled=1", [])? {
+        match launch_config_from_db(state, db, string(&r, "id")) {
+            Ok(config) => values.extend(config.into_iter().flat_map(|c| c.3.into_values())),
+            Err(failure) if matches!(failure.code, "secret_cleared" | "key_missing") => {}
+            Err(failure) => return Err(failure),
+        }
+    }
+    Ok(values)
+}
+
 pub(crate) fn secret_environment_values(
     state: &AppState,
     db: &Connection,
@@ -340,10 +358,7 @@ pub(crate) fn secret_environment_values(
     values
         .into_iter()
         .filter(|value| value["secret"] == true)
-        .map(|value| {
-            provider_store::decrypt_secret(state, id, string(&value, "value"))
-                .ok_or_else(Failure::storage)
-        })
+        .map(|value| provider_store::open_secret(state, id, string(&value, "value")))
         .collect()
 }
 
