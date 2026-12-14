@@ -198,3 +198,33 @@ fn daily_learning_loop_proposes_never_auto_approves_and_supports_approve_and_rev
     assert_eq!(removed, 1);
     Ok(())
 }
+
+/// The scheduler asks which agents are due a learning run on every pass, so
+/// the answer must not cost more as an agent's history grows.
+#[test]
+fn finding_agents_due_a_learning_run_reads_a_few_turns_however_many_finished(
+) -> crate::db::Result<()> {
+    let (_s, database, agent) = fixture_db()?;
+    let db = &database.connection;
+    let steps = |db: &Connection| -> crate::db::Result<(usize, i32)> {
+        let mut statement = db.prepare(loop_runner::DUE_AGENTS)?;
+        let due = statement
+            .query_map(params![0, loop_runner::MIN_PATTERN_RUNS as i64], |_| Ok(()))?
+            .count();
+        Ok((due, statement.get_status(rusqlite::StatementStatus::VmStep)))
+    };
+    for _ in 0..loop_runner::MIN_PATTERN_RUNS {
+        insert_turn(db, &agent, "done", "Answer", None)?;
+    }
+    let (due, few) = steps(db)?;
+    assert_eq!(due, 1);
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2000)
+         INSERT INTO turns(id,agent,text,reply,status,created)
+           SELECT 'many-'||i,(SELECT id FROM agents LIMIT 1),'Ask','Answer','done','2026-12-01' FROM n;",
+    )?;
+    let (due, many) = steps(db)?;
+    assert_eq!(due, 1);
+    assert_eq!(many, few, "the check read more turns as the history grew");
+    Ok(())
+}

@@ -11,7 +11,7 @@ WITH runs AS (
                 WHEN t.status='done' THEN 'done' ELSE 'failed' END AS status,
            t.id AS run,t.thread,CASE WHEN p.posted=1 THEN p.destination END AS report_to,p.message AS report,
            NOT EXISTS(SELECT 1 FROM local_routine_deletions d WHERE d.routine=r.id) AS editable
-    FROM routine_runs rr JOIN routines r ON r.id=rr.routine JOIN turns t ON t.id=rr.turn
+    FROM routine_runs rr JOIN routines r ON r.id=rr.routine CROSS JOIN turns t ON t.id=rr.turn
     JOIN threads h ON h.id=t.thread AND h.deleted=0
     LEFT JOIN local_project_threads pr ON pr.thread=t.thread
     LEFT JOIN local_routine_reports p ON p.run=t.id

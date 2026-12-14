@@ -543,7 +543,8 @@ fn turn_scans(db: &Connection, partial: &BTreeSet<String>, sql: &str) -> Result<
 
 fn partial_indexes(db: &Connection) -> Result<BTreeSet<String>> {
     let mut statement = db.prepare(
-        "SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='turns' AND sql LIKE '% WHERE %'",
+        // `IS NOT NULL` leaves out few turns: walking it is a scan.
+        "SELECT name FROM sqlite_schema WHERE type='index' AND tbl_name='turns' AND sql LIKE '% WHERE %' AND sql NOT LIKE '%IS NOT NULL%'",
     )?;
     let names = statement
         .query_map([], |row| row.get::<_, String>(0))?

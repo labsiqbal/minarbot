@@ -221,3 +221,44 @@ fn delegated_subtasks_inherit_project_threads_and_readonly_tool_gates() -> TestR
     let _ = std::fs::remove_dir_all(&project_dir);
     Ok(())
 }
+
+/// The scheduler looks for queued turns that may start on every pass while
+/// one waits, so the look must not cost more as the agent's history grows.
+#[test]
+fn choosing_queued_turns_reads_no_history() -> TestResult {
+    let directory = std::env::temp_dir().join(format!("minarbot-queued-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory)?;
+    let database = crate::db::open(&directory.join("queued.sqlite"), false, 0)?;
+    crate::initialize_local(&database)?;
+    let db = &database.connection;
+    db.execute_batch(
+        "INSERT INTO agents(id,name,model,instructions) VALUES('agent','Agent','model','');
+         INSERT INTO turns(id,agent,text,status,created) VALUES('waiting','agent','Next','queued','2026-12-02');",
+    )?;
+    let history = |count: i64| {
+        db.execute(
+            "WITH RECURSIVE n(i) AS(SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO turns(id,agent,text,reply,status,created)
+               SELECT 'done-'||(SELECT count(*) FROM turns)||'-'||i,'agent','Ask','Answer','done','2026-12-01' FROM n",
+            [count],
+        )
+    };
+    let steps = || -> crate::db::Result<(usize, i32)> {
+        let mut statement = db.prepare(QUEUED)?;
+        let queued = statement.query_map([], |_| Ok(()))?.count();
+        Ok((
+            queued,
+            statement.get_status(rusqlite::StatementStatus::VmStep),
+        ))
+    };
+    history(100)?;
+    let (queued, short) = steps()?;
+    assert_eq!(queued, 1);
+    history(3000)?;
+    let (queued, long) = steps()?;
+    assert_eq!(queued, 1);
+    assert_eq!(long, short, "choosing read more turns as the history grew");
+    drop(database);
+    std::fs::remove_dir_all(directory)?;
+    Ok(())
+}

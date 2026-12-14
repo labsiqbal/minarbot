@@ -1,8 +1,9 @@
 -- What the turn scheduler, the notification collector and conversation pages
 -- read by, so their cost follows the open work and the conversation, not the
--- whole history.
-CREATE INDEX IF NOT EXISTS turns_thread_seq ON turns(thread,seq);
-CREATE INDEX IF NOT EXISTS turns_channel_seq ON turns(channel,seq);
+-- whole history. The conversation indexes leave out turns outside any
+-- conversation, so a lookup for those reads by agent instead.
+CREATE INDEX IF NOT EXISTS turns_thread_seq ON turns(thread,seq) WHERE thread IS NOT NULL;
+CREATE INDEX IF NOT EXISTS turns_channel_seq ON turns(channel,seq) WHERE channel IS NOT NULL;
 CREATE INDEX IF NOT EXISTS turns_queued ON turns(seq) WHERE status='queued';
 CREATE INDEX IF NOT EXISTS turns_interrupted ON turns(seq) WHERE status='interrupted';
 CREATE INDEX IF NOT EXISTS turns_paused ON turns(agent) WHERE paused=1;
