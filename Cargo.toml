@@ -16,12 +16,22 @@ rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 unwrap_used = "deny"
 expect_used = "deny"
 
+# What a release ships. Whole-program optimization in one unit makes the
+# server about a third smaller to download, at the cost of a longer final
+# link. Panics keep unwinding and keep their file and line; symbols stay so
+# backtraces name functions.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"
+
 # `cargo xtask preview`: an optimized server that rebuilds incrementally.
 [profile.preview]
 inherits = "release"
 opt-level = 1
 incremental = true
 codegen-units = 256
+lto = false
 
 [profile.dev.package.image]
 opt-level = 2
