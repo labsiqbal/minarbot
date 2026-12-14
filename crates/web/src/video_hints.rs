@@ -12,9 +12,9 @@ pub enum HintTopic {
     Routing,
 }
 
-/// A hint's video plays from the site, so a release does not carry it; its
-/// poster ships with the client and shows without a connection. The app's
-/// content security policy allows media from this one origin.
+/// A hint's video and poster come from the site, so a release carries
+/// neither. The app's content security policy allows media and images from
+/// this one origin.
 #[cfg(test)]
 const SITE_VIDEOS: &str = "https://minarbot.pages.dev/assets/tutorials/";
 
@@ -42,7 +42,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         summary: "Ask your Chief of Staff for a project and team, review the proposed setup card, and click Apply so the project and specialist agents appear automatically.",
         example_prompt: "\"I need a Landing Page project with a frontend agent and a QA reviewer.\"",
         video_url: Some("https://minarbot.pages.dev/assets/tutorials/teams.mp4"),
-        poster_url: Some("/videos/teams.jpg"),
+        poster_url: Some("https://minarbot.pages.dev/assets/tutorials/teams.jpg"),
         video_alt: "Walkthrough showing a prompt asking Vulp for a Landing Page project and team, reviewing the setup card, clicking Apply, and seeing the new project and agents appear.",
     },
     HintMeta {
@@ -54,7 +54,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         summary: "Watch the live agent graph and activity counters in real time, click Frontend to inspect live tool runs, and follow the handoff as work moves to QA Reviewer.",
         example_prompt: "\"Show me which agents are active right now and whether any swarm is blocked.\"",
         video_url: Some("https://minarbot.pages.dev/assets/tutorials/monitor.mp4"),
-        poster_url: Some("/videos/monitor.jpg"),
+        poster_url: Some("https://minarbot.pages.dev/assets/tutorials/monitor.jpg"),
         video_alt: "Walkthrough of the live System Monitor graph and counters, clicking Frontend to inspect active tools, and watching the flow move to QA Reviewer.",
     },
     HintMeta {
@@ -66,7 +66,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         summary: "Ask your Chief of Staff to check provider health and change settings like the background model, review the approval card, and click Apply to see the update in Settings.",
         example_prompt: "\"Check my provider health and Minarbot settings.\"",
         video_url: Some("https://minarbot.pages.dev/assets/tutorials/settings.mp4"),
-        poster_url: Some("/videos/settings.jpg"),
+        poster_url: Some("https://minarbot.pages.dev/assets/tutorials/settings.jpg"),
         video_alt: "Walkthrough asking Vulp to check provider health and switch the background model, reviewing and applying the settings card, and confirming the change in Settings.",
     },
     HintMeta {
@@ -78,7 +78,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         summary: "Give your Chief of Staff a task to open a project section and hand off to Frontend, watch Frontend work in the open, and receive completed handoff reports back in chat.",
         example_prompt: "\"Get a hero section done in the Landing Page project and have the QA reviewer verify it. Report back when it's verified.\"",
         video_url: Some("https://minarbot.pages.dev/assets/tutorials/routing.mp4"),
-        poster_url: Some("/videos/routing.jpg"),
+        poster_url: Some("https://minarbot.pages.dev/assets/tutorials/routing.jpg"),
         video_alt: "Walkthrough giving Vulp a task, opening the project section where Frontend works in the open, and seeing completed handoff reports return to Vulp.",
     },
 ];
@@ -92,7 +92,7 @@ pub const TOUR_HINT: HintMeta = HintMeta {
     summary: "End-to-end walkthrough from onboarding (pick a provider and meet your Chief of Staff) through building a team, delegating into project sections, live monitoring, and chat-driven settings.",
     example_prompt: "\"Help me set up my first project and create a coding agent for it.\"",
     video_url: Some("https://minarbot.pages.dev/assets/tutorials/tour.mp4"),
-    poster_url: Some("/videos/tour.jpg"),
+    poster_url: Some("https://minarbot.pages.dev/assets/tutorials/tour.jpg"),
     video_alt: "Two-minute tour covering onboarding, creating a project team, delegating into project sections, live monitoring, and configuring settings by chat in 21 numbered steps.",
 };
 
@@ -627,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn every_hint_plays_from_the_site_and_keeps_its_poster_in_the_client() -> Result {
+    fn every_hint_takes_its_video_and_poster_from_the_site() -> Result {
         for hint in CAPABILITY_HINTS.iter().chain([&TOUR_HINT]) {
             let video = hint.video_url.ok_or("a hint without a video")?;
             let name = video
@@ -636,7 +636,7 @@ mod tests {
                 .ok_or_else(|| format!("{video} is not one of the site's tutorials"))?;
             check(
                 hint.poster_url,
-                Some(format!("/videos/{name}.jpg").as_str()),
+                Some(format!("{SITE_VIDEOS}{name}.jpg").as_str()),
             )?;
         }
         Ok(())

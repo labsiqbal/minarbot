@@ -192,13 +192,12 @@ fn release_builder_publishes_verified_immutable_files_before_feed_metadata_and_r
     if latest(&releases)?.as_deref() != Some(info.id.as_str()) {
         return Err("unsupported file moved the feed".into());
     }
-    // Tutorial videos play from the site: only their posters ship.
+    // Tutorial videos and posters come from the site: a release has none.
     fs::remove_file(source.join("dist/unsafe"))?;
     fs::create_dir_all(source.join("dist/videos"))?;
-    fs::write(source.join("dist/videos/tour.jpg"), "poster")?;
     fs::write(source.join("dist/videos/tour.mp4"), "video")?;
     let video = err_text(build(options(json!({"notes": null}))))?;
-    if !video.contains("tour.mp4") {
+    if !video.contains("dist/videos") {
         return Err(format!("video error: {video}").into());
     }
     for entry in fs::read_dir(&releases)? {

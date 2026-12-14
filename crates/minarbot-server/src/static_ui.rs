@@ -13,11 +13,6 @@ pub(crate) fn public_ui_asset(path: &str) -> bool {
             | "/icons/icon-512.png"
             | "/icons/icon-maskable-512.png"
             | "/pair.css"
-            | "/videos/tour.jpg"
-            | "/videos/teams.jpg"
-            | "/videos/routing.jpg"
-            | "/videos/monitor.jpg"
-            | "/videos/settings.jpg"
     )
 }
 
@@ -187,12 +182,11 @@ mod tests {
     }
 
     #[test]
-    fn tutorial_posters_are_served_and_videos_are_not() {
+    fn tutorial_videos_and_posters_are_not_served() {
+        // Both come from the site.
         for name in ["tour", "teams", "routing", "monitor", "settings"] {
-            assert!(public_ui_asset(&format!("/videos/{name}.jpg")));
-            // The videos play from the site.
+            assert!(!public_ui_asset(&format!("/videos/{name}.jpg")));
             assert!(!public_ui_asset(&format!("/videos/{name}.mp4")));
         }
-        assert!(!public_ui_asset("/videos/../tour.jpg"));
     }
 }

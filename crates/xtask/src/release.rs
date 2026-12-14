@@ -142,26 +142,13 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
             let name = entry.file_name();
             if !matches!(
                 name.to_str(),
-                Some("_leptos" | "icons" | "videos" | "manifest.webmanifest" | "pair.css")
+                Some("_leptos" | "icons" | "manifest.webmanifest" | "pair.css")
             ) {
                 return Err(format!(
                     "Release contains unsupported file: {}",
                     entry.path().display()
                 )
                 .into());
-            }
-        }
-        // Tutorial videos play from the site: a release carries their
-        // posters only.
-        let videos = dist.join("videos");
-        if videos.is_dir() {
-            for entry in fs::read_dir(&videos)? {
-                let path = entry?.path();
-                if path.extension().is_none_or(|extension| extension != "jpg") {
-                    return Err(
-                        format!("Release contains unsupported file: {}", path.display()).into(),
-                    );
-                }
             }
         }
     }
@@ -171,7 +158,6 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "dist/icons/icon-192.png",
         "dist/icons/icon-512.png",
         "dist/icons/icon-maskable-512.png",
-        "dist/videos",
         "dist/manifest.webmanifest",
         "dist/pair.css",
         "package.json",
