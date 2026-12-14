@@ -3,6 +3,11 @@
 # src/db/statements_tests.rs.
 prepare	src/automation/mod.rs	747559016c57	INSERT INTO routine_runs SELECT routine,scheduled_at,turn,missed FROM routine_runs_old
 prepare	src/automation/mod.rs	cbc6b641f0ff	DROP TABLE routine_runs_old
+prepare	src/backup/clear.rs	2959561b28eb	SELECT item FROM secret_reentry ORDER BY item
+prepare	src/backup/clear.rs	bc71c79859f9	INSERT OR IGNORE INTO secret_reentry(item) VALUES(?)
+prepare	src/backup/clear.rs	c835156dd68a	DELETE FROM secret_reentry
+prepare	src/backup/http.rs	4494575f8184	INSERT INTO minarbot_backup VALUES(?,?,?)
+prepare	src/backup/http.rs	4a913ce834c0	DELETE FROM minarbot_backup
 prepare	src/computer/desktop.rs	30783190840b	SELECT 1 FROM leases WHERE display=?
 prepare	src/computer/desktop.rs	58abffe61346	DELETE FROM leases WHERE display=?
 prepare	src/computer/desktop.rs	7fc3ddf0676f	DELETE FROM leases WHERE scope=? AND agent=? AND owner=?
@@ -37,8 +42,6 @@ prepare	src/data/provider_instances/legacy.rs	af53f53aa8fc	SELECT id,runtime,nam
 prepare	src/data/provider_instances/legacy.rs	f47a748a8ff6	UPDATE agents SET provider_instance=CASE WHEN provider_account<>'' AND EXISTS(SELECT 1 FRO
 prepare	src/data/sync_projection.rs	b0b58e94367c	WITH viewer AS ( SELECT m.role,p.account AS owner FROM project_members m JOIN projects p O
 prepare	src/data/sync_projection.rs	b9e0006cfedd	SELECT 'project' AS kind,p.id AS id,p.revision, CASE WHEN p.deleted=1 THEN 'delete' ELSE '
-prepare	src/files/backup.rs	4494575f8184	INSERT INTO minarbot_backup VALUES(?,?,?)
-prepare	src/files/backup.rs	4a913ce834c0	DELETE FROM minarbot_backup
 prepare	src/hub.rs	63f574169b07	SELECT authority_generation FROM hub_state WHERE id=1 AND state='active'
 prepare	src/hub.rs	7a9c5b2d9e93	SELECT p.id FROM host_bindings h JOIN projects p ON p.id=h.project_id WHERE h.host=? AND h
 prepare	src/hub/meter.rs	9d487786bca4	SELECT 1 FROM turns WHERE id=? AND status='running' AND paused=0
