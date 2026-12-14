@@ -37,7 +37,7 @@ single required check for GitHub Auto-Merge. A pull request that changes Rust
 outside the web client also runs `macos`: Clippy on the server, the launcher
 and `xtask` on a Mac runner, starting from the Nightly Mac runtime's build
 cache. On `main` the release build compiles the Mac runtime instead. When no
-Mac runner picks the job up, GitHub cancels it and `CI Gate` passes with a
+Mac runner picks the job up, GitHub gives up on it and `CI Gate` passes with a
 warning; a lint failure there still blocks the merge. In `profile.ci`, process-spawning suites
 (`minarbot-launcher` and `e2e`) retry up to twice with a 2 s fixed backoff to
 absorb shared-runner jitter while keeping deterministic unit tests at zero
