@@ -75,8 +75,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
     };
     super::decisions::choose_reply(state, id).await;
     super::decisions::route_vulp(state, id).await;
-    let history = super::compaction::run(state, id).await?;
-    let compacted = history.summary;
+    let compacted = super::compaction::run(state, id).await?;
     let (turn, profile, mut messages) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
@@ -205,8 +204,10 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             system.push_str(&crate::files::skills::context(db, string(&turn, "agent"))?);
         }
         if state.auth.is_none() {
+            // The judge's last verdict changes with every round, so the goal
+            // goes with each message and the lasting context stays as sent.
             if let Some(instructions) = goals::instructions(db, id)? {
-                system.push_str(&format!("\n\n{instructions}"));
+                notes.push_str(&format!("\n\n{instructions}"));
             }
             if let Some(swarm_notes) = crate::swarm::turn_instructions(db, &turn)? {
                 system.push_str(&format!("\n\n{swarm_notes}"));
@@ -261,7 +262,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 .unwrap_or(0)
                 .into(),
         );
-        let limit = history.turns;
+        let limit = super::compaction::HISTORY;
         let mut previous=all(db,&format!("SELECT t.*,a.name AS author FROM turns t JOIN agents a ON a.id=t.agent WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)<? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)>? AND t.status='done' ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq) DESC LIMIT {limit}"),rusqlite::params_from_iter(params))?;
         previous.reverse();
         for row in previous {

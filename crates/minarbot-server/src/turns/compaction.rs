@@ -9,29 +9,6 @@ pub const BATCH: usize = 20;
 /// The most earlier turns a turn carries whole: the window and the turns
 /// that wait for the next summary.
 pub const HISTORY: usize = WINDOW + BATCH - 1;
-/// The most earlier turns a turn carries whole while its saved session holds
-/// them unsummarized: a session that holds them gets none of them again, and
-/// a session that replaces a lost one gets them all.
-pub const HELD_HISTORY: usize = 400;
-
-/// What a turn carries of its conversation's past.
-pub struct History {
-    /// The summary of the turns before the ones it carries whole.
-    pub summary: Option<Value>,
-    /// The most earlier turns it carries whole.
-    pub turns: usize,
-}
-
-/// Summarizes the next batch of turns past the window, when one is due, and
-/// says what the turn `id` carries.
-pub async fn run(state: &AppState, id: &str) -> Result<History> {
-    let mut held = false;
-    let summary = summarize(state, id, &mut held).await?;
-    Ok(History {
-        summary,
-        turns: if held { HELD_HISTORY } else { HISTORY },
-    })
-}
 
 pub fn read(db: &Connection, scope: &str, before: i64) -> Result<Option<Value>> {
     if exists(db,"SELECT 1 FROM compaction_sources s LEFT JOIN turns t ON t.seq=s.seq WHERE s.scope=? AND(t.seq IS NULL OR t.revision<>s.revision OR t.status<>s.status)",[scope])? {return Ok(None);}
@@ -41,7 +18,12 @@ pub fn read(db: &Connection, scope: &str, before: i64) -> Result<Option<Value>> 
         params![scope, before],
     )
 }
-async fn summarize(state: &AppState, id: &str, held: &mut bool) -> Result<Option<Value>> {
+/// Summarizes the next batch of turns past the window, when one is due, and
+/// returns the summary the turn `id` carries. A saved session that holds
+/// those turns gets the summary too: when the session is lost or the agent
+/// moves to another engine, the summary and the turns after it are the
+/// whole conversation.
+pub async fn run(state: &AppState, id: &str) -> Result<Option<Value>> {
     let (turn, scope, position, prior, base, sources, model) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
@@ -98,14 +80,6 @@ async fn summarize(state: &AppState, id: &str, held: &mut bool) -> Result<Option
         let rows=all(db,&format!("SELECT seq,id,agent,text,reply,error,status,revision,attachments,coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)>? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)<? ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) LIMIT {}", BATCH + 1),rusqlite::params_from_iter(params))?;
         // Fewer turns than a batch still fit in the history a turn carries.
         if rows.len() < BATCH {
-            return Ok(prior);
-        }
-        // A saved session that already holds these turns needs no summary
-        // of them. Once it is gone, the next turn summarizes them.
-        let ids = rows.iter().map(|row| string(row, "id")).collect::<Vec<_>>();
-        // A turn whose session cannot be told summarizes as before.
-        if crate::harness::store::holds(state, db, &turn, &ids).unwrap_or(false) {
-            *held = true;
             return Ok(prior);
         }
         let mut sources = Vec::new();

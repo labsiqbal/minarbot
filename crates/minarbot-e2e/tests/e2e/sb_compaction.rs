@@ -249,10 +249,8 @@ async fn incremental_compaction_keeps_source_scopes_originals_provenance_and_fai
         })
         .unwrap_or(0);
     ensure!(compactions == 4, "compaction calls: {compactions}");
-    // Twenty more turns make the next batch due in the first two scopes, and
-    // new sessions hold none of the turns past the window.
+    // Twenty more turns make the next batch due in the first two scopes.
     app.edit_database(|db| {
-        db.execute("DELETE FROM harness_sessions", [])?;
         for scope in &scopes[..2] {
             for n in 65..85 {
                 db.execute(

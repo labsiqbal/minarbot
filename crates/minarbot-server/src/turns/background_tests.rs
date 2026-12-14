@@ -45,9 +45,7 @@ async fn antigravity_keeps_previous_compaction_without_a_provider() -> TestResul
              INSERT INTO compactions VALUES('agents:agent','original',1,'Prior summary');",
         )?;
     }
-    let summary = checked(compaction::run(&fixture.state, "root").await)?
-        .summary
-        .ok_or("No compaction")?;
+    let summary = checked(compaction::run(&fixture.state, "root").await)?.ok_or("No compaction")?;
     assert_eq!(summary["summary"], "Prior summary");
     let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
     let attempt = checked(one(
@@ -97,10 +95,9 @@ fn summary_attempted(fixture: &Fixture) -> crate::db::Result<bool> {
 async fn summaries_wait_for_a_whole_batch_past_the_window() -> TestResult {
     let fixture = Fixture::antigravity()?;
     earlier_turns(&fixture, &uuid::Uuid::new_v4().to_string(), 59)?;
-    let history = checked(compaction::run(&fixture.state, "root").await)?;
-    assert!(!summary_attempted(&fixture)?);
     // The turns past the window still go whole until a batch is due.
-    assert_eq!(history.turns, compaction::HISTORY);
+    checked(compaction::run(&fixture.state, "root").await)?;
+    assert!(!summary_attempted(&fixture)?);
 
     let fixture = Fixture::antigravity()?;
     earlier_turns(&fixture, &uuid::Uuid::new_v4().to_string(), 60)?;
@@ -109,8 +106,10 @@ async fn summaries_wait_for_a_whole_batch_past_the_window() -> TestResult {
     Ok(())
 }
 
+/// A saved session that holds the earlier turns still has them summarized:
+/// when it is lost, the summary and the turns after it are the conversation.
 #[tokio::test]
-async fn a_saved_session_that_holds_the_turns_needs_no_summary() -> TestResult {
+async fn a_saved_session_that_holds_the_turns_still_has_them_summarized() -> TestResult {
     let fixture = Fixture::antigravity()?;
     let agent = uuid::Uuid::new_v4().to_string();
     earlier_turns(&fixture, &agent, 80)?;
@@ -130,22 +129,8 @@ async fn a_saved_session_that_holds_the_turns_needs_no_summary() -> TestResult {
             [],
         )?;
     }
-    let history = checked(compaction::run(&fixture.state, "root").await)?;
-    assert!(!summary_attempted(&fixture)?);
-    // Should the session be lost, its replacement gets every turn.
-    assert_eq!(history.turns, compaction::HELD_HISTORY);
-
-    // A session that misses one of the turns gets the summary.
-    {
-        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
-        guard.connection.execute(
-            "DELETE FROM harness_session_context WHERE key='turn:history-1'",
-            [],
-        )?;
-    }
-    let history = checked(compaction::run(&fixture.state, "root").await)?;
+    checked(compaction::run(&fixture.state, "root").await)?;
     assert!(summary_attempted(&fixture)?);
-    assert_eq!(history.turns, compaction::HISTORY);
     Ok(())
 }
 
