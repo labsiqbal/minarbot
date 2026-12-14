@@ -497,17 +497,14 @@ fn release_ships_the_notice_of_every_provenance_record_beside_the_binaries() -> 
     Ok(())
 }
 
-/// Exercise the real publication step with local stand-ins for GitHub and
-/// Cargo. No workflow secrets or network access are needed.
-fn publish_step(path: &Path, channel: &str, reference: &str, key: &str) -> Result<()> {
+/// The shell script of the release workflow step that starts with `marker`.
+fn workflow_script(marker: &str) -> Result<String> {
     let workflow = fs::read_to_string(repository().join(".github/workflows/release.yml"))?;
     let (_, step) = workflow
-        .split_once("- name: Publish channel release or draft")
-        .ok_or("Missing release publication step")?;
-    let (_, script) = step
-        .split_once("run: |\n")
-        .ok_or("Missing publication command")?;
-    let script = script
+        .split_once(marker)
+        .ok_or_else(|| format!("Missing release workflow step {marker}"))?;
+    let (_, script) = step.split_once("run: |\n").ok_or("Missing step command")?;
+    Ok(script
         .lines()
         .map_while(|line| {
             if line.is_empty() {
@@ -517,7 +514,13 @@ fn publish_step(path: &Path, channel: &str, reference: &str, key: &str) -> Resul
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n"))
+}
+
+/// Exercise the real publication step with local stand-ins for GitHub and
+/// Cargo. No workflow secrets or network access are needed.
+fn publish_step(path: &Path, channel: &str, reference: &str, key: &str) -> Result<()> {
+    let script = workflow_script("- name: Publish channel release or draft")?;
 
     fs::create_dir(path.join("artifacts"))?;
     super::durable(
@@ -539,6 +542,7 @@ if [ "$3" = --sign-nightly ]; then
     echo "$6" > key-path
 fi
 echo "$3" >> calls
+echo "$@" >> arguments
 "#,
         0o700,
     )?;
@@ -556,6 +560,11 @@ echo "$3" >> calls
         .env("MINARBOT_RELEASE_VERSION", "1.0.0-nightly.20261212.7")
         .env("MINARBOT_RELEASE_SIGNING_KEY_PEM", key)
         .env("RELEASE_NOTES", "Nightly")
+        .env(
+            "RUNTIMES",
+            "linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64",
+        )
+        .env("DESKTOPS", "none")
         .args(["-e", "-c", &script])
         .output()?;
     if !run.status.success() {
@@ -593,12 +602,133 @@ fn nightly_uses_the_local_signer_and_cleans_up_the_temporary_key() -> Result<()>
 }
 
 #[test]
-fn unsigned_stable_still_creates_a_draft() -> Result<()> {
+fn a_stable_tag_drafts_exactly_what_the_run_built_even_with_a_signing_key() -> Result<()> {
+    for key in ["", "fixture"] {
+        let dir = tempfile::tempdir()?;
+        publish_step(dir.path(), "stable", "refs/tags/v1.0.0", key)?;
+        assert_eq!(
+            fs::read_to_string(dir.path().join("calls"))?,
+            "--draft-ci\n"
+        );
+        let arguments = fs::read_to_string(dir.path().join("arguments"))?;
+        assert!(
+            arguments.ends_with(
+                " --runtimes linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64 --desktops none\n"
+            ),
+            "{arguments}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stable_build_from_a_branch_never_drafts() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    publish_step(dir.path(), "stable", "refs/tags/v1.0.0", "")?;
-    assert_eq!(
-        fs::read_to_string(dir.path().join("calls"))?,
-        "--draft-ci\n"
+    assert!(publish_step(dir.path(), "stable", "refs/heads/main", "").is_err());
+    assert!(!dir.path().join("calls").exists());
+    Ok(())
+}
+
+/// Runs the workflow's `prepare` step in a repository whose
+/// `app/package.json` holds `version`. Returns its outputs, or its log when
+/// it fails.
+fn prepare_step(
+    version: &str,
+    env: &[(&str, &str)],
+) -> Result<std::result::Result<String, String>> {
+    let script = workflow_script("- id: meta")?;
+    let dir = tempfile::tempdir()?;
+    fs::create_dir(dir.path().join("app"))?;
+    fs::write(
+        dir.path().join("app/package.json"),
+        json!({"version": version}).to_string(),
+    )?;
+    commit_repository(dir.path())?;
+    let outputs = dir.path().join("outputs");
+    let run = Command::new("bash")
+        .current_dir(dir.path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", dir.path())
+        .env("GITHUB_OUTPUT", &outputs)
+        .env("GITHUB_RUN_NUMBER", "7")
+        .envs(env.iter().copied())
+        .args(["-e", "-c", &script])
+        .output()?;
+    Ok(if run.status.success() {
+        Ok(fs::read_to_string(outputs)?)
+    } else {
+        Err(String::from_utf8_lossy(&run.stdout).into_owned())
+    })
+}
+
+#[test]
+fn a_tag_must_name_the_version_in_app_package_json() -> Result<()> {
+    let tag = |name| {
+        [
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_REF_TYPE", "tag"),
+            ("GITHUB_REF_NAME", name),
+        ]
+    };
+    let outputs = prepare_step("1.2.0", &tag("v1.2.0"))??;
+    for line in [
+        "channel=stable",
+        "release_version=1.2.0",
+        "runtime_platforms=linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64",
+        "desktops=none",
+        "build_desktop=false",
+    ] {
+        assert!(outputs.lines().any(|output| output == line), "{outputs}");
+    }
+    for (version, name) in [("1.2.0", "v1.2.1"), ("1.2.0-rc.1", "v1.2.0")] {
+        let log = prepare_step(version, &tag(name))?
+            .err()
+            .ok_or("A tag that differs from app/package.json passed.")?;
+        assert!(log.contains("does not match version"), "{log}");
+    }
+    Ok(())
+}
+
+#[test]
+fn pull_requests_build_stable_and_desktops_need_only_the_public_key() -> Result<()> {
+    let outputs = prepare_step(
+        "1.2.0",
+        &[
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_REF_TYPE", "branch"),
+            ("GITHUB_REF_NAME", "12/merge"),
+            ("TAURI_PUBKEY", "public key"),
+        ],
+    )??;
+    for line in [
+        "channel=stable",
+        "release_version=1.2.0",
+        "should_build=true",
+        "build_desktop=true",
+        "desktops=linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64,darwin-x86_64",
+    ] {
+        assert!(outputs.lines().any(|output| output == line), "{outputs}");
+    }
+    let nightly = prepare_step(
+        "1.2.0",
+        &[
+            ("GITHUB_EVENT_NAME", "push"),
+            ("GITHUB_REF_TYPE", "branch"),
+            ("GITHUB_REF_NAME", "main"),
+            ("TAURI_PUBKEY", "public key"),
+        ],
+    )??;
+    assert!(
+        nightly.lines().any(|line| line == "channel=nightly"),
+        "{nightly}"
+    );
+    assert!(
+        nightly.lines().any(|line| {
+            line
+            == "desktops=linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64"
+        }),
+        "{nightly}"
     );
     Ok(())
 }
