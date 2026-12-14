@@ -170,6 +170,7 @@ async fn main() {
     let result = match parse(&args) {
         Some(Invocation::RunServer(binary, parent)) => runtime::run_server(&binary, &parent),
         Some(Invocation::Backup(operation, database, path)) => {
+            backup::follow_launcher();
             backup::run(&operation, &database, &path).map_err(backup::safe_error)
         }
         Some(Invocation::Config(path, rest)) => match (Config::load(&path), action(&rest)) {

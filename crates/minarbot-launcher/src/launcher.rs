@@ -165,11 +165,14 @@ impl Launcher {
                     .map(String::as_str)
                     .unwrap_or(""),
             )
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
+        // The worker stops when this end of its standard input closes, so it never
+        // outlives a launcher that is killed. Held here because waiting closes it.
+        let _alive = worker.stdin.take();
         let mut stderr = worker
             .stderr
             .take()

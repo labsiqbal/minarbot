@@ -17,6 +17,10 @@ pub fn safe_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Erro
 /// The operations `--backup` runs, all started by the launcher itself.
 pub const OPERATIONS: [&str; 4] = ["snapshot", "restore", "set-aside", "reinstate"];
 
+/// How long an operation waits for the database to be free: 50 tries, 5 s.
+const FREE_TRIES: u32 = 50;
+const FREE_PAUSE: Duration = Duration::from_millis(100);
+
 pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
     if !OPERATIONS.contains(&command) {
         return Err("Unknown update backup operation.".into());
@@ -26,10 +30,7 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
     if !metadata.is_file() || metadata.nlink() != 1 {
         return Err("Canonical database must be a file without hard links.".into());
     }
-    let _guard = lease(
-        &sidecar(&source, ".server-lock.sqlite"),
-        "Another canonical server is still running.",
-    )?;
+    let _guard = free_database(&source)?;
     match command {
         "snapshot" => {
             mkdir(destination.parent().ok_or("Invalid snapshot path")?)?;
@@ -95,6 +96,31 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
         }
         _ => Err("Unknown update backup operation.".into()),
     }
+}
+/// Ends this worker when the launcher that started it is gone. The launcher holds the
+/// other end of standard input, which closes with it, however it stopped. Each operation
+/// is taken again from the launcher's saved step, so stopping part-way loses nothing,
+/// while a worker that outlived its launcher would keep the database from the next one.
+pub fn follow_launcher() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        eprintln!("[minarbot-launcher] The launcher stopped during this step.");
+        std::process::exit(1);
+    });
+}
+/// Holds the server's lease on the database for one operation. The launcher stops its
+/// server first, so the lease is only ever busy for the moment a stopped server or an
+/// earlier worker takes to exit, and that moment is waited out.
+fn free_database(source: &Path) -> Result<Connection> {
+    let lock = sidecar(source, ".server-lock.sqlite");
+    let message = "Another canonical server is still running.";
+    for _ in 0..FREE_TRIES {
+        if let Ok(guard) = lease(&lock, message) {
+            return Ok(guard);
+        }
+        std::thread::sleep(FREE_PAUSE);
+    }
+    lease(&lock, message)
 }
 /// Replaces the live database with a copy of `with`, dropping its WAL files.
 fn replace(source: &Path, with: &Path) -> Result<()> {
