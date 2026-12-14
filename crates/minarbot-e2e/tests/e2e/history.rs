@@ -1,12 +1,12 @@
 //! History paging and search.
 
 use minarbot_testkit::{
-    http::Method,
+    http::{Method, SseReader},
     model::{Reply, ScriptedModel},
     prelude::*,
     providers::AgentSpec,
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 async fn page(app: &Server, request: &str) -> Result<Vec<Value>> {
     let body = app.get_expect(request, 200).await?;
@@ -429,5 +429,98 @@ async fn find_returns_matches_with_their_pages_and_stays_in_its_conversation() -
         )
         .await?;
     ensure!(reply.status == 404, "unknown thread: HTTP {}", reply.status);
+    Ok(())
+}
+
+/// The next `changed` notice on `stream`, skipping streaming text.
+async fn notice(stream: &mut SseReader) -> Result<String> {
+    loop {
+        let (name, data) = stream.next_event_within(Duration::from_secs(20)).await?;
+        if name == "changed" {
+            return Ok(data);
+        }
+    }
+}
+
+/// What a read from `cursor` answers, applied to `page` as the client does.
+async fn read_after(
+    app: &Server,
+    path: &str,
+    cursor: &str,
+    page: &mut Vec<Value>,
+) -> Result<String> {
+    let answer = app
+        .get_expect(&format!("{path}?after={cursor}"), 200)
+        .await?;
+    let turns = answer["turns"].as_array().ok_or("no turns")?;
+    if answer["full"] == true {
+        *page = turns.clone();
+    } else {
+        let removed = answer["removed"].as_array().ok_or("no removed")?;
+        page.retain(|row| {
+            !removed.contains(&row["id"]) && !turns.iter().any(|turn| turn["id"] == row["id"])
+        });
+        page.extend(turns.iter().cloned());
+        page.sort_by_key(|row| row["seq"].as_u64());
+    }
+    Ok(answer["cursor"].as_str().ok_or("no cursor")?.to_owned())
+}
+
+#[tokio::test]
+async fn an_open_conversation_reads_only_what_changed_and_after_a_gap_the_whole_truth() -> Result<()>
+{
+    let model = ScriptedModel::start().await?;
+    model.respond(|request| Reply::text(format!("Echo: {}", request.last_user_text().trim())));
+    let root = TestRoot::new()?;
+    let mut app = root.start(ServerConfig::new().model(&model)).await?;
+    let agent = AgentSpec::new("Reader").create(&app).await?;
+    let path = format!(
+        "/api/agents/{}/turns",
+        agent["id"].as_str().ok_or("agent id")?
+    );
+    let send = async |app: &Server, text: &str| -> Result<String> {
+        let id = new_id();
+        app.post_expect(&path, json!({"id": id, "text": text}), 202)
+            .await?;
+        app.wait_status(&path, &id, "done").await?;
+        Ok(id)
+    };
+    send(&app, "First").await?;
+    let mut shown = Vec::new();
+    let mut cursor = read_after(&app, &path, "", &mut shown).await?;
+    ensure!(shown.len() == 1, "first page {shown:?}");
+
+    // The stream names the conversation's cursor, then announces a change.
+    let mut stream = SseReader::connect(&app, &format!("{path}/stream")).await?;
+    let (name, hello) = stream.next_event_within(Duration::from_secs(20)).await?;
+    ensure!(name == "hello", "first event {name}: {hello}");
+    let second = send(&app, "Second").await?;
+    notice(&mut stream).await?;
+    let answer = app
+        .get_expect(&format!("{path}?after={cursor}"), 200)
+        .await?;
+    ensure!(
+        answer["full"] == false
+            && answer["turns"]
+                .as_array()
+                .is_some_and(|turns| turns.iter().all(|turn| turn["id"] == second.as_str())),
+        "only the new turn: {answer}"
+    );
+    cursor = read_after(&app, &path, &cursor, &mut shown).await?;
+
+    // Changes while nobody listens, then a restart: the cursor reads them all.
+    drop(stream);
+    send(&app, "Third").await?;
+    app.restart().await?;
+    send(&app, "Fourth").await?;
+    let mut stream = SseReader::connect(&app, &format!("{path}/stream")).await?;
+    let (name, _) = stream.next_event_within(Duration::from_secs(20)).await?;
+    ensure!(name == "hello", "first event after restart {name}");
+    read_after(&app, &path, &cursor, &mut shown).await?;
+    let whole = page(&app, &path).await?;
+    ensure!(
+        shown == whole,
+        "page after the gap {shown:?}\nwhole {whole:?}"
+    );
     Ok(())
 }

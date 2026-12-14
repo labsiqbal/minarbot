@@ -659,6 +659,15 @@ async fn a_signed_github_issue_starts_one_routine_turn_with_untrusted_reference_
         deliver(signature.clone(), 200, "issues", body.clone()).await? == accepted,
         "Changed delivery header replayed a signed body"
     );
+    // A delivery accepted once is never accepted again, however long ago.
+    minarbot_testkit::db::Fixture::open(app.database())?.execute(
+        "UPDATE webhook_receipts SET received=received-?",
+        [30 * 86_400_000_i64],
+    )?;
+    ensure!(
+        deliver(signature.clone(), 200, "issues", body.clone()).await? == accepted,
+        "a delivery accepted 30 days ago was accepted again"
+    );
     let history = app
         .wait_get(&runs, |rows| rows[0]["status"] == "done")
         .await?;

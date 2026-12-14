@@ -1,3 +1,4 @@
+pub(crate) mod caller;
 pub(crate) mod pairing;
 
 use crate::{config::AuthConfig, db, web::Failure};

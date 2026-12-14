@@ -579,9 +579,10 @@ pub fn list(state: &AppState) -> Result<Value> {
 
 pub(crate) fn list_from_db(state: &AppState, db: &Connection) -> Result<Value> {
     discovery::auto_seed_installed(state, db)?;
-    Ok(
-        json!({"providers":all(db, &format!("{SELECT} ORDER BY rowid"), [])?.iter().map(|row| public(state, row)).collect::<Vec<_>>() }),
-    )
+    Ok(json!({
+        "providers": all(db, &format!("{SELECT} ORDER BY rowid"), [])?.iter().map(|row| public(state, row)).collect::<Vec<_>>(),
+        "sandboxUnavailable": crate::harness::sandbox::missing().map(|missing| missing.reason),
+    }))
 }
 
 pub async fn route(

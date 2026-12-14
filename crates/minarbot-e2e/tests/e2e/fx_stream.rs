@@ -9,7 +9,10 @@ use minarbot_testkit::{
     prelude::*,
     server::Gateway,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// Unfinished stream segments that are tools, or text not still shown as
 /// the live partial.
@@ -284,7 +287,16 @@ async fn room_polling_retains_active_members_beyond_full_history_and_orders_pros
     );
     draft_gate.open();
     wait_for_text(&mut stream, &root_turn, "Draft ").await?;
-    let draft = find(rows(&app, &discussion).await?)?;
+    // Open pages get streaming text at once; the database gets it about
+    // once a second.
+    let saved = std::time::Instant::now();
+    let draft = loop {
+        let draft = find(rows(&app, &discussion).await?)?;
+        if draft["partial"]["text"] == "Draft " || saved.elapsed() > Duration::from_secs(3) {
+            break draft;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     let count = model.calls();
     ensure!(
         draft["partial"]["text"] == "Draft ",

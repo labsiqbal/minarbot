@@ -172,6 +172,7 @@ impl Chat {
             read_error: RwSignal::new(String::new()),
             turns: RwSignal::new(None),
             latest: RwSignal::new(Vec::new()),
+            changed: RwSignal::new(0),
             optimistic: RwSignal::new(Vec::new()),
             active: RwSignal::new(Vec::new()),
             addressed: RwSignal::new(String::new()),

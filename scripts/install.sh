@@ -538,6 +538,9 @@ def main():
         if args.source:
             pair(local, args)
         print(f'Minarbot {release_id} is ready at {local}', flush=True)
+        if system == 'linux' and not os.path.isfile('/usr/bin/bwrap'):
+            print('Sandboxed agents need bubblewrap: install it with your package manager '
+                  '(for example sudo apt install bubblewrap).', flush=True)
         opener = 'open' if system == 'macos' else 'xdg-open'
         if not args.no_open and not args.wsl and shutil.which(opener):
             with contextlib.suppress(OSError):

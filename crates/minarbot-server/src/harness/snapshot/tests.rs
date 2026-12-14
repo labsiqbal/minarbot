@@ -46,37 +46,45 @@ fn snapshot_coalesces_writes_and_flushes_terminal_tails_without_subscribers(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?)
     };
+    let later = Instant::now() + Duration::from_secs(60);
+    let due = Instant::now() - SAVE;
     let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
     writer.text("A", None, false).map_err(|e| e.message)?;
-    writer.last = Instant::now() + Duration::from_secs(60);
+    // Text keeps reaching open pages, but is saved once a second.
+    writer.saved = later;
     for _ in 0..199 {
+        writer.published = due;
         writer.text("x", None, false).map_err(|e| e.message)?;
     }
     assert_eq!(read(1)?, (1, "A".to_owned()));
-    writer.last = Instant::now() - Duration::from_millis(40);
+    writer.saved = due;
     writer.text("x", None, false).map_err(|e| e.message)?;
     assert_eq!(read(1)?, (2, format!("A{}", "x".repeat(200))));
+    // A tool step is saved at once, with the text before it.
+    writer.saved = later;
+    writer.text("y", None, false).map_err(|e| e.message)?;
     writer
         .tool("tool", "Read", "running", &Value::Null, &Value::Null)
         .map_err(|e| e.message)?;
-    writer.last = Instant::now() + Duration::from_secs(60);
+    assert_eq!(read(1)?, (4, String::new()));
+    writer.saved = later;
     writer.text("Draft", None, false).map_err(|e| e.message)?;
-    assert_eq!(read(1)?, (3, String::new()));
+    assert_eq!(read(1)?, (4, String::new()));
     writer.text("OK", None, true).map_err(|e| e.message)?;
     assert_eq!(writer.finish().map_err(|e| e.message)?, "OK");
-    assert_eq!(read(1)?, (4, "OK".to_owned()));
+    assert_eq!(read(1)?, (5, "OK".to_owned()));
 
     let mut interrupted = Snapshot::new(&state, 2, "turn", Vec::new());
     interrupted
         .text("First", None, false)
         .map_err(|e| e.message)?;
-    interrupted.last = Instant::now() + Duration::from_secs(60);
+    interrupted.saved = later;
     interrupted
         .text(" buffered tail", None, false)
         .map_err(|e| e.message)?;
-    assert_eq!(read(2)?, (5, "First".to_owned()));
+    assert_eq!(read(2)?, (6, "First".to_owned()));
     drop(interrupted);
-    assert_eq!(read(2)?, (6, "First buffered tail".to_owned()));
+    assert_eq!(read(2)?, (7, "First buffered tail".to_owned()));
 
     let db = state
         .database
@@ -91,12 +99,75 @@ fn snapshot_coalesces_writes_and_flushes_terminal_tails_without_subscribers(
     assert_eq!(
         json!(segments),
         json!([
-            {"call":1,"ordinal":0,"kind":"text","text":format!("A{}", "x".repeat(200)),"final":0},
+            {"call":1,"ordinal":0,"kind":"text","text":format!("A{}y", "x".repeat(200)),"final":0},
             {"call":1,"ordinal":1,"kind":"tool","text":"Read","final":0},
             {"call":1,"ordinal":2,"kind":"text","text":"OK","final":1},
             {"call":2,"ordinal":0,"kind":"text","text":"First buffered tail","final":0}
         ])
     );
+    Ok(())
+}
+
+/// Frames an open page of the fixture's conversation receives.
+fn frames(
+    receiver: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::events::live::Frame>>,
+) -> Vec<std::sync::Arc<crate::events::live::Frame>> {
+    let mut frames = Vec::new();
+    while let Ok(frame) = receiver.try_recv() {
+        frames.push(frame);
+    }
+    frames
+}
+
+#[test]
+fn a_streamed_reply_reaches_pages_as_new_text_and_is_saved_once_a_second() -> crate::db::Result<()>
+{
+    let (_scratch, state) = fixture()?;
+    let mut pages = state.events.subscribe_text();
+    let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
+    let piece = "Lorem ipsum dolor sit amet. ";
+    let mut sent = Vec::new();
+    for _ in 0..400 {
+        writer.published = Instant::now() - PUBLISH;
+        writer.text(piece, None, false).map_err(|e| e.message)?;
+        sent.extend(frames(&mut pages));
+    }
+    assert_eq!(writer.finish().map_err(|e| e.message)?, piece.repeat(400));
+    sent.extend(frames(&mut pages));
+    let frames = sent;
+    let sent: usize = frames.iter().map(|frame| frame.event().len()).sum();
+    let reply = piece.len() * 400;
+    // The first frame is whole; then each carries a piece.
+    assert!(frames.len() >= 400, "{} frames", frames.len());
+    assert!(frames.iter().skip(1).all(|frame| frame.at.is_some()));
+    assert!(
+        sent < reply + frames.len() * 200,
+        "{sent} bytes sent for a {reply}-byte reply"
+    );
+    let mut text = String::new();
+    for frame in &frames {
+        match frame.at {
+            Some(at) => {
+                assert_eq!(at, text.len(), "a frame skipped text");
+                text.push_str(&frame.partial.text[at..]);
+            }
+            None => text = frame.partial.text.clone(),
+        }
+    }
+    assert_eq!(text, piece.repeat(400));
+    assert!(frames
+        .iter()
+        .all(|frame| frame.conversation == "agents:agent"));
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let writes: i64 = db
+        .connection
+        .query_row("SELECT count(*) FROM writes", [], |row| row.get(0))?;
+    // The first piece and the finished reply; the test ran in well under
+    // a second.
+    assert_eq!(writes, 2);
     Ok(())
 }
 
@@ -189,7 +260,7 @@ fn snapshot_keeps_distinct_named_segments_and_joins_trailing_messages_on_finish(
     writer
         .text("Extra note.", None, false)
         .map_err(|e| e.message)?;
-    writer.flush().map_err(|e| e.message)?;
+    writer.save().map_err(|e| e.message)?;
 
     // Before finish, trailing messages stay distinct segments (no silent concatenation).
     let live_segments = {

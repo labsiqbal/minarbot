@@ -9,6 +9,11 @@ use minarbot_testkit::{
     TestRoot,
 };
 
+/// The notes of which turns changed, as a local server creates them (#239).
+#[allow(dead_code)]
+#[path = "../../../minarbot-server/src/data/changes/schema.rs"]
+mod turn_changes;
+
 const CANONICAL: &str =
     include_str!("../../../minarbot-testkit/fixtures/canonical-pre-collapse.sql");
 const LOCAL: &str = include_str!("../../../minarbot-testkit/fixtures/local-pre-collapse.sql");
@@ -261,7 +266,21 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
             "../../../minarbot-server/src/data/attention-view.sql"
         ))?;
     }
+    // Pairing redemptions count per caller (#245).
+    db.execute_batch(
+        "DROP TABLE pairing_rate_limit;
+         CREATE TABLE pairing_redeem_attempts(caller TEXT NOT NULL,bucket INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(caller,bucket)) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
+    if mode == Mode::Local {
+        // Last, as a start makes them: triggers on the tables above.
+        db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
+        // Every table a trigger is on exists once a server has started: a
+        // table made later would go without its triggers until the next start.
+        for (_, sql) in turn_changes::turn_change_objects() {
+            db.execute_batch(&sql)?;
+        }
+    }
     Ok((frozen, fixture_snapshot(&db)?))
 }
 

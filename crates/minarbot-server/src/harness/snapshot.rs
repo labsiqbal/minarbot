@@ -4,6 +4,18 @@ use std::collections::{BTreeSet, HashSet};
 
 use crate::mcp::secrets::redact;
 
+/// How often a streaming reply's new text goes to open pages.
+const PUBLISH: Duration = Duration::from_millis(40);
+/// How often it is saved: a crash loses at most this much of it.
+const SAVE: Duration = Duration::from_secs(1);
+
+/// Where a reply streams to, looked up once.
+struct Target {
+    conversation: String,
+    room: bool,
+    model: String,
+}
+
 /// The most stream segments one engine call keeps. Each tool call and each
 /// text block of a call is a segment; a long task has thousands. When a new
 /// one would pass this count, the oldest are folded (see [`Snapshot::fold`]),
@@ -12,6 +24,9 @@ pub const SEGMENTS: usize = 512;
 /// The newest segments a fold leaves as they are.
 const KEEP: usize = SEGMENTS / 2;
 
+/// A provider call's reply as it streams: open pages get each change from
+/// memory (`events::live`), and the database gets it about once a second and
+/// whenever a tool step starts, ends or the reply finishes.
 pub struct Snapshot {
     state: AppState,
     call: i64,
@@ -19,7 +34,10 @@ pub struct Snapshot {
     /// The segments in order. Each has an `ordinal`, its row in
     /// `provider_stream_segments`; folding leaves gaps but never moves one.
     segments: Vec<Value>,
+    /// Segments not saved yet.
     dirty: BTreeSet<usize>,
+    /// Text not sent to open pages yet.
+    fresh: bool,
     /// Ordinals whose rows the next flush deletes.
     removed: Vec<i64>,
     next_ordinal: i64,
@@ -27,7 +45,9 @@ pub struct Snapshot {
     /// the step record.
     folded: HashSet<String>,
     revision: i64,
-    last: Instant,
+    saved: Instant,
+    published: Instant,
+    target: Option<Target>,
     secrets: Vec<String>,
     closed: bool,
     private: bool,
@@ -42,11 +62,14 @@ impl Snapshot {
             turn: turn.into(),
             segments: Vec::new(),
             dirty: BTreeSet::new(),
+            fresh: false,
             removed: Vec::new(),
             next_ordinal: 0,
             folded: HashSet::new(),
             revision: 0,
-            last: Instant::now() - Duration::from_secs(1),
+            saved: Instant::now() - SAVE,
+            published: Instant::now() - PUBLISH,
+            target: None,
             secrets,
             closed: false,
             private: false,
@@ -107,7 +130,7 @@ impl Snapshot {
             return Ok(());
         }
         // Dirty indexes are about to move.
-        self.flush()?;
+        self.save()?;
         let region: Vec<Value> = self.segments.drain(..end).collect();
         let texts: Vec<&Value> = region
             .iter()
@@ -202,7 +225,8 @@ impl Snapshot {
         }
         self.segments[index]["text"] = json!(next);
         self.dirty.insert(index);
-        if self.last.elapsed() >= Duration::from_millis(40) {
+        self.fresh = true;
+        if self.published.elapsed() >= PUBLISH || self.saved.elapsed() >= SAVE {
             self.flush()?;
         }
         Ok(())
@@ -286,7 +310,7 @@ impl Snapshot {
                 | "error"
                 | "aborted"
         );
-        self.flush()?;
+        self.save()?;
         let index = match existing {
             Some(index) => Some(index),
             None if folded => None,
@@ -315,16 +339,33 @@ impl Snapshot {
             })?;
         }
         let Some(index) = index else {
-            // A folded step: its record changed, so the turn did too.
-            let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
-            return self.state.events.turn(&guard.connection, &self.turn);
+            // A folded step has no segment: saving its record above already
+            // told open pages that the turn changed.
+            return Ok(());
         };
         self.segments[index]["text"] = json!(name);
         self.segments[index]["state"] = json!(state);
         self.dirty.insert(index);
-        self.flush()
+        self.save()
     }
+    /// Sends new text to open pages, and saves it when the last save is a
+    /// second old. A caller that waits for more calls this now and then, so
+    /// a pause in the reply still reaches pages and the database.
     pub fn flush(&mut self) -> Result<()> {
+        if self.private {
+            return Ok(());
+        }
+        if self.fresh {
+            self.revision += 1;
+            self.publish()?;
+        }
+        if (!self.dirty.is_empty() || !self.removed.is_empty()) && self.saved.elapsed() >= SAVE {
+            self.save()?;
+        }
+        Ok(())
+    }
+    /// Saves what changed since the last save, then sends it to open pages.
+    pub fn save(&mut self) -> Result<()> {
         if self.private || (self.dirty.is_empty() && self.removed.is_empty()) {
             return Ok(());
         }
@@ -349,10 +390,57 @@ impl Snapshot {
             db.execute("INSERT INTO provider_streams VALUES(?,?) ON CONFLICT(call) DO UPDATE SET text=excluded.text",rusqlite::params![self.call,redact(self.current(),&self.secrets,self.segments.last().is_none_or(|s|s["final"]!=1))])?;
             Ok(())
         })?;
+        drop(guard);
         self.dirty.clear();
         self.removed.clear();
-        self.last = Instant::now();
-        self.state.events.turn(db, &self.turn)?;
+        self.saved = Instant::now();
+        self.publish()
+    }
+    /// Sends the reply as it stands to the open pages of its conversation,
+    /// the same fields `data::partial` reads from the database.
+    fn publish(&mut self) -> Result<()> {
+        self.fresh = false;
+        self.published = Instant::now();
+        if self.target.is_none() {
+            let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
+            let Some(row) = crate::data::one(&guard.connection, "SELECT CASE WHEN t.channel IS NOT NULL THEN 'channels:'||t.channel WHEN t.thread IS NOT NULL THEN 'threads:'||t.thread ELSE 'agents:'||t.agent END AS conversation,EXISTS(SELECT 1 FROM room_turns WHERE turn=t.id) AS room,coalesce((SELECT model FROM provider_calls WHERE seq=?2),'') AS model FROM turns t WHERE t.id=?1", rusqlite::params![self.turn, self.call])? else {
+                return Ok(());
+            };
+            self.target = Some(Target {
+                conversation: string(&row, "conversation").to_owned(),
+                room: row["room"] == 1,
+                model: string(&row, "model").to_owned(),
+            });
+        }
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        let last = self.segments.last();
+        let mut text = redact(
+            self.current(),
+            &self.secrets,
+            last.is_none_or(|s| s["final"] != 1),
+        );
+        if target.room && crate::data::history::silence(&text)? {
+            text.clear();
+        }
+        let segment = match last {
+            Some(s) if s["kind"] == "text" => string(s, "id").to_owned(),
+            _ => format!("text-{}", self.next_ordinal),
+        };
+        self.state.events.partial(
+            &target.conversation,
+            &self.turn,
+            crate::events::live::Partial {
+                seq: self.call,
+                text,
+                model: target.model.clone(),
+                status: "pending".to_owned(),
+                segment,
+                revision: self.revision,
+                last: last.is_some_and(|s| s["final"] == 1),
+            },
+        );
         Ok(())
     }
     pub fn finish(mut self) -> Result<String> {
@@ -365,8 +453,8 @@ impl Snapshot {
                 last["final"] = json!(1);
                 self.dirty.insert(self.segments.len() - 1);
             }
-            self.flush()?;
-            self.closed = true;
+            self.save()?;
+            self.close();
             return Ok(redact(&text, &self.secrets, false));
         }
         let first_tail = self.tail();
@@ -400,15 +488,21 @@ impl Snapshot {
             last["final"] = json!(1);
             self.dirty.insert(self.segments.len() - 1);
         }
-        self.flush()?;
-        self.closed = true;
+        self.save()?;
+        self.close();
         Ok(redact(&text, &self.secrets, false))
+    }
+    /// The database holds the whole reply now.
+    fn close(&mut self) {
+        self.closed = true;
+        self.state.events.ended(&self.turn);
     }
 }
 impl Drop for Snapshot {
     fn drop(&mut self) {
         if !self.closed {
-            let _ = self.flush();
+            let _ = self.save();
+            self.state.events.ended(&self.turn);
             if let Ok(db) = self.state.database.lock() {
                 let _=db.connection.execute("UPDATE provider_calls SET status='failed',finished=? WHERE seq=? AND status='pending'",rusqlite::params![data::iso(&db.connection,self.state.config.now()).ok(),self.call]);
             }

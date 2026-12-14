@@ -145,11 +145,13 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
             return Err(error(404, "Route is not available yet."));
         }
         let host = crate::text_header(request.headers(), "host").unwrap_or("");
-        if (!transport
+        // Other machines reach their routes under any address; a browser
+        // only through Minarbot's own.
+        let from_machine = transport && !crate::from_browser(request.headers());
+        if (!from_machine
             && format!("http://{host}") != state.origin
             && !crate::allowed(&state, Some(&format!("https://{host}"))))
             || crate::text_header(request.headers(), "sec-fetch-site") == Some("cross-site")
-                && path != "/api/environment"
         {
             return Err(error(
                 403,

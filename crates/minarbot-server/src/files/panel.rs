@@ -154,40 +154,37 @@ pub(super) fn binding_for_turn(
     }
     crate::data::agent_folders::effective(state, &db.connection, agent).map(Some)
 }
+/// Files the conversation's turns made, and those made by the replies they
+/// asked for, however deep. One statement, whatever the conversation's
+/// length: opening a long conversation reads this while it holds the database.
 fn outputs(db: &Connection, scope: &Scope) -> Result<HashSet<String>> {
-    let mut result = HashSet::new();
-    let turn_rows = rows(
-        db,
-        &format!(
-            "SELECT t.id FROM turns t WHERE {} ORDER BY t.seq DESC",
-            condition(&scope.kind)
-        ),
-        [&scope.id],
-    )?;
-    for turn in turn_rows {
-        let mut queue = vec![text(&turn, "id").to_owned()];
-        let mut seen = HashSet::new();
-        while let Some(turn) = queue.pop() {
-            if !seen.insert(turn.clone()) {
-                continue;
-            }
-            for source in ["generated_files", "mcp_files", "image_generations"] {
-                if table(db, source)? {
-                    for file in rows(
-                        db,
-                        &format!("SELECT file FROM {source} WHERE turn=? AND file IS NOT NULL"),
-                        [&turn],
-                    )? {
-                        result.insert(text(&file, "file").to_owned());
-                    }
-                }
-            }
-            if table(db, "agent_requests")? && table(db, "agent_deliveries")? {
-                for row in rows(db,"SELECT child.id FROM agent_requests r JOIN agent_deliveries d ON d.request=r.id JOIN turns child ON child.id=d.turn JOIN threads th ON th.id=child.thread AND th.deleted=0 WHERE r.turn=? AND r.expects_reply=1",[&turn])?{queue.push(text(&row,"id").to_owned());}
-            }
+    let mut sources = Vec::new();
+    for source in ["generated_files", "mcp_files", "image_generations"] {
+        if table(db, source)? {
+            sources.push(format!(
+                "file FROM {source} WHERE turn IN reached AND file IS NOT NULL"
+            ));
         }
     }
-    Ok(result)
+    if sources.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let replies = if table(db, "agent_requests")? && table(db, "agent_deliveries")? {
+        " UNION SELECT child.id FROM reached JOIN agent_requests r ON r.turn=reached.id AND r.expects_reply=1 \
+         JOIN agent_deliveries d ON d.request=r.id JOIN turns child ON child.id=d.turn \
+         JOIN threads th ON th.id=child.thread AND th.deleted=0"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "WITH RECURSIVE reached(id) AS(SELECT t.id FROM turns t WHERE {}{replies}) SELECT {}",
+        condition(&scope.kind),
+        sources.join(" UNION SELECT ")
+    );
+    Ok(rows(db, &sql, [&scope.id])?
+        .iter()
+        .map(|row| text(row, "file").to_owned())
+        .collect())
 }
 pub fn authorize_file(
     state: &AppState,
@@ -479,3 +476,7 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
     };
     Ok(response)
 }
+
+#[cfg(test)]
+#[path = "panel_tests.rs"]
+mod tests;

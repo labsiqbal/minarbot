@@ -7,6 +7,7 @@ mod background;
 mod backup;
 mod cli_modes;
 mod client_build;
+mod compress;
 mod computer;
 mod config;
 mod connectors;
@@ -104,6 +105,14 @@ fn security_headers(response: &mut Response) {
 fn text_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
+/// Whether a browser sent this request. Browsers send `Origin` or
+/// `Sec-Fetch-Site` with every fetch, and cookies; other machines, the
+/// launcher and command-line tools send none of these.
+pub(crate) fn from_browser(headers: &HeaderMap) -> bool {
+    ["origin", "sec-fetch-site", "cookie"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
 pub(crate) fn allowed(state: &AppState, value: Option<&str>) -> bool {
     value.is_some_and(|value| {
         value == state.origin
@@ -121,7 +130,10 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
         return canonical(&state, request).await;
     }
     let host = text_header(request.headers(), "host").unwrap_or("");
-    if !updates::transport(request.uri().path())
+    // Other machines reach the update transport under any address; a
+    // browser only through Minarbot's own.
+    let from_machine = updates::transport(request.uri().path()) && !from_browser(request.headers());
+    if !from_machine
         && format!("http://{host}") != state.origin
         && !allowed(&state, Some(&format!("https://{host}")))
         || text_header(request.headers(), "sec-fetch-site") == Some("cross-site")
@@ -497,6 +509,9 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     updates::initialize(db)?;
     data::attention::initialize(db)?;
     push::initialize(db).map_err(|e| e.message)?;
+    turns::memory_worker::initialize(db)?;
+    // Last: its triggers are on tables the steps above create.
+    data::changes::initialize(db)?;
     Ok(())
 }
 
@@ -590,10 +605,6 @@ async fn async_main() -> db::Result<()> {
         mcp::guide::inherit_connection(&state, &db.connection).map_err(|e| e.message)?;
     }
     automation::scripts::sync(&state).map_err(|e| e.message)?;
-    if state.auth.is_none() {
-        let db = state.database.lock()?;
-        turns::memory_worker::initialize(&db.connection)?;
-    }
     let scheduler = turns::scheduler_reader(&state).map_err(|e| e.message)?;
     computer::tailscale::restore(&state).map_err(|e| e.message)?;
     let setup_task = computer::begin_setup(&state);
@@ -687,6 +698,7 @@ fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
         ))
     };
     routes
+        .layer(middleware::from_fn(compress::json))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::pairing::gate,

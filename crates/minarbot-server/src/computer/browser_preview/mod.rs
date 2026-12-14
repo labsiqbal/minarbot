@@ -103,6 +103,7 @@ pub async fn upgrade(state: AppState, request: Request) -> Result<Response> {
         return Err(error(429, msg));
     };
     let browser_bin = find_browser();
+    let access = crate::auth::pairing::BrowserAccess::of(&request);
     let (mut parts, _) = request.into_parts();
     let upgrade = WebSocketUpgrade::from_request_parts(&mut parts, &state)
         .await
@@ -112,7 +113,8 @@ pub async fn upgrade(state: AppState, request: Request) -> Result<Response> {
         .max_frame_size(64 * 1024)
         .on_upgrade(move |ws| async move {
             let _slot = slot;
-            run_ws(ws, browser_bin, persistent_profile).await;
+            let session = run_ws(ws, browser_bin, persistent_profile);
+            crate::auth::pairing::BrowserAccess::hold(access, state, session).await;
         })
         .into_response())
 }

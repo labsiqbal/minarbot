@@ -15,6 +15,11 @@ CREATE TEMP TABLE IF NOT EXISTS browser_pairing_challenge (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     origin TEXT NOT NULL,
     code TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 5
+    expires_at INTEGER NOT NULL
+) STRICT;
+
+-- Wrong codes each caller entered for the current challenge.
+CREATE TEMP TABLE IF NOT EXISTS browser_pairing_attempts (
+    caller TEXT PRIMARY KEY,
+    wrong INTEGER NOT NULL
 ) STRICT;

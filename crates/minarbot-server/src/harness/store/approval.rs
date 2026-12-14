@@ -18,6 +18,30 @@ pub(crate) enum PermissionMode {
     Ask,
 }
 
+impl PermissionMode {
+    /// The stricter of two modes: Ask over AutoEdits over Bypass.
+    pub(crate) fn stricter(self, other: Self) -> Self {
+        let rank = |mode| match mode {
+            Self::Bypass => 0,
+            Self::AutoEdits => 1,
+            Self::Ask => 2,
+        };
+        if rank(self) >= rank(other) {
+            self
+        } else {
+            other
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Bypass => "bypass",
+            Self::AutoEdits => "auto_edits",
+            Self::Ask => "ask",
+        }
+    }
+}
+
 pub(crate) fn parse_permission_mode(raw: &str) -> Option<PermissionMode> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "bypass" | "turbo" => Some(PermissionMode::Bypass),
@@ -36,7 +60,7 @@ fn extract_permission_mode_from_options(options: &Value) -> Option<PermissionMod
         .and_then(parse_permission_mode)
 }
 
-fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
+pub(crate) fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
     if let Some(opts) = profile.get("modelOptions").filter(|v| v.is_object()) {
         if let Some(mode) = extract_permission_mode_from_options(opts) {
             return Some(mode);
@@ -58,27 +82,52 @@ pub(crate) fn effective_permission_mode(
     turn: &Value,
     profile: &Value,
 ) -> Result<PermissionMode> {
-    let turn_id = string(turn, "id");
-    if let Some(worker) = crate::swarm::worker_permission_info(db, turn_id)? {
-        if let Some(mode) = extract_permission_mode_from_options(&worker.model_options) {
-            return Ok(mode);
-        }
-        let swarm_cfg = agents::swarm::get(db, &worker.agent)?;
-        if let Some(mode) = extract_permission_mode_from_options(&swarm_cfg.model_options) {
-            return Ok(mode);
-        }
-        if !worker.agent.is_empty() && worker.agent != string(profile, "id") {
-            if let Ok(orch_profile) = agents::read(db, &worker.agent) {
-                if let Some(mode) = extract_profile_permission_mode(&orch_profile) {
-                    return Ok(mode);
-                }
+    resolve_permission_mode(db, string(turn, "id"), profile, 0)
+}
+
+/// The mode the owner chose for the workers `agent` starts: its "Subagent
+/// permissions" when set, which may be looser or stricter than the agent's
+/// own mode.
+pub(crate) fn subagent_permission_mode(
+    db: &Connection,
+    agent: &str,
+) -> Result<Option<PermissionMode>> {
+    Ok(extract_permission_mode_from_options(
+        &agents::swarm::get(db, agent)?.model_options,
+    ))
+}
+
+/// The mode `turn_id` runs in. A swarm worker runs in the mode the owner set
+/// for it: the starting agent's "Subagent permissions", or without them the
+/// agent's own mode. The mode its tool call asked for may only tighten that,
+/// and a worker another worker started never runs looser than that worker.
+fn resolve_permission_mode(
+    db: &Connection,
+    turn_id: &str,
+    profile: &Value,
+    depth: usize,
+) -> Result<PermissionMode> {
+    let own = extract_profile_permission_mode(profile).unwrap_or(PermissionMode::Bypass);
+    let Some(worker) = crate::swarm::worker_permission_info(db, turn_id)? else {
+        return Ok(own);
+    };
+    let mut ceiling = match subagent_permission_mode(db, &worker.agent)? {
+        Some(mode) => mode,
+        None if !worker.agent.is_empty() && worker.agent != string(profile, "id") => {
+            match agents::read(db, &worker.agent) {
+                Ok(starter) => own.stricter(
+                    extract_profile_permission_mode(&starter).unwrap_or(PermissionMode::Bypass),
+                ),
+                Err(_) => own,
             }
         }
+        None => own,
+    };
+    if let Some(spawner) = worker.spawner_turn.as_deref().filter(|_| depth < 4) {
+        ceiling = ceiling.stricter(resolve_permission_mode(db, spawner, profile, depth + 1)?);
     }
-    if let Some(mode) = extract_profile_permission_mode(profile) {
-        return Ok(mode);
-    }
-    Ok(PermissionMode::Bypass)
+    Ok(extract_permission_mode_from_options(&worker.model_options)
+        .map_or(ceiling, |asked| asked.stricter(ceiling)))
 }
 
 pub(super) fn command_prefix(command: &str) -> Option<&str> {
@@ -513,6 +562,45 @@ mod tests {
                 .map_err(|e| e.message)?,
                 PermissionMode::Ask
             );
+            // A worker's own request never loosens what the owner set: under
+            // an Ask or AutoEdits agent, the worker that asked for Bypass
+            // runs in the agent's mode, as does the one that asked nothing.
+            for (mode, expected) in [
+                ("ask", PermissionMode::Ask),
+                ("auto_edits", PermissionMode::AutoEdits),
+            ] {
+                db.execute(
+                    "UPDATE agents SET model_options=json_object('permissionMode',?) WHERE id='kira'",
+                    [mode],
+                )?;
+                let capped = agents::read(db, "kira").map_err(|e| e.message)?;
+                let run = |worker: &str| {
+                    effective_permission_mode(db, &json!({"id": worker, "agent": "kira"}), &capped)
+                        .map_err(|e| e.message)
+                };
+                for worker in ["wt-ro", "wt-write"] {
+                    assert_eq!(run(worker)?, expected, "{worker} under {mode}");
+                }
+                // "Subagent permissions" is the owner's own choice for
+                // workers and holds in either direction; a worker's request
+                // still only tightens it.
+                db.execute(
+                    "INSERT INTO agent_swarm_configs(agent,model_options) VALUES('kira','{\"permissionMode\":\"bypass\"}')",
+                    [],
+                )?;
+                for (worker, expected) in [
+                    ("wt-write", PermissionMode::Bypass),
+                    ("wt-ro", PermissionMode::Bypass),
+                    ("wt-ask", PermissionMode::Ask),
+                ] {
+                    assert_eq!(run(worker)?, expected, "{worker} with Bypass subagents");
+                }
+                db.execute("DELETE FROM agent_swarm_configs WHERE agent='kira'", [])?;
+            }
+            db.execute(
+                "UPDATE agents SET model_options='{\"permissionMode\":\"turbo\"}' WHERE id='kira'",
+                [],
+            )?;
         }
 
         // Writable swarm worker inheriting Turbo auto-approves immediately with 0 rows.

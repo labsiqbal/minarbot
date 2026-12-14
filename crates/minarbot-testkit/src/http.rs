@@ -86,30 +86,59 @@ impl SseReader {
         })
     }
 
-    /// Next JSON frame, or `None` when the stream ends.
+    /// Next plain message as JSON, or `None` when the stream ends. Named
+    /// events are skipped, as a browser's `onmessage` skips them.
     pub async fn next(&mut self) -> Result<Option<Value>> {
+        loop {
+            match self.next_event().await? {
+                None => return Ok(None),
+                Some((name, data)) if name == "message" => {
+                    return Ok(Some(serde_json::from_str(&data)?))
+                }
+                Some(_) => (),
+            }
+        }
+    }
+
+    /// Next event with data: its name (`message` when unnamed) and its data,
+    /// or `None` when the stream ends.
+    pub async fn next_event(&mut self) -> Result<Option<(String, String)>> {
         loop {
             if let Some(index) = self.pending.windows(2).position(|pair| pair == b"\n\n") {
                 let frame: Vec<u8> = self.pending.drain(..index + 2).collect();
                 let text = String::from_utf8(frame)?;
-                let data = text
-                    .lines()
-                    .filter_map(|line| {
-                        line.strip_prefix("data: ")
-                            .or_else(|| line.strip_prefix("data:"))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let field = |name: &str| {
+                    text.lines()
+                        .filter_map(|line| {
+                            line.strip_prefix(name)?
+                                .strip_prefix(':')
+                                .map(|value| value.strip_prefix(' ').unwrap_or(value))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let data = field("data").join("\n");
                 if data.is_empty() {
                     continue;
                 }
-                return Ok(Some(serde_json::from_str(&data)?));
+                let name = field("event")
+                    .last()
+                    .map_or("message", |name| name)
+                    .to_owned();
+                return Ok(Some((name, data)));
             }
             match self.response.chunk().await? {
                 Some(chunk) => self.pending.extend_from_slice(&chunk),
                 None => return Ok(None),
             }
         }
+    }
+
+    /// Next named event within `limit`.
+    pub async fn next_event_within(&mut self, limit: Duration) -> Result<(String, String)> {
+        tokio::time::timeout(limit, self.next_event())
+            .await
+            .map_err(|_| -> Error { format!("no event within {limit:?}").into() })??
+            .ok_or_else(|| "event stream ended".into())
     }
 
     /// Next frame within `limit`.
