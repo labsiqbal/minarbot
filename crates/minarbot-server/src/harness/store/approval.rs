@@ -18,6 +18,30 @@ pub(crate) enum PermissionMode {
     Ask,
 }
 
+impl PermissionMode {
+    /// The stricter of two modes: Ask over AutoEdits over Bypass.
+    pub(crate) fn stricter(self, other: Self) -> Self {
+        let rank = |mode| match mode {
+            Self::Bypass => 0,
+            Self::AutoEdits => 1,
+            Self::Ask => 2,
+        };
+        if rank(self) >= rank(other) {
+            self
+        } else {
+            other
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Bypass => "bypass",
+            Self::AutoEdits => "auto_edits",
+            Self::Ask => "ask",
+        }
+    }
+}
+
 pub(crate) fn parse_permission_mode(raw: &str) -> Option<PermissionMode> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "bypass" | "turbo" => Some(PermissionMode::Bypass),
@@ -36,7 +60,7 @@ fn extract_permission_mode_from_options(options: &Value) -> Option<PermissionMod
         .and_then(parse_permission_mode)
 }
 
-fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
+pub(crate) fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
     if let Some(opts) = profile.get("modelOptions").filter(|v| v.is_object()) {
         if let Some(mode) = extract_permission_mode_from_options(opts) {
             return Some(mode);
@@ -59,31 +83,51 @@ pub(crate) fn effective_permission_mode(
     turn: &Value,
     profile: &Value,
 ) -> Result<PermissionMode> {
-    let turn_id = string(turn, "id");
-    if let Some(worker) = crate::swarm::worker_permission_info(db, turn_id)? {
-        if let Some(mode) = extract_permission_mode_from_options(&worker.model_options) {
-            return Ok(mode);
-        }
-        let swarm_cfg = agents::swarm::get(db, &worker.agent)?;
-        if let Some(mode) = extract_permission_mode_from_options(&swarm_cfg.model_options) {
-            return Ok(mode);
-        }
-        if !worker.agent.is_empty() && worker.agent != string(profile, "id") {
-            if let Ok(orch_profile) = agents::read(db, &worker.agent) {
-                if let Some(mode) = extract_profile_permission_mode(&orch_profile) {
-                    return Ok(mode);
-                }
-            }
-        }
-    }
-    if let Some(mode) = extract_profile_permission_mode(profile) {
-        return Ok(mode);
-    }
-    if state.config.harness.test_mode {
-        Ok(PermissionMode::Ask)
+    let default = if state.config.harness.test_mode {
+        PermissionMode::Ask
     } else {
-        Ok(PermissionMode::Bypass)
+        PermissionMode::Bypass
+    };
+    resolve_permission_mode(db, string(turn, "id"), profile, default, 0)
+}
+
+/// The mode `turn_id` runs in. A swarm worker never runs looser than the
+/// agent or worker that started it: its own mode or the swarm's settings may
+/// only tighten that.
+fn resolve_permission_mode(
+    db: &Connection,
+    turn_id: &str,
+    profile: &Value,
+    default: PermissionMode,
+    depth: usize,
+) -> Result<PermissionMode> {
+    let own = extract_profile_permission_mode(profile).unwrap_or(default);
+    let Some(worker) = crate::swarm::worker_permission_info(db, turn_id)? else {
+        return Ok(own);
+    };
+    let mut ceiling = own;
+    if !worker.agent.is_empty() && worker.agent != string(profile, "id") {
+        if let Ok(orchestrator) = agents::read(db, &worker.agent) {
+            ceiling =
+                ceiling.stricter(extract_profile_permission_mode(&orchestrator).unwrap_or(default));
+        }
     }
+    if let Some(spawner) = worker.spawner_turn.as_deref().filter(|_| depth < 4) {
+        ceiling = ceiling.stricter(resolve_permission_mode(
+            db,
+            spawner,
+            profile,
+            default,
+            depth + 1,
+        )?);
+    }
+    let requested = match extract_permission_mode_from_options(&worker.model_options) {
+        Some(mode) => Some(mode),
+        None => extract_permission_mode_from_options(
+            &agents::swarm::get(db, &worker.agent)?.model_options,
+        ),
+    };
+    Ok(requested.map_or(ceiling, |mode| mode.stricter(ceiling)))
 }
 
 pub(super) fn command_prefix(command: &str) -> Option<&str> {
@@ -517,6 +561,42 @@ mod tests {
                 .map_err(|e| e.message)?,
                 PermissionMode::Ask
             );
+            // A worker never runs looser than the agent that started it: the
+            // worker that asked for Bypass, and the swarm settings, are capped
+            // at the agent's Ask or AutoEdits.
+            for (mode, expected) in [
+                ("ask", PermissionMode::Ask),
+                ("auto_edits", PermissionMode::AutoEdits),
+            ] {
+                db.execute(
+                    "UPDATE agents SET model_options=json_object('permissionMode',?) WHERE id='kira'",
+                    [mode],
+                )?;
+                db.execute(
+                    "INSERT INTO agent_swarm_configs(agent,model_options) VALUES('kira','{\"permissionMode\":\"bypass\"}')
+                     ON CONFLICT(agent) DO UPDATE SET model_options=excluded.model_options",
+                    [],
+                )?;
+                let capped = agents::read(db, "kira").map_err(|e| e.message)?;
+                for worker in ["wt-ro", "wt-write"] {
+                    assert_eq!(
+                        effective_permission_mode(
+                            &test_state,
+                            db,
+                            &json!({"id": worker, "agent": "kira"}),
+                            &capped
+                        )
+                        .map_err(|e| e.message)?,
+                        expected,
+                        "{worker} under {mode}"
+                    );
+                }
+            }
+            db.execute("DELETE FROM agent_swarm_configs WHERE agent='kira'", [])?;
+            db.execute(
+                "UPDATE agents SET model_options='{\"permissionMode\":\"turbo\"}' WHERE id='kira'",
+                [],
+            )?;
         }
 
         // Writable swarm worker inheriting Turbo auto-approves immediately with 0 rows.

@@ -104,7 +104,7 @@ fn bundles_stylesheets_css_urls_deferred_scripts_and_rejects_traversal() -> Resu
     assert_eq!(resolve_workspace_path("", "//evil.example/a.css"), None);
     assert_eq!(resolve_workspace_path("", "javascript:alert(1)"), None);
 
-    // Render response sets strict zero-network CSP without `sandbox` directive or attachment disposition.
+    // Render response sets a strict zero-network sandbox CSP and no attachment disposition.
     let response = render(bundled);
     assert_eq!(
         response
@@ -123,7 +123,10 @@ fn bundles_stylesheets_css_urls_deferred_scripts_and_rejects_traversal() -> Resu
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert_eq!(csp, WORKSPACE_PREVIEW_CSP);
-    assert!(!csp.contains("sandbox"));
+    // The page runs in an opaque origin however it is opened, not only
+    // inside the panel's sandboxed frame.
+    assert!(csp.contains("sandbox allow-scripts;"));
+    assert!(!csp.contains("allow-same-origin"));
     assert!(csp.contains("connect-src 'none'"));
     assert!(csp.contains("frame-ancestors 'self'"));
     Ok(())

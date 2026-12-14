@@ -59,14 +59,18 @@ pub(in crate::computer) async fn handle(state: &AppState, request: Request) -> R
         .panel_browsers
         .get(agent)
         .ok_or_else(|| error(404, "This agent has no Browser panel tab open."))?;
+    let access = crate::auth::pairing::BrowserAccess::of(&request);
     let (mut parts, _) = request.into_parts();
     let upgrade = WebSocketUpgrade::from_request_parts(&mut parts, state)
         .await
         .map_err(|_| error(400, "Invalid WebSocket upgrade."))?;
+    let state = state.clone();
     Ok(upgrade
         .max_message_size(64 * 1024)
         .max_frame_size(64 * 1024)
-        .on_upgrade(move |ws| watch(ws, browser))
+        .on_upgrade(move |ws| {
+            crate::auth::pairing::BrowserAccess::hold(access, state, watch(ws, browser))
+        })
         .into_response())
 }
 

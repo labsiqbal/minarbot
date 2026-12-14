@@ -261,6 +261,11 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
             "../../../minarbot-server/src/data/attention-view.sql"
         ))?;
     }
+    // Pairing redemptions count per caller (#245).
+    db.execute_batch(
+        "DROP TABLE pairing_rate_limit;
+         CREATE TABLE pairing_redeem_attempts(caller TEXT NOT NULL,bucket INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(caller,bucket)) STRICT;",
+    )?;
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))
 }

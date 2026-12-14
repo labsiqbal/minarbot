@@ -1,6 +1,9 @@
-static FAILURES: std::sync::OnceLock<
-    crate::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>,
-> = std::sync::OnceLock::new();
+/// Failed MCP sign-ins per caller: past ten a minute, a failing caller is
+/// asked to wait. A valid token is always checked first and never refused.
+static FAILURES: std::sync::LazyLock<crate::auth::caller::Attempts> =
+    std::sync::LazyLock::new(|| {
+        crate::auth::caller::Attempts::new(std::time::Duration::from_secs(60), 10)
+    });
 use super::*;
 use crate::mcp::validate::valid;
 use crate::turns::{harness, messaging};
@@ -211,31 +214,17 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("")
         .to_owned();
-    let failures = FAILURES.get_or_init(Default::default);
-    let throttled = {
-        let mut map = failures.lock();
-        map.retain(|_, v| v.0.elapsed() < std::time::Duration::from_secs(60));
-        map.get(&state.origin).is_some_and(|v| v.1 >= 10)
-    };
-    if throttled {
-        let mut response = crate::local_error(401, "MCP authorization failed.");
-        response
-            .headers_mut()
-            .insert("retry-after", axum::http::HeaderValue::from_static("60"));
-        return Ok(response);
-    }
     let caller = match registry::verify(state, &bearer) {
         Ok(v) => v,
-        Err(e) => {
-            let mut map = failures.lock();
-            if map.len() >= 1024 {
-                map.clear();
-            }
-            let v = map
-                .entry(state.origin.clone())
-                .or_insert((std::time::Instant::now(), 0));
-            v.1 += 1;
-            return Err(e);
+        Err(e) if e.status != 401 || FAILURES.admit(&crate::auth::caller::of(&request)) => {
+            return Err(e)
+        }
+        Err(_) => {
+            let mut response = crate::local_error(401, "MCP authorization failed.");
+            response
+                .headers_mut()
+                .insert("retry-after", axum::http::HeaderValue::from_static("60"));
+            return Ok(response);
         }
     };
     if request.method() != Method::POST {

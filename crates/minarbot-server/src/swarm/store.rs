@@ -533,6 +533,8 @@ pub(crate) struct WorkerPermissionInfo {
     pub(crate) agent: String,
     pub(crate) model_options: Value,
     pub(crate) read_only: bool,
+    /// The turn of the worker that started this one, for a nested worker.
+    pub(crate) spawner_turn: Option<String>,
 }
 
 pub(crate) fn worker_permission_info(
@@ -544,19 +546,21 @@ pub(crate) fn worker_permission_info(
     }
     let row = match one(
         db,
-        "SELECT w.model_options,w.read_only,r.agent
+        "SELECT w.model_options,w.read_only,r.agent,p.worker_turn AS spawner_turn
          FROM swarm_workers w
          JOIN swarm_runs r ON r.id=w.swarm_id
+         LEFT JOIN swarm_workers p ON p.swarm_id=w.swarm_id AND p.name=w.spawned_by
          WHERE w.worker_turn=?",
         [turn_id],
     )? {
         Some(row) => Some(row),
         None if table(db, "turns")? => one(
             db,
-            "SELECT w.model_options,w.read_only,r.agent
+            "SELECT w.model_options,w.read_only,r.agent,p.worker_turn AS spawner_turn
              FROM swarm_workers w
              JOIN swarm_runs r ON r.id=w.swarm_id
              JOIN turns t ON (w.worker_thread!='' AND w.worker_thread=t.thread)
+             LEFT JOIN swarm_workers p ON p.swarm_id=w.swarm_id AND p.name=w.spawned_by
              WHERE t.id=? LIMIT 1",
             [turn_id],
         )?,
@@ -573,6 +577,10 @@ pub(crate) fn worker_permission_info(
         agent: string(&row, "agent").to_owned(),
         model_options,
         read_only: row["read_only"] == 1,
+        spawner_turn: row["spawner_turn"]
+            .as_str()
+            .filter(|turn| !turn.is_empty() && *turn != turn_id)
+            .map(str::to_owned),
     }))
 }
 

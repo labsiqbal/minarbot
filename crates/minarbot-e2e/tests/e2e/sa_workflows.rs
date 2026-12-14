@@ -1079,7 +1079,7 @@ async fn workflow_webhooks_authenticate_deduplicate_ignore_busy_runs_and_recover
             .get_expect(&format!("/api/workflows/{workflow}/webhook-events"), 200)
             .await?)
             == 3,
-        "events after retention"
+        "events after restart"
     );
     ensure!(
         len(&app
@@ -1094,19 +1094,30 @@ async fn workflow_webhooks_authenticate_deduplicate_ignore_busy_runs_and_recover
         200,
     )
     .await?;
-    let active = expect_delivery(
+    // A delivery keeps its first answer however old its receipt is.
+    let repeated = expect_delivery(
         &app,
         &route,
         &rotated_secret,
         "disabled",
         marker.clone(),
-        202,
+        200,
     )
     .await?;
     ensure!(
-        active["outcome"] == "queued",
-        "expired receipt reused: {active}"
+        repeated["reason"] == "disabled",
+        "old receipt answers again: {repeated}"
     );
+    let active = expect_delivery(
+        &app,
+        &route,
+        &rotated_secret,
+        "enabled",
+        marker.clone(),
+        202,
+    )
+    .await?;
+    ensure!(active["outcome"] == "queued", "new delivery: {active}");
     let removal = json!({"id": new_id(), "revision": 3, "remove": true, "route": route});
     ensure!(
         app.post_expect(&path, removal.clone(), 200).await? == json!({"removed": true}),

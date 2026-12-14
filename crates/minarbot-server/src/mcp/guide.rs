@@ -539,7 +539,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
             } else if vulp_diagnostics::WRITES.contains(&name) {
                 vulp_diagnostics::plan(state, db, args)?
             } else if vulp_settings::WRITES.contains(&name) {
-                vulp_settings::plan(state, db, name, args, &id)?
+                vulp_settings::plan(db, name, args, &id)?
             } else {
                 build_plan(state, db, name, args, &id)?
             };

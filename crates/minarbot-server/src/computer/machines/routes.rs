@@ -20,6 +20,37 @@ use crate::AppState;
 use rusqlite::params;
 use serde_json::{json, Value};
 
+/// Pairing code redemptions each caller may make in two one-minute buckets.
+const REDEEMS_PER_CALLER: i64 = 12;
+/// Callers counted at once; past it a new caller waits for the window.
+const REDEEM_CALLERS: i64 = 1024;
+
+/// Counts a pairing code redemption against its caller. The count is stored,
+/// so a restart does not reset it.
+fn admit_redeem(db: &rusqlite::Connection, caller: &str, now: i64) -> Result<()> {
+    let bucket = now / 60000;
+    db.execute(
+        "DELETE FROM pairing_redeem_attempts WHERE bucket<?",
+        [bucket - 1],
+    )?;
+    let (mine, callers): (i64, i64) = db.query_row(
+        "SELECT coalesce(sum(CASE WHEN caller=?1 THEN attempts END),0),count(DISTINCT caller) FROM pairing_redeem_attempts",
+        [caller],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if mine >= REDEEMS_PER_CALLER || (mine == 0 && callers >= REDEEM_CALLERS) {
+        return Err(error(
+            429,
+            "Too many pairing attempts. Try again in two minutes.",
+        ));
+    }
+    db.execute(
+        "INSERT INTO pairing_redeem_attempts VALUES(?,?,1) ON CONFLICT(caller,bucket) DO UPDATE SET attempts=attempts+1",
+        params![caller, bucket],
+    )?;
+    Ok(())
+}
+
 pub async fn handle(
     s: &AppState,
     request: axum::extract::Request,
@@ -129,26 +160,8 @@ pub(in crate::computer) async fn handle_route(
     .contains(&path.as_str());
     if path == "/api/pairing/redeem" {
         let now = now(s).await?;
-        tx(s, |db| {
-            let bucket = now / 60000;
-            db.execute(
-                "DELETE FROM pairing_rate_limit WHERE bucket<?",
-                [bucket - 1],
-            )?;
-            let count: i64 = db.query_row(
-                "SELECT coalesce(sum(attempts),0) FROM pairing_rate_limit",
-                [],
-                |r| r.get(0),
-            )?;
-            if count >= 12 {
-                return Err(error(
-                    429,
-                    "Too many pairing attempts. Try again in two minutes.",
-                ));
-            }
-            db.execute("INSERT INTO pairing_rate_limit VALUES(?,1) ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1",[bucket])?;
-            Ok(())
-        })?;
+        let caller = crate::auth::caller::of(&request);
+        tx(s, |db| admit_redeem(db, &caller, now))?;
     }
     if transport {
         if request.headers().contains_key("origin")
@@ -289,4 +302,26 @@ pub(in crate::computer) async fn handle_route(
         _ => return Err(error(404, "Route not found.")),
     };
     Ok(crate::json_response(200, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_callers_pairing_attempts_do_not_block_another_caller() -> Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(include_str!("../machines.sql"))?;
+        let now = 1_700_000_000_000;
+        for _ in 0..REDEEMS_PER_CALLER {
+            admit_redeem(&db, "100.64.0.2", now)?;
+        }
+        assert_eq!(
+            admit_redeem(&db, "100.64.0.2", now).err().map(|e| e.status),
+            Some(429)
+        );
+        admit_redeem(&db, "127.0.0.1", now)?;
+        admit_redeem(&db, "100.64.0.2", now + 2 * 60_000)?;
+        Ok(())
+    }
 }

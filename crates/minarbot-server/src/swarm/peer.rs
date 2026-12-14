@@ -46,6 +46,33 @@ pub(crate) struct SpawnContext {
     pub(crate) model: String,
     pub(crate) effort: String,
     pub(crate) inherited_permission_mode: Option<String>,
+    /// The strictest mode the starting agent or worker set: a mode the tool
+    /// call asks for may tighten it, never loosen it.
+    pub(crate) permission_ceiling: Option<crate::harness::store::approval::PermissionMode>,
+}
+
+/// The mode the owner set on `agent`, if any.
+fn agent_permission_mode(
+    db: &Connection,
+    agent: &str,
+) -> Option<crate::harness::store::approval::PermissionMode> {
+    one(db, "SELECT model_options FROM agents WHERE id=?", [agent])
+        .ok()
+        .flatten()
+        .and_then(|profile| {
+            crate::harness::store::approval::extract_profile_permission_mode(&profile)
+        })
+}
+
+/// The stricter of two optional modes.
+fn stricter(
+    a: Option<crate::harness::store::approval::PermissionMode>,
+    b: Option<crate::harness::store::approval::PermissionMode>,
+) -> Option<crate::harness::store::approval::PermissionMode> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.stricter(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 fn parse_spawn_permission_mode(value: Option<&Value>) -> Result<Option<String>> {
@@ -219,6 +246,12 @@ pub(crate) fn resolve_spawn_context(
                         .filter(|s| !s.is_empty() && *s != "inherit")
                         .map(str::to_owned)
                 });
+        let permission_ceiling = stricter(
+            agent_permission_mode(db, &agent_id),
+            inherited_permission_mode
+                .as_deref()
+                .and_then(crate::harness::store::approval::parse_permission_mode),
+        );
         return Ok(SpawnContext {
             swarm_id,
             title: string(&run, "title").to_owned(),
@@ -234,6 +267,7 @@ pub(crate) fn resolve_spawn_context(
             model,
             effort,
             inherited_permission_mode,
+            permission_ceiling,
         });
     }
 
@@ -285,6 +319,7 @@ pub(crate) fn resolve_spawn_context(
     )?;
     let swarm_id = string(&run, "id").to_owned();
     ensure_capacity_and_names(db, &swarm_id, workers)?;
+    let permission_ceiling = agent_permission_mode(db, &agent_id);
     Ok(SpawnContext {
         swarm_id,
         title,
@@ -300,6 +335,7 @@ pub(crate) fn resolve_spawn_context(
         model: resolved.model,
         effort: resolved.effort,
         inherited_permission_mode: None,
+        permission_ceiling,
     })
 }
 
@@ -393,12 +429,20 @@ pub(crate) fn insert_spawned_workers(
                 "UPDATE turns SET text=? WHERE id=?",
                 params![prompt, worker_turn],
             )?;
-            let effective_pm = item
+            // A mode the tool call asks for may tighten the starter's, never
+            // loosen it.
+            let requested = item
                 .worker
                 .permission_mode
                 .as_deref()
                 .filter(|s| *s != "inherit")
-                .or(ctx.inherited_permission_mode.as_deref());
+                .and_then(crate::harness::store::approval::parse_permission_mode)
+                .map(|mode| {
+                    ctx.permission_ceiling
+                        .map_or(mode, |ceiling| mode.stricter(ceiling))
+                        .as_str()
+                });
+            let effective_pm = requested.or(ctx.inherited_permission_mode.as_deref());
             let worker_model_options = effective_pm
                 .map(|pm| serde_json::json!({"permissionMode": pm}).to_string())
                 .unwrap_or_else(|| "{}".to_owned());

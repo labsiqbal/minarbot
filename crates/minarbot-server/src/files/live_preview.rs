@@ -1,12 +1,18 @@
-//! Managed loopback HTTP static preview server for opening workspace HTML sites
-//! directly in Minarbot's Browser panel (enabling Three.js, CDN scripts, WebGL,
-//! and ES modules without weakening the offline File Preview CSP).
+//! "Open in Browser" for a workspace HTML site: a loopback HTTP server for the
+//! opened page's folder, shown in Minarbot's Browser panel (so Three.js, CDN
+//! scripts, WebGL and ES modules work without weakening the offline File
+//! Preview CSP).
+//!
+//! Each server serves only the folder of the page that was opened, answers
+//! only requests addressed to its own loopback port, and stops once it has
+//! served nothing for ten minutes; opening the page again starts it anew.
 
 use super::{error, workspace, Result};
 use crate::sync::Mutex;
 use axum::{
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Request, State},
     http::{header, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -16,32 +22,36 @@ use std::{
     collections::HashMap,
     fs,
     path::{Component, Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock},
+    time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::oneshot};
 
 const MAX_SERVERS: usize = 8;
 const MAX_STATIC_BYTES: u64 = 64 * 1024 * 1024;
+/// A preview server that served nothing for this long stops.
+const IDLE: Duration = Duration::from_secs(10 * 60);
 
 struct LiveEntry {
     port: u16,
     last_used: u64,
-    shutdown: Option<oneshot::Sender<()>>,
+    shutdown: oneshot::Sender<()>,
 }
 
-struct Registry {
-    seq: u64,
-    servers: HashMap<PathBuf, LiveEntry>,
+/// The running preview servers, by site folder.
+struct Previews {
+    idle: Duration,
+    servers: Mutex<(u64, HashMap<PathBuf, LiveEntry>)>,
 }
 
-fn registry() -> &'static Mutex<Registry> {
-    static REG: OnceLock<Mutex<Registry>> = OnceLock::new();
-    REG.get_or_init(|| {
-        Mutex::new(Registry {
-            seq: 0,
-            servers: HashMap::new(),
-        })
-    })
+static PREVIEWS: LazyLock<Previews> = LazyLock::new(|| Previews::new(IDLE));
+
+/// What one preview server serves, and to whom.
+#[derive(Clone)]
+struct Site {
+    root: Arc<PathBuf>,
+    hosts: Arc<[String; 2]>,
+    served: Arc<Mutex<Instant>>,
 }
 
 fn is_html_file(path: &str) -> bool {
@@ -132,15 +142,38 @@ async fn serve_file(root: Arc<PathBuf>, rel: String) -> Response {
     res
 }
 
-async fn serve_root(State(root): State<Arc<PathBuf>>) -> Response {
-    serve_file(root, "index.html".into()).await
+async fn serve_root(State(site): State<Site>) -> Response {
+    serve_file(site.root, "index.html".into()).await
 }
 
-async fn serve_path(
-    State(root): State<Arc<PathBuf>>,
-    AxumPath(path): AxumPath<String>,
-) -> Response {
-    serve_file(root, path).await
+async fn serve_path(State(site): State<Site>, AxumPath(path): AxumPath<String>) -> Response {
+    serve_file(site.root, path).await
+}
+
+/// Answers only requests addressed to this server's own loopback port, and
+/// notes when it last served one.
+async fn own_host(State(site): State<Site>, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if !site.hosts.iter().any(|allowed| allowed == host) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    *site.served.lock() = Instant::now();
+    next.run(request).await
+}
+
+/// Resolves once `served` is older than `idle`.
+async fn idle_for(served: Arc<Mutex<Instant>>, idle: Duration) {
+    let tick = (idle / 4).clamp(Duration::from_millis(10), Duration::from_secs(30));
+    loop {
+        tokio::time::sleep(tick).await;
+        if served.lock().elapsed() >= idle {
+            return;
+        }
+    }
 }
 
 fn encode_url_path(rel: &str) -> String {
@@ -156,34 +189,67 @@ fn encode_url_path(rel: &str) -> String {
         .join("/")
 }
 
-/// Ensures a loopback HTTP static preview server is running for `workspace_root`
-/// and returns the live `http://127.0.0.1:<port>/<relative_path>` URL.
+/// Starts or reuses the preview server for the folder of `relative_path` in
+/// `workspace_root` and returns the page's `http://127.0.0.1:<port>/<name>`.
 pub async fn open(workspace_root: &Path, relative_path: &str) -> Result<Value> {
-    let trimmed = relative_path.trim().trim_start_matches('/');
-    if trimmed.is_empty() || !is_html_file(trimmed) {
-        return Err(error(
-            400,
-            "Open in Browser is available for .html and .htm files.",
-        ));
+    PREVIEWS.open(workspace_root, relative_path).await
+}
+
+impl Previews {
+    fn new(idle: Duration) -> Self {
+        Self {
+            idle,
+            servers: Mutex::default(),
+        }
     }
-    // Validate existence, containment, and symlink safety using workspace rules.
-    let _ = workspace::download(workspace_root, trimmed)?;
-    let canonical_root = fs::canonicalize(workspace_root)
-        .map_err(|_| error(404, "Workspace folder is unavailable."))?;
 
-    let existing_port = {
-        let mut reg = registry().lock();
-        reg.seq = reg.seq.wrapping_add(1);
-        let seq = reg.seq;
-        reg.servers.get_mut(&canonical_root).map(|entry| {
-            entry.last_used = seq;
-            entry.port
-        })
-    };
+    /// The port of the running server for `site`, if one still runs.
+    fn running(&self, site: &Path) -> Option<u16> {
+        let mut servers = self.servers.lock();
+        servers.0 = servers.0.wrapping_add(1);
+        let seq = servers.0;
+        let entry = servers.1.get_mut(site)?;
+        if entry.shutdown.is_closed() {
+            servers.1.remove(site);
+            return None;
+        }
+        entry.last_used = seq;
+        Some(entry.port)
+    }
 
-    let port = if let Some(port) = existing_port {
-        port
-    } else {
+    async fn open(&self, workspace_root: &Path, relative_path: &str) -> Result<Value> {
+        let trimmed = relative_path.trim().trim_start_matches('/');
+        if trimmed.is_empty() || !is_html_file(trimmed) {
+            return Err(error(
+                400,
+                "Open in Browser is available for .html and .htm files.",
+            ));
+        }
+        // Validate existence, containment, and symlink safety using workspace rules.
+        let _ = workspace::download(workspace_root, trimmed)?;
+        let canonical_root = fs::canonicalize(workspace_root)
+            .map_err(|_| error(404, "Workspace folder is unavailable."))?;
+        let page = fs::canonicalize(canonical_root.join(trimmed))
+            .map_err(|_| error(404, "File not found."))?;
+        let (Some(folder), Some(name)) = (page.parent(), page.file_name()) else {
+            return Err(error(404, "File not found."));
+        };
+        if !folder.starts_with(&canonical_root) {
+            return Err(error(404, "File not found."));
+        }
+        let folder = folder.to_path_buf();
+        let port = match self.running(&folder) {
+            Some(port) => port,
+            None => self.start(folder).await?,
+        };
+        let encoded = encode_url_path(&name.to_string_lossy());
+        Ok(json!({
+            "url": format!("http://127.0.0.1:{port}/{encoded}"),
+            "port": port,
+        }))
+    }
+
+    async fn start(&self, folder: PathBuf) -> Result<u16> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|_| error(503, "Could not start local browser preview server."))?;
@@ -192,58 +258,64 @@ pub async fn open(workspace_root: &Path, relative_path: &str) -> Result<Value> {
             .map_err(|_| error(503, "Could not read local preview server port."))?
             .port();
         let (tx, rx) = oneshot::channel::<()>();
-        let root_arc = Arc::new(canonical_root.clone());
+        let site = Site {
+            root: Arc::new(folder.clone()),
+            hosts: Arc::new([format!("127.0.0.1:{port}"), format!("localhost:{port}")]),
+            served: Arc::new(Mutex::new(Instant::now())),
+        };
+        let idle = idle_for(site.served.clone(), self.idle);
         let app = Router::new()
             .route("/", get(serve_root))
             .route("/{*path}", get(serve_path))
-            .with_state(root_arc);
+            .layer(middleware::from_fn_with_state(site.clone(), own_host))
+            .with_state(site);
         crate::supervisor::spawn("live preview", async move {
             let _ = axum::serve(listener, app)
                 .with_graceful_shutdown(async move {
-                    let _ = rx.await;
+                    tokio::select! {
+                        _ = rx => {}
+                        () = idle => {}
+                    }
                 })
                 .await;
         });
 
-        let mut reg = registry().lock();
-        reg.seq = reg.seq.wrapping_add(1);
-        let seq = reg.seq;
-        if let Some(entry) = reg.servers.get_mut(&canonical_root) {
+        let mut servers = self.servers.lock();
+        servers.0 = servers.0.wrapping_add(1);
+        let seq = servers.0;
+        if let Some(entry) = servers
+            .1
+            .get_mut(&folder)
+            .filter(|entry| !entry.shutdown.is_closed())
+        {
+            // Another request started this site meanwhile; keep that one.
             let _ = tx.send(());
             entry.last_used = seq;
-            entry.port
-        } else {
-            if reg.servers.len() >= MAX_SERVERS {
-                if let Some(oldest_key) = reg
-                    .servers
-                    .iter()
-                    .min_by_key(|(_, e)| e.last_used)
-                    .map(|(k, _)| k.clone())
-                {
-                    if let Some(mut evicted) = reg.servers.remove(&oldest_key) {
-                        if let Some(stop) = evicted.shutdown.take() {
-                            let _ = stop.send(());
-                        }
-                    }
+            return Ok(entry.port);
+        }
+        servers.1.retain(|_, entry| !entry.shutdown.is_closed());
+        if servers.1.len() >= MAX_SERVERS {
+            if let Some(oldest) = servers
+                .1
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+            {
+                if let Some(evicted) = servers.1.remove(&oldest) {
+                    let _ = evicted.shutdown.send(());
                 }
             }
-            reg.servers.insert(
-                canonical_root,
-                LiveEntry {
-                    port,
-                    last_used: seq,
-                    shutdown: Some(tx),
-                },
-            );
-            port
         }
-    };
-
-    let encoded = encode_url_path(trimmed);
-    Ok(json!({
-        "url": format!("http://127.0.0.1:{port}/{encoded}"),
-        "port": port,
-    }))
+        servers.1.insert(
+            folder,
+            LiveEntry {
+                port,
+                last_used: seq,
+                shutdown: tx,
+            },
+        );
+        Ok(port)
+    }
 }
 
 #[cfg(test)]
@@ -295,6 +367,99 @@ mod tests {
 
         let non_html = open(&root, "app.js").await;
         assert_eq!(non_html.err().map(|e| e.status), Some(400));
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    /// The status line a request for `path` with `host` gets from `port`.
+    async fn status_line(port: u64, host: &str, path: &str) -> crate::db::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port as u16)).await?;
+        stream
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await?;
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await?;
+        Ok(reply.lines().next().unwrap_or_default().to_owned())
+    }
+
+    fn workspace_with_site() -> crate::db::Result<PathBuf> {
+        let root = std::env::temp_dir().join(format!("minarbot-live-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join("site"))?;
+        fs::create_dir_all(root.join("notes"))?;
+        fs::write(root.join("site/index.html"), "<!doctype html><h1>Site</h1>")?;
+        fs::write(root.join("notes/private.txt"), "owner notes")?;
+        Ok(root)
+    }
+
+    #[tokio::test]
+    async fn a_preview_serves_only_the_opened_pages_folder_to_its_own_address(
+    ) -> crate::db::Result<()> {
+        let root = workspace_with_site()?;
+        let opened = open(&root, "site/index.html")
+            .await
+            .map_err(|e| e.message)?;
+        let port = opened["port"].as_u64().ok_or("port")?;
+        assert_eq!(opened["url"], format!("http://127.0.0.1:{port}/index.html"));
+        let own = format!("127.0.0.1:{port}");
+        assert!(status_line(port, &own, "/index.html")
+            .await?
+            .contains(" 200 "));
+        assert!(status_line(port, &format!("localhost:{port}"), "/")
+            .await?
+            .contains(" 200 "));
+        // Files outside the opened page's folder are not served.
+        for path in [
+            "/notes/private.txt",
+            "/../notes/private.txt",
+            "/%2e%2e/notes/private.txt",
+        ] {
+            let line = status_line(port, &own, path).await?;
+            assert!(!line.contains(" 200 "), "{path}: {line}");
+        }
+        // A request addressed to another host name is refused.
+        let foreign = status_line(port, &format!("site.example:{port}"), "/index.html").await?;
+        assert!(foreign.contains(" 403 "), "{foreign}");
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_preview_stops_once_it_served_nothing_for_the_idle_time() -> crate::db::Result<()> {
+        let root = workspace_with_site()?;
+        let previews = Previews::new(Duration::from_millis(200));
+        let opened = previews
+            .open(&root, "site/index.html")
+            .await
+            .map_err(|e| e.message)?;
+        let port = opened["port"].as_u64().ok_or("port")?;
+        let own = format!("127.0.0.1:{port}");
+        // Requests keep it running.
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(status_line(port, &own, "/index.html")
+                .await?
+                .contains(" 200 "));
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", port as u16))
+                .await
+                .is_err(),
+            "an idle preview kept serving"
+        );
+        // Opening the page again starts it anew.
+        let again = previews
+            .open(&root, "site/index.html")
+            .await
+            .map_err(|e| e.message)?;
+        let port = again["port"].as_u64().ok_or("port")?;
+        assert!(status_line(port, &format!("127.0.0.1:{port}"), "/")
+            .await?
+            .contains(" 200 "));
         let _ = fs::remove_dir_all(&root);
         Ok(())
     }

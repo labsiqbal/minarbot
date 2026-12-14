@@ -104,6 +104,14 @@ fn security_headers(response: &mut Response) {
 fn text_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
+/// Whether a browser sent this request. Browsers send `Origin` or
+/// `Sec-Fetch-Site` with every fetch, and cookies; other machines, the
+/// launcher and command-line tools send none of these.
+pub(crate) fn from_browser(headers: &HeaderMap) -> bool {
+    ["origin", "sec-fetch-site", "cookie"]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
 pub(crate) fn allowed(state: &AppState, value: Option<&str>) -> bool {
     value.is_some_and(|value| {
         value == state.origin
@@ -121,7 +129,10 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
         return canonical(&state, request).await;
     }
     let host = text_header(request.headers(), "host").unwrap_or("");
-    if !updates::transport(request.uri().path())
+    // Other machines reach the update transport under any address; a
+    // browser only through Minarbot's own.
+    let from_machine = updates::transport(request.uri().path()) && !from_browser(request.headers());
+    if !from_machine
         && format!("http://{host}") != state.origin
         && !allowed(&state, Some(&format!("https://{host}")))
         || text_header(request.headers(), "sec-fetch-site") == Some("cross-site")

@@ -105,9 +105,16 @@ pub(super) fn spawn<'a>(
     } = *ctx;
     let workspace = &binding.directory;
     let turn_id = string(turn, "id");
-    let wrapped = sandbox_home.and_then(|home| {
-        crate::harness::sandbox::wrap_command(executable, args, workspace, binding.write, home, env)
-    });
+    // A Sandboxed agent runs inside its sandbox or not at all.
+    let wrapped = sandbox_home
+        .map(|home| {
+            use crate::harness::sandbox::{missing, sandboxed_launch, wrap_command};
+            sandboxed_launch(
+                wrap_command(executable, args, workspace, binding.write, home, env),
+                missing(),
+            )
+        })
+        .transpose()?;
     let (launch_bin, launch_args): (&Path, &[String]) = match &wrapped {
         Some((bin, wrapped_args)) => (bin.as_path(), wrapped_args.as_slice()),
         None => (executable, args),

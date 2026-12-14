@@ -128,6 +128,28 @@ impl BrowserAccess {
         Ok(self.local || !store::required(db)? || self.device(db, now, seen)?.is_some())
     }
 
+    /// The access of the browser that sent `request`, which the gate records
+    /// for a browser that is not the local owner.
+    pub(crate) fn of(request: &Request) -> Option<Self> {
+        request.extensions().get::<Self>().cloned()
+    }
+
+    /// Runs `connection` until it ends or `access` is denied, so revoking a
+    /// device also ends the sockets it still has open.
+    pub(crate) async fn hold<F: std::future::Future<Output = ()>>(
+        access: Option<Self>,
+        state: AppState,
+        connection: F,
+    ) {
+        match access {
+            Some(access) => tokio::select! {
+                () = connection => {}
+                () = access.wait_until_denied(&state) => {}
+            },
+            None => connection.await,
+        }
+    }
+
     pub(crate) async fn wait_until_denied(&self, state: &AppState) {
         let mut changes = state.events.subscribe();
         let mut clock = tokio::time::interval(Duration::from_secs(15));
@@ -278,6 +300,7 @@ fn form_field<'a>(fields: &'a [(String, String)], name: &str) -> &'a str {
 
 async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Response> {
     let secure = secure(&state.config, origin);
+    let caller = crate::auth::caller::of(&request);
     match *request.method() {
         Method::GET | Method::HEAD => Ok(page(state, StatusCode::OK, "", secure).await),
         Method::POST
@@ -295,6 +318,7 @@ async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Respon
                 store::redeem(
                     &db.connection,
                     origin,
+                    &caller,
                     form_field(&fields, "code"),
                     form_field(&fields, "name"),
                     state.config.now(),
@@ -461,10 +485,7 @@ fn signed_webhook_request(request: &Request) -> bool {
         return false;
     }
     let headers = request.headers();
-    if ["origin", "sec-fetch-site", "cookie"]
-        .iter()
-        .any(|name| headers.contains_key(*name))
-    {
+    if crate::from_browser(headers) {
         return false;
     }
     let parts: Vec<&str> = request
@@ -494,9 +515,7 @@ fn machine_request(request: &Request) -> bool {
     use crate::computer::machines::{open_peer_route, peer_route};
     let headers = request.headers();
     let path = request.uri().path();
-    !["origin", "sec-fetch-site", "cookie"]
-        .iter()
-        .any(|name| headers.contains_key(*name))
+    !crate::from_browser(headers)
         && peer_route(path)
         && (open_peer_route(path)
             || crate::text_header(headers, "authorization")
@@ -504,6 +523,20 @@ fn machine_request(request: &Request) -> bool {
 }
 
 async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Response> {
+    // In a browser, only Minarbot's own pages, or the owner opening an
+    // address directly, use its API; another site's page or a page on
+    // another local port does not.
+    if request.uri().path().starts_with("/api/")
+        && crate::text_header(request.headers(), "sec-fetch-site")
+            .is_some_and(|site| !matches!(site, "same-origin" | "none"))
+    {
+        let mut response = crate::local_error(
+            403,
+            "Access is only allowed through the local Minarbot address.",
+        );
+        crate::security_headers(&mut response);
+        return Ok(response);
+    }
     let host = crate::text_header(request.headers(), "host").unwrap_or("");
     let tailscale = state.computer.tailscale.origin();
     let origin = serving_origin(&state.origin, &state.config, host).or_else(|| {
