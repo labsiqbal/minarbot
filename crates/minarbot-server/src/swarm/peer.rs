@@ -46,22 +46,28 @@ pub(crate) struct SpawnContext {
     pub(crate) model: String,
     pub(crate) effort: String,
     pub(crate) inherited_permission_mode: Option<String>,
-    /// The strictest mode the starting agent or worker set: a mode the tool
-    /// call asks for may tighten it, never loosen it.
+    /// The mode the owner set for these workers, and for a worker another
+    /// worker starts no looser than that worker's: a mode the tool call asks
+    /// for may tighten it, never loosen it.
     pub(crate) permission_ceiling: Option<crate::harness::store::approval::PermissionMode>,
 }
 
-/// The mode the owner set on `agent`, if any.
-fn agent_permission_mode(
+/// The mode the owner set for the workers `agent` starts: its "Subagent
+/// permissions", or without them the agent's own mode.
+fn owner_worker_mode(
     db: &Connection,
     agent: &str,
-) -> Option<crate::harness::store::approval::PermissionMode> {
-    one(db, "SELECT model_options FROM agents WHERE id=?", [agent])
-        .ok()
-        .flatten()
-        .and_then(|profile| {
-            crate::harness::store::approval::extract_profile_permission_mode(&profile)
-        })
+) -> Result<Option<crate::harness::store::approval::PermissionMode>> {
+    use crate::harness::store::approval::{
+        extract_profile_permission_mode, subagent_permission_mode,
+    };
+    if let Some(mode) = subagent_permission_mode(db, agent)? {
+        return Ok(Some(mode));
+    }
+    Ok(
+        one(db, "SELECT model_options FROM agents WHERE id=?", [agent])?
+            .and_then(|profile| extract_profile_permission_mode(&profile)),
+    )
 }
 
 /// The stricter of two optional modes.
@@ -247,7 +253,7 @@ pub(crate) fn resolve_spawn_context(
                         .map(str::to_owned)
                 });
         let permission_ceiling = stricter(
-            agent_permission_mode(db, &agent_id),
+            owner_worker_mode(db, &agent_id)?,
             inherited_permission_mode
                 .as_deref()
                 .and_then(crate::harness::store::approval::parse_permission_mode),
@@ -319,7 +325,7 @@ pub(crate) fn resolve_spawn_context(
     )?;
     let swarm_id = string(&run, "id").to_owned();
     ensure_capacity_and_names(db, &swarm_id, workers)?;
-    let permission_ceiling = agent_permission_mode(db, &agent_id);
+    let permission_ceiling = owner_worker_mode(db, &agent_id)?;
     Ok(SpawnContext {
         swarm_id,
         title,

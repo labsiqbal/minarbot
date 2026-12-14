@@ -9,8 +9,10 @@ type Result<T> = std::result::Result<T, Failure>;
 const CODE_TTL: i64 = 120_000;
 /// Wrong codes one caller may enter for one challenge.
 const WRONG_PER_CALLER: i64 = 5;
-/// Callers one challenge tracks; past this, new callers wait for a new code.
-const CALLERS: i64 = 1024;
+/// Callers one challenge counts wrong codes for; past this, new callers wait
+/// for a new code. Together with the per-caller limit it bounds the guesses
+/// one six-digit code can ever take at 80.
+const CALLERS: i64 = 16;
 pub const COOKIE_AGE: i64 = 31_536_000_000;
 
 #[derive(Serialize)]
@@ -266,6 +268,31 @@ mod tests {
             Some(429)
         );
         assert!(redeem(&db, ORIGIN, PHONE, &code, "Phone", 1).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_takes_a_bounded_number_of_guesses_from_any_number_of_callers() -> Result<()> {
+        let db = setup()?;
+        let (code, _) = issue(&db, ORIGIN, 0)?;
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let mut guesses = 0;
+        for caller in 0..100 {
+            for _ in 0..10 {
+                if status(redeem(
+                    &db,
+                    ORIGIN,
+                    &format!("100.64.1.{caller}"),
+                    wrong,
+                    "Laptop",
+                    1,
+                )) == Some(401)
+                {
+                    guesses += 1;
+                }
+            }
+        }
+        assert_eq!(guesses, CALLERS * WRONG_PER_CALLER);
         Ok(())
     }
 

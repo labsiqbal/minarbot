@@ -5,7 +5,7 @@
 //!
 //! Each server serves only the folder of the page that was opened, answers
 //! only requests addressed to its own loopback port, and stops once it has
-//! served nothing for ten minutes; opening the page again starts it anew.
+//! served nothing for an hour; opening the page again starts it anew.
 
 use super::{error, workspace, Result};
 use crate::sync::Mutex;
@@ -29,8 +29,9 @@ use tokio::{net::TcpListener, sync::oneshot};
 
 const MAX_SERVERS: usize = 8;
 const MAX_STATIC_BYTES: u64 = 64 * 1024 * 1024;
-/// A preview server that served nothing for this long stops.
-const IDLE: Duration = Duration::from_secs(10 * 60);
+/// A preview server that served nothing for this long stops. Long enough
+/// that a page left open over a break still reloads.
+const IDLE: Duration = Duration::from_secs(60 * 60);
 
 struct LiveEntry {
     port: u16,
