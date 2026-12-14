@@ -4,25 +4,35 @@ use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
+/// The server copies the whole database before the backup starts to arrive.
+const BACKUP: crate::net::Limit = crate::net::Limit {
+    start: 120_000,
+    idle: crate::net::READ.idle,
+};
+
 async fn download(signal: &web_sys::AbortSignal) -> Result<(), String> {
-    let response = Request::post("/api/backup")
-        .abort_signal(Some(signal))
+    let request = Request::post("/api/backup")
         .json(&json!({"id": uuid()?, "confirmed": true}))
-        .map_err(|_| "Backup request could not be created.")?
-        .send()
+        .map_err(|_| "Backup request could not be created.")?;
+    let response = crate::net::send(request, BACKUP, Some(signal))
         .await
-        .map_err(|_| "Connection lost. Try downloading the backup again.")?;
+        .map_err(|lost| match lost {
+            crate::net::Lost::Connection => "Connection lost. Try downloading the backup again.",
+            crate::net::Lost::Late => crate::net::message(lost),
+        })?;
     if !response.ok() {
-        return Err(api::response_error(response, "Backup could not be created. Try again.").await);
+        return Err(api::reply_json(
+            response.status,
+            &response.text(),
+            "Backup could not be created. Try again.",
+        )
+        .map_or_else(api::Failure::message, |_| {
+            "Backup could not be created. Try again.".into()
+        }));
     }
-    let response = web_sys::Response::from(response);
-    let blob = response
-        .blob()
-        .map_err(|_| "Backup download failed.")?
-        .await
-        .map_err(|_| "Backup download failed.")?
-        .dyn_into::<web_sys::Blob>()
-        .map_err(|_| "Backup download failed.")?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(response.body.as_slice()));
+    let blob =
+        web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(|_| "Backup download failed.")?;
     if signal.aborted() {
         return Ok(());
     }

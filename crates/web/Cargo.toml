@@ -46,7 +46,7 @@ web-sys = { version = "=0.3.107", features = [
     "MediaRecorderOptions", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MessageEvent",
     "MutationObserver", "MutationObserverInit", "MutationRecord", "Navigator", "NodeList", "Notification",
     "NotificationOptions", "NotificationPermission", "Performance", "PointerEvent", "PopStateEvent", "Range",
-    "RecordingState", "RequestInit", "ResizeObserver", "Response", "ScrollIntoViewOptions",
+    "ReadableStream", "ReadableStreamDefaultReader", "RecordingState", "Request", "RequestInit", "ResizeObserver", "Response", "ScrollIntoViewOptions",
     "ScrollLogicalPosition", "ScrollToOptions", "Selection", "SpeechSynthesis", "SpeechSynthesisUtterance",
     "SpeechSynthesisVoice", "Storage", "StorageEvent", "SubmitEvent", "SubtleCrypto", "SvgElement", "Url",
     "UrlSearchParams", "VisibilityState", "WebSocket", "WheelEvent", "WheelEventInit",

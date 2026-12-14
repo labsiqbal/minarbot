@@ -9,7 +9,6 @@ use std::{
 
 use leptos::prelude::{document, window};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
 
 use super::{
     approval,
@@ -209,34 +208,23 @@ impl Host {
     /// A request to the app's server routes, read as Minarbot reads JSON.
     async fn request(&self, route: &str, body: Option<String>) -> Result<JsValue, Failure> {
         let init = web_sys::RequestInit::new();
-        init.set_signal(Some(&self.abort.signal()));
-        if let Some(body) = body {
+        let limit = if let Some(body) = body {
             init.set_method("POST");
             init.set_headers(&object(&[("Content-Type", "application/json".into())]));
             init.set_body(&body.into());
-        }
-        let url = format!("{}{route}", self.app.path);
-        let response = JsFuture::from(window().fetch_with_str_and_init(&url, &init))
-            .await
-            .map_err(|error| failed(error_message(&error, "MCP app request failed.")))?;
-        let response: web_sys::Response = response.unchecked_into();
-        let status = response.status();
-        let text = match response.text() {
-            Ok(text) => JsFuture::from(text).await,
-            Err(error) => Err(error),
+            crate::net::WRITE
+        } else {
+            crate::net::READ
         };
-        let text = text.map_err(|error| {
-            let aborted = error
-                .dyn_ref::<js_sys::Error>()
-                .is_some_and(|error| error.name() == "AbortError");
-            failed(if aborted {
-                error_message(&error, "MCP app request failed.")
-            } else {
-                "Minarbot connection lost. Try again.".into()
-            })
-        })?;
+        let url = format!("{}{route}", self.app.path);
+        let request = web_sys::Request::new_with_str_and_init(&url, &init)
+            .map_err(|error| failed(error_message(&error, "MCP app request failed.")))?;
+        let response = crate::net::send(request, limit, Some(&self.abort.signal()))
+            .await
+            .map_err(|lost| failed(crate::net::message(lost)))?;
+        let status = response.status;
         let fallback = format!("HTTP {status}");
-        let Ok(body) = js_sys::JSON::parse(&text.as_string().unwrap_or_default()) else {
+        let Ok(body) = js_sys::JSON::parse(&response.text()) else {
             return Err(failed(if matches!(status, 502..=504) {
                 "Minarbot is restarting. Try again in a moment.".to_owned()
             } else if response.ok() {

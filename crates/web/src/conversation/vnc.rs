@@ -391,16 +391,15 @@ async fn connect(weak: &Weak<Inner>, agent: &str, revision: u64) -> Result<(), &
     let control = inner.control;
     drop(inner);
     let body = json!({"mode": if control { "control" } else { "watch" }, "revision": revision});
-    let response = Request::post(&format!("/api/agents/{agent}/computer/vnc-ticket"))
-        .abort_signal(Some(&signal))
+    let request = Request::post(&format!("/api/agents/{agent}/computer/vnc-ticket"))
         .header("Content-Type", "application/json")
         .body(body.to_string())
-        .map_err(|_| failed)?
-        .send()
+        .map_err(|_| failed)?;
+    let response = crate::net::send(request, crate::net::WRITE, Some(&signal))
         .await
         .map_err(|_| failed)?;
     let ok = response.ok();
-    let value = response.json::<Value>().await.map_err(|_| failed)?;
+    let value = serde_json::from_slice::<Value>(&response.body).map_err(|_| failed)?;
     if !ok {
         return Err(ticket_status(error_code(&value)));
     }

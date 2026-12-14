@@ -9,15 +9,17 @@ use serde::Serialize;
 use serde_json::Value;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, Headers, RequestInit, Response};
+use web_sys::{Blob, Headers, RequestInit};
 
-use crate::api::{read_json, Failure};
+use crate::api::{answer_json, Failure};
+use crate::net;
 
 const MAX_FILE_SIZE: f64 = 10.0 * 1024.0 * 1024.0;
 const RETRY_ORIGINAL: &str = "Select original file to retry pending upload.";
 const UPLOAD_FAILED: &str = "Upload failed.";
 const COPY_FAILED: &str = "File could not load. Try again.";
 const DOWNLOAD_FAILED: &str = "Download failed. Try again.";
+const DELETE_FAILED: &str = "File could not be deleted. Try again.";
 const DOWNLOAD_INTERRUPTED: &str = "Download interrupted. Check the connection and try again.";
 
 /// Why files of these `sizes` cannot join `attached` ones on a message.
@@ -31,7 +33,7 @@ pub(super) fn upload_limit_error(sizes: &[f64], attached: usize) -> Option<&'sta
     None
 }
 
-/// An upload kept in session storage until the server confirms it. Picking
+/// An upload kept in local storage until the server confirms it. Picking
 /// the same file again after a lost reply sends it under the same ID, so the
 /// server stores it once.
 #[derive(Serialize)]
@@ -121,7 +123,8 @@ pub(super) async fn upload(path: &str, name: &str, file: &Blob) -> Result<String
     let key = format!("minarbot:upload:{path}");
     let digest = sha256_hex(file).await.ok_or(None)?;
     let window = web_sys::window().ok_or(None)?;
-    let storage = window.session_storage().ok().flatten().ok_or(None)?;
+    // Kept until the server confirms, across a closed tab too.
+    let storage = window.local_storage().ok().flatten().ok_or(None)?;
     let raw = storage.get_item(&key).map_err(|_| None)?;
     let resumed = resume(raw.as_deref(), name, file.size(), &digest)
         .map_err(|problem| problem.map(str::to_owned))?;
@@ -166,13 +169,10 @@ async fn send(path: &str, id: &str, name: &str, file: &Blob) -> Result<(), Failu
     init.set_method("POST");
     init.set_headers(&headers);
     init.set_body(file);
-    let request = fetch(&format!("{path}/{id}"), Some(&init))
-        .ok_or_else(|| Failure::Other(UPLOAD_FAILED.to_owned()))?;
-    let response = JsFuture::from(request)
-        .await
-        .and_then(JsCast::dyn_into::<Response>)
-        .map_err(failed)?;
-    let receipt = read_json(&response, UPLOAD_FAILED).await?;
+    let request =
+        web_sys::Request::new_with_str_and_init(&format!("{path}/{id}"), &init).map_err(failed)?;
+    let answer = net::send(request, net::upload(file.size()), None).await;
+    let receipt = answer_json(answer, UPLOAD_FAILED)?;
     if receipt["id"].as_str() != Some(id) {
         return Err(Failure::Other(
             "Upload receipt does not match pending file.".to_owned(),
@@ -188,52 +188,63 @@ pub(super) async fn copy_panel_file(
     source: &str,
     name: &str,
 ) -> Result<String, String> {
-    let response = fetch(source, None).ok_or(COPY_FAILED)?;
-    let response = JsFuture::from(response)
+    let request = web_sys::Request::new_with_str(source).map_err(|_| COPY_FAILED)?;
+    let answer = net::send(request, net::READ, None)
         .await
-        .and_then(JsCast::dyn_into::<Response>)
-        .map_err(|_| COPY_FAILED)?;
-    if !response.ok() {
+        .map_err(|lost| net::message(lost).to_owned())?;
+    if !answer.ok() {
         return Err(COPY_FAILED.into());
     }
-    let blob = response.blob().map_err(|_| COPY_FAILED)?;
-    let blob = JsFuture::from(blob)
-        .await
-        .and_then(JsCast::dyn_into::<Blob>)
-        .map_err(|_| COPY_FAILED)?;
+    let blob = blob(&answer.body).map_err(|_| COPY_FAILED)?;
     upload(base, name, &blob)
         .await
         .map_err(|problem| problem.unwrap_or_else(|| COPY_FAILED.into()))
 }
 
-/// What a failed workspace download says: a network failure means the
-/// connection dropped.
-fn download_error(error: &JsValue) -> String {
-    if error.is_instance_of::<js_sys::TypeError>() {
-        DOWNLOAD_INTERRUPTED.into()
-    } else {
-        error
-            .dyn_ref::<js_sys::Error>()
-            .map_or_else(|| DOWNLOAD_FAILED.into(), |error| error.message().into())
+/// Deletes the conversation file at `path`.
+pub(super) async fn delete_file(path: &str) -> Result<(), String> {
+    let init = RequestInit::new();
+    init.set_method("DELETE");
+    let request = web_sys::Request::new_with_str_and_init(path, &init)
+        .map_err(|_| DELETE_FAILED.to_owned())?;
+    let answer = net::send(request, net::WRITE, None)
+        .await
+        .map_err(|lost| net::message(lost).to_owned())?;
+    if answer.ok() {
+        return Ok(());
     }
+    let failure = answer_json(Ok(answer), DELETE_FAILED).err();
+    Err(failure.map_or_else(|| DELETE_FAILED.into(), Failure::message))
 }
 
-/// Downloads the workspace file at `path` and saves it as `name`.
+/// A blob of `bytes`.
+fn blob(bytes: &[u8]) -> Result<Blob, JsValue> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    Blob::new_with_u8_array_sequence(&parts)
+}
+
+/// What a failed workspace download says.
+fn download_error(error: &JsValue) -> String {
+    error
+        .dyn_ref::<js_sys::Error>()
+        .map_or_else(|| DOWNLOAD_FAILED.into(), |error| error.message().into())
+}
+
+/// Downloads the workspace file at `path` and saves it as `name`. A large
+/// file may take long on a slow link; only silence ends it.
 pub(super) async fn download_workspace(path: &str, name: &str) -> Result<(), String> {
-    let response = fetch(path, None).ok_or(DOWNLOAD_FAILED)?;
-    let response = JsFuture::from(response)
+    let request = web_sys::Request::new_with_str(path).map_err(|error| download_error(&error))?;
+    let answer = net::send(request, net::READ, None)
         .await
-        .and_then(JsCast::dyn_into::<Response>)
-        .map_err(|error| download_error(&error))?;
-    if !response.ok() {
-        let failure = read_json(&response, DOWNLOAD_FAILED).await.err();
+        .map_err(|lost| match lost {
+            net::Lost::Connection => DOWNLOAD_INTERRUPTED.to_owned(),
+            net::Lost::Late => net::message(lost).to_owned(),
+        })?;
+    if !answer.ok() {
+        let failure = answer_json(Ok(answer), DOWNLOAD_FAILED).err();
         return Err(failure.map_or_else(|| DOWNLOAD_FAILED.into(), Failure::message));
     }
-    let blob = response.blob().map_err(|error| download_error(&error))?;
-    let blob = JsFuture::from(blob)
-        .await
-        .and_then(JsCast::dyn_into::<Blob>)
-        .map_err(|error| download_error(&error))?;
+    let blob = blob(&answer.body).map_err(|error| download_error(&error))?;
     download_blob(&blob, name).map_err(|error| download_error(&error))
 }
 

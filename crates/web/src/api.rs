@@ -19,16 +19,29 @@ pub(crate) async fn read_prefetched<T: DeserializeOwned>(
         .await
         .and_then(|value| value.dyn_into::<web_sys::Response>())
         .map_err(|_| CONNECTION_LOST.to_owned())?;
-    decode(response.into()).await
+    let status = response.status();
+    let text = match response.text() {
+        Ok(text) => wasm_bindgen_futures::JsFuture::from(text).await.ok(),
+        Err(_) => None,
+    };
+    let body = text
+        .and_then(|text| text.as_string())
+        .ok_or_else(|| CONNECTION_LOST.to_owned())?;
+    decode(crate::net::Answer {
+        status,
+        body: body.into_bytes(),
+    })
 }
 
 pub async fn read_status<T: DeserializeOwned>(path: &str) -> Result<T, (u16, String)> {
-    let response = Request::get(path)
-        .send()
-        .await
+    let request = Request::get(path)
+        .build()
         .map_err(|_| (0, CONNECTION_LOST.to_owned()))?;
-    let status = response.status();
-    decode(response).await.map_err(|message| (status, message))
+    let answer = crate::net::send(request, crate::net::READ, None)
+        .await
+        .map_err(|lost| (0, crate::net::message(lost).to_owned()))?;
+    let status = answer.status;
+    decode(answer).map_err(|message| (status, message))
 }
 
 pub async fn command<T: DeserializeOwned>(path: &str, mut body: Value) -> Result<T, String> {
@@ -50,21 +63,14 @@ pub async fn post_status<T: DeserializeOwned>(
     path: &str,
     body: &impl Serialize,
 ) -> Result<T, (u16, String)> {
-    let response = Request::post(path)
+    let request = Request::post(path)
         .json(body)
-        .map_err(|error| (0, error.to_string()))?
-        .send()
+        .map_err(|error| (0, error.to_string()))?;
+    let answer = crate::net::send(request, crate::net::WRITE, None)
         .await
-        .map_err(|_| (0, CONNECTION_LOST.to_owned()))?;
-    let status = if response.ok() { 0 } else { response.status() };
-    decode(response).await.map_err(|message| (status, message))
-}
-
-/// The message of a failed reply (`response` is not OK).
-pub async fn response_error(response: gloo_net::http::Response, fallback: &str) -> String {
-    let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    reply_json(status, &text, fallback).map_or_else(Failure::message, |_| fallback.to_owned())
+        .map_err(|lost| (0, crate::net::message(lost).to_owned()))?;
+    let status = if answer.ok() { 0 } else { answer.status };
+    decode(answer).map_err(|message| (status, message))
 }
 
 /// A reply the server refused, with its status and message.
@@ -127,27 +133,23 @@ pub(crate) fn reply_json(status: u16, text: &str, fallback: &str) -> Result<Valu
     Err(refused(status, message.unwrap_or(fallback)))
 }
 
-/// Reads `response`'s body as JSON; see [`reply_json`].
-pub(crate) async fn read_json(
-    response: &web_sys::Response,
+/// Reads an answer's body as JSON; see [`reply_json`]. A request that ended
+/// unanswered fails with what happened to it.
+pub(crate) fn answer_json(
+    answer: Result<crate::net::Answer, crate::net::Lost>,
     fallback: &str,
 ) -> Result<Value, Failure> {
-    let text = match response.text() {
-        Ok(text) => wasm_bindgen_futures::JsFuture::from(text).await.ok(),
-        Err(_) => None,
-    };
-    let text = text
-        .and_then(|text| text.as_string())
-        .ok_or_else(|| Failure::Other(CONNECTION_LOST.to_owned()))?;
-    reply_json(response.status(), &text, fallback)
+    let answer = answer.map_err(|lost| Failure::Other(crate::net::message(lost).to_owned()))?;
+    reply_json(answer.status, &answer.text(), fallback)
 }
 
-async fn decode<T: DeserializeOwned>(response: gloo_net::http::Response) -> Result<T, String> {
-    if !response.ok() {
-        let fallback = format!("HTTP {}", response.status());
-        return Err(response_error(response, &fallback).await);
+fn decode<T: DeserializeOwned>(answer: crate::net::Answer) -> Result<T, String> {
+    if !answer.ok() {
+        let fallback = format!("HTTP {}", answer.status);
+        return Err(reply_json(answer.status, &answer.text(), &fallback)
+            .map_or_else(Failure::message, |_| fallback));
     }
-    response.json().await.map_err(|_| INVALID_RESPONSE.into())
+    serde_json::from_slice(&answer.body).map_err(|_| INVALID_RESPONSE.into())
 }
 
 pub fn command_id(value: &str) -> bool {

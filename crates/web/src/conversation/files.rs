@@ -1,6 +1,6 @@
 mod preview;
 
-use super::transfer::{copy_panel_file, download_workspace};
+use super::transfer::{copy_panel_file, delete_file, download_workspace};
 use super::*;
 use preview::{html_preview, inline, is_html};
 use results::{Kind, ResultTarget};
@@ -462,13 +462,13 @@ fn row(
         let file = id.get_value();
         chat.panel_upload.set(true);
         leptos::task::spawn_local(async move {
-            let result = Request::delete(&endpoint).send().await;
+            let result = delete_file(&endpoint).await;
             if chat.files.is_disposed() {
                 return;
             }
             chat.panel_upload.set(false);
             let message = match result {
-                Ok(response) if response.ok() => {
+                Ok(()) => {
                     removed.try_update(|removed| removed.push(file.clone()));
                     let mut ids = chat.files.get_untracked();
                     if ids.contains(&file) {
@@ -481,11 +481,7 @@ fn row(
                     }
                     return;
                 }
-                Ok(response) => {
-                    crate::api::response_error(response, "File could not be deleted. Try again.")
-                        .await
-                }
-                Err(_) => "File could not be deleted. Try again.".into(),
+                Err(message) => message,
             };
             error.try_set(message);
         });
