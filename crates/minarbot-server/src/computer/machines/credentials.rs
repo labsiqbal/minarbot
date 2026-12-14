@@ -20,6 +20,7 @@ const SCOPES: [&str; 3] = ["agents:read", "agents:message", "history:read"];
 fn key(s: &AppState, create: bool) -> Result<Vec<u8>> {
     let path = minarbot_launcher::files::sidecar(&s.config.database, ".peer-key");
     if create {
+        crate::backup::keys::may_create(&s.config.database, ".peer-key")?;
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -37,11 +38,14 @@ fn key(s: &AppState, create: bool) -> Result<Vec<u8>> {
         .read(true)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)
-        .map_err(|_| {
-            error(
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                crate::backup::keys::missing(&s.config.database, ".peer-key")
+            }
+            _ => error(
                 409,
                 "Machine key is unavailable. Unpair and pair this machine again.",
-            )
+            ),
         })?;
     let m = f.metadata().map_err(|_| Failure::storage())?;
     if !m.is_file() || m.permissions().mode() & 0o77 != 0 || m.len() != 32 {

@@ -371,6 +371,7 @@ pub(crate) fn key(state: &AppState, create: bool, suffix: &str) -> Result<[u8; 3
     let suffix = format!(".{suffix}");
     let path = minarbot_launcher::files::sidecar(&state.config.database, &suffix);
     if create {
+        crate::backup::keys::may_create(&state.config.database, &suffix)?;
         let mut bytes = [0; 32];
         getrandom::getrandom(&mut bytes).map_err(|_| Failure::storage())?;
         match OpenOptions::new()
@@ -388,11 +389,14 @@ pub(crate) fn key(state: &AppState, create: bool, suffix: &str) -> Result<[u8; 3
         .read(true)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(&path)
-        .map_err(|_| {
-            error(
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                crate::backup::keys::missing(&state.config.database, &suffix)
+            }
+            _ => error(
                 409,
                 "MCP host key is unavailable. Test an update with a new token on this host.",
-            )
+            ),
         })?;
     let meta = file.metadata().map_err(|_| Failure::storage())?;
     if !meta.is_file() || meta.len() != 32 || meta.permissions().mode() & 0o077 != 0 {
@@ -436,9 +440,24 @@ pub(crate) fn encrypt_with(
 pub fn decrypt(state: &AppState, token: &str, url: &str) -> Result<String> {
     decrypt_with(state, token, url, "mcp-key")
 }
+/// Stored in place of a token whose key did not come along with a restore: the
+/// connection then has no token to send, and using it asks for the token again.
+pub const CLEARED: &str = "cleared";
+
+/// Whether a stored token value holds a token the connection can send.
+pub fn has_token(stored: &str) -> bool {
+    !stored.is_empty() && stored != CLEARED
+}
+
 pub fn decrypt_with(state: &AppState, token: &str, url: &str, suffix: &str) -> Result<String> {
     if token.is_empty() {
         return Ok(String::new());
+    }
+    if token == CLEARED {
+        return Err(error(
+            409,
+            "This token was cleared when Minarbot was restored. Enter it again.",
+        ));
     }
     let fail = || {
         error(

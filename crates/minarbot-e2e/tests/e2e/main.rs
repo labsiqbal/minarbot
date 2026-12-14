@@ -3,6 +3,8 @@
 //! agent replies come only from the kit's fake peers and scripted model.
 
 mod agent_create;
+mod backup_restore;
+mod backup_secrets;
 mod browser_smokes;
 mod cli;
 mod fx_agent_visibility;

@@ -6,7 +6,7 @@ fn visible(row: &Value) -> Value {
     } else {
         "http"
     };
-    json!({"id":row["id"],"name":row["name"],"url":row["url"],"transport":transport,"enabled":row["enabled"],"revision":row["revision"],"hasToken":!string(row,"token").is_empty()})
+    json!({"id":row["id"],"name":row["name"],"url":row["url"],"transport":transport,"enabled":row["enabled"],"revision":row["revision"],"hasToken":client::has_token(string(row,"token"))})
 }
 fn scoped(db: &Connection, id: &str, project: &str) -> Result<Value> {
     one(db,"SELECT c.* FROM mcp_connections c LEFT JOIN mcp_projects p ON p.connection=c.id WHERE c.id=? AND coalesce(p.project,'')=?",[id,project])?.ok_or_else(||error(404,"MCP connection not found."))

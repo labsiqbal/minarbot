@@ -57,6 +57,10 @@ pub struct Options {
     pub mail_from: Option<String>,
     pub mail_origin: Option<String>,
     pub test_keyring: Option<HashMap<String, String>>,
+    /// Test mode: keep keyring entries only in the data folder's own keyring
+    /// store, as on a host without a system keyring.
+    #[serde(default)]
+    pub test_data_keyring: bool,
     #[serde(skip)]
     pub channel: minarbot_launcher::channel::Channel,
     #[serde(skip)]
@@ -146,6 +150,9 @@ impl Options {
             return Ok(saved.get(name).or_else(|| stub.get(name)).cloned());
         }
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
+            if self.test_data_keyring {
+                return self.read_with_system(name, mail, |_, _| Ok(None));
+            }
             return Err(unavailable(mail));
         }
         self.read_with_system(name, mail, crate::system_keyring::read)
@@ -169,6 +176,13 @@ impl Options {
             return Ok(());
         }
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
+            if self.test_data_keyring {
+                return self.write_with_system(name, value, mail, |_, _, _| {
+                    Err(keyring::Error::NoStorageAccess(Box::new(
+                        std::io::Error::other("no system keyring in tests"),
+                    )))
+                });
+            }
             return Err(unavailable(mail));
         }
         self.write_with_system(name, value, mail, crate::system_keyring::write)

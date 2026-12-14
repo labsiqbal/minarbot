@@ -15,6 +15,7 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 fn file_key(state: &AppState, sidecar: &str, create: bool) -> Result<Vec<u8>> {
     let path = minarbot_launcher::files::sidecar(&state.config.database, sidecar);
     if create {
+        crate::backup::keys::may_create(&state.config.database, sidecar)?;
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -34,7 +35,12 @@ fn file_key(state: &AppState, sidecar: &str, create: bool) -> Result<Vec<u8>> {
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
         .open(path)
-        .map_err(|_| Failure::storage())?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                crate::backup::keys::missing(&state.config.database, sidecar)
+            }
+            _ => Failure::storage(),
+        })?;
     let stat = file.metadata().map_err(|_| Failure::storage())?;
     if !stat.is_file()
         || stat.nlink() != 1
@@ -73,12 +79,18 @@ pub(super) fn encrypt(
     .map_err(|_| Failure::storage())?;
     Ok(B64.encode([nonce.to_vec(), bytes].concat()))
 }
+/// Opens `text`. A failure other than a missing key file reads as `unavailable`.
 pub(super) fn decrypt(
     state: &AppState,
     sidecar: &str,
     context: &[u8],
     text: &str,
+    unavailable: &'static str,
 ) -> Result<String> {
+    open(state, sidecar, context, text)
+        .map_err(|failure| crate::backup::keys::keep_missing(failure, || error(409, unavailable)))
+}
+fn open(state: &AppState, sidecar: &str, context: &[u8], text: &str) -> Result<String> {
     let mut bytes = B64.decode(text).map_err(|_| Failure::storage())?;
     if bytes.len() < 28 {
         return Err(Failure::storage());

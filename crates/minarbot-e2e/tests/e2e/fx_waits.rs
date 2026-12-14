@@ -293,19 +293,8 @@ async fn agent_event_waits_release_workers_survive_restart_honor_pause_and_accep
         409,
     )
     .await?;
-    let backup = app
-        .request(Method::POST, "/api/backup")?
-        .header("Content-Type", "application/json")
-        .body(json!({"id": new_id(), "confirmed": true}).to_string())
-        .send()
-        .await?;
-    ensure!(
-        backup.status().as_u16() == 200,
-        "backup {}",
-        backup.status()
-    );
-    let archive = first_root.path().join("backup.sqlite");
-    std::fs::write(&archive, backup.bytes().await?)?;
+    let archive = first_root.path().join("backup.tar");
+    std::fs::write(&archive, minarbot_testkit::backup::download(&app).await?)?;
     app.shutdown().await?;
     drop(app);
     let restored_root = TestRoot::new()?;
@@ -436,6 +425,7 @@ fn restore_workspace(
         .arg(archive)
         .arg("--db")
         .arg(target)
+        .arg("--without-passphrase")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
