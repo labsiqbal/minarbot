@@ -8,15 +8,19 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::StreamExt;
+use minarbot_launcher::channel::Channel;
 use qrcode::{render::svg, QrCode};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::json;
 use std::{net::SocketAddr, time::Duration};
 
+mod browser;
+use browser::set_cookies;
+pub(crate) use browser::BrowserAccess;
+
 type Result<T> = std::result::Result<T, Failure>;
 
-const COOKIE: &str = "__Host-minarbot-device";
 const MANAGE: &str = "/api/device-pairing";
 const ISSUE: &str = "/api/device-pairing/code";
 const REVOKE: &str = "/api/device-pairing/revoke";
@@ -73,104 +77,6 @@ fn trusted_loopback(
                 Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
                 _ => false,
             })
-}
-
-#[derive(Clone)]
-pub(crate) struct BrowserAccess {
-    local: bool,
-    hash: Option<String>,
-}
-
-impl BrowserAccess {
-    fn from_request(local: bool, request: &Request) -> Self {
-        let cookies = |key| {
-            request
-                .headers()
-                .get_all(header::COOKIE)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(';'))
-                .filter_map(|pair| pair.trim().split_once('='))
-                .filter_map(move |(name, value)| (name == key).then_some(value))
-        };
-        let mut cookies = cookies(COOKIE);
-        let hash = cookies
-            .next()
-            .filter(|value| {
-                cookies.next().is_none()
-                    && value.len() == 43
-                    && value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            })
-            .map(db::digest);
-        Self { local, hash }
-    }
-
-    /// Whether the browser sent a device cookie, admitted or not.
-    fn presented(&self) -> bool {
-        self.hash.is_some()
-    }
-
-    fn device(&self, db: &Connection, now: i64, seen: bool) -> Result<Option<String>> {
-        self.hash
-            .as_ref()
-            .map(|hash| store::device(db, hash, now, seen))
-            .transpose()
-            .map(Option::flatten)
-    }
-
-    pub(crate) fn paired(&self, db: &Connection, now: i64) -> Result<bool> {
-        Ok(self.device(db, now, false)?.is_some())
-    }
-
-    fn admitted(&self, db: &Connection, now: i64, seen: bool) -> Result<bool> {
-        Ok(self.local || !store::required(db)? || self.device(db, now, seen)?.is_some())
-    }
-
-    /// The access of the browser that sent `request`, which the gate records
-    /// for a browser that is not the local owner.
-    pub(crate) fn of(request: &Request) -> Option<Self> {
-        request.extensions().get::<Self>().cloned()
-    }
-
-    /// Runs `connection` until it ends or `access` is denied, so revoking a
-    /// device also ends the sockets it still has open.
-    pub(crate) async fn hold<F: std::future::Future<Output = ()>>(
-        access: Option<Self>,
-        state: AppState,
-        connection: F,
-    ) {
-        match access {
-            Some(access) => tokio::select! {
-                () = connection => {}
-                () = access.wait_until_denied(&state) => {}
-            },
-            None => connection.await,
-        }
-    }
-
-    pub(crate) async fn wait_until_denied(&self, state: &AppState) {
-        let mut changes = state.events.subscribe();
-        let mut clock = tokio::time::interval(Duration::from_secs(15));
-        loop {
-            let admitted = state.database.lock().ok().is_some_and(|db| {
-                self.admitted(&db.connection, state.config.now(), false)
-                    .unwrap_or(false)
-            });
-            if !admitted {
-                return;
-            }
-            tokio::select! {
-                _ = async {
-                    while let Ok(event) = changes.recv().await {
-                        if event == "browser-pairing" { break; }
-                    }
-                } => {},
-                _ = clock.tick() => {},
-            }
-        }
-    }
 }
 
 async fn page(state: &AppState, status: StatusCode, error: &str, secure: bool) -> Response {
@@ -327,7 +233,12 @@ async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Respon
             match token {
                 Ok(token) => {
                     let mut response = Redirect::to("/").into_response();
-                    set_cookies(&mut response, &token, store::COOKIE_AGE / 1000)?;
+                    set_cookies(
+                        &mut response,
+                        state.config.channel,
+                        &token,
+                        store::COOKIE_AGE / 1000,
+                    )?;
                     Ok(response)
                 }
                 Err(error) => Ok(page(
@@ -341,15 +252,6 @@ async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Respon
         }
         _ => Err(forbidden()),
     }
-}
-
-fn set_cookies(response: &mut Response, token: &str, age: i64) -> Result<()> {
-    let cookie = HeaderValue::from_str(&format!(
-        "{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Strict"
-    ))
-    .map_err(|_| Failure::storage())?;
-    response.headers_mut().append(header::SET_COOKIE, cookie);
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -464,7 +366,7 @@ async fn manage(
             state.events.publish("browser-pairing".to_owned());
             let mut response = crate::json_response(200, json!({"ok":true}));
             if current.as_deref() == Some(&id) {
-                set_cookies(&mut response, "", 0)?;
+                set_cookies(&mut response, state.config.channel, "", 0)?;
             }
             Ok(response)
         }
@@ -585,25 +487,25 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
         if crate::text_header(request.headers(), "sec-fetch-site") == Some("cross-site") {
             return Err(forbidden());
         }
-        let access = BrowserAccess::from_request(local, &request);
+        let access = BrowserAccess::from_request(local, &request, state.config.channel);
         return manage(state, request, &access, origin).await;
     }
     if local || machine_request(&request) || signed_webhook_request(&request) {
         return Ok(next.run(request).await);
     }
 
-    let access = BrowserAccess::from_request(false, &request);
-    let (required, admitted) = {
+    let access = BrowserAccess::from_request(false, &request, state.config.channel);
+    let (required, known) = {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         let required = store::required(&db.connection)?;
         (
             required,
             access
                 .device(&db.connection, state.config.now(), true)?
-                .is_some()
-                || !required,
+                .is_some(),
         )
     };
+    let admitted = known || !required;
     let asset = crate::public_ui_asset(path)
         || (origin.is_some()
             && matches!(*request.method(), Method::GET | Method::HEAD)
@@ -644,7 +546,10 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
     }
 
     request.extensions_mut().insert(access.clone());
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
+    if known {
+        access.carry_over(&mut response, state.config.channel)?;
+    }
     if crate::text_header(response.headers(), "content-type") != Some("text/event-stream") {
         return Ok(response);
     }
@@ -717,22 +622,6 @@ mod tests {
         ));
         assert!(!trusted_loopback(local, Some(local), peer, false, true));
         assert!(!trusted_loopback(local, Some(local), None, false, false));
-        Ok(())
-    }
-
-    #[test]
-    fn device_cookie_is_host_only_and_secure() -> Result<()> {
-        let mut response = ().into_response();
-        set_cookies(&mut response, "token", 10)?;
-        let cookies = response.headers().get_all(header::SET_COOKIE);
-        let mut cookies = cookies.iter();
-        let cookie = cookies.next().ok_or_else(Failure::storage)?;
-        assert_eq!(
-            cookie,
-            format!("{COOKIE}=token; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Strict")
-                .as_str()
-        );
-        assert!(cookies.next().is_none());
         Ok(())
     }
 }
