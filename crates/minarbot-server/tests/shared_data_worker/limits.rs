@@ -8,32 +8,46 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 #[test]
 fn operating_system_limits_hold_before_the_request_is_read() -> Result {
+    const MEMORY: u64 = 256 * 1024 * 1024;
     let child = spawn()?;
     let path = format!("/proc/{}/limits", child.id());
-    let wanted = [
-        ("Max cpu time", "2", "2"),
-        ("Max file size", "0", "0"),
-        ("Max address space", "268435456", "268435456"),
-    ];
+    let limit = |limits: &str, name: &str| -> Option<(String, String)> {
+        let mut values = limits
+            .lines()
+            .find_map(|line| line.strip_prefix(name))?
+            .split_whitespace();
+        Some((values.next()?.to_owned(), values.next()?.to_owned()))
+    };
+    let set = |soft: &str, hard: &str| Some((soft.to_owned(), hard.to_owned()));
     let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    let space = loop {
         let limits = std::fs::read_to_string(&path)?;
-        let set = wanted.iter().all(|(name, soft, hard)| {
-            limits.lines().any(|line| {
-                line.strip_prefix(name).is_some_and(|rest| {
-                    let mut values = rest.split_whitespace();
-                    values.next() == Some(soft) && values.next() == Some(hard)
-                })
-            })
-        });
-        if set {
-            break;
+        let space = limit(&limits, "Max address space")
+            .filter(|(soft, hard)| soft == hard)
+            .and_then(|(soft, _)| soft.parse::<u64>().ok());
+        if limit(&limits, "Max cpu time") == set("2", "2")
+            && limit(&limits, "Max file size") == set("0", "0")
+        {
+            if let Some(space) = space {
+                break space;
+            }
         }
         if Instant::now() > deadline {
             return Err(format!("limits never set:\n{limits}").into());
         }
         std::thread::sleep(Duration::from_millis(5));
-    }
+    };
+    // A request may take 256 MiB beyond what the worker started with.
+    let status = std::fs::read_to_string(format!("/proc/{}/status", child.id()))?;
+    let mapped = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmSize:")?.trim().strip_suffix("kB"))
+        .ok_or("no size")?
+        .trim()
+        .parse::<u64>()?
+        * 1024;
+    let started = space.checked_sub(MEMORY).ok_or("limit below 256 MiB")?;
+    assert!(started > 0 && started <= mapped, "{started} of {mapped}");
     // The worker is still waiting for its request.
     let reply = exchange(
         child,

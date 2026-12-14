@@ -2,8 +2,9 @@
 //! short-lived process of its own.
 //!
 //! The server starts this binary as `minarbot-server --shared-data-worker`
-//! for every shared data query, listing or drop. The worker caps its own
-//! memory, CPU time and file writes first, then reads one JSON request on
+//! for every shared data query, listing or drop. The worker caps the memory
+//! it may still take, its CPU time and its file writes first, then reads one
+//! JSON request on
 //! standard input: the database image, the SQL or table, and who asks. It
 //! runs the request in an in-memory SQLite database and writes one JSON
 //! answer on standard output: the result and, when something changed, the
@@ -32,6 +33,7 @@ use std::{
 /// The argument that runs this binary as the shared data worker.
 pub(crate) const ARGUMENT: &str = "--shared-data-worker";
 
+/// The address space a request may take beyond what the worker starts with.
 const MEMORY: u64 = 256 * 1024 * 1024;
 const REQUEST: u64 = 24 * 1024 * 1024;
 const IMAGE: usize = 16 * 1024 * 1024;
@@ -67,7 +69,7 @@ impl From<rusqlite::Error> for Failure {
 /// Runs one request from standard input to standard output.
 pub(crate) fn run() -> crate::db::Result<()> {
     for (resource, limit) in [
-        (Resource::As, MEMORY),
+        (Resource::As, mapped()?.saturating_add(MEMORY)),
         (Resource::Cpu, 2),
         (Resource::Fsize, 0),
     ] {
@@ -102,6 +104,40 @@ pub(crate) fn run() -> crate::db::Result<()> {
         }
         Err(Failure::Stop(message)) => Err(message.into()),
     }
+}
+
+/// The address space the worker has before it reads a request: its own
+/// program and libraries, which no request should pay for.
+#[cfg(target_os = "linux")]
+fn mapped() -> crate::db::Result<u64> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let kilobytes = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmSize:")?.trim().strip_suffix("kB"))
+        .ok_or("The worker cannot read its own size.")?;
+    Ok(kilobytes.trim().parse::<u64>()?.saturating_mul(1024))
+}
+
+/// The address space the worker has before it reads a request. macOS refuses
+/// a limit below what a process already has mapped, so the smallest limit it
+/// accepts is that size. A system that accepts every limit counts from zero.
+#[cfg(not(target_os = "linux"))]
+fn mapped() -> crate::db::Result<u64> {
+    let maximum = rustix::process::getrlimit(Resource::As).maximum;
+    let (mut low, mut high) = (0, maximum.unwrap_or(1 << 62));
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let limit = Rlimit {
+            current: Some(middle),
+            maximum,
+        };
+        match setrlimit(Resource::As, limit) {
+            Ok(()) => high = middle,
+            Err(rustix::io::Errno::INVAL) => low = middle + 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(low)
 }
 
 /// Runs the request and writes its answer, with the new image when the
