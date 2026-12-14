@@ -1,11 +1,9 @@
 use super::*;
+use crate::sync::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::hmac;
 use rusqlite::{named_params, OpenFlags};
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
+use std::{collections::HashMap, sync::OnceLock};
 const PAGE_BYTES: usize = 256 * 1024;
 const HORIZON: i64 = 90 * 86400000;
 fn resync() -> Failure {
@@ -195,7 +193,8 @@ fn snapshots() -> &'static Mutex<HashMap<String, Snapshot>> {
     STORE.get_or_init(Default::default)
 }
 pub(crate) fn discard_account_snapshots(account: &str) {
-    if let Ok(mut entries) = snapshots().lock() {
+    {
+        let mut entries = snapshots().lock();
         entries.retain(|_, snapshot| snapshot.scope["accountId"] != account);
     }
 }
@@ -345,7 +344,7 @@ fn read_locked(
     let now = state.config.now();
     let options = &state.config.remaining_data;
     if !exists(db,"SELECT 1 FROM projects p JOIN project_members m ON m.project=p.id WHERE p.id=? AND m.account=? AND p.deleted=0 AND m.deleted=0",[project.as_str(),account])? {
-        snapshots().lock().map_err(|_|Failure::storage())?.retain(|_,s|s.scope["accountId"]!=account || s.scope["projectId"]!=project);
+        snapshots().lock().retain(|_,s|s.scope["accountId"]!=account || s.scope["projectId"]!=project);
         return Err(denied());
     }
     let scope = match scope(db, account, &project) {
@@ -353,12 +352,11 @@ fn read_locked(
         Err(e) => {
             snapshots()
                 .lock()
-                .map_err(|_| Failure::storage())?
                 .retain(|_, s| s.scope["accountId"] != account || s.scope["projectId"] != project);
             return Err(e);
         }
     };
-    let mut snapshots = snapshots().lock().map_err(|_| Failure::storage())?;
+    let mut snapshots = snapshots().lock();
     let wal = wal_size(state);
     let floor = head(db, account, &project, "retention_floors")?;
     snapshots.retain(|_, s| {
@@ -501,7 +499,7 @@ pub(super) fn maintain(state: &AppState) -> Result<()> {
         }
         Ok(())
     })?;
-    let mut snapshots = snapshots().lock().map_err(|_| Failure::storage())?;
+    let mut snapshots = snapshots().lock();
     let wal = wal_size(state);
     let mut expired = Vec::new();
     for (key, snapshot) in snapshots.iter() {

@@ -112,7 +112,9 @@ async fn pdf_cancellation_terminates_launcher_and_descendants_with_open_pipes() 
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700))?;
     let launch = || {
         let path = launcher.clone();
-        tokio::spawn(async move { extract_pdf_with(&path, b"%PDF-fixture").await })
+        crate::supervisor::spawn("test fixture", async move {
+            extract_pdf_with(&path, b"%PDF-fixture").await
+        })
     };
     let pending = launch();
     pending.abort();

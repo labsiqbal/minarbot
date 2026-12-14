@@ -210,7 +210,7 @@ pub(crate) fn load_key(state: &AppState, create: bool) -> Result<LessSafeKey> {
 /// blocks the async runtime or holds `state.database.lock()`.
 pub(crate) async fn load_key_async(state: &AppState, create: bool) -> Result<LessSafeKey> {
     let state = state.clone();
-    tokio::task::spawn_blocking(move || load_key(&state, create))
+    crate::supervisor::spawn_blocking("vault key", move || load_key(&state, create))
         .await
         .map_err(|_| unavailable())?
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::Mutex;
 use conversations::{clause, owner};
 
 #[path = "history_swarm.rs"]
@@ -11,7 +12,6 @@ pub async fn search_sessions(
     params: &[(String, String)],
 ) -> Result<Response> {
     use minarbot_memory::{LocalModels, Query, Store};
-    use std::sync::{Mutex, TryLockError};
 
     let text = param(params, "q").unwrap_or("").trim().to_owned();
     let mode = param(params, "mode").unwrap_or("keyword");
@@ -30,7 +30,7 @@ pub async fn search_sessions(
     let path = state.config.database.clone();
     let kind = kind.to_owned();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || {
+    crate::supervisor::spawn_blocking("history search", move || {
         let flags = if hybrid {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
         } else {
@@ -49,10 +49,9 @@ pub async fn search_sessions(
         };
         let hits = if hybrid {
             static MODELS: Mutex<Option<LocalModels>> = Mutex::new(None);
-            let mut cached = MODELS.try_lock().map_err(|e| match e {
-                TryLockError::WouldBlock => error(503, "Hybrid history search is busy."),
-                TryLockError::Poisoned(_) => Failure::storage(),
-            })?;
+            let mut cached = MODELS
+                .try_lock()
+                .ok_or_else(|| error(503, "Hybrid history search is busy."))?;
             if cached.is_none() {
                 let directory = minarbot_launcher::files::sidecar(&path, ".memory-models");
                 *cached = Some(LocalModels::load(&directory).map_err(|_| {

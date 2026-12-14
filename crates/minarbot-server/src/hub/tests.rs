@@ -118,7 +118,7 @@ fn join(db: &Connection, project: &Value, account: &str, role: &str) -> Check {
 #[test]
 fn roles_fence_reads_posts_and_membership_changes() -> Check {
     let fixture = HubFixture::new()?;
-    let mut db = ok(fixture.hub.lock())?;
+    let mut db = fixture.hub.lock();
     let alice = account(&db, "alice")?;
     let bob = account(&db, "bob")?;
     let carol = account(&db, "carol")?;
@@ -192,7 +192,7 @@ fn roles_fence_reads_posts_and_membership_changes() -> Check {
 #[test]
 fn exact_hosts_and_immutable_project_ownership() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let alice = account(&db, "alice")?;
     let bob = account(&db, "bob")?;
     let alpha = f.project(&mut db, &alice, "alpha")?;
@@ -359,7 +359,7 @@ fn invite(
 #[test]
 fn invitation_binding_hashes_expiry_replay_and_issuer_membership() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let alice = account(&db, "alice")?;
     let bob = account(&db, "bob")?;
     let eve = account(&db, "eve")?;
@@ -542,7 +542,7 @@ fn accept(db: &Connection, node: &Node, frame: &Value) -> Result<Value> {
 #[test]
 fn fixed_home_and_exact_dual_consent() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let alice = account(&db, "alice")?;
     let bob = account(&db, "bob")?;
     let alpha = f.project(&mut db, &alice, "alpha")?;
@@ -685,7 +685,7 @@ impl Pair {
 #[test]
 fn invocation_scope_idempotency_and_tenant_isolation() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let carol = account(&db, "carol")?;
     let viewer = account(&db, "viewer")?;
@@ -776,7 +776,7 @@ fn invocation_scope_idempotency_and_tenant_isolation() -> Check {
 #[test]
 fn section_event_and_attribution_stay_scoped_to_active_participants() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let foreign = node(&db, &p.eve)?;
@@ -832,7 +832,7 @@ fn section_event_and_attribution_stay_scoped_to_active_participants() -> Check {
 #[test]
 fn ordered_results_preserve_receipts_and_reject_conflicts() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let proposal = p.peer_grant(&db, json!({"mode":"all-members"}))?;
@@ -899,7 +899,7 @@ fn ordered_results_preserve_receipts_and_reject_conflicts() -> Check {
 #[test]
 fn action_lease_and_result_receipts_recheck_authority() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let proposal = p.own_grant(&db)?;
@@ -963,7 +963,7 @@ fn action_lease_and_result_receipts_recheck_authority() -> Check {
 #[test]
 fn revocation_fences_queued_delivery_and_late_results_but_preserves_beta() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let shared = p.peer_grant(&db, json!({"mode":"all-members"}))?;
@@ -1036,7 +1036,7 @@ fn revocation_fences_queued_delivery_and_late_results_but_preserves_beta() -> Ch
 #[test]
 fn requester_removal_does_not_revoke_owner_consent() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let carol = account(&db, "carol")?;
     join(&db, &p.alpha, &carol, "member")?;
@@ -1066,7 +1066,7 @@ fn requester_removal_does_not_revoke_owner_consent() -> Check {
 #[test]
 fn demotion_archived_section_revoked_node_and_blocked_account_fail_closed() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let shared = p.peer_grant(&db, json!({"mode":"owner"}))?;
     ok(authority::edit_member(
@@ -1118,7 +1118,7 @@ fn messages(db: &Connection) -> Check<i64> {
 #[test]
 fn offline_admission_is_atomic_and_reconnect_fences_old_node_generation() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let grant = p.own_grant(&db)?;
     ok(post(&mut db, &p.alice(), &named(p.section(), &grant)))?;
@@ -1162,7 +1162,7 @@ fn offline_admission_is_atomic_and_reconnect_fences_old_node_generation() -> Che
 #[test]
 fn outbox_ack_binds_event_digest_and_current_consent() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let grant = p.own_grant(&db)?;
     let input = named(p.section(), &grant);
@@ -1195,7 +1195,7 @@ fn outbox_ack_binds_event_digest_and_current_consent() -> Check {
 #[test]
 fn malformed_policy_frames_and_oversized_outbound_roll_back() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let grant = p.own_grant(&db)?;
@@ -1256,7 +1256,7 @@ fn malformed_policy_frames_and_oversized_outbound_roll_back() -> Check {
 #[test]
 fn expiry_and_publication_bounds_preserve_exact_approval_replay() -> Check {
     let f = HubFixture::new()?;
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let policy = p.own_grant(&db)?;
     let ctx = p.alice();
@@ -1417,7 +1417,7 @@ fn backup_reopen_and_restore_fence_pending_invites_turns_and_stale_principals() 
     let backup = root.path("backup.sqlite");
     let f = HubFixture::new()?;
     let path = f.hub.config.data_path.clone();
-    let mut db = ok(f.hub.lock())?;
+    let mut db = f.hub.lock();
     let p = Pair::new(&f, &mut db)?;
     let a = p.alice();
     let invitation = invite(&f.hub, &db, &a, "eve@example.test", "viewer")?;

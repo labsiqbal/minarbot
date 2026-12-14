@@ -148,7 +148,7 @@ async fn response(
     } else {
         reply.extend_from_slice(body);
     }
-    tokio::spawn(async move {
+    crate::supervisor::spawn("test fixture", async move {
         let (mut stream, _) = listener.accept().await?;
         let mut request = [0; 4096];
         let mut length = 0;

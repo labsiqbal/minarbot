@@ -241,12 +241,7 @@ pub async fn handle(state: &AppState, request: Request) -> Result<Response, Fail
             "Host metrics do not accept paths or parameters.",
         ));
     }
-    let value = state
-        .computer
-        .metrics
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .collect(state)?;
+    let value = state.computer.metrics.lock().collect(state)?;
     Ok(crate::json_response(200, value))
 }
 #[cfg(test)]

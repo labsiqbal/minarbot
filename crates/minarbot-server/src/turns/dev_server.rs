@@ -1,7 +1,8 @@
 use super::*;
+use crate::sync::Mutex;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, MutexGuard},
     time::Duration,
 };
 use tokio::{net::TcpStream, process::Child};
@@ -47,7 +48,8 @@ pub struct DevServers(Arc<Mutex<Inner>>);
 
 impl DevServers {
     pub fn stop_all(&self) {
-        if let Ok(mut g) = self.0.lock() {
+        {
+            let mut g = self.0.lock();
             let mut list = std::mem::take(&mut g.0);
             drop(g);
             stop_entries_sync(&mut list);
@@ -57,10 +59,8 @@ impl DevServers {
     /// The loopback ports of the agent's running dev servers, which its
     /// Browser panel tabs may open.
     pub fn ports(&self, agent: &str) -> Vec<u16> {
-        let Ok(mut registry) = self.0.lock() else {
-            return Vec::new();
-        };
-        registry
+        self.0
+            .lock()
             .0
             .iter_mut()
             .filter(|e| e.agent == agent)
@@ -70,7 +70,8 @@ impl DevServers {
 
     #[allow(dead_code)]
     pub fn stop_for_agent(&self, agent: &str) {
-        if let Ok(mut g) = self.0.lock() {
+        {
+            let mut g = self.0.lock();
             let mut list = take_matching(&mut g.0, |e| e.agent == agent);
             drop(g);
             stop_entries_sync(&mut list);
@@ -78,9 +79,8 @@ impl DevServers {
     }
 }
 
-fn lock_reg(state: &AppState) -> Result<MutexGuard<'_, Inner>> {
-    let reg = &state.turns.dev_servers.0;
-    reg.lock().map_err(|_| Failure::storage())
+fn lock_reg(state: &AppState) -> MutexGuard<'_, Inner> {
+    state.turns.dev_servers.0.lock()
 }
 
 #[cfg(unix)]
@@ -348,7 +348,7 @@ async fn run_start(
                 return Err(error(503, "Update trial is pending."));
             }
             let old = {
-                let mut reg = lock_reg(state)?;
+                let mut reg = lock_reg(state);
                 prune_exited(&mut reg.0);
                 let old = take_matching(&mut reg.0, |e| same_slot(e, agent, &handle, p.port));
                 reg.0.push(entry);
@@ -384,7 +384,7 @@ fn reserve_slot(
     handle: &str,
     port: Option<u16>,
 ) -> Result<Vec<ManagedServer>> {
-    let mut reg = lock_reg(state)?;
+    let mut reg = lock_reg(state);
     prune_exited(&mut reg.0);
     if port.is_some() && reg.0.iter().any(|e| e.agent != agent && e.port == port) {
         return Err(error(409, "Port is in use by another dev server."));
@@ -425,7 +425,7 @@ async fn wait_startup(child: &mut Child, port: Option<u16>, wait_ms: u64) -> (Op
 
 async fn run_status(state: &AppState, agent: &str) -> Result<Value> {
     let items: Vec<(Value, Option<u16>)> = {
-        let mut reg = lock_reg(state)?;
+        let mut reg = lock_reg(state);
         prune_exited(&mut reg.0);
         reg.0
             .iter()
@@ -460,7 +460,7 @@ fn match_entry(e: &ManagedServer, name: Option<&str>, port: Option<u16>, single:
 async fn run_logs(state: &AppState, agent: &str, p: &ParsedArgs) -> Result<Value> {
     let name = p.name.as_deref();
     let found = {
-        let mut reg = lock_reg(state)?;
+        let mut reg = lock_reg(state);
         prune_exited(&mut reg.0);
         let single = reg.0.iter().filter(|e| e.agent == agent).count() == 1;
         let hit = reg.0.iter().find(|e| {
@@ -488,7 +488,7 @@ async fn run_logs(state: &AppState, agent: &str, p: &ParsedArgs) -> Result<Value
 async fn run_stop(state: &AppState, agent: &str, p: &ParsedArgs) -> Result<Value> {
     let name = p.name.as_deref();
     let removed = {
-        let mut reg = lock_reg(state)?;
+        let mut reg = lock_reg(state);
         prune_exited(&mut reg.0);
         let count = reg.0.iter().filter(|e| e.agent == agent).count();
         let has_dev = reg.0.iter().any(|e| e.agent == agent && e.name == "dev");

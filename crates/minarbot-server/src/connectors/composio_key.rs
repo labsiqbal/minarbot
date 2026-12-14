@@ -1,13 +1,10 @@
 use super::*;
+use crate::sync::Mutex;
 use axum::{
     http::{header, HeaderValue, StatusCode},
     response::IntoResponse,
 };
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::OnceLock, time::Duration};
 
 const MAX_LOGO_BYTES: usize = 131_072;
 const LOGO_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
@@ -293,10 +290,7 @@ fn logo_response(content_type: &str, bytes: Vec<u8>) -> Result<axum::response::R
 
 fn cache_logo(toolkit: &str, entry: CachedLogo) {
     let cache = LOGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = match cache.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut guard = cache.lock();
     if guard.len() >= 512 {
         guard.clear();
     }
@@ -320,10 +314,7 @@ pub(super) async fn logo(state: &AppState, toolkit: &str) -> Result<axum::respon
     }
     let cached = {
         let cache = LOGO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        let guard = match cache.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let guard = cache.lock();
         guard.get(toolkit).cloned()
     };
     if let Some(entry) = cached {

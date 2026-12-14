@@ -22,6 +22,8 @@ mod runtime;
 mod setup;
 pub(crate) mod ssh;
 pub(crate) mod tailscale;
+#[cfg(test)]
+pub(crate) mod test_tasks;
 pub(crate) mod vault;
 mod vnc;
 pub use desktop::Manager;
@@ -217,76 +219,73 @@ async fn entry(State(state): State<AppState>, request: Request) -> Response {
     crate::security_headers(&mut response);
     response
 }
-pub fn maintenance(state: AppState) -> Vec<tokio::task::JoinHandle<()>> {
-    let desktop = state.clone();
-    let browsers = state.turns.panel_browsers.clone();
-    let setup_task = state
-        .auth
-        .is_none()
-        .then(|| (!state.config.harness.test_mode).then_some(()))
-        .flatten()
-        .and_then(|_| setup::begin(&state, false).ok().flatten());
-    let mut tasks = vec![
-        tokio::spawn(remote::worker(state.clone())),
-        tokio::spawn(async move {
-            let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
-            loop {
-                timer.tick().await;
-                browsers.reap(crate::config::now());
+/// Prepares this machine's Computer once at startup, outside tests.
+pub fn begin_setup(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
+    if state.auth.is_some() || state.config.harness.test_mode {
+        return None;
+    }
+    setup::begin(state, false).ok().flatten()
+}
+
+/// Stops idle and crashed Browser panels.
+pub async fn reap_browsers(state: AppState) {
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(60));
+    loop {
+        timer.tick().await;
+        state.turns.panel_browsers.reap(crate::config::now());
+    }
+}
+
+/// Checks the health of connected machines.
+pub async fn machine_health(state: AppState) {
+    let interval = state
+        .config
+        .computer
+        .machines
+        .as_ref()
+        .and_then(|m| m.health_interval_ms)
+        .unwrap_or(30000)
+        .max(1);
+    let mut timer = tokio::time::interval_at(
+        tokio::time::Instant::now() + std::time::Duration::from_millis(interval),
+        std::time::Duration::from_millis(interval),
+    );
+    loop {
+        timer.tick().await;
+        if !crate::updates::pending(&state) {
+            let _ = machines::health(&state).await;
+        }
+    }
+}
+
+/// Restores always-on computers and stops idle ones.
+pub async fn desktops(desktop: AppState) {
+    let interval = desktop
+        .config
+        .computer
+        .desktop
+        .as_ref()
+        .and_then(|d| d.idle_ms)
+        .unwrap_or(900000)
+        .clamp(1, 10000) as u64;
+    let mut timer = tokio::time::interval(std::time::Duration::from_millis(interval));
+    // Runtime discovery and image download can outlast the first maintenance tick.
+    let mut restore = true;
+    loop {
+        timer.tick().await;
+        if !crate::updates::pending(&desktop) {
+            if restore && desktop.computer.enabled() {
+                restore = false;
+                control::restore_always_on(&desktop).await;
             }
-        }),
-        hub::maintenance(state.clone()),
-        tokio::spawn(async move {
-            let interval = state
-                .config
+            let _ = desktop
                 .computer
-                .machines
-                .as_ref()
-                .and_then(|m| m.health_interval_ms)
-                .unwrap_or(30000)
-                .max(1);
-            let mut timer = tokio::time::interval_at(
-                tokio::time::Instant::now() + std::time::Duration::from_millis(interval),
-                std::time::Duration::from_millis(interval),
-            );
-            loop {
-                timer.tick().await;
-                if !crate::updates::pending(&state) {
-                    let _ = machines::health(&state).await;
-                }
-            }
-        }),
-        tokio::spawn(async move {
-            let interval = desktop
-                .config
-                .computer
-                .desktop
-                .as_ref()
-                .and_then(|d| d.idle_ms)
-                .unwrap_or(900000)
-                .clamp(1, 10000) as u64;
-            let mut timer = tokio::time::interval(std::time::Duration::from_millis(interval));
-            // Runtime discovery and image download can outlast the first maintenance tick.
-            let mut restore = true;
-            loop {
-                timer.tick().await;
-                if !crate::updates::pending(&desktop) {
-                    if restore && desktop.computer.enabled() {
-                        restore = false;
-                        control::restore_always_on(&desktop).await;
-                    }
-                    let _ = desktop
-                        .computer
-                        .maintain(desktop.config.now(), |agent| {
-                            control::always_on(&desktop, agent)
-                        })
-                        .await;
-                }
-            }
-        }),
-    ];
-    tasks.extend(setup_task);
-    tasks
+                .maintain(desktop.config.now(), |agent| {
+                    control::always_on(&desktop, agent)
+                })
+                .await;
+        }
+    }
 }
 
 async fn device_setup(state: &AppState, request: Request) -> Result<Response> {

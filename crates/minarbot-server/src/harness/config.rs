@@ -1,3 +1,4 @@
+use crate::sync::Mutex as SyncMutex;
 use crate::{data::providers::format_timeout, operator_file, web::Failure, AppState};
 use rusqlite::OptionalExtension;
 use rustix::fs::{mkdirat, Mode};
@@ -8,7 +9,7 @@ use std::{
     fs::{self, File},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as SyncMutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -33,9 +34,9 @@ pub struct Config {
     #[serde(skip)]
     pub antigravity_auth: Arc<Mutex<AntigravityAuthCache>>,
     #[serde(skip)]
-    pub revocations: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    pub revocations: Arc<crate::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     #[serde(skip)]
-    pub stopping_processes: Arc<std::sync::Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
+    pub stopping_processes: Arc<crate::sync::Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
     #[serde(skip)]
     pub homes: Arc<Mutex<HashMap<String, super::store::Home>>>,
     #[serde(skip)]
@@ -252,11 +253,7 @@ impl<'a> ActiveClock<'a> {
             state.config.data.turn_max_timeout(),
             checkpoint,
         );
-        config
-            .clocks
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .insert(turn.into(), clock.clone());
+        config.clocks.lock().insert(turn.into(), clock.clone());
         Ok(Self {
             config,
             turn,
@@ -267,7 +264,8 @@ impl<'a> ActiveClock<'a> {
 
 impl Drop for ActiveClock<'_> {
     fn drop(&mut self) {
-        if let Ok(mut clocks) = self.config.clocks.lock() {
+        {
+            let mut clocks = self.config.clocks.lock();
             clocks.remove(self.turn);
         }
     }
@@ -279,14 +277,7 @@ pub(crate) struct CardWait {
 
 impl CardWait {
     pub(crate) fn start(state: &AppState, turn: &str) -> super::Result<Option<Self>> {
-        let clock = state
-            .config
-            .harness
-            .clocks
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .get(turn)
-            .cloned();
+        let clock = state.config.harness.clocks.lock().get(turn).cloned();
         clock.map(|clock| clock.pause()).transpose()
     }
 

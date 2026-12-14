@@ -335,56 +335,52 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
     };
     Ok(crate::json_response(status, value))
 }
-pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut events = state.events.subscribe();
-        let canonical = state.auth.is_some();
-        let period = std::time::Duration::from_secs(1);
-        let start = tokio::time::Instant::now() + period;
-        let mut timer = tokio::time::interval_at(start, period);
-        loop {
-            tokio::select! {
-                _ = events.recv(), if canonical => (),
-                _ = timer.tick() => (),
-            }
-            if state.auth.is_some() {
-                if crate::tasks::maintain(&state).is_err() {
-                    eprintln!("Task wait maintenance failed");
-                }
-                if let Err(e) = project::maintain(&state) {
-                    eprintln!("Project automation failed: {}", e.message);
-                }
-                continue;
-            }
-            if crate::turns::pending(&state) {
-                continue;
-            }
-            let result = (|| {
-                let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                let db = &guard.connection;
-                let transaction = rusqlite::Transaction::new_unchecked(
-                    db,
-                    rusqlite::TransactionBehavior::Deferred,
-                )?;
-                let before: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
-                routines::tick(&state, db)?;
-                flows::settle(&state, db)?;
-                workflows::settle(&state, db)?;
-                routines::post_reports(&state, db)?;
-                let after: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
-                if after == before {
-                    transaction.rollback()?;
-                } else {
-                    transaction.commit()?;
-                }
-                Ok::<_, Failure>(())
-            })();
-            if let Err(e) = result {
-                eprintln!("Automation scheduling failed: {}", e.message);
-            }
-            tokio::task::yield_now().await;
+pub async fn run(state: AppState) {
+    let mut events = state.events.subscribe();
+    let canonical = state.auth.is_some();
+    let period = std::time::Duration::from_secs(1);
+    let start = tokio::time::Instant::now() + period;
+    let mut timer = tokio::time::interval_at(start, period);
+    loop {
+        tokio::select! {
+            _ = events.recv(), if canonical => (),
+            _ = timer.tick() => (),
         }
-    })
+        if state.auth.is_some() {
+            if crate::tasks::maintain(&state).is_err() {
+                eprintln!("Task wait maintenance failed");
+            }
+            if let Err(e) = project::maintain(&state) {
+                eprintln!("Project automation failed: {}", e.message);
+            }
+            continue;
+        }
+        if crate::turns::pending(&state) {
+            continue;
+        }
+        let result = (|| {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            let db = &guard.connection;
+            let transaction =
+                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
+            let before: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
+            routines::tick(&state, db)?;
+            flows::settle(&state, db)?;
+            workflows::settle(&state, db)?;
+            routines::post_reports(&state, db)?;
+            let after: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
+            if after == before {
+                transaction.rollback()?;
+            } else {
+                transaction.commit()?;
+            }
+            Ok::<_, Failure>(())
+        })();
+        if let Err(e) = result {
+            eprintln!("Automation scheduling failed: {}", e.message);
+        }
+        tokio::task::yield_now().await;
+    }
 }
 fn cursor(q: &[(String, String)], key: &str, message: &str) -> Result<i64> {
     if q.iter().any(|(k, _)| k != key) || q.iter().filter(|(k, _)| k == key).count() > 1 {

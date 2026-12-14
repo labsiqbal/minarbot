@@ -183,8 +183,9 @@ pub fn load(database: &Path) -> Push {
 }
 
 fn warn(problem: &str) {
-    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    if let Ok(mut seen) = SEEN.lock() {
+    static SEEN: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+    {
+        let mut seen = SEEN.lock();
         if !seen.iter().any(|item| item == problem) {
             seen.push(problem.to_owned());
             eprintln!("Push is not configured: {problem}");

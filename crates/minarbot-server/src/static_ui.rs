@@ -252,7 +252,7 @@ pub(crate) async fn serve(
     );
     let compress = !leptos_asset && compressible && gzip_ok && bytes.len() > 1024;
     if compress {
-        bytes = tokio::task::spawn_blocking(move || gzip(&bytes))
+        bytes = crate::supervisor::spawn_blocking("page compression", move || gzip(&bytes))
             .await
             .map_err(|_| Failure::storage())?
             .map_err(|_| Failure::storage())?;

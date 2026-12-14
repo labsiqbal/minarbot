@@ -24,22 +24,16 @@ const PREPARE_BUDGET: Duration = Duration::from_millis(1500);
 // Bound concurrent indexing memory across projects while coordinating each project independently.
 static INDEXING_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 static PROJECT_LOCKS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
+    crate::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<Mutex<()>>>>,
 > = std::sync::OnceLock::new();
 
 fn project_lock(cache: &Path) -> std::sync::Arc<Mutex<()>> {
-    let map = PROJECT_LOCKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    match map.lock() {
-        Ok(mut guard) => guard
-            .entry(cache.to_path_buf())
-            .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
-            .clone(),
-        Err(poisoned) => poisoned
-            .into_inner()
-            .entry(cache.to_path_buf())
-            .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
-            .clone(),
-    }
+    let map =
+        PROJECT_LOCKS.get_or_init(|| crate::sync::Mutex::new(std::collections::HashMap::new()));
+    map.lock()
+        .entry(cache.to_path_buf())
+        .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+        .clone()
 }
 
 fn unavailable() -> Failure {
@@ -101,7 +95,8 @@ impl Project {
     pub async fn prepare(&self) -> Result<Server> {
         let ready = self.cache.join("codegraph.db").is_file();
         let project = self.clone();
-        let refresh = tokio::spawn(async move { project.sync(false).await });
+        let refresh =
+            crate::supervisor::spawn("project indexing", async move { project.sync(false).await });
         if ready {
             if let Ok(outcome) = tokio::time::timeout(PREPARE_BUDGET, refresh).await {
                 let _ = outcome;
@@ -132,10 +127,12 @@ impl Project {
         if live.is_file() {
             let live_clone = live.clone();
             let staging_clone = staging.clone();
-            tokio::task::spawn_blocking(move || fs::copy(live_clone, staging_clone))
-                .await
-                .map_err(|_| unavailable())?
-                .map_err(|_| unavailable())?;
+            crate::supervisor::spawn_blocking("project indexing", move || {
+                fs::copy(live_clone, staging_clone)
+            })
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
         }
         let mut result = self.run_sync().await;
         for suffix in ["-wal", "-shm", "-journal"] {
@@ -273,36 +270,34 @@ pub fn project_status(state: &AppState, project: &Value) -> Value {
     json!({"state":status,"files":files,"errors":errors})
 }
 
-pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        if !available() || state.auth.is_some() {
-            return;
+pub async fn run(state: AppState) {
+    if !available() || state.auth.is_some() {
+        return;
+    }
+    let mut timer = tokio::time::interval(Duration::from_secs(5));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        timer.tick().await;
+        if turns::pending(&state) {
+            continue;
         }
-        let mut timer = tokio::time::interval(Duration::from_secs(5));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            timer.tick().await;
-            if turns::pending(&state) {
-                continue;
-            }
-            let paths = {
-                let Ok(db) = state.database.lock() else {
-                    return;
-                };
-                data::all(&db.connection,
+        let paths = {
+            let Ok(db) = state.database.lock() else {
+                return;
+            };
+            data::all(&db.connection,
                     "SELECT DISTINCT f.directory FROM local_project_folders f JOIN local_projects p ON p.id=f.project
                      WHERE p.deleted=0 AND p.archived=0", [])
                     .unwrap_or_default()
-            };
-            for path in paths {
-                let folder = string(&path, "directory");
-                let project = Project::new(&state, folder.into());
-                if project.needs_first_index() && !turns::pending(&state) {
-                    let _ = project.sync(true).await;
-                }
+        };
+        for path in paths {
+            let folder = string(&path, "directory");
+            let project = Project::new(&state, folder.into());
+            if project.needs_first_index() && !turns::pending(&state) {
+                let _ = project.sync(true).await;
             }
         }
-    })
+    }
 }
 
 fn fd_path(file: &File) -> String {

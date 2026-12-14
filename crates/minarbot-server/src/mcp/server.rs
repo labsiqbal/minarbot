@@ -1,5 +1,5 @@
 static FAILURES: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>,
+    crate::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, u32)>>,
 > = std::sync::OnceLock::new();
 use super::*;
 use crate::mcp::validate::valid;
@@ -213,7 +213,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         .to_owned();
     let failures = FAILURES.get_or_init(Default::default);
     let throttled = {
-        let mut map = failures.lock().map_err(|_| Failure::storage())?;
+        let mut map = failures.lock();
         map.retain(|_, v| v.0.elapsed() < std::time::Duration::from_secs(60));
         map.get(&state.origin).is_some_and(|v| v.1 >= 10)
     };
@@ -227,7 +227,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
     let caller = match registry::verify(state, &bearer) {
         Ok(v) => v,
         Err(e) => {
-            let mut map = failures.lock().map_err(|_| Failure::storage())?;
+            let mut map = failures.lock();
             if map.len() >= 1024 {
                 map.clear();
             }

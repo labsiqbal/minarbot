@@ -18,7 +18,7 @@ fn output(id: &Value, result: Result<Value>) {
 
 pub(super) async fn run(host: Host, database: &Path) -> db::Result<()> {
     let (send, receive) = mpsc::channel(8);
-    std::thread::spawn(move || {
+    crate::supervisor::thread("device fixture control", move || {
         for line in std::io::stdin()
             .lock()
             .lines()
@@ -28,7 +28,7 @@ pub(super) async fn run(host: Host, database: &Path) -> db::Result<()> {
                 break;
             }
         }
-    });
+    })?;
     LocalSet::new()
         .run_until(serve(host, database, receive))
         .await

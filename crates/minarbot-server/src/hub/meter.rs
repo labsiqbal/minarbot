@@ -1,3 +1,4 @@
+use crate::sync::Mutex;
 use crate::{
     computer::hub::{self, Effect},
     operator_file,
@@ -19,7 +20,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::Duration,
 };
@@ -55,7 +56,8 @@ pub(crate) struct Handle<'a> {
 
 impl Drop for Handle<'_> {
     fn drop(&mut self) {
-        if let Ok(mut runs) = self.registry.0.lock() {
+        {
+            let mut runs = self.registry.0.lock();
             runs.remove(self.turn);
         }
     }
@@ -76,7 +78,7 @@ impl Handle<'_> {
 
 impl Registry {
     pub fn secret(&self, turn: &str) -> Option<String> {
-        Some(self.0.lock().ok()?.get(turn)?.token.clone())
+        Some(self.0.lock().get(turn)?.token.clone())
     }
 }
 
@@ -239,12 +241,7 @@ pub(crate) fn start<'a>(
         stop: receiver,
     });
     let registry = &state.computer.hub.meter;
-    match registry
-        .0
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .entry(turn.to_owned())
-    {
+    match registry.0.lock().entry(turn.to_owned()) {
         Entry::Occupied(_) => return Err(fail_closed()),
         Entry::Vacant(entry) => entry.insert(run.clone()),
     };
@@ -337,7 +334,7 @@ impl Drop for Receipt {
         if let Some(effect) = self.effect.take() {
             let state = self.state.clone();
             let outcome = self.outcome;
-            tokio::spawn(async move {
+            crate::supervisor::spawn("hub meter", async move {
                 let _ = hub::finish_effect(&state, Some(effect), outcome).await;
             });
         }
@@ -367,7 +364,6 @@ async fn forward(state: &AppState, request: Request) -> Result<Response> {
         .meter
         .0
         .lock()
-        .map_err(|_| Failure::storage())?
         .get(turn)
         .cloned()
         .ok_or_else(denied)?;

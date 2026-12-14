@@ -244,7 +244,7 @@ pub(super) async fn route(
     } else {
         Value::Null
     };
-    let mut db = hub.lock()?;
+    let mut db = hub.lock();
     transaction(&mut db, |db| {
         let project = hub.registered(db, &host)?;
         match path.as_str() {
@@ -479,12 +479,12 @@ fn events(hub: Arc<Hub>, host: String, headers: HeaderMap, query: String) -> Res
     let section = query_value(&query, "sectionId")
         .map(|v| id(&json!(v)))
         .transpose()?;
-    let actor = session::get(&hub, &*hub.lock()?, &host, &headers, false)?;
+    let actor = session::get(&hub, &hub.lock(), &host, &headers, false)?;
     let project = actor.project.ok_or_else(missing)?;
     let account = actor.account;
     let expires = actor.expires_at;
     {
-        let db = hub.lock()?;
+        let db = hub.lock();
         let ctx = Context {
             project: &project,
             account: &account,
@@ -513,10 +513,10 @@ fn events(hub: Arc<Hub>, host: String, headers: HeaderMap, query: String) -> Res
             else { authority::member(db,&ctx,&[])?; }
             Ok(())
         };
-        let still_authorized = || hub.lock().is_ok_and(|db| authorized(&db).is_ok());
+        let still_authorized = || authorized(&hub.lock()).is_ok();
         loop {
             let read = || -> Result<(Vec<Value>, Snapshots)> {
-                let db = hub.lock()?;
+                let db = hub.lock();
                 authorized(&db)?;
                 let ctx = Context { project: &project, account: &account, host: &host };
                 let events = rows(&db,"SELECT * FROM authority_events WHERE project_id=? AND cursor>? ORDER BY cursor LIMIT 100",params![project,cursor])?;

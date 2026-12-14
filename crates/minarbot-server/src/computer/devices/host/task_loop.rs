@@ -1,5 +1,6 @@
 use super::*;
-use std::{collections::HashMap, sync::Mutex};
+use crate::sync::Mutex;
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct TaskSlots(Mutex<HashMap<String, Option<ProviderSlot>>>);
@@ -17,15 +18,11 @@ struct TaskRun {
 
 impl TaskSlots {
     pub(super) fn is_active(&self, task: &str) -> Result<bool> {
-        Ok(self
-            .0
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .contains_key(task))
+        Ok(self.0.lock().contains_key(task))
     }
 
     fn begin(self: &Arc<Self>, task: &str) -> Result<TaskRun> {
-        let mut slots = self.0.lock().map_err(|_| Failure::storage())?;
+        let mut slots = self.0.lock();
         if slots.contains_key(task) {
             return Err(fail(409, "executor_busy", "Task is being processed."));
         }
@@ -41,7 +38,7 @@ impl TaskRun {
     fn reserve_provider(&self, binding: &str, snapshot: &Value) -> Result<bool> {
         let agent = id(&snapshot["agentId"])?;
         let project = id(&snapshot["projectId"])?;
-        let mut entries = self.slots.0.lock().map_err(|_| Failure::storage())?;
+        let mut entries = self.slots.0.lock();
         let slots = || entries.values().flatten();
         if slots().count() >= 4
             || slots().filter(|slot| slot.binding == binding).count() >= 2
@@ -61,18 +58,15 @@ impl TaskRun {
     }
 
     fn release_provider(&self) -> Result<()> {
-        self.slots
-            .0
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .insert(self.task.clone(), None);
+        self.slots.0.lock().insert(self.task.clone(), None);
         Ok(())
     }
 }
 
 impl Drop for TaskRun {
     fn drop(&mut self) {
-        if let Ok(mut slots) = self.slots.0.lock() {
+        {
+            let mut slots = self.slots.0.lock();
             slots.remove(&self.task);
         }
     }

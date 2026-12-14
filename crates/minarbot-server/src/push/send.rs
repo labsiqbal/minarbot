@@ -1,12 +1,10 @@
 //! APNs (token auth over HTTP/2) and FCM HTTP v1 senders.
 
 use super::config::{Apns, Fcm, Push};
+use crate::sync::Mutex;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
-use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Apple accepts a provider token for an hour and refuses refreshes more
 /// often than every 20 minutes.
@@ -53,14 +51,15 @@ fn now_seconds() -> i64 {
 }
 
 fn cached(slot: &Mutex<Option<Cached>>, key: &str) -> Option<String> {
-    let slot = slot.lock().ok()?;
+    let slot = slot.lock();
     slot.as_ref()
         .filter(|item| item.key == key && item.until > Instant::now())
         .map(|item| item.value.clone())
 }
 
 fn store(slot: &Mutex<Option<Cached>>, key: &str, value: &str, lifetime: Duration) {
-    if let Ok(mut slot) = slot.lock() {
+    {
+        let mut slot = slot.lock();
         *slot = Some(Cached {
             key: key.to_owned(),
             value: value.to_owned(),
@@ -70,7 +69,8 @@ fn store(slot: &Mutex<Option<Cached>>, key: &str, value: &str, lifetime: Duratio
 }
 
 fn forget(slot: &Mutex<Option<Cached>>) {
-    if let Ok(mut slot) = slot.lock() {
+    {
+        let mut slot = slot.lock();
         *slot = None;
     }
 }

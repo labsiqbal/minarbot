@@ -41,7 +41,9 @@ async fn redirected_legacy_manifest_still_requires_a_valid_signature() -> crate:
             "/minarbot/latest/download/latest.json.sig",
             get(move || async move { signature }),
         );
-    let server = tokio::spawn(async move { axum::serve(listener, routes).await });
+    let server = crate::supervisor::spawn("test fixture", async move {
+        axum::serve(listener, routes).await
+    });
     let outcome = async {
         let feed = Feed::new(
             Some(&format!("{origin}/legacy")),

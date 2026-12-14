@@ -1,12 +1,13 @@
 use super::*;
 use crate::platform::{process_identity, processes};
+use crate::sync::Mutex;
 use std::{
     collections::HashMap,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -313,10 +314,11 @@ impl Process {
         let mut pipe = child.stderr.take().ok_or_else(Failure::storage)?;
         let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
         let tail = Arc::clone(&stderr);
-        let stderr_reader = tokio::spawn(async move {
+        let stderr_reader = crate::supervisor::spawn("harness process", async move {
             let mut buffer = [0; 4096];
             while let Ok(size @ 1..) = pipe.read(&mut buffer).await {
-                if let Ok(mut tail) = tail.lock() {
+                {
+                    let mut tail = tail.lock();
                     let excess = (tail.len() + size).saturating_sub(STDERR_BYTES);
                     tail.drain(..excess);
                     tail.extend_from_slice(&buffer[..size]);
@@ -326,9 +328,10 @@ impl Process {
         let owned = Arc::new(Mutex::new(HashMap::new()));
         let descendants = owned.clone();
         let start = birth.clone();
-        let watch = tokio::spawn(async move {
+        let watch = crate::supervisor::spawn("harness process", async move {
             loop {
-                if let Ok(mut map) = descendants.lock() {
+                {
+                    let mut map = descendants.lock();
                     track(root, &start, &mut map);
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -377,7 +380,8 @@ impl Process {
     }
     pub async fn cancel(mut self, notification: Value) {
         // Remember descendants before the notification lets the parent exit.
-        if let Ok(mut owned) = self.owned.lock() {
+        {
+            let mut owned = self.owned.lock();
             track(self.root, &self.birth, &mut owned);
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
@@ -423,7 +427,8 @@ impl Drop for Process {
         self.watch.abort();
         self.stderr_reader.abort();
         if let Some((state, call, secrets)) = self.stderr_destination.take() {
-            if let Ok(bytes) = self.stderr.lock() {
+            {
+                let bytes = self.stderr.lock();
                 let raw = if bytes.len() == STDERR_BYTES {
                     let start = bytes.iter().position(|byte| *byte == b'\n');
                     start.map_or(&[][..], |index| &bytes[index + 1..])
@@ -444,7 +449,8 @@ impl Drop for Process {
                 }
             }
         }
-        if let Ok(mut owned) = self.owned.lock() {
+        {
+            let mut owned = self.owned.lock();
             track(self.root, &self.birth, &mut owned);
             for (pid, start) in owned.iter() {
                 if process_identity(*pid).is_some_and(|v| v.1 == *start) {
@@ -512,7 +518,7 @@ async fn outputs(path: &Path, args: &[&str], hydrated_path: &str) -> Option<(Str
             return None;
         }
         (&mut process.stderr_reader).await.ok()?;
-        let stderr = process.stderr.lock().ok()?.clone();
+        let stderr = process.stderr.lock().clone();
         Some((
             String::from_utf8_lossy(&bytes).into_owned(),
             String::from_utf8_lossy(&stderr).into_owned(),

@@ -44,36 +44,34 @@ pub use schema::{initialize, initialize_canonical};
 use serde_json::{json, Value};
 pub(crate) use sync::append_mutation;
 
-pub fn maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        eprintln!("data maintenance start");
-        let period = std::time::Duration::from_secs(if state.auth.is_some() { 5 } else { 60 });
-        let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-        loop {
-            timer.tick().await;
-            if crate::updates::pending(&state) {
-                continue;
-            }
-            if state.auth.is_some() {
-                if sync::maintain(&state).is_err() {
-                    eprintln!("Sync maintenance failed");
-                }
-                continue;
-            }
-            let result = state
-                .database
-                .lock()
-                .map_err(|_| Failure::storage())
-                .and_then(|db| {
-                    transaction(&db.connection, || {
-                        delivery::maintain(&db.connection, state.config.now())
-                    })
-                });
-            if result.is_err() {
-                eprintln!("Conversation maintenance failed");
-            }
+pub async fn maintenance(state: AppState) {
+    eprintln!("data maintenance start");
+    let period = std::time::Duration::from_secs(if state.auth.is_some() { 5 } else { 60 });
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    loop {
+        timer.tick().await;
+        if crate::updates::pending(&state) {
+            continue;
         }
-    })
+        if state.auth.is_some() {
+            if sync::maintain(&state).is_err() {
+                eprintln!("Sync maintenance failed");
+            }
+            continue;
+        }
+        let result = state
+            .database
+            .lock()
+            .map_err(|_| Failure::storage())
+            .and_then(|db| {
+                transaction(&db.connection, || {
+                    delivery::maintain(&db.connection, state.config.now())
+                })
+            });
+        if result.is_err() {
+            eprintln!("Conversation maintenance failed");
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, Failure>;

@@ -176,12 +176,7 @@ fn fail_ready(host: &Host) {
 }
 
 fn staged_keys(f: &Home, count: usize) {
-    let keys = f
-        .keys
-        .entries
-        .0
-        .lock()
-        .unwrap_or_else(|error| panic!("Wait fixture failed: {error:?}"));
+    let keys = f.keys.entries.0.lock();
     assert_eq!(
         keys.keys()
             .filter(|(_, key)| key.starts_with("event-wait/"))

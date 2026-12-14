@@ -633,7 +633,7 @@ mod tests {
             )?;
         }
         let ro_clone = ro_state.clone();
-        let decider = tokio::spawn(async move {
+        let decider = crate::supervisor::spawn("harness approval", async move {
             for _ in 0..50 {
                 let decided = {
                     if let Ok(guard) = ro_clone.database.lock() {

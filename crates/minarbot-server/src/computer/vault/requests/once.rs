@@ -2,9 +2,10 @@
 //! remaining fields, including on interruption. The timer holds only a weak
 //! handle, so a long task cannot retain a forgotten credential indefinitely.
 use super::*;
+use crate::sync::Mutex;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -69,17 +70,11 @@ impl Inputs {
     pub(super) fn install(&self, reference: String, item: Item) {
         let weak = Arc::downgrade(&self.0);
         let expiry = item.expires;
-        self.0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(reference.clone(), item);
-        tokio::spawn(async move {
+        self.0.lock().insert(reference.clone(), item);
+        crate::supervisor::spawn("vault input expiry", async move {
             tokio::time::sleep_until(expiry.into()).await;
             if let Some(items) = weak.upgrade() {
-                items
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(&reference);
+                items.lock().remove(&reference);
             }
         });
     }
@@ -90,7 +85,7 @@ impl Inputs {
         reference: &str,
         field: &str,
     ) -> Result<(String, String)> {
-        let mut items = self.0.lock().map_err(|_| Failure::storage())?;
+        let mut items = self.0.lock();
         let item = items
             .get_mut(reference)
             .filter(|x| x.permits(agent, None))
@@ -114,7 +109,7 @@ impl Inputs {
         reference: &str,
         command: &str,
     ) -> Result<(String, Vec<u8>)> {
-        let mut items = self.0.lock().map_err(|_| Failure::storage())?;
+        let mut items = self.0.lock();
         if !items
             .get(reference)
             .is_some_and(|item| item.permits(agent, Some(command)))

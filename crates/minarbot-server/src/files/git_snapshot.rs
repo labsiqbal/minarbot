@@ -47,9 +47,11 @@ pub(super) async fn snapshot(
         output(&repo.directory, &["rev-parse", "--show-object-format"], &[]).await? == "sha256";
     let root = repo.directory.clone();
     let files = selected.to_vec();
-    let mut entries = tokio::task::spawn_blocking(move || hash_all(&root, &files, others, sha256))
-        .await
-        .map_err(|_| Failure::storage())??;
+    let mut entries = crate::supervisor::spawn_blocking("git snapshot", move || {
+        hash_all(&root, &files, others, sha256)
+    })
+    .await
+    .map_err(|_| Failure::storage())??;
     if write {
         store(repo, &mut entries).await?;
     }
@@ -119,9 +121,10 @@ async fn store(repo: &Repo, entries: &mut [Entry]) -> Result<()> {
         .map(|&index| entries[index].path.clone())
         .collect();
     let copies = temp.0.clone();
-    let paths = tokio::task::spawn_blocking(move || copy_all(&root, &files, &copies))
-        .await
-        .map_err(|_| Failure::storage())??;
+    let paths =
+        crate::supervisor::spawn_blocking("git snapshot", move || copy_all(&root, &files, &copies))
+            .await
+            .map_err(|_| Failure::storage())??;
     let (bytes, ..) = run_input(
         &repo.directory,
         &args(&["hash-object", "-w", "--no-filters", "--stdin-paths"]),

@@ -526,7 +526,9 @@ mod tests {
             });
             Ok(Self(
                 address,
-                tokio::spawn(async move { axum::serve(listener, router).await }),
+                crate::supervisor::spawn("web fixture", async move {
+                    axum::serve(listener, router).await
+                }),
             ))
         }
 

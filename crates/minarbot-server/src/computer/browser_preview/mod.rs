@@ -330,7 +330,7 @@ async fn run_ws(
     }
 
     let (cdp_tx, mut cdp_rx) = mpsc::channel::<Value>(64);
-    let reader_task = tokio::spawn(async move {
+    let reader_task = crate::supervisor::spawn("browser preview", async move {
         let mut buf = Vec::new();
         while let Some(msg) = read_packet(&mut booted.reader, &mut buf).await {
             if cdp_tx.send(msg).await.is_err() {

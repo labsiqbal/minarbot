@@ -1,8 +1,6 @@
+use crate::sync::Mutex;
 use serde::Deserialize;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

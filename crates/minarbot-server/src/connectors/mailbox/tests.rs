@@ -140,7 +140,7 @@ async fn otp_wait_checks_sender_subject_and_recency_then_times_out() -> crate::d
         let args = json!({"from":"VERIFY@example.test","subject":"VÉRIFICATION","timeoutSeconds":1});
         let timeout = tools::wait(&state, &turn, &args).await?;
         assert_eq!(timeout["status"], "timeout");
-        let wait = tokio::spawn({
+        let wait = crate::supervisor::spawn("test fixture", {
             let (state, turn, args) = (state.clone(), turn.clone(), args.clone());
             async move { tools::wait(&state, &turn, &args).await }
         });

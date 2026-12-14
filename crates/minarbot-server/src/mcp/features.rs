@@ -580,7 +580,7 @@ fn canonical(value: &Value) -> Value {
         value => value.clone(),
     }
 }
-static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+static IN_FLIGHT: std::sync::OnceLock<crate::sync::Mutex<std::collections::HashSet<String>>> =
     std::sync::OnceLock::new();
 struct InFlight(String);
 impl InFlight {
@@ -588,7 +588,6 @@ impl InFlight {
         if !IN_FLIGHT
             .get_or_init(Default::default)
             .lock()
-            .map_err(|_| Failure::storage())?
             .insert(key.clone())
         {
             return Err(error(
@@ -601,7 +600,8 @@ impl InFlight {
 }
 impl Drop for InFlight {
     fn drop(&mut self) {
-        if let Ok(mut keys) = IN_FLIGHT.get_or_init(Default::default).lock() {
+        {
+            let mut keys = IN_FLIGHT.get_or_init(Default::default).lock();
             keys.remove(&self.0);
         }
     }

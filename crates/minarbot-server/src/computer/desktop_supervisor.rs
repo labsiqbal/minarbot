@@ -3,6 +3,7 @@ mod browser_view;
 pub(crate) mod cdp;
 
 use super::browser_actions;
+use crate::sync::Mutex;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,7 +14,7 @@ use std::{
     os::unix::{fs::DirBuilderExt, process::CommandExt},
     path::Path,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -396,10 +397,7 @@ impl Supervisor {
         let diagnostics = self.launch_chrome(binary, root)?;
         if let Err(error) = self.wait_for(&search, true).await {
             self.check()?;
-            if !diagnostics
-                .lock()
-                .is_ok_and(|bytes| sandbox_failure(&bytes))
-            {
+            if !sandbox_failure(&diagnostics.lock()) {
                 return Err(error);
             }
             if let Some(previous) = self.programs.last_mut() {
@@ -562,7 +560,7 @@ struct Request {
 
 pub(super) async fn forward(listener: TcpListener, path: &'static str) {
     while let Ok((mut client, _)) = listener.accept().await {
-        tokio::spawn(async move {
+        crate::supervisor::spawn("desktop supervisor", async move {
             if let Ok(mut upstream) = UnixStream::connect(path).await {
                 let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
             }
@@ -580,14 +578,14 @@ pub(crate) async fn run() -> Result<()> {
         return Err("The desktop supervisor requires its sandbox and filtering proxy.".into());
     }
     let listener = TcpListener::bind(("127.0.0.1", 3128)).await?;
-    let proxy = tokio::spawn(forward(listener, path));
+    let proxy = crate::supervisor::spawn("desktop supervisor", forward(listener, path));
     let mut supervisor = Supervisor::new()?;
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let (send, mut requests) = mpsc::channel(1);
     let (finished, mut eof) = oneshot::channel();
     let (configure, environment) = oneshot::channel();
-    std::thread::spawn(move || {
+    crate::supervisor::thread("desktop supervisor", move || {
         let mut stdin = io::stdin().lock();
         let mut line = Vec::new();
         if path == CONTAINER_PROXY {
@@ -619,7 +617,7 @@ pub(crate) async fn run() -> Result<()> {
             }
         }
         let _ = finished.send(());
-    });
+    })?;
     let ready = tokio::select! {
         result = async {
             if path == CONTAINER_PROXY {
@@ -694,15 +692,13 @@ pub(crate) fn capture_diagnostics(
 ) -> Diagnostics {
     let diagnostics = Diagnostics::default();
     let captured = diagnostics.clone();
-    tokio::spawn(async move {
+    crate::supervisor::spawn("desktop supervisor", async move {
         let mut chunk = [0u8; 4096];
         while let Ok(size) = stderr.read(&mut chunk).await {
             if size == 0 {
                 break;
             }
-            let Ok(mut bytes) = captured.lock() else {
-                break;
-            };
+            let mut bytes = captured.lock();
             bytes.extend_from_slice(&chunk[..size]);
             let excess = bytes.len().saturating_sub(16_384);
             bytes.drain(..excess);

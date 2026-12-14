@@ -9,13 +9,14 @@ pub(crate) mod worktree;
 
 use crate::config::WorkspaceConfig;
 use crate::data::{agents, one, string, table};
+use crate::sync::Mutex;
 use crate::web::Failure;
 use crate::AppState;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::{broadcast, watch, Semaphore};
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -54,37 +55,39 @@ impl Runtime {
     ) -> Arc<Semaphore> {
         let permits = max_parallel.clamp(1, store::MAX_WORKERS_PER_SWARM);
         let key = (swarm_id.to_owned(), depth.max(1));
-        if let Ok(mut map) = self.semaphores.lock() {
-            map.entry(key)
-                .or_insert_with(|| Arc::new(Semaphore::new(permits)))
-                .clone()
-        } else {
-            Arc::new(Semaphore::new(permits))
-        }
+        self.semaphores
+            .lock()
+            .entry(key)
+            .or_insert_with(|| Arc::new(Semaphore::new(permits)))
+            .clone()
     }
 
     pub(crate) fn remove_semaphore(&self, swarm_id: &str) {
-        if let Ok(mut map) = self.semaphores.lock() {
+        {
+            let mut map = self.semaphores.lock();
             map.retain(|(sid, _), _| sid != swarm_id);
         }
     }
 
     pub(crate) fn register_worker(&self, worker_turn: &str) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
-        if let Ok(mut map) = self.workers.lock() {
+        {
+            let mut map = self.workers.lock();
             map.insert(worker_turn.to_owned(), tx);
         }
         rx
     }
 
     pub(crate) fn unregister_worker(&self, worker_turn: &str) {
-        if let Ok(mut map) = self.workers.lock() {
+        {
+            let mut map = self.workers.lock();
             map.remove(worker_turn);
         }
     }
 
     pub(crate) fn cancel_worker(&self, worker_turn: &str) {
-        if let Ok(map) = self.workers.lock() {
+        {
+            let map = self.workers.lock();
             if let Some(tx) = map.get(worker_turn) {
                 tx.send_replace(true);
             }
@@ -92,7 +95,8 @@ impl Runtime {
     }
 
     pub(crate) fn stop_all(&self) {
-        if let Ok(map) = self.workers.lock() {
+        {
+            let map = self.workers.lock();
             for tx in map.values() {
                 tx.send_replace(true);
             }

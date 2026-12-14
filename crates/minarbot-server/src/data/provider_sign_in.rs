@@ -168,7 +168,7 @@ pub(crate) async fn start(id: &str, kind: &str, mut command: Command) -> Result<
             }
         });
     }
-    let task = tokio::spawn(async move {
+    let task = crate::supervisor::spawn("provider sign-in", async move {
         let status = tokio::time::timeout(LIFETIME, child.wait()).await;
         if status.is_err() {
             let _ = child.kill().await;

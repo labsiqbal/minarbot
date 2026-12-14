@@ -518,7 +518,7 @@ where
     let signed = signed.cloned();
     let destination = root.to_path_buf();
     let verified = async {
-        let directory = tokio::task::spawn_blocking(move || {
+        let directory = crate::supervisor::spawn_blocking("update archive", move || {
             if hash(&archive)? != expected {
                 return Err(if signed.is_some() {
                     github::invalid("GitHub release SHA-256 mismatch.")
@@ -754,7 +754,7 @@ mod tests {
             .await
             .map_err(|_| storage())?;
         let address = listener.local_addr().map_err(|_| storage())?;
-        let server = tokio::spawn(async move {
+        let server = crate::supervisor::spawn("update archive", async move {
             let route = Router::new().fallback(|| async {
                 let body = async_stream::stream! {
                     yield Ok::<_, std::convert::Infallible>("part");

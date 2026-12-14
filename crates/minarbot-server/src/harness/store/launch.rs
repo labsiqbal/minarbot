@@ -73,11 +73,12 @@ pub(super) struct TurnProcess<'a> {
 impl Drop for TurnProcess<'_> {
     fn drop(&mut self) {
         if let Some(notification) = self.notification.take() {
-            if let Ok(mut processes) = self.config.stopping_processes.lock() {
+            {
+                let mut processes = self.config.stopping_processes.lock();
                 if let Some(process) = self.process.take() {
                     processes.insert(
                         self.turn.to_owned(),
-                        tokio::spawn(process.cancel(notification)),
+                        crate::supervisor::spawn("harness stop", process.cancel(notification)),
                     );
                 }
             }

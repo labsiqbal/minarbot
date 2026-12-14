@@ -1,3 +1,6 @@
+// Test drivers run outside the server process, which the lock and task
+// rules in clippy.toml protect.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 use axum::{extract::State, response::Html, routing::any, Json, Router};
 use serde_json::{json, Value};
 use std::{

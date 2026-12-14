@@ -20,7 +20,7 @@ async fn chrome_fills_only_the_original_focused_field() -> Result<()> {
     fs::create_dir(&scratch.0)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let origin = format!("http://{}", listener.local_addr()?);
-    let server = tokio::spawn(async move {
+    let server = crate::supervisor::spawn("test fixture", async move {
         axum::serve(listener, Router::new().fallback(get(|| async {
             Html(r#"<input id="first" autofocus><input id="second"><script>
                 first.addEventListener('input', () => document.title = first.value === 'synthetic-fixture-value' ? 'matched' : 'wrong');

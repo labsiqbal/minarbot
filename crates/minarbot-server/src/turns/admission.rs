@@ -684,7 +684,6 @@ fn control(
                 .turns
                 .active
                 .lock()
-                .map_err(|_| Failure::storage())?
                 .keys()
                 .any(|active| unfinished.iter().any(|item| item["id"] == *active))
             {

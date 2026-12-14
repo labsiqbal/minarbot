@@ -12,6 +12,7 @@ use super::{
 };
 use crate::computer::{error, Result};
 use crate::files::{one, text};
+use crate::sync::Mutex;
 use crate::web::Failure;
 use crate::AppState;
 use axum::{
@@ -24,7 +25,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -235,7 +236,7 @@ pub(super) fn set_agent_access(s: &AppState, v: &Value) -> Result<Value> {
     if changed {
         s.events.machines_changed();
         let state = s.clone();
-        tokio::spawn(async move {
+        crate::supervisor::spawn("machine access", async move {
             // Older or offline peers still refresh at their next health check.
             let _ = notify_change(&state, &peer).await;
         });
@@ -356,8 +357,8 @@ pub(in crate::computer) async fn forward(
     let token = crypt(s, text(&paired, "token"), origin, false)?;
     let cached = routes()
         .lock()
-        .ok()
-        .and_then(|routes| routes.get(&machine).cloned())
+        .get(&machine)
+        .cloned()
         .filter(|(_, _, checked)| checked.elapsed() < ROUTE_TTL);
     let (base, client) = match cached {
         Some((base, client, _)) => (base, client),
@@ -371,7 +372,8 @@ pub(in crate::computer) async fn forward(
             )
             .await
             .map_err(|_| error(503, "Paired machine is offline."))?;
-            if let Ok(mut routes) = routes().lock() {
+            {
+                let mut routes = routes().lock();
                 routes.insert(
                     machine.clone(),
                     (route.origin.clone(), route.client.clone(), Instant::now()),
@@ -401,7 +403,8 @@ pub(in crate::computer) async fn forward(
     }
     let body = reqwest::Body::wrap_stream(request.into_body().into_data_stream());
     let response = outbound.body(body).send().await.map_err(|_| {
-        if let Ok(mut routes) = routes().lock() {
+        {
+            let mut routes = routes().lock();
             routes.remove(&machine);
         }
         error(503, "Paired machine is offline.")

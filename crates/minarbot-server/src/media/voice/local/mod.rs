@@ -1,5 +1,6 @@
 use crate::data::error;
 use crate::media::Result;
+use crate::sync::Mutex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -8,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -137,17 +138,16 @@ fn installed(path: &Path, model: &Model) -> bool {
         return false;
     };
     let cache = VERIFIED.get_or_init(Mutex::default);
-    if cache.lock().ok().is_some_and(|entries| {
-        entries.iter().any(|entry| {
-            entry.path == path && entry.fingerprint == fingerprint && entry.sha256 == model.sha256
-        })
+    if cache.lock().iter().any(|entry| {
+        entry.path == path && entry.fingerprint == fingerprint && entry.sha256 == model.sha256
     }) {
         return true;
     }
     if !verified(path, model) || Fingerprint::read(path).as_ref() != Some(&fingerprint) {
         return false;
     }
-    if let Ok(mut entries) = cache.lock() {
+    {
+        let mut entries = cache.lock();
         entries.retain(|entry| entry.path != path);
         if entries.len() >= 32 {
             entries.pop_front();
@@ -167,7 +167,7 @@ pub(super) async fn catalog(root: &Path) -> Value {
     let Ok(permit) = VERIFICATION.acquire().await else {
         return catalog_rows([false; 3]);
     };
-    let installed = tokio::task::spawn_blocking(move || {
+    let installed = crate::supervisor::spawn_blocking("local voice model", move || {
         let _permit = permit;
         std::array::from_fn(|i| installed(&path(&root, &MODELS[i]), &MODELS[i]))
     })
@@ -194,10 +194,11 @@ pub(super) async fn download(root: &Path, id: &str) -> Result<()> {
         .try_acquire()
         .map_err(|_| error(409, "An offline dictation model is already downloading."))?;
     let root_owned = root.to_owned();
-    let already_installed =
-        tokio::task::spawn_blocking(move || verified(&path(&root_owned, model), model))
-            .await
-            .map_err(|_| error(500, "Minarbot could not check the dictation model."))?;
+    let already_installed = crate::supervisor::spawn_blocking("local voice model", move || {
+        verified(&path(&root_owned, model), model)
+    })
+    .await
+    .map_err(|_| error(500, "Minarbot could not check the dictation model."))?;
     if already_installed {
         return Ok(());
     }
@@ -343,7 +344,7 @@ pub(super) async fn transcribe(
     let wav = wav.to_vec();
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelOnDrop(cancelled.clone());
-    tokio::task::spawn_blocking(move || {
+    crate::supervisor::spawn_blocking("local voice model", move || {
         let _permit = permit;
         let samples = samples(&wav)?;
         if !verified(&model_path, model) {

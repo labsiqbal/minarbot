@@ -69,7 +69,7 @@ async fn scan(root: Option<PathBuf>) -> Result<Vec<Library>> {
         return Ok(Vec::new());
     };
     let permit = SCANS.acquire().await.map_err(|_| Failure::storage())?;
-    tokio::task::spawn_blocking(move || {
+    crate::supervisor::spawn_blocking("library docs", move || {
         let _permit = permit;
         stack::scan(&root)
     })

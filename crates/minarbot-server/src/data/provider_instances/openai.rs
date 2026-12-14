@@ -1,6 +1,7 @@
 //! OpenAI-compatible HTTP provider instances (`vLLM`, `Ollama`, `llama.cpp`,
 //! `SGLang`, Colab GPU endpoints, `OpenRouter`, and custom `/v1` routers).
 
+use crate::sync::Mutex;
 use crate::{
     data::{closed, error, providers, string, Result},
     harness::model_catalog::Model,
@@ -10,7 +11,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -48,20 +49,18 @@ fn cached_backend(base: &str) -> Option<OpenAiBackend> {
     BACKEND_CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
-        .ok()
-        .and_then(|map| map.get(base).copied())
+        .get(base)
+        .copied()
 }
 
 fn remember_backend(base: &str, backend: OpenAiBackend) {
-    if let Ok(mut map) = BACKEND_CACHE
+    let mut map = BACKEND_CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-    {
-        if map.len() > 256 {
-            map.clear();
-        }
-        map.insert(base.to_owned(), backend);
+        .lock();
+    if map.len() > 256 {
+        map.clear();
     }
+    map.insert(base.to_owned(), backend);
 }
 
 pub(crate) fn detect_from_models(server_header: Option<&str>, payload: &Value) -> OpenAiBackend {

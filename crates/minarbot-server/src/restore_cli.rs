@@ -277,9 +277,7 @@ async fn execute(database: &Path, operation: Operation<'_>) -> db::Result<Value>
         .map_err(|e| e.message)?;
     auth.require_current(&db, &actor, now())
         .map_err(|e| e.message)?;
-    let db = db
-        .into_inner()
-        .map_err(|_| "Recovery database lock failed.")?;
+    let db = db.into_inner();
     let connection = &db.connection;
     if matches!(operation, Operation::Reconcile(_)) {
         return transaction(connection, || {

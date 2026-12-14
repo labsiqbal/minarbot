@@ -1,12 +1,9 @@
 use super::{allowed_tool, error, release, Access, Result};
+use crate::sync::Mutex;
 use crate::{web::Failure, AppState};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    fs,
-    os::unix::fs::PermissionsExt,
-    process::Stdio,
-    sync::{Arc, Mutex},
+    collections::HashMap, fs, os::unix::fs::PermissionsExt, process::Stdio, sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -44,7 +41,7 @@ impl Drop for Turn<'_> {
 
 impl Sessions {
     pub(super) fn session(&self, turn: &str, access: &Access) -> Result<Arc<Slot>> {
-        let mut sessions = self.sessions.lock().map_err(|_| Failure::storage())?;
+        let mut sessions = self.sessions.lock();
         Ok(sessions
             .entry((turn.to_owned(), access.deep))
             .or_insert_with(|| {
@@ -58,7 +55,7 @@ impl Sessions {
     }
 
     fn revoke(&self, matches: impl Fn(&str, bool, &Slot) -> bool) -> Result<()> {
-        let mut sessions = self.sessions.lock().map_err(|_| Failure::storage())?;
+        let mut sessions = self.sessions.lock();
         sessions.retain(|(turn, deep), slot| {
             if matches(turn, *deep, slot) {
                 slot.stop.send_replace(true);
@@ -97,7 +94,10 @@ pub async fn supervise() -> crate::db::Result<()> {
         "#!/bin/sh\nexec \"$MINARBOT_CRAFT_CHROMIUM\" --no-sandbox --disable-dev-shm-usage --proxy-server=http://127.0.0.1:3128 --proxy-bypass-list='<-loopback>' \"$@\"\n")?;
     fs::set_permissions("/tmp/craft-bin/chromium", fs::Permissions::from_mode(0o500))?;
     let listener = TcpListener::bind(("127.0.0.1", 3128)).await?;
-    let proxy = tokio::spawn(super::super::desktop_supervisor::forward(listener, PROXY));
+    let proxy = crate::supervisor::spawn(
+        "Craft session proxy",
+        super::super::desktop_supervisor::forward(listener, PROXY),
+    );
     let mut command = Command::new(ENGINE);
     command.args([
         mode,

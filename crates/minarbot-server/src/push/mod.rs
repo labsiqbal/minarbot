@@ -334,45 +334,43 @@ fn record(state: &AppState, db: &Connection, device: &str, outcome: &Outcome) ->
     Ok(())
 }
 
-pub fn start(state: AppState) -> Option<tokio::task::JoinHandle<()>> {
+pub async fn run(state: AppState) {
     if state.auth.is_some() {
-        return None;
+        return;
     }
-    Some(tokio::spawn(async move {
-        let mut changes = state.events.subscribe();
-        let mut timer = tokio::time::interval(Duration::from_secs(2));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut pruned: Option<Instant> = None;
-        let mut changed = true;
-        loop {
-            if changed {
-                if let Err(e) = collect(&state) {
-                    eprintln!("Push event collection failed: {}", e.message);
-                }
-            }
-            if pruned.is_none_or(|at| at.elapsed() > Duration::from_secs(3600)) {
-                pruned = Some(Instant::now());
-                if let Err(e) = prune(&state) {
-                    eprintln!("Push event pruning failed: {}", e.message);
-                }
-            }
-            if let Err(e) = deliver(&state).await {
-                eprintln!("Push delivery failed: {}", e.message);
-            }
-            changed = tokio::select! {
-                change = changes.recv() => match change {
-                    Ok(scope) => scope == "database",
-                    Err(RecvError::Lagged(_)) => true,
-                    Err(RecvError::Closed) => break,
-                },
-                _ = timer.tick() => false,
-            };
-            if changed {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                while changes.try_recv().is_ok() {}
+    let mut changes = state.events.subscribe();
+    let mut timer = tokio::time::interval(Duration::from_secs(2));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut pruned: Option<Instant> = None;
+    let mut changed = true;
+    loop {
+        if changed {
+            if let Err(e) = collect(&state) {
+                eprintln!("Push event collection failed: {}", e.message);
             }
         }
-    }))
+        if pruned.is_none_or(|at| at.elapsed() > Duration::from_secs(3600)) {
+            pruned = Some(Instant::now());
+            if let Err(e) = prune(&state) {
+                eprintln!("Push event pruning failed: {}", e.message);
+            }
+        }
+        if let Err(e) = deliver(&state).await {
+            eprintln!("Push delivery failed: {}", e.message);
+        }
+        changed = tokio::select! {
+            change = changes.recv() => match change {
+                Ok(scope) => scope == "database",
+                Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => break,
+            },
+            _ = timer.tick() => false,
+        };
+        if changed {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            while changes.try_recv().is_ok() {}
+        }
+    }
 }
 
 const PENDING: &str = "SELECT a.agent,a.thread,a.channel,a.turn,a.focus,a.kind,a.request,g.name

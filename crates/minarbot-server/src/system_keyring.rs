@@ -9,12 +9,10 @@ where
     F: FnOnce() -> keyring::Result<T> + Send + 'static,
 {
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("minarbot-keyring".into())
-        .spawn(move || {
-            let _ = tx.send(operation());
-        })
-        .map_err(|err| keyring::Error::PlatformFailure(Box::new(err)))?;
+    crate::supervisor::thread("system keyring", move || {
+        let _ = tx.send(operation());
+    })
+    .map_err(|err| keyring::Error::PlatformFailure(Box::new(err)))?;
     match rx.recv_timeout(timeout) {
         Ok(result) => result,
         Err(mpsc::RecvTimeoutError::Timeout) => Err(keyring::Error::PlatformFailure(Box::new(

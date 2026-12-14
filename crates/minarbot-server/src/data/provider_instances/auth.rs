@@ -1,4 +1,5 @@
 use super::{instance, launch_config, public};
+use crate::sync::Mutex;
 use crate::{
     data::{closed, error, provider_sign_in, string, Result},
     harness::{
@@ -15,7 +16,7 @@ use std::{
     fs,
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
-    sync::{LazyLock, Mutex},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 use tokio::{process::Command, time::timeout};
@@ -66,7 +67,8 @@ pub(crate) fn mark_auth_expired(id: &str, reason: &str) {
     } else {
         trimmed.chars().take(240).collect()
     };
-    if let Ok(mut map) = EXPIRED_AUTH.lock() {
+    {
+        let mut map = EXPIRED_AUTH.lock();
         map.insert(id.to_owned(), note);
     }
 }
@@ -75,16 +77,14 @@ pub(crate) fn clear_auth_expired(id: &str) {
     if id.is_empty() {
         return;
     }
-    if let Ok(mut map) = EXPIRED_AUTH.lock() {
+    {
+        let mut map = EXPIRED_AUTH.lock();
         map.remove(id);
     }
 }
 
 pub(super) fn auth_expired_reason(id: &str) -> Option<String> {
-    EXPIRED_AUTH
-        .lock()
-        .ok()
-        .and_then(|map| map.get(id).cloned())
+    EXPIRED_AUTH.lock().get(id).cloned()
 }
 
 pub(super) async fn hydrate_list(

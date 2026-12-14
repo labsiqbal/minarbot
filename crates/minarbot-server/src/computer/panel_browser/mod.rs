@@ -12,12 +12,13 @@ pub(crate) use tools::{extend_specs, run, strip_unavailable};
 pub(super) use view::{handle, PREFIX};
 
 use super::{desktop_supervisor::browser::Browser, error, Result};
+use crate::sync::Mutex;
 use crate::AppState;
 use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicI64, AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc,
     },
 };
 use tokio::sync::watch;
@@ -42,7 +43,7 @@ pub(crate) struct AgentBrowser {
 
 impl AgentBrowser {
     fn running(&self) -> bool {
-        self.chrome.lock().is_ok_and(|mut chrome| chrome.running())
+        self.chrome.lock().running()
     }
 
     fn idle(&self, now: i64) -> bool {
@@ -51,10 +52,7 @@ impl AgentBrowser {
     }
 
     fn page(&self) -> (String, String) {
-        self.page
-            .lock()
-            .map(|page| page.clone())
-            .unwrap_or_default()
+        self.page.lock().clone()
     }
 
     /// Records the active page unless the agent is acting; its action
@@ -68,7 +66,8 @@ impl AgentBrowser {
     /// Records the active page after the agent or the owner changed it.
     async fn refresh_page(&self, engine: &mut Browser) {
         if let Ok(Some(page)) = engine.current_page().await {
-            if let Ok(mut current) = self.page.lock() {
+            {
+                let mut current = self.page.lock();
                 *current = page;
             }
         }
@@ -84,7 +83,7 @@ pub struct Browsers {
 
 impl Browsers {
     fn get(&self, agent: &str) -> Option<Arc<AgentBrowser>> {
-        let mut open = self.open.lock().ok()?;
+        let mut open = self.open.lock();
         let browser = open.get(agent)?.clone();
         if browser.running() {
             Some(browser)
@@ -97,24 +96,22 @@ impl Browsers {
     fn running(&self) -> Vec<(String, Arc<AgentBrowser>)> {
         self.open
             .lock()
-            .map(|open| {
-                open.iter()
-                    .filter(|(_, browser)| browser.running())
-                    .map(|(agent, browser)| (agent.clone(), browser.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
+            .iter()
+            .filter(|(_, browser)| browser.running())
+            .map(|(agent, browser)| (agent.clone(), browser.clone()))
+            .collect()
     }
 
     /// Stops idle and crashed browsers.
     pub(crate) fn reap(&self, now: i64) {
-        if let Ok(mut open) = self.open.lock() {
+        {
+            let mut open = self.open.lock();
             open.retain(|_, browser| browser.running() && !browser.idle(now));
         }
     }
 
     pub fn stop_all(&self) {
-        let stopped = self.open.lock().map(|mut open| std::mem::take(&mut *open));
+        let stopped = std::mem::take(&mut *self.open.lock());
         drop(stopped);
     }
 
@@ -141,7 +138,8 @@ impl Browsers {
             changed: watch::Sender::new(0),
             page: Mutex::default(),
         });
-        if let Ok(mut open) = self.open.lock() {
+        {
+            let mut open = self.open.lock();
             open.insert(agent.to_owned(), browser.clone());
         }
         Ok(browser)

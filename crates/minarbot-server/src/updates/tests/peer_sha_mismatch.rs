@@ -38,7 +38,9 @@ async fn peer_sha256_mismatch_rejects_download_before_publication() -> Result<()
             )
         }
     });
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let server = crate::supervisor::spawn("test fixture", async move {
+        axum::serve(listener, router).await
+    });
     let client = reqwest::Client::builder()
         .no_proxy()
         .build()

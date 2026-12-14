@@ -230,13 +230,14 @@ pub(super) fn spawn_dev_command(
 
 pub(super) fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     mut pipe: R,
-    buf: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    buf: std::sync::Arc<crate::sync::Mutex<std::collections::VecDeque<u8>>>,
     cap: usize,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::supervisor::spawn("shell output", async move {
         let mut chunk = [0u8; 4096];
         while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
-            if let Ok(mut g) = buf.lock() {
+            {
+                let mut g = buf.lock();
                 let drop_n = (g.len() + n).saturating_sub(cap).min(g.len());
                 g.drain(..drop_n);
                 g.extend(&chunk[..n]);
@@ -246,13 +247,10 @@ pub(super) fn spawn_log_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>
 }
 
 pub(super) fn tail_logs(
-    buf: &std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    buf: &std::sync::Arc<crate::sync::Mutex<std::collections::VecDeque<u8>>>,
     max_lines: usize,
 ) -> String {
-    let bytes: Vec<u8> = buf
-        .lock()
-        .map(|g| g.iter().copied().collect())
-        .unwrap_or_default();
+    let bytes: Vec<u8> = buf.lock().iter().copied().collect();
     let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(max_lines)..].join("\n")

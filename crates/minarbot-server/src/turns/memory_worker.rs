@@ -7,25 +7,23 @@ pub fn initialize(db: &Connection) -> crate::db::Result<()> {
     Ok(())
 }
 
-pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut timer = interval(Duration::from_secs(2));
-        timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
-            timer.tick().await;
-            if pending(&state) {
-                continue;
-            }
-            let result = match step(&state).await {
-                Ok(false) => refresh_question(&state).await,
-                Ok(true) => Ok(()),
-                Err(error) => Err(error),
-            };
-            if result.is_err() {
-                eprintln!("Memory worker storage error");
-            }
+pub async fn run(state: AppState) {
+    let mut timer = interval(Duration::from_secs(2));
+    timer.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        timer.tick().await;
+        if pending(&state) {
+            continue;
         }
-    })
+        let result = match step(&state).await {
+            Ok(false) => refresh_question(&state).await,
+            Ok(true) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            eprintln!("Memory worker storage error");
+        }
+    }
 }
 
 async fn step(state: &AppState) -> Result<bool> {
@@ -66,6 +64,7 @@ async fn step(state: &AppState) -> Result<bool> {
         let secrets = crate::mcp::secrets::project(state, db, None)?;
         (work, secrets, model)
     };
+    let learned = crate::supervisor::caught(async {
     let (system, input) = work.prompt();
     let content = crate::mcp::secrets::redact(string(&input, "content"), &secrets, false);
     if work.extracting()
@@ -122,6 +121,20 @@ async fn step(state: &AppState) -> Result<bool> {
         .retry_work(&work, crate::config::now())
         .map(|()| true)
         .map_err(|_| Failure::storage())
+    })
+    .await;
+    match learned {
+        Some(result) => result,
+        // A panic while learning from this message would repeat on every
+        // retry, so the message is left out of memory instead.
+        None => {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            Store::new(&guard.connection)
+                .skip_work(&work)
+                .map(|()| true)
+                .map_err(|_| Failure::storage())
+        }
+    }
 }
 
 async fn refresh_question(state: &AppState) -> Result<()> {

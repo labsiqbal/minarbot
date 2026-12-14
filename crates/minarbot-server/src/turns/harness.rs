@@ -4,13 +4,7 @@ use rusqlite::OptionalExtension;
 pub async fn drain(state: &AppState) -> Result<()> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        if state
-            .turns
-            .active
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .is_empty()
-        {
+        if state.turns.active.lock().is_empty() {
             return Ok(());
         }
         if tokio::time::Instant::now() >= deadline {
