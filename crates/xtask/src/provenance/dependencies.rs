@@ -374,6 +374,22 @@ fn normalized(text: &str) -> String {
 /// The notice: which crates each artifact links, then every distinct license
 /// text with the crates and files it came from. Sorted throughout, so the same
 /// lockfiles and registry sources always give the same bytes.
+/// Where the source of a crate under the MPL-2.0, which asks that recipients
+/// of a binary learn where to get its source, can be downloaded.
+fn source_address(package: &Package) -> Option<String> {
+    let mpl = package.license.as_deref().is_some_and(|license| {
+        license
+            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '/'))
+            .any(|id| id == "MPL-2.0")
+    });
+    (mpl && CRATES_IO.contains(&package.source.as_str())).then(|| {
+        format!(
+            "https://crates.io/api/v1/crates/{}/{}/download",
+            package.name, package.version
+        )
+    })
+}
+
 fn render(linked_by: &[Linked]) -> Result<String> {
     let mut users: BTreeMap<&Package, Vec<&str>> = BTreeMap::new();
     for linked in linked_by {
@@ -389,7 +405,10 @@ fn render(linked_by: &[Linked]) -> Result<String> {
          Minarbot's binaries and web client link the crates below statically.\n\
          Their license notices follow the list: the license files each crate\n\
          publishes or, for a crate that publishes none, the canonical SPDX text\n\
-         of the license its Cargo.toml declares.\n\nArtifacts\n\n",
+         of the license its Cargo.toml declares.\n\n\
+         Minarbot ships the crates under the Mozilla Public License 2.0\n\
+         unmodified. Their source is available from crates.io at the address\n\
+         listed with each of them.\n\nArtifacts\n\n",
     );
     for linked in linked_by {
         out.push_str(&format!(
@@ -416,6 +435,9 @@ fn render(linked_by: &[Linked]) -> Result<String> {
             package.license.as_deref().unwrap_or("no declared license"),
             artifacts.join(", ")
         ));
+        if let Some(address) = source_address(package) {
+            out.push_str(&format!("    source: {address}\n"));
+        }
         match texts(package) {
             Ok(texts) => {
                 for Text { origin, text } in texts {
