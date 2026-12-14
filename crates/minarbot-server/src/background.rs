@@ -59,6 +59,12 @@ pub(crate) fn start(state: &AppState, scheduler: Option<crate::turns::Reader>) -
     start_each(
         &mut services,
         state,
+        "database upkeep",
+        crate::data::retention::run,
+    );
+    start_each(
+        &mut services,
+        state,
         "project indexing",
         crate::mcp::codegraph::run,
     );

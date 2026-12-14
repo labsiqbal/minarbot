@@ -84,6 +84,13 @@ fn snapshot(database: &Path, target: &Path, created: &str) -> crate::db::Result<
     let path = target
         .to_str()
         .ok_or("The data folder's path is not valid text.")?;
+    // The copy returns free pages to the disk even when the live file was
+    // made before that, so a restore brings it to an older database. A file
+    // that has it already passes it on as it is.
+    let mode: i64 = source.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    if mode == 0 {
+        source.execute_batch("PRAGMA auto_vacuum=INCREMENTAL")?;
+    }
     source.execute("VACUUM INTO ?", [path])?;
     drop(source);
     let copy = Connection::open(target)?;
@@ -346,5 +353,35 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
             Ok(crate::json_response(200, summary(state).await?))
         }
         _ => Err(error(404, "Route not found.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_returns_free_pages_to_the_disk_whatever_the_file_it_copies() -> crate::db::Result<()>
+    {
+        let folder = std::env::temp_dir().join(format!("minarbot-backup-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&folder)?;
+        for (name, mode) in [("before", 0), ("current", 2)] {
+            let live = folder.join(format!("{name}.sqlite"));
+            {
+                let db = Connection::open(&live)?;
+                db.execute_batch(&format!(
+                    "PRAGMA auto_vacuum={mode}; PRAGMA journal_mode=WAL; CREATE TABLE kept(value TEXT); INSERT INTO kept VALUES('saved')"
+                ))?;
+            }
+            let copy = folder.join(format!("{name}-backup.sqlite"));
+            snapshot(&live, &copy, "2026-12-15T00:00:00Z")?;
+            let copied = Connection::open(&copy)?;
+            let mode: i64 = copied.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+            assert_eq!(mode, 2, "{name}");
+            let kept: String = copied.query_row("SELECT value FROM kept", [], |row| row.get(0))?;
+            assert_eq!(kept, "saved");
+        }
+        fs::remove_dir_all(folder)?;
+        Ok(())
     }
 }

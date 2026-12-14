@@ -3,7 +3,8 @@
 //!
 //! The watcher reads the same attention sources as the web client
 //! (`conversation_attention`, finished turns) plus workflow run changes,
-//! records each event key once in `push_events` and queues one delivery per
+//! records each event key once in `push_events` (kept as
+//! `data::retention` says) and queues one delivery per
 //! device in the durable `push_outbox`, so restarts neither repeat nor lose
 //! pushes. Delivery runs in this background task, never on a request or turn.
 
@@ -26,11 +27,7 @@ use axum::{
 use rusqlite::{params, Connection};
 use send::{Outcome, Sender, Target};
 use serde_json::{json, Value};
-use std::{
-    collections::HashSet,
-    sync::LazyLock,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, sync::LazyLock, time::Duration};
 use tokio::sync::broadcast::error::RecvError;
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -38,7 +35,6 @@ type Result<T> = std::result::Result<T, Failure>;
 static SENDER: LazyLock<Sender> = LazyLock::new(Sender::new);
 const MAX_ATTEMPTS: i64 = 5;
 const BACKOFF_MS: [i64; 4] = [5_000, 30_000, 120_000, 600_000];
-const EVENT_RETENTION_MS: i64 = 30 * 86_400_000;
 
 pub fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
@@ -341,18 +337,11 @@ pub async fn run(state: AppState) {
     let mut changes = state.events.subscribe();
     let mut timer = tokio::time::interval(Duration::from_secs(2));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut pruned: Option<Instant> = None;
     let mut changed = true;
     loop {
         if changed {
             if let Err(e) = collect(&state) {
                 eprintln!("Push event collection failed: {}", e.message);
-            }
-        }
-        if pruned.is_none_or(|at| at.elapsed() > Duration::from_secs(3600)) {
-            pruned = Some(Instant::now());
-            if let Err(e) = prune(&state) {
-                eprintln!("Push event pruning failed: {}", e.message);
             }
         }
         if let Err(e) = deliver(&state).await {
@@ -538,15 +527,6 @@ fn collect(state: &AppState) -> Result<()> {
         }
         Ok(())
     })
-}
-
-fn prune(state: &AppState) -> Result<()> {
-    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    guard.connection.execute(
-        "DELETE FROM push_events WHERE created<?",
-        [crate::config::now() - EVENT_RETENTION_MS],
-    )?;
-    Ok(())
 }
 
 /// Sends due deliveries outside the database lock and settles each one.
