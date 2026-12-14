@@ -44,6 +44,7 @@ pub(crate) mod tools;
 pub(crate) use crate::media::transcription;
 mod verification;
 pub(crate) mod waits;
+pub(crate) mod wakeups;
 pub(crate) mod web;
 
 use crate::sync::Mutex;
@@ -130,6 +131,15 @@ impl Runtime {
         let active = self.active.lock();
         Ok(active.get(turn).map(|turn| turn.cancel.subscribe()))
     }
+    /// Asks the scheduler for a pass now, for work that settled outside a
+    /// turn slot, such as a subagent.
+    pub(crate) fn schedule_soon(&self) {
+        self.wake.notify_one();
+    }
+    /// Whether the server is shutting down.
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
     pub(crate) fn mark_started(&self, turn: &str) {
         {
             let active = self.active.lock();
@@ -175,6 +185,11 @@ pub fn initialize(db: &Connection) -> Result<()> {
     waits::initialize(db)?;
     db.execute_batch("UPDATE compaction_attempts SET status='interrupted' WHERE status='pending';UPDATE harness_approvals SET state='expired',revision=revision+1 WHERE state='approval';UPDATE transcriptions SET status='uncertain' WHERE status='pending';")?;
     db.execute("UPDATE turns SET status='interrupted',error='Server stopped during this turn. Check the result before resuming.',revision=revision+1 WHERE status='running'", [])?;
+    if data::table(db, "swarm_workers")? {
+        // Only a running server starts subagents, so one still waiting for
+        // its place never runs; it ends with the server like the rest.
+        db.execute("UPDATE turns SET status='interrupted',error='Server stopped during this turn. Check the result before resuming.',revision=revision+1 WHERE status='queued' AND id IN(SELECT worker_turn FROM swarm_workers)", [])?;
+    }
     db.execute("UPDATE turns SET status='queued',paused=0,error=NULL WHERE status='interrupted' AND (EXISTS(SELECT 1 FROM agent_requests WHERE turn=turns.id AND expects_reply=1 AND settled=1) OR EXISTS(SELECT 1 FROM delegation_tasks d JOIN turns child ON child.id=d.delivery WHERE d.creator_turn=turns.id AND child.status='done' AND d.wake_delivered=0))", [])?;
     db.execute("UPDATE provider_calls SET status='interrupted',finished=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'", [])?;
     goals::initialize(db)?;
@@ -403,7 +418,9 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
             continue;
         }
         if !row["thread"].is_null() {
-            let count:i64 = db.query_row("SELECT count(*) FROM turns WHERE agent=? AND thread IS NOT NULL AND(status='running' OR id IN(SELECT value FROM json_each(?)))", params![agent,unavailable], |r|r.get(0))?;
+            // Subagents work for a conversation already counted here, so
+            // they leave the agent's other conversations free to run.
+            let count:i64 = db.query_row("SELECT count(*) FROM turns WHERE agent=? AND thread IS NOT NULL AND(status='running' OR id IN(SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)", params![agent,unavailable], |r|r.get(0))?;
             if count >= row["thread_limit"].as_i64().unwrap_or(2) {
                 continue;
             }
@@ -413,7 +430,7 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
         if capacity - reserved.len() == 1
             && exists(
                 db,
-                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?)))",
+                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)",
                 params![agent, unavailable],
             )?
         {

@@ -1,6 +1,6 @@
 //! Asynchronous subagent execution, cancellation, and lifecycle cleanup.
 
-use super::{store, worktree};
+use super::{report, store, worktree};
 use crate::data::{all, error, iso, one, string, transaction};
 use crate::web::Failure;
 use crate::AppState;
@@ -133,6 +133,10 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
                 serde_json::from_str(string(&row, "files_json")).unwrap_or_default();
             let last_post_seq = row["last_post_seq"].as_i64().unwrap_or(0);
 
+            let stop_note = exec_result
+                .is_err()
+                .then(|| stop_note(state.turns.stopping(), db, &worker_turn))
+                .flatten();
             if current_state == "stopped" {
                 let _ = db.execute(
                     "UPDATE turns SET status='cancelled',stopped_at=coalesce(stopped_at,?) WHERE id=? AND status IN('queued','running')",
@@ -142,6 +146,14 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
                     "UPDATE provider_calls SET status='cancelled',finished=? WHERE turn=? AND status='pending'",
                     params![iso(db, now).ok(), worker_turn],
                 );
+            } else if let Some(note) = stop_note {
+                let _ = db.execute(
+                    "UPDATE swarm_workers SET state='stopped',error=?,updated_at=? WHERE swarm_id=? AND name=? AND state='working'",
+                    params![note, now, swarm_id, worker_name],
+                );
+                let text = format!("@{reply_target} [stopped] {note}");
+                let _ =
+                    store::append_event(db, &swarm_id, &worker_name, "stopped", &text, &[], now);
             } else {
                 match exec_result {
                     Ok(()) => {
@@ -243,10 +255,39 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
                     }
                 }
             }
+            if report::close_if_settled(db, &swarm_id, now).unwrap_or(false) {
+                state.turns.swarm.remove_semaphore(&swarm_id);
+            }
         }
         state.turns.swarm.notify(&swarm_id);
+        state.turns.schedule_soon();
         cleanup_worktree_async(workspace_root, worktree_path, false);
     });
+}
+
+/// Why a subagent run that ended in an error was stopped rather than
+/// failed: the server is shutting down, or its turn was cancelled.
+fn stop_note(
+    server_stopping: bool,
+    db: &rusqlite::Connection,
+    worker_turn: &str,
+) -> Option<String> {
+    if server_stopping {
+        return Some(store::SERVER_STOPPED.to_owned());
+    }
+    let turn = one(
+        db,
+        "SELECT status,coalesce(error,'') AS error FROM turns WHERE id=?",
+        [worker_turn],
+    )
+    .ok()
+    .flatten()?;
+    (turn["status"] == "cancelled").then(|| {
+        Some(string(&turn, "error"))
+            .filter(|error| !error.is_empty())
+            .unwrap_or("Stopped.")
+            .to_owned()
+    })
 }
 
 fn merge_files(mut existing: Vec<String>, added: &[String]) -> Vec<String> {
@@ -270,8 +311,12 @@ fn finalize_cancelled(state: &AppState, swarm_id: &str, worker_name: &str, worke
             "UPDATE swarm_workers SET state='stopped',updated_at=? WHERE swarm_id=? AND name=? AND state='working'",
             params![now, swarm_id, worker_name],
         );
+        if report::close_if_settled(db, swarm_id, now).unwrap_or(false) {
+            state.turns.swarm.remove_semaphore(swarm_id);
+        }
     }
     state.turns.swarm.notify(swarm_id);
+    state.turns.schedule_soon();
 }
 
 fn cleanup_worktree_async(workspace_root: String, worktree_path: String, force: bool) {
@@ -307,142 +352,165 @@ pub(crate) fn stop_workers(
     target: &str,
     reason: Option<&str>,
 ) -> Result<Vec<String>> {
-    stop_workers_inner(state, swarm_id, target, reason, true)
-}
-
-fn stop_workers_inner(
-    state: &AppState,
-    swarm_id: &str,
-    target: &str,
-    reason: Option<&str>,
-    mark_run_stopped: bool,
-) -> Result<Vec<String>> {
-    let stop_all = target.is_empty() || target.eq_ignore_ascii_case("all");
     let note = reason
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Stopped by coordinator.");
-    let now = state.config.now();
-    let mut cancelled_turns = Vec::new();
-    let mut stopped_names = Vec::new();
-    let mut worktrees_to_clean = Vec::new();
-
-    {
+    let stopped = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
-        let run = one(
-            db,
-            "SELECT id,workspace_root FROM swarm_runs WHERE id=?",
-            [swarm_id],
-        )?
-        .ok_or_else(|| error(404, "Swarm run not found."))?;
-        let workspace_root = string(&run, "workspace_root").to_owned();
-
-        let workers = if stop_all {
-            all(
-                db,
-                "SELECT name,state,worker_turn,worktree_path FROM swarm_workers WHERE swarm_id=? ORDER BY created_at,name",
-                [swarm_id],
-            )?
-        } else {
-            let row = one(
-                db,
-                "SELECT name,state,worker_turn,worktree_path FROM swarm_workers WHERE swarm_id=? AND name=?",
-                [swarm_id, target],
-            )?
-            .ok_or_else(|| error(404, "Swarm worker not found."))?;
-            vec![row]
-        };
-
         transaction(db, || {
-            let now_iso = iso(db, now)?;
-            for worker in &workers {
-                let name = string(worker, "name").to_owned();
-                if worker["state"] != "working" {
-                    continue;
-                }
-                db.execute(
-                    "UPDATE swarm_workers SET state='stopped',error=?,updated_at=? WHERE swarm_id=? AND name=?",
-                    params![note, now, swarm_id, name],
-                )?;
-                if let Some(turn_id) = worker["worker_turn"].as_str().filter(|s| !s.is_empty()) {
-                    db.execute(
-                        "UPDATE turns SET status='cancelled',error=?,stopped_at=? WHERE id=? AND status IN('queued','running')",
-                        params![note, now_iso, turn_id],
-                    )?;
-                    cancelled_turns.push(turn_id.to_owned());
-                }
-                let wt = string(worker, "worktree_path").to_owned();
-                if !wt.is_empty() {
-                    worktrees_to_clean.push((workspace_root.clone(), wt));
-                }
-                let text = format!("@{name} [stopped] {note}");
-                store::append_event(db, swarm_id, store::COORDINATOR, "stopped", &text, &[], now)?;
-                stopped_names.push(name);
-            }
-            if mark_run_stopped && stop_all {
-                db.execute(
-                    "UPDATE swarm_runs SET state='stopped',updated_at=? WHERE id=? AND state='running'",
-                    params![now, swarm_id],
-                )?;
-            }
-            Ok(())
-        })?;
-    }
-
-    for turn_id in cancelled_turns {
-        state.turns.swarm.cancel_worker(&turn_id);
-        state.turns.cancel(&turn_id);
-    }
-    for (ws, wt) in worktrees_to_clean {
-        cleanup_worktree_async(ws, wt, false);
-    }
-    state.turns.swarm.notify(swarm_id);
-    Ok(stopped_names)
+            stop_in(db, swarm_id, target, note, true, state.config.now())
+        })?
+    };
+    let names = stopped.names.clone();
+    signal(state, stopped);
+    Ok(names)
 }
 
-/// Cleans up all swarm runs owned by `parent_turn` when the parent turn finishes
-/// or is cancelled/stopped.
-pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str, cancelled: bool) {
-    let run_ids: Vec<String> = match state.database.lock() {
-        Ok(guard) => {
-            if !store::has_swarm_tables(&guard.connection).unwrap_or(false) {
-                return;
-            }
-            all(
-                &guard.connection,
-                "SELECT id FROM swarm_runs WHERE parent_turn=?",
-                [parent_turn],
-            )
-            .unwrap_or_default()
-            .into_iter()
-            .map(|row| string(&row, "id").to_owned())
-            .collect()
-        }
-        Err(_) => return,
-    };
+/// Subagents stopped in storage whose runs still have to be told.
+pub(crate) struct Stopped {
+    swarm_id: String,
+    names: Vec<String>,
+    turns: Vec<String>,
+    worktrees: Vec<(String, String)>,
+}
 
-    for swarm_id in run_ids {
-        let reason = if cancelled {
-            "Parent turn was stopped."
-        } else {
-            "Parent turn finished."
-        };
-        let _ = stop_workers_inner(state, &swarm_id, "all", Some(reason), cancelled);
-        let now = state.config.now();
-        if let Ok(guard) = state.database.lock() {
-            let db = &guard.connection;
-            let next_state = if cancelled {
-                "stopped"
-            } else {
-                store::run_state_from_workers(db, &swarm_id)
-            };
-            let _ = db.execute(
-                "UPDATE swarm_runs SET state=?,updated_at=? WHERE id=? AND state='running'",
-                params![next_state, now, swarm_id],
-            );
+/// Records one named worker or `"all"` active workers of `swarm_id` as
+/// stopped; [`signal`] then stops their runs.
+pub(crate) fn stop_in(
+    db: &rusqlite::Connection,
+    swarm_id: &str,
+    target: &str,
+    note: &str,
+    mark_run_stopped: bool,
+    now: i64,
+) -> Result<Stopped> {
+    let stop_all = target.is_empty() || target.eq_ignore_ascii_case("all");
+    let mut stopped = Stopped {
+        swarm_id: swarm_id.to_owned(),
+        names: Vec::new(),
+        turns: Vec::new(),
+        worktrees: Vec::new(),
+    };
+    let run = one(
+        db,
+        "SELECT id,workspace_root FROM swarm_runs WHERE id=?",
+        [swarm_id],
+    )?
+    .ok_or_else(|| error(404, "Swarm run not found."))?;
+    let workspace_root = string(&run, "workspace_root").to_owned();
+    let workers = if stop_all {
+        all(
+            db,
+            "SELECT name,state,worker_turn,worktree_path FROM swarm_workers WHERE swarm_id=? ORDER BY created_at,name",
+            [swarm_id],
+        )?
+    } else {
+        let row = one(
+            db,
+            "SELECT name,state,worker_turn,worktree_path FROM swarm_workers WHERE swarm_id=? AND name=?",
+            [swarm_id, target],
+        )?
+        .ok_or_else(|| error(404, "Swarm worker not found."))?;
+        vec![row]
+    };
+    let now_iso = iso(db, now)?;
+    for worker in &workers {
+        if worker["state"] != "working" {
+            continue;
         }
+        let name = string(worker, "name").to_owned();
+        db.execute(
+            "UPDATE swarm_workers SET state='stopped',error=?,updated_at=? WHERE swarm_id=? AND name=?",
+            params![note, now, swarm_id, name],
+        )?;
+        if let Some(turn_id) = worker["worker_turn"].as_str().filter(|s| !s.is_empty()) {
+            db.execute(
+                "UPDATE turns SET status='cancelled',error=?,stopped_at=? WHERE id=? AND status IN('queued','running')",
+                params![note, now_iso, turn_id],
+            )?;
+            stopped.turns.push(turn_id.to_owned());
+        }
+        let wt = string(worker, "worktree_path").to_owned();
+        if !wt.is_empty() {
+            stopped.worktrees.push((workspace_root.clone(), wt));
+        }
+        let text = format!("@{name} [stopped] {note}");
+        store::append_event(db, swarm_id, store::COORDINATOR, "stopped", &text, &[], now)?;
+        stopped.names.push(name);
+    }
+    if mark_run_stopped && stop_all {
+        db.execute(
+            "UPDATE swarm_runs SET state='stopped',updated_at=? WHERE id=? AND state='running'",
+            params![now, swarm_id],
+        )?;
+    } else {
+        report::close_if_settled(db, swarm_id, now)?;
+    }
+    Ok(stopped)
+}
+
+/// Stops the runs of subagents [`stop_in`] recorded as stopped.
+pub(crate) fn signal(state: &AppState, stopped: Stopped) {
+    for turn_id in &stopped.turns {
+        state.turns.swarm.cancel_worker(turn_id);
+        state.turns.cancel(turn_id);
+    }
+    for (ws, wt) in stopped.worktrees {
+        cleanup_worktree_async(ws, wt, false);
+    }
+    state.turns.swarm.notify(&stopped.swarm_id);
+}
+
+/// Settles the swarms a coordinator turn started once that turn's run ends.
+/// The owner cancelling the turn stops its subagents; otherwise they keep
+/// working, and their outcomes come back to the conversation in a new turn
+/// once the last of them settles.
+pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str) {
+    let now = state.config.now();
+    let mut stopped = Vec::new();
+    let mut ended = Vec::new();
+    {
+        let Ok(guard) = state.database.lock() else {
+            return;
+        };
+        let db = &guard.connection;
+        if !store::has_swarm_tables(db).unwrap_or(false) {
+            return;
+        }
+        let cancelled = crate::data::exists(
+            db,
+            "SELECT 1 FROM turns WHERE id=? AND status='cancelled'",
+            [parent_turn],
+        )
+        .unwrap_or(false);
+        let runs = all(
+            db,
+            "SELECT id FROM swarm_runs WHERE parent_turn=?",
+            [parent_turn],
+        )
+        .unwrap_or_default();
+        for run in runs {
+            let swarm_id = string(&run, "id").to_owned();
+            if cancelled {
+                if let Ok(result) = transaction(db, || {
+                    stop_in(db, &swarm_id, "all", "Parent turn was stopped.", true, now)
+                }) {
+                    stopped.push(result);
+                }
+            }
+            if report::close_if_settled(db, &swarm_id, now).unwrap_or(false) {
+                ended.push(swarm_id);
+            }
+        }
+    }
+    for result in stopped {
+        signal(state, result);
+    }
+    for swarm_id in ended {
         state.turns.swarm.remove_semaphore(&swarm_id);
         state.turns.swarm.notify(&swarm_id);
     }
+    state.turns.schedule_soon();
 }

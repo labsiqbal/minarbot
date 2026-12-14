@@ -2,6 +2,7 @@
 
 pub(crate) mod api;
 pub(crate) mod peer;
+pub(crate) mod report;
 pub(crate) mod runner;
 pub(crate) mod store;
 pub(crate) mod tools;
@@ -125,8 +126,8 @@ pub(crate) struct WorkerHarnessOverride {
 pub fn initialize(db: &Connection) -> crate::db::Result<()> {
     store::ensure_schema(db)?;
     db.execute(
-        "UPDATE swarm_workers SET state='stopped',error=CASE WHEN error='' THEN 'Server stopped while subagent was running.' ELSE error END WHERE state='working'",
-        [],
+        "UPDATE swarm_workers SET state='stopped',error=CASE WHEN error='' THEN ? ELSE error END WHERE state='working'",
+        [store::SERVER_STOPPED],
     )?;
     db.execute(
         "UPDATE swarm_runs SET state='stopped' WHERE state='running'",
@@ -327,7 +328,7 @@ pub(crate) fn turn_instructions(db: &Connection, turn: &Value) -> Result<Option<
         "Subagent swarm capability:\n\
          You can divide complex multi-file tasks across up to {max_p} parallel ephemeral subagent coding sessions using `swarm_spawn`.\n\
          1. Default to `swarm_spawn` (your own internal subagent workers) rather than `delegate_task` (other named teammate agents) when running a swarm, unless the user or your custom instructions explicitly call for named teammates.\n\
-         2. Give each `swarm_spawn` worker clear, non-overlapping file ownership and a concise brief (lowercase slug names like `design-tokens`, `interactive-js`, `page-markup`), then synchronize with `swarm_wait` and `swarm_read`.\n\
+         2. Give each `swarm_spawn` worker clear, non-overlapping file ownership and a concise brief (lowercase slug names like `design-tokens`, `interactive-js`, `page-markup`), then either end your turn (subagents keep working, and a new turn brings you their outcomes once the last one finishes) or wait in place with `swarm_wait`.\n\
          3. Once all subagents finish, inspect and verify that their outputs integrate cleanly, post a final `[done]` summary on the swarm board via `swarm_post`, and return your verified final reply referencing clean workspace-relative paths.",
         max_p = resolved.max_parallel,
     )))
@@ -379,8 +380,8 @@ fn format_slash_directive(raw: &str, subagent_swarm_enabled: bool) -> Option<Str
     }
 }
 
-pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str, cancelled: bool) {
-    runner::cleanup_parent_turn(state, parent_turn, cancelled);
+pub(crate) fn cleanup_parent_turn(state: &AppState, parent_turn: &str) {
+    runner::cleanup_parent_turn(state, parent_turn);
 }
 
 #[cfg(test)]
