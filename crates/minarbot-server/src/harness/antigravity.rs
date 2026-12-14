@@ -128,6 +128,14 @@ pub(super) async fn session(
             .map_err(|_| error(502, SIGN_IN))?;
         return result(reply, || error(502, SIGN_IN));
     }
+    if method == "session/load" && reply.get("error").is_some() && !signed_out(&reply) {
+        // Antigravity refused to load a session it did not ask to sign in for.
+        return Err(Failure::new(
+            502,
+            super::store::SESSION_MISSING,
+            "Antigravity could not load the saved session.",
+        ));
+    }
     result(reply, || {
         match (account, method) {
         (Account::ApiKey, _) => error(502, "Antigravity could not open the session. Check the model and API key in Settings > Providers."),

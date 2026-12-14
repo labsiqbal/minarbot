@@ -7,6 +7,8 @@ use std::{
 use tokio::io::AsyncReadExt;
 #[path = "git_blobs.rs"]
 mod blobs;
+#[path = "git_checkpoints.rs"]
+pub(crate) mod checkpoints;
 #[path = "git_snapshot.rs"]
 mod snapshot;
 #[path = "git_worktree.rs"]
@@ -316,18 +318,23 @@ async fn changed(repo: &Repo) -> Result<Vec<Value>> {
         ".",
     ]));
     let (bytes, _, _) = run(&repo.directory, &a, &[], snapshot::LISTING, false).await?;
-    let source = std::str::from_utf8(&bytes).map_err(|_| error(400, "Git output is not UTF-8."))?;
     let mut files = Vec::new();
-    for row in source.split('\0').filter(|s| !s.is_empty()) {
-        let code = row.get(..2).ok_or_else(Failure::storage)?;
-        let file = row.get(3..).ok_or_else(Failure::storage)?;
+    // A name Minarbot cannot open as a file (a nested repository listed as
+    // `inner/`, or a name with control characters or invalid UTF-8) is still
+    // listed, under a readable form of its name.
+    for row in bytes.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let code = row
+            .get(..2)
+            .and_then(|code| std::str::from_utf8(code).ok())
+            .ok_or_else(Failure::storage)?;
+        let file = String::from_utf8_lossy(row.get(3..).ok_or_else(Failure::storage)?);
         let file = if repo.prefix.is_empty() {
-            file
+            &file
         } else {
             file.strip_prefix(&format!("{}/", repo.prefix))
                 .ok_or_else(|| error(400, "Workspace is outside its repository."))?
         };
-        files.push(json!({"code":code,"path":path(file)?}));
+        files.push(json!({"code":code,"path":file}));
     }
     Ok(files)
 }
@@ -401,6 +408,7 @@ pub async fn diff(binding: &WorkspaceConfig, selected: Option<&str>) -> Result<V
             .await?
             .iter()
             .map(|f| text(f, "path").to_owned())
+            .filter(|file| path(file).is_ok())
             .collect()
     };
     let mut result = Vec::new();
@@ -414,12 +422,20 @@ pub async fn diff(binding: &WorkspaceConfig, selected: Option<&str>) -> Result<V
             )
         })?;
         if exists {
-            let (_, bytes) = workspace::download(&binding.directory, &file).map_err(|_| {
-                error(
-                    400,
-                    "Links and special files are unavailable in source control.",
-                )
-            })?;
+            let bytes = match workspace::download(&binding.directory, &file) {
+                Ok((_, bytes)) => bytes,
+                // The whole diff skips what it cannot show as text.
+                Err(_) if selected.is_none() => {
+                    binary.push(file);
+                    continue;
+                }
+                Err(_) => {
+                    return Err(error(
+                        400,
+                        "Links and special files are unavailable in source control.",
+                    ))
+                }
+            };
             if !is_text(&bytes) {
                 binary.push(file);
                 continue;
@@ -611,7 +627,7 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
         })?;
         return Ok(json_response(
             200,
-            writes::restore(
+            checkpoints::restore(
                 state,
                 &binding,
                 id,
@@ -657,7 +673,7 @@ pub async fn handle(state: &AppState, req: Request, parts: &[&str]) -> Result<Re
             )
         })?;
         if op == "checkpoints" {
-            writes::preview(state, binding, parts[5]).await?
+            checkpoints::preview(state, binding, parts[5]).await?
         } else if op == "diff" {
             diff(binding, parameter(&q, "path")).await?
         } else {

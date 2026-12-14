@@ -1,6 +1,7 @@
 pub mod calendar;
 pub(crate) mod composio;
 mod composio_key;
+pub(crate) mod composio_tools;
 pub mod config;
 pub(crate) mod http;
 pub mod mail;

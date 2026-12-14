@@ -48,7 +48,11 @@ fn called(model: &ScriptedModel, predicate: impl Fn(&str) -> bool) -> bool {
 async fn side_threads_isolate_queues_history_controls_and_archive_recovery() -> Result<()> {
     let model = echo_model().await?;
     let root = TestRoot::new()?;
-    let mut app = root.start(ServerConfig::new().model(&model)).await?;
+    // One place more than the thread limit: the last free place is kept for
+    // another agent, so the limit is what holds the fifth worker back.
+    let mut app = root
+        .start(ServerConfig::new().model(&model).concurrency(5))
+        .await?;
     let agent = app
         .post_expect(
             "/api/agents",

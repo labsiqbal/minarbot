@@ -45,3 +45,27 @@ pub fn kill_under(root: &Path) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+/// Waits up to `within` for no process to run under `root`, then fails
+/// naming each one still running with its command line.
+pub async fn none_left_under(root: &Path, within: std::time::Duration) -> crate::Result<()> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let pids = processes_under(root);
+        if pids.is_empty() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            let left = pids
+                .iter()
+                .map(|pid| {
+                    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+                    let line = String::from_utf8_lossy(&line).replace('\0', " ");
+                    format!("{pid}: {}", line.trim())
+                })
+                .collect::<Vec<_>>();
+            return Err(format!("still running after {within:?}: {left:?}").into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}

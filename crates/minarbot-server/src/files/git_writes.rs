@@ -3,15 +3,15 @@ use super::*;
 use rustix::fs::{self as at, AtFlags, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     fs::{self, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 
 // ponytail: serialize Git writes globally; use per-common-directory locks if concurrent repositories need throughput.
-static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const IDENTITY: [(&str, &str); 4] = [
+pub(super) static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) const IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "Minarbot"),
     ("GIT_AUTHOR_EMAIL", "checkpoints@minarbot.local"),
     ("GIT_COMMITTER_NAME", "Minarbot"),
@@ -33,7 +33,7 @@ impl Drop for IndexLock {
 pub(super) fn io<T>(result: std::io::Result<T>) -> Result<T> {
     result.map_err(|_| error(400, "Git operation failed or exceeded its output limit."))
 }
-fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+pub(super) fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     work(
         &state
             .database
@@ -45,7 +45,7 @@ fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Resul
 pub(super) fn hash(value: &Value) -> String {
     format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
 }
-fn sorted(values: impl IntoIterator<Item = String>) -> Vec<String> {
+pub(super) fn sorted(values: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut values: Vec<_> = values
         .into_iter()
         .collect::<BTreeSet<_>>()
@@ -61,7 +61,7 @@ fn only(value: &Value, names: &[&str]) -> Result<()> {
         Err(error(400, "Invalid Git arguments."))
     }
 }
-fn check_path(root: &Path, value: &str) -> Result<()> {
+pub(super) fn check_path(root: &Path, value: &str) -> Result<()> {
     path(value)?;
     let mut current = root.to_owned();
     for part in value.split('/') {
@@ -87,59 +87,23 @@ pub(super) async fn command(
 ) -> Result<Vec<u8>> {
     Ok(run_input(root, a, &[], LISTING, false, env, input).await?.0)
 }
-async fn string(root: &Path, a: &[String], env: &[(&str, &str)], input: &[u8]) -> Result<String> {
+pub(super) async fn string(
+    root: &Path,
+    a: &[String],
+    env: &[(&str, &str)],
+    input: &[u8],
+) -> Result<String> {
     Ok(String::from_utf8(command(root, a, env, input).await?)
         .map_err(|_| error(400, "Git output is not UTF-8."))?
         .trim_end()
         .to_owned())
 }
-fn paths(bytes: &[u8]) -> Result<Vec<String>> {
-    let source = std::str::from_utf8(bytes).map_err(|_| error(400, "Git output is not UTF-8."))?;
-    let values = source
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(|s| path(s).map(str::to_owned))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(sorted(values))
-}
 async fn names(repo: &Repo, untracked: bool) -> Result<Vec<String>> {
-    let mut a = args(&["ls-files", "--cached"]);
-    if untracked {
-        a.extend(args(&["--others", "--exclude-standard"]));
-    }
-    a.extend(args(&["-z", "--", "."]));
-    let mut values = paths(&command(&repo.directory, &a, &[], &[]).await?)?;
-    if let Some(head) = &repo.head {
-        for file in paths(
-            &command(
-                &repo.directory,
-                &args(&[
-                    "ls-tree",
-                    "-r",
-                    "-z",
-                    "--full-name",
-                    "--name-only",
-                    head,
-                    "--",
-                    ".",
-                ]),
-                &[],
-                &[],
-            )
-            .await?,
-        )? {
-            values.push(if repo.prefix.is_empty() {
-                file
-            } else {
-                file.strip_prefix(&format!("{}/", repo.prefix))
-                    .ok_or_else(|| error(400, "Workspace is outside its repository."))?
-                    .to_owned()
-            });
-        }
-    }
-    Ok(sorted(values))
+    Ok(super::checkpoints::listed(repo, untracked, true)
+        .await?
+        .names)
 }
-async fn tree(repo: &Repo, reference: &str) -> Result<Vec<Entry>> {
+pub(super) async fn tree(repo: &Repo, reference: &str) -> Result<Vec<Entry>> {
     let bytes = command(
         &repo.root,
         &args(&["ls-tree", "-r", "--full-tree", "-z", reference]),
@@ -179,7 +143,7 @@ pub(super) fn temporary(repo: &Repo) -> Result<Temporary> {
     io(fs::DirBuilder::new().mode(0o700).create(&root))?;
     Ok(Temporary(root))
 }
-async fn index_info(
+pub(super) async fn index_info(
     repo: &Repo,
     index: &Path,
     entries: &[Entry],
@@ -217,12 +181,10 @@ pub fn initialize(db: &Connection) -> crate::db::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS workspace_git_operations(turn TEXT NOT NULL,call_id TEXT NOT NULL,request TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN('prepared','done','uncertain')),result TEXT,call TEXT,after_output INTEGER NOT NULL,after_action INTEGER NOT NULL,PRIMARY KEY(turn,call_id)) STRICT;
     UPDATE workspace_git_operations SET state='uncertain',result='{\"uncertain\":true,\"error\":\"Git operation was interrupted. Inspect Git status and checkpoints; this call will never be replayed.\"}' WHERE state='prepared';
     INSERT OR IGNORE INTO flow_tool_calls(turn,call_id,call,result,after_output,after_action) SELECT turn,call_id,call,result,after_output,after_action FROM workspace_git_operations WHERE call IS NOT NULL AND result IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS workspace_checkpoints(turn TEXT NOT NULL,agent TEXT NOT NULL,directory TEXT NOT NULL,ref TEXT NOT NULL,hash TEXT,state TEXT NOT NULL CHECK(state IN('prepared','done','uncertain','pruned')),created INTEGER NOT NULL,PRIMARY KEY(agent,turn)) STRICT;
-    UPDATE workspace_checkpoints SET state='uncertain' WHERE state='prepared';
     CREATE TABLE IF NOT EXISTS agent_delete_checkpoints(agent TEXT NOT NULL,directory TEXT NOT NULL,ref TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(agent,directory,ref)) STRICT;")?;
-    Ok(())
+    super::checkpoints::initialize(db)
 }
-async fn repository(binding: &WorkspaceConfig, write: bool) -> Result<Repo> {
+pub(super) async fn repository(binding: &WorkspaceConfig, write: bool) -> Result<Repo> {
     if write && !binding.write {
         return Err(error(403, "Workspace does not have write permission."));
     }
@@ -230,164 +192,7 @@ async fn repository(binding: &WorkspaceConfig, write: bool) -> Result<Repo> {
         .await?
         .ok_or_else(|| error(404, "Workspace is not a Git repository."))
 }
-async fn capture_repo(
-    state: &AppState,
-    repo: &Repo,
-    agent: &str,
-    turn: &str,
-    include: &[String],
-) -> Result<Value> {
-    if !valid_id(turn) {
-        return Err(error(400, "Invalid checkpoint ID."));
-    }
-    if let Some(old) = db(state, |db| {
-        one(
-            db,
-            "SELECT * FROM workspace_checkpoints WHERE agent=? AND turn=?",
-            [agent, turn],
-        )
-    })? {
-        if old["directory"] != repo.directory.to_string_lossy().as_ref() || old["state"] != "done" {
-            return Err(error(409,"Checkpoint is unavailable or uncertain. Inspect the workspace before starting a new turn."));
-        }
-        return Ok(old);
-    }
-    let reference = format!("refs/minarbot/checkpoints/{turn}");
-    db(state, |db| {
-        db.execute(
-            "INSERT INTO workspace_checkpoints VALUES(?,?,?,?,NULL,'prepared',?)",
-            rusqlite::params![
-                turn,
-                agent,
-                repo.directory.to_str(),
-                reference,
-                state.config.now()
-            ],
-        )?;
-        Ok(())
-    })?;
-    let result=async {
-        let selected=sorted(names(repo,true).await?.into_iter().chain(include.iter().cloned()));
-        let entries=snapshot(repo,&selected,Others::Skip,true).await?; let temp=temporary(repo)?; let index=temp.0.join("index");
-        let env=[("GIT_INDEX_FILE",index.to_str().ok_or_else(Failure::storage)?)];
-        command(&repo.directory,&args(&["read-tree","--empty"]),&env,&[]).await?;
-        index_info(repo,&index,&entries,&[]).await?;
-        let tree=string(&repo.directory,&args(&["write-tree"]),&env,&[]).await?;
-        let commit=string(&repo.directory,&args(&["commit-tree",&tree,"-m",&format!("Minarbot checkpoint {turn}")]),&IDENTITY,&[]).await?;
-        command(&repo.directory,&args(&["update-ref",&reference,&commit,&"0".repeat(commit.len())]),&[],&[]).await?;
-        db(state,|db|{db.execute("UPDATE workspace_checkpoints SET state='done',hash=? WHERE agent=? AND turn=?",[&commit,agent,turn])?;Ok(())})?;
-        let stale=db(state,|db|rows(db,"SELECT * FROM workspace_checkpoints WHERE directory=? AND state='done' ORDER BY created DESC,rowid DESC LIMIT -1 OFFSET 50",[repo.directory.to_str()]))?;
-        for row in stale {
-            command(&repo.directory,&args(&["update-ref","-d",text(&row,"ref"),text(&row,"hash")]),&[],&[]).await?;
-            db(state,|db|{db.execute("UPDATE workspace_checkpoints SET state='pruned' WHERE agent=? AND turn=?",[text(&row,"agent"),text(&row,"turn")])?;Ok(())})?;
-        }
-        db(state,|db|one(db,"SELECT * FROM workspace_checkpoints WHERE agent=? AND turn=?",[agent,turn]))?.ok_or_else(Failure::storage)
-    }.await;
-    if result.is_err() {
-        db(state, |db| {
-            db.execute("UPDATE workspace_checkpoints SET state='uncertain' WHERE agent=? AND turn=? AND state='prepared'",[agent,turn])?;
-            Ok(())
-        })?;
-    }
-    result
-}
-pub async fn capture(
-    state: &AppState,
-    binding: &WorkspaceConfig,
-    turn: &str,
-) -> Result<Option<Value>> {
-    if !binding.write {
-        return Err(error(403, "Workspace does not have write permission."));
-    }
-    let Some(repo) = detect(binding).await? else {
-        return Ok(None);
-    };
-    let effect = crate::computer::hub::before_effect(
-        state,
-        turn,
-        "tool",
-        json!({"kind":"workspace.checkpoint"}),
-    )
-    .await?;
-    let result = crate::computer::hub::run_effect(&effect, async {
-        let _lock = WRITES.lock().await;
-        capture_repo(state, &repo, &binding.agent, turn, &[]).await
-    })
-    .await;
-    crate::computer::hub::finish_effect(state, effect, "unknown").await?;
-    result.map(Some)
-}
-struct Plan {
-    before: Vec<Entry>,
-    files: Vec<Value>,
-    digest: String,
-}
-async fn plan(state: &AppState, repo: &Repo, agent: &str, turn: &str) -> Result<Plan> {
-    if !valid_id(turn) {
-        return Err(error(400, "Invalid checkpoint ID."));
-    }
-    let saved = db(state, |db| {
-        one(
-            db,
-            "SELECT * FROM workspace_checkpoints WHERE agent=? AND turn=?",
-            [agent, turn],
-        )
-    })?
-    .filter(|s| {
-        s["directory"] == repo.directory.to_string_lossy().as_ref()
-            && s["state"] == "done"
-            && s["hash"].is_string()
-    })
-    .ok_or_else(|| error(404, "Checkpoint is no longer available."))?;
-    if output(
-        &repo.directory,
-        &["rev-parse", "--verify", "--quiet", text(&saved, "ref")],
-        &[1],
-    )
-    .await?
-        != text(&saved, "hash")
-    {
-        return Err(error(409, "Checkpoint ref changed or was pruned."));
-    }
-    let before = tree(repo, text(&saved, "hash")).await?;
-    let selected = sorted(
-        names(repo, true)
-            .await?
-            .into_iter()
-            .chain(before.iter().map(|e| e.path.clone())),
-    );
-    let current = snapshot(repo, &selected, Others::Skip, false).await?;
-    let (left, right): (HashMap<_, _>, HashMap<_, _>) = (
-        before.iter().map(|e| (e.path.as_str(), e)).collect(),
-        current.iter().map(|e| (e.path.as_str(), e)).collect(),
-    );
-    let files=selected.iter().filter_map(|file| {
-        let left=left.get(file.as_str()); let right=right.get(file.as_str());
-        (left!=right).then(||json!({"path":file,"action":if left.is_none(){"remove"}else if right.is_none(){"restore"}else{"replace"}}))
-    }).collect();
-    let digest = hash(&json!([
-        repo.directory,
-        repo.head,
-        saved["hash"],
-        before
-            .iter()
-            .map(|entry| json!({"mode":entry.mode,"hash":entry.hash,"path":entry.path}))
-            .collect::<Vec<_>>(),
-        current
-    ]));
-    Ok(Plan {
-        before,
-        files,
-        digest,
-    })
-}
-pub async fn preview(state: &AppState, binding: &WorkspaceConfig, turn: &str) -> Result<Value> {
-    let _lock = WRITES.lock().await;
-    let repo = repository(binding, true).await?;
-    let plan = plan(state, &repo, &binding.agent, turn).await?;
-    Ok(json!({"turn":turn,"files":plan.files,"digest":plan.digest}))
-}
-fn begin(
+pub(super) fn begin(
     state: &AppState,
     turn: &str,
     id: &str,
@@ -433,7 +238,12 @@ fn begin(
         Ok(None)
     })
 }
-fn finish(state: &AppState, turn: &str, id: &str, result: Result<Value>) -> Result<Value> {
+pub(super) fn finish(
+    state: &AppState,
+    turn: &str,
+    id: &str,
+    result: Result<Value>,
+) -> Result<Value> {
     let uncertain = result.is_err();
     let value=result.unwrap_or_else(|e|json!({"uncertain":true,"error":format!("{} Inspect repository state before a new write; this call will never be replayed.",e.message)}));
     db(state, |db| {
@@ -542,7 +352,9 @@ async fn commit(repo: &Repo, value: &Value) -> Result<Value> {
         &[],
     )
     .await?;
-    let mut entries = snapshot(repo, &selected, Others::Refuse, true).await?;
+    let mut entries = snapshot(repo, &selected, Others::Refuse, true)
+        .await?
+        .entries;
     let full = |file: &str| {
         if repo.prefix.is_empty() {
             file.to_owned()
@@ -759,106 +571,9 @@ pub async fn execute(
     .await;
     finish(state, turn, id, result)
 }
-pub async fn restore(
-    state: &AppState,
-    binding: &WorkspaceConfig,
-    turn: &str,
-    value: &Value,
-) -> Result<Value> {
-    only(value, &["checkpointId", "digest"])?;
-    let checkpoint = text(value, "checkpointId");
-    let digest = text(value, "digest");
-    if !valid_id(checkpoint)
-        || digest.len() != 64
-        || !digest
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(error(400, "Invalid checkpoint restoration."));
-    }
-    let _lock = WRITES.lock().await;
-    let repo = repository(binding, true).await?;
-    if let Some(old) = begin(
-        state,
-        turn,
-        "restore",
-        &json!([binding.agent, repo.directory, turn, value]),
-        None,
-        0,
-    )? {
-        return Ok(old);
-    }
-    let result = async {
-        let plan = plan(state, &repo, &binding.agent, checkpoint).await?;
-        if plan.digest != digest {
-            return Err(error(
-                409,
-                "Workspace changed after confirmation. Preview the file list again.",
-            ));
-        }
-        capture_repo(
-            state,
-            &repo,
-            &binding.agent,
-            turn,
-            &plan
-                .before
-                .iter()
-                .map(|e| e.path.clone())
-                .collect::<Vec<_>>(),
-        )
-        .await?;
-        for file in &plan.files {
-            check_path(&repo.directory, text(file, "path"))?;
-        }
-        // Every file to write back must be readable before the first is
-        // written; each is then read and written on its own.
-        let before: HashMap<_, _> = plan.before.iter().map(|e| (e.path.as_str(), e)).collect();
-        let contents: Vec<_> = plan
-            .files
-            .iter()
-            .map(|file| (text(file, "path"), before.get(text(file, "path")).copied()))
-            .collect();
-        let sizes = super::snapshot::sizes(
-            &repo,
-            contents
-                .iter()
-                .filter_map(|(_, e)| e.map(|e| e.hash.as_str())),
-        )
-        .await?;
-        if sizes.values().any(Option::is_none) {
-            return Err(error(409, "Checkpoint ref changed or was pruned."));
-        }
-        let mut blobs = super::blobs::Blobs::open(&repo.directory)?;
-        for (file, entry) in contents {
-            if let Some(entry) = entry {
-                let size = sizes
-                    .get(&entry.hash)
-                    .copied()
-                    .flatten()
-                    .unwrap_or_default();
-                let bytes = blobs.read(&entry.hash, size).await?;
-                publish(&repo.directory, file, &bytes, &entry.mode, true)?;
-            } else {
-                let (parent, name) = file.rsplit_once('/').unwrap_or(("", file));
-                let directory = if parent.is_empty() {
-                    repo.directory.clone()
-                } else {
-                    repo.directory.join(parent)
-                };
-                let fd = io(workspace::open_directory(&directory))?;
-                io(at::unlinkat(&fd, name, AtFlags::empty()).map_err(Into::into))?;
-                io(fd.sync_all())?;
-            }
-        }
-        Ok(json!({"restored":true,"turn":checkpoint,"files":plan.files,"safetyCheckpoint":turn}))
-    }
-    .await;
-    finish(state, turn, "restore", result)
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::checkpoints::{capture, preview, restore};
     use super::*;
     use std::sync::Arc;
 
@@ -871,7 +586,7 @@ mod tests {
         }
     }
 
-    fn state_at(data: &Path) -> Result<AppState> {
+    pub(in crate::files::git) fn state_at(data: &Path) -> Result<AppState> {
         let config: crate::config::Config =
             serde_json::from_value(json!({"database":data.join("app.sqlite")}))
                 .map_err(|_| Failure::storage())?;
@@ -894,7 +609,7 @@ mod tests {
         })
     }
 
-    async fn init_repository(root: &Path) -> Result<()> {
+    pub(in crate::files::git) async fn init_repository(root: &Path) -> Result<()> {
         io(fs::create_dir(root))?;
         for setup in [
             args(&["init", "-q", "--template=", "--initial-branch=main"]),
@@ -1468,7 +1183,7 @@ mod tests {
             refs.push_str(&format!("create {reference} {original}\n"));
             db(&state, |db| {
                 db.execute(
-                    "INSERT INTO workspace_checkpoints VALUES(?,?,?,?,?,'done',?)",
+                    "INSERT INTO workspace_checkpoints(turn,agent,directory,ref,hash,state,created) VALUES(?,?,?,?,?,'done',?)",
                     rusqlite::params![
                         id,
                         agent,

@@ -56,7 +56,7 @@ no fixed release exists, with the reason it is safe to ship meanwhile.
 The `linux` job restores the Leptos client from a cache keyed on a hash of every
 file its build reads and runs `cargo xtask leptos` only when that key is new.
 When the client build starts reading a file outside the key's paths, add it
-to the key in `.github/workflows/ci.yml`.
+to `.github/web-client-key.sh`, which the release workflow uses too.
 To repeat one CI shard:
 
 ```sh
@@ -77,6 +77,31 @@ withholds a tail that could begin a secret, such as the turn's random
 base64url MCP token, so scripted partial text that a test matches exactly
 ends in a character outside that alphabet (`.` or a space). `crates/minarbot-e2e/tests/e2e/main.rs` is the only test binary, with
 one module per area.
+
+## Keeping CI and releases quick
+
+A change that adds a test, a crate, a top-level folder, a CI job or a release
+step keeps each of these true:
+
+- **Scope.** A pull request runs only the checks its files can break. The
+  `changes` job in `.github/workflows/ci.yml` maps each path to its checks, and
+  a path without a case runs everything. A new crate or folder gets its case in
+  the same change: `cargo test -p xtask ci_scope` fails until it has one.
+- **Layer.** A new test sits at the lowest layer that proves the behaviour
+  (see the top of this guide). A feature gets one or two e2e journeys.
+- **Cache.** A workflow step that compiles starts from a cache. Each Cargo
+  workspace a job builds is in that job's `Swatinem/rust-cache` `workspaces`, a
+  tool installed from source is cached under its pinned version, and a build
+  whose inputs can be hashed is skipped when the hash is unchanged, as the
+  web client is.
+- **Parallel.** A job `needs` only the jobs whose artifacts it downloads.
+- **Budget.** GitHub keeps 10 GB of caches per repository and evicts the least
+  recently used beyond that. Read
+  `gh api repos/labsiqbal/minarbot/actions/cache/usage` before adding a cache,
+  and let only `main` save a compiled `target` directory.
+- **Measured.** A pull request that changes a workflow states the job times
+  before and after, from
+  `gh run view <run> --json jobs -q '.jobs[] | [.name, .startedAt, .completedAt] | @tsv'`.
 
 ## Kit overview
 
@@ -235,6 +260,10 @@ name) and, where listed, end to end by an e2e module.
 | N27 | Codex `LARGE_ITEM`: an `imageGeneration` item with a 3.2 MB base64 `result`, then the default turn; a later `thread/resume` without `excludeTurns: true` returns that item in `thread.turns`. | `large_codex_image...` |
 | N28 | Codex `turn/steer` naming `fake-turn` while a turn runs answers `{turnId}` and logs `{steer, taken: true}`; after `turn/completed`, or in a `STEER_LATE` turn, it answers `-32600` "no active turn to steer". Proven end to end only. | `harness::steer::*::codex` |
 | N29 | Claude `user` input with a `uuid` while a reply runs: `command_lifecycle` `started` for it and a logged steer. Otherwise, or in a `STEER_LATE` turn, it starts the next reply once the current one sent its `result`. Proven end to end only. | `harness::steer::*::claude` |
+| N30 | `EXIT_DURING_APPROVAL`: a shell approval request (Codex `requestApproval`, Claude `PreToolUse` hook), then exit 0 after 500 ms. Proven end to end only. | `harness::lifecycle::engine_exit_during_approval...` |
+| N31 | `CHATTER`: Codex `thread/status/changed` or Claude `system` status every 50 ms, never finishing. Proven end to end only. | `harness::lifecycle::stuck_turns...` |
+| N32 | `HOLD_DETACHED`: logs two descendants, one in its own process group whose parent has exited and which ignores SIGTERM, then waits. Proven end to end only. | `harness::lifecycle::a_killed_server...` |
+| N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>". Proven end to end only. | `harness::lifecycle::codex_thread_lost...` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |

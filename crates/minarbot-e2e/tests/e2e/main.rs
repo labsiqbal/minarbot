@@ -8,6 +8,7 @@ mod cli;
 mod fx_agent_visibility;
 mod fx_agents;
 mod fx_composio;
+mod fx_composio_turns;
 mod fx_delegation;
 mod fx_dispatch;
 mod fx_mcp;

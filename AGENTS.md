@@ -50,6 +50,7 @@ On shared hosts, run Cargo and heavy test commands through `~/.cache/minarbot-ca
 
 Before writing or changing a test, pick its layer, seam and commands from [docs/testing.md](docs/testing.md).
 Run the tests for the area you changed; the full workspace suite belongs to CI and the release gate.
+Before adding a test, a crate, a top-level folder, a CI job or a release step, apply "Keeping CI and releases quick" in that guide.
 
 ## Release tooling
 

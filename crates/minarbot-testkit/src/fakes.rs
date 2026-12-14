@@ -132,6 +132,15 @@ pub fn native_log(workspace: impl AsRef<Path>) -> Result<Vec<Value>> {
     read_log(workspace.as_ref().join(crate::fake::native::LOG))
 }
 
+/// Process IDs of the descendants the native peers in `workspace` logged.
+pub fn descendants(workspace: impl AsRef<Path>) -> Result<Vec<u64>> {
+    Ok(native_log(workspace)?
+        .iter()
+        .filter(|row| row["type"] == "descendant")
+        .filter_map(|row| row["pid"].as_u64())
+        .collect())
+}
+
 /// `fake-gateway-log.jsonl` of the gateway peer.
 pub fn gateway_log(workspace: impl AsRef<Path>) -> Result<Vec<Value>> {
     read_log(workspace.as_ref().join(crate::fake::gateway::LOG))

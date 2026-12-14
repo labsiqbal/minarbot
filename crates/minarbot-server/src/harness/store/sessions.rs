@@ -10,8 +10,35 @@ use std::{collections::HashSet, path::Path};
 /// longer has. The session is already forgotten, so the turn can run again.
 pub const SESSION_MISSING: &str = "harness_session_missing";
 
+/// The engine no longer has the saved session `id` of this turn's
+/// conversation: forgets it and tells the owner in the turn, so the turn can
+/// run again in a new session. Minarbot then sends the whole conversation,
+/// since the new session has seen none of it.
+pub(super) fn lost_session(
+    state: &AppState,
+    turn: &Value,
+    runtime: &str,
+    workspace: &Path,
+    id: &str,
+) -> Result<Failure> {
+    forget_session(state, turn, runtime, workspace, id)?;
+    let engine = crate::harness::label(runtime);
+    let db = state.database.lock().map_err(|_| Failure::storage())?;
+    crate::turns::notices::record(
+        &db.connection,
+        string(turn, "id"),
+        "new-session",
+        &format!("{engine} no longer had this conversation's session, so a new one started."),
+    )?;
+    Ok(Failure::new(
+        502,
+        SESSION_MISSING,
+        format!("{engine} no longer had this conversation's session."),
+    ))
+}
+
 /// Forgets the saved session `id` of this turn's conversation.
-pub(super) fn forget_session(
+fn forget_session(
     state: &AppState,
     turn: &Value,
     runtime: &str,

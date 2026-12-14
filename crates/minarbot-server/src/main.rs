@@ -19,6 +19,7 @@ mod mcp;
 mod media;
 mod operator_file;
 mod platform;
+mod process_guard;
 mod push;
 mod restore;
 mod restore_cli;
@@ -515,6 +516,7 @@ async fn async_main() -> db::Result<()> {
         return outcome;
     }
     let mut config = Config::read()?;
+    process_guard::enable();
     harness::hydrate(&mut config.harness).await;
     let _script_discovery = automation::scripts::open(&config)?;
     let database = Arc::new(db::Shared::new(db::open(

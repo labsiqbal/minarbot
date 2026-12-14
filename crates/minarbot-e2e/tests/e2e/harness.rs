@@ -231,7 +231,6 @@ per_runtime!(
     stream_tool_activity_mcp_lifetime_follow_up_and_restart_resume,
     durable_approval_allow_deny_prefix_grant_and_scoped_receipt,
     workspace_write_policy_outside_file_and_network_consent,
-    crash_fails_once_preserves_unfinished_text_and_never_replays,
     cancel_kills_descendants_and_revokes_mcp_mid_turn_runtime_switch_refused,
     pending_approval_expires_on_shutdown_restart_no_auto_approval,
     bounded_output_fails_without_replay,
@@ -239,6 +238,7 @@ per_runtime!(
 );
 
 mod context;
+mod lifecycle;
 mod steer;
 async fn native_check_receipt_prevents_a_second_verification_turn(
     runtime: &'static str,
@@ -768,37 +768,6 @@ async fn workspace_write_policy_outside_file_and_network_consent(
     ensure!(
         status(&read.settled(&id).await?) == "done",
         "allowed read-only write"
-    );
-    Ok(())
-}
-
-async fn crash_fails_once_preserves_unfinished_text_and_never_replays(
-    runtime: &'static str,
-) -> Result<()> {
-    let mut f = Harness::new(runtime, Options::default()).await?;
-    let id = f.send("CRASH").await?;
-    let row = f.until(&id, |row| status(row) == "failed").await?;
-    ensure!(
-        row["error"]
-            .as_str()
-            .is_some_and(|error| error.contains("stopped before completion")
-                || error.contains("could not start")),
-        "crash error: {}",
-        row["error"]
-    );
-    ensure!(
-        row["partial"]["text"] == "Harness ",
-        "partial: {}",
-        row["partial"]
-    );
-    f.app.restart().await?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    f.wait_revoked(1).await?;
-    ensure!(
-        f.minted() == 1 && f.revoked() == 1,
-        "sessions: {} minted, {} revoked",
-        f.minted(),
-        f.revoked()
     );
     Ok(())
 }
