@@ -15,7 +15,7 @@ use axum::{
 };
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::SystemTime,
 };
 
 /// The served document's start script, such as
@@ -23,13 +23,11 @@ use std::{
 /// every module of the build.
 pub(crate) const HEADER: &str = "minarbot-client";
 
-/// How long a read of the served document stands: an update or a
-/// rebuild replaces it while the server runs.
-const FRESH: Duration = Duration::from_secs(2);
-
+/// The served document as last read. An update or a rebuild replaces the
+/// file while the server runs, which changes its time or its size.
 struct Seen {
     dist: PathBuf,
-    read: Instant,
+    file: Option<(SystemTime, u64)>,
     build: Option<HeaderValue>,
 }
 
@@ -38,22 +36,27 @@ static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 /// The start script of the app document under `dist`, or `None` when no
 /// client is installed there.
 fn current(dist: &Path) -> Option<HeaderValue> {
+    let document = dist.join(appearance::APP_DOCUMENT);
+    let file = std::fs::metadata(&document)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
     let mut seen = SEEN.lock();
     if let Some(seen) = seen
         .as_ref()
-        .filter(|seen| seen.dist == dist && seen.read.elapsed() < FRESH)
+        .filter(|seen| seen.dist == dist && file.is_some() && seen.file == file)
     {
         return seen.build.clone();
     }
-    // The document is a few kilobytes and read at most once per `FRESH`.
-    let build = std::fs::read_to_string(dist.join(appearance::APP_DOCUMENT))
+    // Read again only when the document changed: a look at its metadata is
+    // all an answer costs.
+    let build = std::fs::read_to_string(&document)
         .ok()
         .as_deref()
         .and_then(appearance::startup_asset)
         .and_then(|start| HeaderValue::from_str(start).ok());
     *seen = Some(Seen {
         dist: dist.to_owned(),
-        read: Instant::now(),
+        file,
         build: build.clone(),
     });
     build

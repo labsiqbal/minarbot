@@ -82,9 +82,20 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Notes the build the server names on an answer.
+/// Notes the build the server names on an answer. An answer that still
+/// names the build this tab reloaded from left the server before the update
+/// finished, and does not count.
 pub(crate) fn server_build(build: &str) {
-    if !UPDATED.get() && own_build().is_some_and(|own| own != file_name(build)) {
+    if UPDATED.get() {
+        return;
+    }
+    let build = file_name(build);
+    let left = window()
+        .session_storage()
+        .ok()
+        .flatten()
+        .and_then(|storage| storage.get_item(RELOADED).ok().flatten());
+    if own_build().is_some_and(|own| own != build) && left.as_deref() != Some(build) {
         UPDATED.set(true);
     }
 }
@@ -121,7 +132,7 @@ fn quiet(edits: bool) -> bool {
         && HOLDS.get() == 0
         && !(edits && EDITED.get())
         && document()
-            .query_selector("dialog[open]")
+            .query_selector("dialog:modal")
             .ok()
             .flatten()
             .is_none()
