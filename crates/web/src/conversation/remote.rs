@@ -510,7 +510,7 @@ pub(super) fn page(machine: String, agent: String, installation: String) -> impl
                 <Show when=move || agent.with(Option::is_some)>
                     <form class="composer" class:is-multiline=move || text.with(|value| value.contains('\n')) on:submit=move |event| { event.prevent_default(); send(); }>
                         <div class="composer__left"><label class="sr-only" for="remote-message">{label}</label>
-                            <textarea id="remote-message" name="text" class="composer__input" rows="1" maxlength="16000" required placeholder=label prop:value=text
+                            <textarea id="remote-message" data-draft="" name="text" class="composer__input" rows="1" maxlength="16000" required placeholder=label prop:value=text
                                 aria-describedby=move || reason.with(Option::is_some).then_some("remote-send-reason")
                                 disabled=move || busy.get() || retry() || reason.with(Option::is_some)
                                 on:input=move |event| {
@@ -519,7 +519,7 @@ pub(super) fn page(machine: String, agent: String, installation: String) -> impl
                                     text.set(value);
                                 }
                                 on:keydown=move |event: web_sys::KeyboardEvent| {
-                                    if event.key() == "Enter" && !event.shift_key() && !event.is_composing() {
+                                    if event.key() == "Enter" && !event.shift_key() && !super::controls::composing(&event) {
                                         event.prevent_default(); send();
                                     }
                                 } />

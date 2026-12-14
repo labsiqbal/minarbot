@@ -372,7 +372,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                             "Enter sends your message. Shift + Enter starts a new line."
                         }
                     }}</span>
-                    <textarea node_ref=input class="composer__input" id="message" rows="1" maxlength=MAX_MESSAGE
+                    <textarea node_ref=input class="composer__input" id="message" data-draft="" rows="1" maxlength=MAX_MESSAGE
                         enterkeyhint="send" aria-describedby="composer-shortcuts"
                         placeholder=move || if chat.config.with_value(|config| config.agent.as_ref().is_some_and(|agent| agent.builtin))
                             && rows.with(Vec::is_empty) { "Describe your work or ask about Minarbot".into() } else { label.clone() }
@@ -422,7 +422,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         on:blur=move |_| native_enter.set_value(false)
                         on:keydown=move |event| {
                             let key = event.key();
-                            let composing = event.is_composing() || event.key_code() == 229;
+                            let composing = composing(&event);
                             native_enter.set_value(key == "Enter" && (event.shift_key() || composing));
                             if composing { return; }
                             if key == "Enter" && !event.shift_key() {
@@ -788,4 +788,10 @@ pub fn turn_controls(chat: Chat, row: RwSignal<Turn>, skip: bool) -> impl IntoVi
             </dialog>
         </div>
     }
+}
+
+/// Whether a key belongs to an input method's composition. Safari sends the
+/// Enter that picks a candidate with `isComposing` unset and key code 229.
+pub(super) fn composing(event: &web_sys::KeyboardEvent) -> bool {
+    event.is_composing() || event.key_code() == 229
 }

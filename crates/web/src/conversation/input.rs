@@ -209,7 +209,7 @@ pub(super) fn question(
                     <form class="k-stack" on:submit=send>
                         {if choices.with_value(Vec::is_empty) {
                             view! { <label class="k-field"><span class="k-field__label">"Answer"</span>
-                                <textarea class="k-textarea" maxlength="4000" required disabled=locked
+                                <textarea class="k-textarea" data-draft="" maxlength="4000" required disabled=locked
                                     prop:value=value on:input=move |event| change(event_target_value(&event))></textarea>
                             </label> }.into_any()
                         } else {
