@@ -11,6 +11,8 @@ type Result<T> = std::result::Result<T, Failure>;
 pub(crate) const COORDINATOR: &str = "coordinator";
 pub(crate) const MAX_WORKERS_PER_SWARM: usize = 20;
 pub(crate) const MAX_SWARM_DEPTH: i64 = 2;
+/// The outcome of a subagent the server stopped on its way down.
+pub(crate) const SERVER_STOPPED: &str = "Server stopped while subagent was running.";
 
 /// Creates the swarm schema if absent and idempotently adds peer-delegation
 /// columns to any pre-existing `swarm_workers` table.
@@ -46,6 +48,20 @@ pub(crate) fn ensure_schema(db: &Connection) -> crate::db::Result<()> {
             db.execute(ddl, [])?;
         }
     }
+    if !existing.contains("reported") {
+        // Finished subagents of earlier runs were already reported; ones
+        // still marked working are stopped by this start and reported.
+        db.execute_batch(
+            "ALTER TABLE swarm_workers ADD COLUMN reported INTEGER NOT NULL DEFAULT 1;
+             UPDATE swarm_workers SET reported=0 WHERE state='working';",
+        )?;
+    }
+    // Every scheduler pass looks for settled subagents still to report and
+    // for working ones whose turn was cancelled.
+    db.execute_batch(
+        "CREATE INDEX IF NOT EXISTS swarm_workers_unreported ON swarm_workers(swarm_id) WHERE reported=0;
+         CREATE INDEX IF NOT EXISTS swarm_workers_working ON swarm_workers(worker_turn) WHERE state='working';",
+    )?;
     let has_turns: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns')",
@@ -193,6 +209,22 @@ pub(crate) fn find_swarm_for_turn(
             string(&row, "id").to_owned(),
             COORDINATOR.to_owned(),
         )));
+    }
+    // Subagents outlive the turn that started them, so a later turn of the
+    // same conversation coordinates its latest swarm.
+    if table(db, "turns")? {
+        if let Some(row) = one(
+            db,
+            "SELECT r.id FROM swarm_runs r JOIN turns t ON t.id=?
+             WHERE r.agent=t.agent AND r.thread IS t.thread AND r.channel IS t.channel
+             ORDER BY r.created_at DESC LIMIT 1",
+            [turn_id],
+        )? {
+            return Ok(Some((
+                string(&row, "id").to_owned(),
+                COORDINATOR.to_owned(),
+            )));
+        }
     }
     Ok(None)
 }

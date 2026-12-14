@@ -18,6 +18,7 @@ mod fx_stream;
 mod fx_support;
 mod fx_tools;
 mod fx_waits;
+mod fx_wakeups;
 mod goals;
 mod harness;
 mod history;

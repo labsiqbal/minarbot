@@ -61,7 +61,6 @@ where
         let run = guarded(run(task_state.clone(), id.clone()));
         let result = tokio::select! { result = run => result, _ = receiver.changed() => Err(error(409, "Turn stopped.")) };
         crate::harness::settle_process(&task_state, &id).await;
-        let cancelled = result.is_err();
         if let Err(failure) = result {
             if let Ok(db) = task_state.database.lock() {
                 if failure.message == "Turn stopped."
@@ -87,7 +86,7 @@ where
                 let _=db.connection.execute("UPDATE provider_calls SET status=?,finished=? WHERE turn=? AND status='pending'",params![status,iso(&db.connection,task_state.config.now()).ok(),id]);
             }
         }
-        crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);
+        crate::swarm::cleanup_parent_turn(&task_state, &id);
         crate::mcp::vulp_report::notify_outcome(&task_state, &id);
         learning::scoring::score_turn_best_effort(&task_state, &id);
     })

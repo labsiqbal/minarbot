@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS swarm_workers(
     last_post_seq INTEGER NOT NULL DEFAULT 0,
     files_json TEXT NOT NULL DEFAULT '[]',
     error TEXT NOT NULL DEFAULT '',
+    reported INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     UNIQUE(swarm_id, name)
