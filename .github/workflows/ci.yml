@@ -166,7 +166,7 @@ jobs:
           } | tee -a "${GITHUB_OUTPUT}"
 
   web-native:
-    name: Web formatting and native tests
+    name: Web formatting, lints and native tests
     needs: changes
     if: needs.changes.outputs.run_leptos == 'true'
     runs-on: ubuntu-24.04
@@ -178,6 +178,10 @@ jobs:
           workspaces: crates/web -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --manifest-path crates/web/Cargo.toml --check
+      # The native build runs the tests; each browser build compiles code the others leave out.
+      - run: cargo clippy --locked --manifest-path crates/web/Cargo.toml --features workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path crates/web/Cargo.toml --target wasm32-unknown-unknown --features workspace -- -D warnings
+      - run: cargo clippy --locked --manifest-path crates/web/Cargo.toml --target wasm32-unknown-unknown --features hub -- -D warnings
       - run: cargo test --locked --manifest-path crates/web/Cargo.toml --features workspace
 
   # Keep the job ID `linux` stable: `cargo xtask release` checks its verdict on main.
@@ -212,6 +216,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: needs.changes.outputs.run_file_size == 'true'
         run: cargo xtask file-size
+      - if: needs.changes.outputs.run_leptos == 'true' || needs.changes.outputs.run_xtask_tests == 'true'
+        run: cargo xtask string-slices
       # The e2e browser smokes serve the built client in the runner's Chrome.
       # A run whose client inputs match an earlier build reuses that build's
       # app/dist. The key hashes every tracked file the build reads:

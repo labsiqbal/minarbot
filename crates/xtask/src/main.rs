@@ -40,6 +40,9 @@ mod served;
 mod smoke;
 
 #[cfg(unix)]
+mod string_slices;
+
+#[cfg(unix)]
 include!("unix.rs");
 
 #[cfg(windows)]
