@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use crate::conversation::results;
+use crate::text::strip_prefix_ignore_ascii_case as strip_ascii_prefix;
 use serde_json::Value;
 
 const FILE_EXTENSIONS: &[&str] = &[
@@ -68,11 +69,6 @@ pub(super) fn clean_task_brief(raw: &str) -> String {
         }
     }
     compact_line(&kept.join(" "), 180)
-}
-
-fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    (text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix))
-        .then(|| &text[prefix.len()..])
 }
 
 pub(super) fn compact_line(text: &str, max_chars: usize) -> String {
@@ -293,6 +289,30 @@ pub(super) fn file_basename(path: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn task_briefs_and_lines_survive_any_text() -> Result<(), Box<dyn std::error::Error>> {
+        for base in [
+            "Delegate: Workspace folder: /w x",
+            "delegate:do it",
+            "Workspace: `a.rs` then",
+            "see src/app.rs:12 now",
+        ] {
+            for text in crate::text::tests::variants(base) {
+                clean_task_brief(&text);
+                normalize_workspace_file(&text);
+                let mut seen = Vec::new();
+                scan_text_file_mentions(&text, &mut |path| seen.push(path.to_owned()));
+                for max in 0..=12 {
+                    let line = compact_line(&text, max);
+                    if line.chars().count() > max.max(1) {
+                        return Err(format!("{text:?} compacted to {max}: {line:?}").into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn cleans_delegate_and_workspace_boilerplate() -> Result<(), Box<dyn std::error::Error>> {

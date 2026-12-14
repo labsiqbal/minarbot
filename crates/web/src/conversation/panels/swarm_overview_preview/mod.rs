@@ -254,8 +254,8 @@ fn clean_milestone_caption(text: &str) -> String {
             .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ':'));
     }
     for tag in ["[done]", "[failed]", "[stopped]", "[waiting]"] {
-        if rest.len() >= tag.len() && rest[..tag.len()].eq_ignore_ascii_case(tag) {
-            rest = rest[tag.len()..]
+        if let Some(after) = crate::text::strip_prefix_ignore_ascii_case(rest, tag) {
+            rest = after
                 .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '-' | '—'));
             break;
         }
@@ -438,6 +438,24 @@ pub(super) fn build_thread_groups(detail: &SwarmDetailResponse) -> Vec<ThreadGro
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn milestone_captions_survive_any_text() -> Result<(), Box<dyn std::error::Error>> {
+        for base in [
+            "@lead [done]: shipped",
+            "[waiting] x",
+            "@a, @b [FAILED] - y",
+            "plain",
+        ] {
+            for text in crate::text::tests::variants(base) {
+                let caption = clean_milestone_caption(&text);
+                if caption.is_empty() && !text.trim().is_empty() {
+                    return Err(format!("{text:?} lost its caption").into());
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn groups_workers_by_tier1_lead_and_extracts_milestones(

@@ -455,7 +455,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                         <div class="k-card">
                             {scores.into_iter().map(|row| {
                                 let title = if row.prompt.trim().is_empty() {
-                                    format!("Run {}", &row.turn[..row.turn.len().min(8)])
+                                    format!("Run {}", crate::text::head(&row.turn, 8))
                                 } else {
                                     row.prompt.clone()
                                 };

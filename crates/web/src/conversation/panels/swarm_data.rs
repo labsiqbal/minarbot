@@ -485,21 +485,18 @@ impl SwarmSnapshot {
     }
 }
 
+/// The prompt after a leading `/swarm` command, or `None` when it does not start with one.
+fn swarm_rest(text: &str) -> Option<&str> {
+    crate::text::strip_prefix_ignore_ascii_case(text.trim_start(), "/swarm")
+        .filter(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+}
+
 pub(super) fn is_swarm_prompt(text: &str) -> bool {
-    let trimmed = text.trim_start();
-    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("/swarm") {
-        return false;
-    }
-    trimmed[6..].chars().next().is_none_or(char::is_whitespace)
+    swarm_rest(text).is_some()
 }
 
 pub(super) fn strip_swarm_prefix(text: &str) -> String {
-    let trimmed = text.trim_start();
-    if is_swarm_prompt(trimmed) {
-        trimmed[6..].trim().to_owned()
-    } else {
-        text.trim().to_owned()
-    }
+    swarm_rest(text).unwrap_or(text).trim().to_owned()
 }
 
 pub(super) fn turn_exchanges(turn: &Turn) -> Vec<Value> {
@@ -658,6 +655,41 @@ pub(super) fn avatar_hue_class(seed: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Whether `text` starts with `/swarm` in any case, followed by its end or whitespace,
+    /// worked out character by character.
+    fn starts_swarm(text: &str) -> bool {
+        let mut chars = text.trim_start().chars();
+        "/swarm".chars().all(|want| {
+            chars
+                .next()
+                .is_some_and(|got| got.eq_ignore_ascii_case(&want))
+        }) && chars.next().is_none_or(char::is_whitespace)
+    }
+
+    #[test]
+    fn swarm_prompts_survive_any_text() -> Result<(), Box<dyn std::error::Error>> {
+        for base in [
+            "/swarm",
+            "/swarm go",
+            "/SWARM\tgo",
+            "ok there",
+            "/swarmy",
+            "  /swarm x",
+        ] {
+            for text in crate::text::tests::variants(base) {
+                let swarm = is_swarm_prompt(&text);
+                if swarm != starts_swarm(&text) {
+                    return Err(format!("{text:?}: swarm prompt {swarm}").into());
+                }
+                let rest = strip_swarm_prefix(&text);
+                if !text.contains(&rest) {
+                    return Err(format!("{text:?} stripped to {rest:?}").into());
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn detects_and_strips_swarm_prompt_prefix() -> Result<(), Box<dyn std::error::Error>> {

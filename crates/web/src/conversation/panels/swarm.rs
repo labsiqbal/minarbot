@@ -40,7 +40,7 @@ pub(super) fn merged_turns(chat: Chat) -> Vec<Turn> {
 fn prefill_swarm(chat: Chat) {
     let current = chat.draft.get_untracked();
     let trimmed = current.trim_start();
-    if !(trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("/swarm")) {
+    if !crate::text::starts_with_ignore_ascii_case(trimmed, "/swarm") {
         let next = if trimmed.is_empty() {
             "/swarm ".to_owned()
         } else {

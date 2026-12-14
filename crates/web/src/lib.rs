@@ -59,6 +59,7 @@ mod skills_extras;
 mod speech;
 mod surface;
 mod system;
+mod text;
 mod time_zone;
 mod vault;
 mod video_hints;
