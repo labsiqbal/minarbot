@@ -146,6 +146,10 @@ pub(crate) fn settle_local(
         ),
         ("turn_waits", include_str!("restore-local-waits.sql")),
         ("browser_devices", "DELETE FROM browser_devices;"),
+        // Engine sessions live in the engines' own folders, which a backup
+        // leaves out: the restored copy starts new ones.
+        ("harness_session_context", "DELETE FROM harness_session_context;"),
+        ("harness_sessions", "DELETE FROM harness_sessions;"),
         ("computer_always_on", "DELETE FROM computer_always_on;"),
         (
             "guide_changes",
