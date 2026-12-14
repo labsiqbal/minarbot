@@ -9,6 +9,11 @@ use minarbot_testkit::{
     TestRoot,
 };
 
+/// The notes of which turns changed, as a local server creates them (#239).
+#[allow(dead_code)]
+#[path = "../../../minarbot-server/src/data/changes/schema.rs"]
+mod turn_changes;
+
 const CANONICAL: &str =
     include_str!("../../../minarbot-testkit/fixtures/canonical-pre-collapse.sql");
 const LOCAL: &str = include_str!("../../../minarbot-testkit/fixtures/local-pre-collapse.sql");
@@ -262,6 +267,21 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         ))?;
     }
     add_memory_schema(&db, mode, true)?;
+    if mode == Mode::Local {
+        // Last, as a start makes them: triggers on the tables above.
+        db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
+        for (_, sql) in turn_changes::turn_change_objects() {
+            let on = turn_changes::trigger_table(&sql);
+            if let Some(table) = on {
+                if db.scalar::<i64>("SELECT count(*) FROM sqlite_schema WHERE name=?", [table])?
+                    == 0
+                {
+                    continue;
+                }
+            }
+            db.execute_batch(&sql)?;
+        }
+    }
     Ok((frozen, fixture_snapshot(&db)?))
 }
 

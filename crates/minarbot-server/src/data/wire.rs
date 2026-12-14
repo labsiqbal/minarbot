@@ -90,7 +90,9 @@ pub(crate) fn response(value: &Value, rules: &[(&Value, Range<usize>)]) -> Respo
 }
 pub(super) fn history(value: &Value) -> Response {
     let mut rules = Vec::new();
-    for turn in value.as_array().into_iter().flatten() {
+    // A whole page is a list; a page read from a cursor holds it in `turns`.
+    let turns = value.as_array().or_else(|| value["turns"].as_array());
+    for turn in turns.into_iter().flatten() {
         for key in ["agentMessages", "receivedAgentReplies"] {
             for message in turn[key].as_array().into_iter().flatten() {
                 rules.push((&message["reply"], 0..1000));

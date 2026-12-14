@@ -31,7 +31,6 @@ prepare	src/data/deletion.rs	607ca33718cc	INSERT INTO turns_deletion_upgrade SEL
 prepare	src/data/deletion.rs	b15bd88b613f	DELETE FROM agent_delete_rows
 prepare	src/data/deletion.rs	dba2cc5729ba	SELECT 1 FROM agent_delete_rows WHERE name=?
 prepare	src/data/deletion.rs	fb4ad1d03afc	INSERT OR IGNORE INTO agent_delete_ids VALUES(?)
-prepare	src/data/history.rs	6c02bc270809	SELECT added_tokens AS token_upper_bound,units FROM memory_recall_metrics WHERE turn=?
 prepare	src/data/provider_instances/legacy.rs	134d5b47cc6c	DROP TABLE engine_logins
 prepare	src/data/provider_instances/legacy.rs	2012594464ac	UPDATE agents SET provider_instance=CASE WHEN provider_account<>'' AND EXISTS(SELECT 1 FRO
 prepare	src/data/provider_instances/legacy.rs	7ea70bb718fe	SELECT id,name,family,base_url,key_ciphertext,default_model FROM provider_accounts WHERE f
@@ -62,13 +61,6 @@ prepare	src/tasks/admission.rs	12917c920179	INSERT INTO tasks(id,logical_turn,pr
 prepare	src/tasks/human.rs	f9390240ca9f	INSERT INTO tasks(id,logical_turn,predecessor_task,project,agent,initiator_account,home_de
 prepare	src/tasks/messages.rs	12917c920179	INSERT INTO tasks(id,logical_turn,project,agent,initiator_account,home_device,assignment_r
 prepare	src/tasks/recovery.rs	074ad200c8f7	SELECT owner_account FROM minarbot_backup_authority
-prepare	src/turns/memory.rs	3b7b8531f54e	SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_ready r ON r.agent
-prepare	src/turns/memory.rs	74abcc3b1ad5	INSERT INTO memory_recall_metrics(turn,bank,added_tokens,units) VALUES(?,?,?,?) ON CONFLIC
-prepare	src/turns/memory.rs	be80f28272be	SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_candidates r ON r.
-prepare	src/turns/memory_worker.rs	13773023f8de	SELECT m.bank,m.id,m.revision,m.question,coalesce(g.generation,0) AS generation, (SELECT t
-prepare	src/turns/memory_worker.rs	3e4c7f64d673	UPDATE memory_mental_models SET answer=?,evidence=?,generation=?,retry_at=? WHERE bank=? A
-prepare	src/turns/memory_worker.rs	630a310e962f	SELECT model FROM memory_learning_candidates WHERE id=?
-prepare	src/turns/memory_worker.rs	b7a974741df0	SELECT 1 FROM memory_learning_ready WHERE id=? AND agent=?
 prepare	src/turns/verification.rs	1e457cdfe5f6	DROP TABLE verification_artifacts_old
 prepare	src/turns/verification.rs	526d4ffdea14	INSERT INTO verification_artifacts SELECT * FROM verification_artifacts_old
 scan	src/computer/hub.rs	c1f0002f6f0b	SELECT t.turn_id,t.frame,t.state,l.thread,a.name,turns.text,turns.reply FROM hub_link_turn

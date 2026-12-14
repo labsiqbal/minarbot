@@ -4,6 +4,7 @@ pub(crate) mod agents;
 pub(crate) mod agents_board;
 pub mod attention;
 pub(crate) mod avatar;
+pub(crate) mod changes;
 pub(crate) mod conversations;
 mod deletion;
 pub(crate) mod delivery;
