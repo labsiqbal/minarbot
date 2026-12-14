@@ -40,14 +40,37 @@ pub(crate) async fn go_back(config: Config) -> Result<()> {
                 return Ok(());
             }
             Err(Asked::Failed(message)) => return Err(message.into()),
-            Err(Asked::Unreachable) if Instant::now() < deadline => {
-                sleep(Duration::from_secs(1)).await;
-            }
             Err(Asked::Unreachable) => {
+                // A launcher holds the lease but does not answer: at start-up it finishes
+                // a rollback or a return before it reads its socket.
+                if let Some(busy) = busy(&config) {
+                    return Err(busy.into());
+                }
+                if Instant::now() < deadline {
+                    sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
                 return Err("Another launcher owns this data directory and does not answer. Stop the Minarbot service and run this command again.".into());
             }
         }
     }
+}
+
+/// What the saved state says a launcher is busy with, if anything.
+fn busy(config: &Config) -> Option<&'static str> {
+    let state = state::load(config).ok()?;
+    if state
+        .last_attempt
+        .as_ref()
+        .is_some_and(|a| !state::finished(&a.status))
+    {
+        return Some("Minarbot is rolling back an update that did not finish. Run this command again if it does not open afterwards.");
+    }
+    state
+        .last_return
+        .as_ref()
+        .is_some_and(|r| r.status == "returning")
+        .then_some("Minarbot is already going back to the previous version. Check Settings > Updates when it opens.")
 }
 
 /// Goes back in this process, which holds the data lease, then stops the server.

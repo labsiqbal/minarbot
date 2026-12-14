@@ -386,3 +386,36 @@ async fn an_automatic_return_that_fails_is_not_tried_again() -> Result<()> {
     assert_eq!(marks(&f.data.join(DATABASE_NAME), "1.0.1")?, 2);
     Ok(())
 }
+
+/// `--return` while the service's launcher is still going back at start-up says so,
+/// instead of calling that launcher unresponsive.
+#[tokio::test]
+async fn command_line_reports_a_launcher_busy_going_back() -> Result<()> {
+    // 1.0.0 takes 8 s to listen, so the resumed return below keeps the launcher busy.
+    let (f, first, running) = install(60_000, "healthy+wait8000").await?;
+    let next = update(&f, "1.0.1", "healthy").await?;
+    assert!(terminate(running, Signal::SIGTERM).await?.success());
+    let mut saved = state(&f)?;
+    saved["lastReturn"] = json!({"id": Uuid::new_v4().to_string(),
+        "commit": saved["lastCommit"]["id"], "from": next.id, "to": first.id,
+        "version": "1.0.0", "status": "returning", "automatic": false,
+        "started": "2026-12-14T00:00:00.000Z"});
+    files::durable(
+        &f.data.join("update-state.json"),
+        &serde_json::to_vec(&saved)?,
+    )?;
+    let restarted = f.start(BIN)?;
+    until(async || Ok(f.data.join("launcher-socket").exists().then_some(()))).await?;
+    let started = std::time::Instant::now();
+    let output = cli(&f, Path::new(BIN), &["--return"])?;
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "[minarbot-launcher] Minarbot is already going back to the previous version. Check Settings > Updates when it opens.\n"
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    returned(&f, "done").await?;
+    f.ready(&first.version).await?;
+    assert!(terminate(restarted, Signal::SIGTERM).await?.success());
+    Ok(())
+}
