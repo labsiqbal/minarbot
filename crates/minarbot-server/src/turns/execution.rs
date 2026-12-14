@@ -68,7 +68,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         }
     };
     let connector_tools = if let Some(turn) = connector_turn {
-        crate::connectors::composio::tools(state, &turn).await?
+        crate::connectors::composio_tools::tools(state, &turn).await?
     } else {
         vec![]
     };
@@ -83,7 +83,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         turn["profile_setup"] = json!(super::profile::setup(db, &turn)? as i64);
         let profile = data::agents::read(db, string(&turn, "agent"))?;
         let mut tools = tools::offered(state, db, &turn)?;
-        tools.extend(crate::connectors::composio::specs(&connector_tools));
+        tools.extend(crate::connectors::composio_tools::specs(&connector_tools));
         let early_replies = super::messaging::capture(db, id)?;
         room::admit(db, id)?;
         let fallback_active = data::agents::fallback::active_turn(db, id)?;

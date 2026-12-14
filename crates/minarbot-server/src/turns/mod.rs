@@ -24,6 +24,7 @@ pub(crate) mod library_docs;
 pub(crate) mod memory;
 pub(crate) mod memory_worker;
 pub(crate) mod messaging;
+pub(crate) mod notice;
 pub mod options;
 #[cfg(test)]
 mod panic_tests;

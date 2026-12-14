@@ -88,8 +88,8 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
             };
             specs.push(json!({"name":name,"description":f["description"],"inputSchema":f["parameters"],"scope":scope,"native":true}));
         }
-        let composio_tools = crate::connectors::composio::tools(state, &turn).await?;
-        for spec in crate::connectors::composio::specs(&composio_tools) {
+        let composio_tools = crate::connectors::composio_tools::tools(state, &turn).await?;
+        for spec in crate::connectors::composio_tools::specs(&composio_tools) {
             let function = &spec["function"];
             specs.push(json!({"name":function["name"],"description":function["description"],"inputSchema":function["parameters"],"scope":"orchestration","native":true}));
         }

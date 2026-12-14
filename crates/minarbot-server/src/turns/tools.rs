@@ -222,7 +222,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         return Err(error(400, "Tool arguments must be a JSON object."));
     }
     if name.starts_with("composio__") {
-        let tools = crate::connectors::composio::tools(state, turn).await?;
+        let tools = crate::connectors::composio_tools::tools(state, turn).await?;
         return crate::connectors::composio::call(state, turn, call, &tools).await;
     }
     if crate::swarm::tools::is_tool(name) {
