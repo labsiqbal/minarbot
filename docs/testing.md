@@ -159,7 +159,9 @@ with `ServerConfig::executable`, script the turn with a prompt keyword
 in headless Chrome against the built Leptos client: fresh data, adding a
 provider, creating an agent and chatting, and opening every main route.
 Assert on visible text, roles and accessible names, never on pixels or
-timings. Add a smoke only for a journey that lower layers cannot prove.
+timings; the one exception is a loose bound on typing time with a long
+conversation on screen, where slowness is the defect. Add a smoke only for
+a journey that lower layers cannot prove.
 
 The smokes run with the e2e suite and need the client built first:
 

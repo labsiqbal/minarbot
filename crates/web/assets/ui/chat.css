@@ -1,7 +1,6 @@
 /* ---------- chat column (screens 01/02) ---------- */
 .chat {
   position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-width: 220px; height: 100%;
-  container-type: inline-size; container-name: chat-pane;
   background: var(--color-bg-chrome); overflow: hidden;
 }
 .chat--empty { align-items: center; justify-content: center; }
@@ -32,7 +31,7 @@
 .chat__header-right { display: flex; align-items: center; gap: 8px; }
 
 /* ---------- transcript ---------- */
-.transcript-wrap { container-type: inline-size; position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
+.transcript-wrap { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
 .transcript { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 60px 16px 16px; scroll-padding-top: 60px; overflow-anchor: none; scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--color-border-secondary) transparent; }
 .transcript .transcript__col,
 .chat .transcript .transcript__col { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: 100%; max-width: min(100%, var(--chat-content-max, 760px)); margin-inline: auto; min-height: 100%; min-width: 0; justify-content: flex-end; }
@@ -174,25 +173,24 @@
 .chat .composer-area:not(:has(.composer__slash-menu:not([hidden]))) { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
 @media (min-width: 768px) {
   :root:not([data-content-width='full']) .chat .transcript {
-    padding-inline: clamp(20px, 4cqi, 48px);
+    padding-inline: clamp(20px, 4%, 48px);
   }
   :root:not([data-content-width='full']) .chat .composer-area {
-    padding: 0 clamp(16px, 4cqi, 48px) 14px;
+    padding: 0 clamp(16px, 4%, 48px) 14px;
   }
 }
-@container chat-pane (max-width: 760px) {
-  .chat .composer-area { padding: 0 10px 10px; }
-  .chat .transcript { padding-inline: 12px; scrollbar-gutter: auto; }
-}
-@container chat-pane (max-width: 520px) {
-  .chat .composer-area { padding: 0 8px 8px; }
-  .chat .composer { border-radius: 16px; }
-  .chat .composer__left { padding: 10px 12px 6px; }
-  .chat .composer__toolbar { padding: 2px 6px 6px; gap: 4px; flex-wrap: nowrap; }
-  .chat .composer__right { gap: 4px; flex-wrap: nowrap; }
-  .chat .composer__toolbar > :not(.composer__plus-anchor):not(.composer__right) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat .composer > .composer-attachments { padding: 8px 10px; gap: 6px; }
-}
+/* The pane's width classes come from a ResizeObserver (conversation/pane_width.rs): a size
+   container around the transcript restyled every message on each key typed. `:where` keeps
+   the specificity the former container queries had. */
+.chat:where(.is-narrow) .composer-area { padding: 0 10px 10px; }
+.chat:where(.is-narrow) .transcript { padding-inline: 12px; scrollbar-gutter: auto; }
+.chat:where(.is-compact) .composer-area { padding: 0 8px 8px; }
+.chat:where(.is-compact) .composer { border-radius: 16px; }
+.chat:where(.is-compact) .composer__left { padding: 10px 12px 6px; }
+.chat:where(.is-compact) .composer__toolbar { padding: 2px 6px 6px; gap: 4px; flex-wrap: nowrap; }
+.chat:where(.is-compact) .composer__right { gap: 4px; flex-wrap: nowrap; }
+.chat:where(.is-compact) .composer__toolbar > :not(.composer__plus-anchor):not(.composer__right) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat:where(.is-compact) .composer > .composer-attachments { padding: 8px 10px; gap: 6px; }
 .composer__inner { min-width: 0; }
 .composer-area .composer,
 .chat .composer-area .composer {
@@ -467,8 +465,8 @@
 @keyframes recording-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .voice-input__dot { animation: none; } }
 
-@container (max-width: 760px) { .timeline-minimap:not(.timeline-minimap--compact) { display: none; } }
-@container (max-width: 520px) { .timeline-minimap { display: none; } }
+:where(.chat.is-narrow) .timeline-minimap:not(.timeline-minimap--compact) { display: none; }
+:where(.chat.is-compact) .timeline-minimap { display: none; }
 .timeline-minimap--compact { inset: auto 12px 14px auto; width: auto; pointer-events: auto; display: flex; flex-direction: column; gap: 4px; padding: 3px; border-radius: 999px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); box-shadow: var(--shadow-pill); }
 .timeline-minimap--compact > .k-icon-btn { position: static; opacity: 1; width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-radius: 50%; }
 .timeline-minimap--compact > .k-icon-btn:disabled { opacity: 0.35; }

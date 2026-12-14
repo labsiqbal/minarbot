@@ -111,3 +111,39 @@ pub(crate) fn phone_tabs() -> impl IntoView {
         </nav>
     }
 }
+
+/// Fields that bring up the on-screen keyboard.
+#[cfg(feature = "workspace")]
+const EDITABLE: &str = "input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit], [type=file]), textarea, [contenteditable=\"true\"]";
+
+/// Marks the document while a field in the workspace or Settings has focus,
+/// so the phone layout gives the keyboard's space to the page instead of the
+/// tabs. Focus changes set the mark once; a `:has(:focus)` rule would restyle
+/// the page on every key typed.
+#[cfg(feature = "workspace")]
+pub(crate) fn track_editing() {
+    fn mark(editing: bool) {
+        if let Some(root) = document().document_element() {
+            let _ = root.class_list().toggle_with_force("is-editing", editing);
+        }
+    }
+    let focus_in = window_event_listener(leptos::ev::focusin, |event| {
+        let field = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+        mark(field.is_some_and(|field| {
+            field.matches(EDITABLE).unwrap_or(false)
+                && field
+                    .closest(".leptos-workspace, #appearance-dialog")
+                    .is_ok_and(|area| area.is_some())
+        }));
+    });
+    // Focus that moves on is marked by the next `focusin`.
+    let focus_out = window_event_listener(leptos::ev::focusout, |event| {
+        if event.related_target().is_none() {
+            mark(false);
+        }
+    });
+    // The app document keeps its shell until it unloads.
+    std::mem::forget((focus_in, focus_out));
+}

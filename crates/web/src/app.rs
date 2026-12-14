@@ -85,6 +85,7 @@ pub fn mount_app() -> Result<(), JsValue> {
         return Ok(());
     }
     let router = Router::install(root.get_attribute("data-initial").as_deref() == Some("setup"));
+    shell::track_editing();
     let icons = config.workspace_icons;
     let error_icon = StoredValue::new(config.error_icon);
     mount_to(root, move || {
