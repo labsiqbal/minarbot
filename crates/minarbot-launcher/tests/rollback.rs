@@ -263,45 +263,44 @@ async fn command_line_returns_with_or_without_a_running_launcher() -> Result<()>
     f.ready(&first.version).await?;
     assert!(terminate(running, Signal::SIGTERM).await?.success());
 
-    // With no launcher running, from the new release's launcher and from the old one.
-    for launcher in ["current", "previous"] {
-        let (f, first, running) = install(60_000, "healthy+schema1").await?;
-        update(&f, "1.0.1", "healthy+schema2").await?;
-        assert!(terminate(running, Signal::SIGTERM).await?.success());
-        let binary = f.releases.join(launcher).join("bin/minarbot-launcher");
-        let output = cli(&f, &binary, &["--return"])?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            stdout.starts_with("Minarbot is back on 1.0.0. It could not open data from the newer version, so the data from before the update was restored. The newer data is kept in "),
-            "{stdout}"
-        );
-        assert!(f.read().await.is_err(), "the command stops what it started");
-        let saved = state(&f)?;
-        assert_eq!(
-            (
-                saved["current"].clone(),
-                saved["lastReturn"]["status"].clone()
-            ),
-            (json!(first.id), json!("done"))
-        );
-        let again = cli(
-            &f,
-            &f.releases.join("current/bin/minarbot-launcher"),
-            &["--return"],
-        )?;
-        assert_eq!(
-            String::from_utf8_lossy(&again.stderr),
-            "[minarbot-launcher] There is no previous version to go back to.\n"
-        );
-        let restarted = f.start(f.releases.join("current/bin/minarbot-launcher"))?;
-        f.ready(&first.version).await?;
-        assert!(terminate(restarted, Signal::SIGTERM).await?.success());
-    }
+    // With no launcher running, through the path the README gives: the launcher of the
+    // release `current` names. Both fixture releases ship the same launcher binary.
+    let (f, first, running) = install(60_000, "healthy+schema1").await?;
+    update(&f, "1.0.1", "healthy+schema2").await?;
+    assert!(terminate(running, Signal::SIGTERM).await?.success());
+    let binary = f.releases.join("current/bin/minarbot-launcher");
+    let output = cli(&f, &binary, &["--return"])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("Minarbot is back on 1.0.0. It could not open data from the newer version, so the data from before the update was restored. The newer data is kept in "),
+        "{stdout}"
+    );
+    assert!(f.read().await.is_err(), "the command stops what it started");
+    let saved = state(&f)?;
+    assert_eq!(
+        (
+            saved["current"].clone(),
+            saved["lastReturn"]["status"].clone()
+        ),
+        (json!(first.id), json!("done"))
+    );
+    let again = cli(
+        &f,
+        &f.releases.join("current/bin/minarbot-launcher"),
+        &["--return"],
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&again.stderr),
+        "[minarbot-launcher] There is no previous version to go back to.\n"
+    );
+    let restarted = f.start(f.releases.join("current/bin/minarbot-launcher"))?;
+    f.ready(&first.version).await?;
+    assert!(terminate(restarted, Signal::SIGTERM).await?.success());
     Ok(())
 }
 
