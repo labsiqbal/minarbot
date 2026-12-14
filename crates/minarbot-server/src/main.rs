@@ -527,7 +527,7 @@ async fn async_main() -> db::Result<()> {
     let harness_homes = harness::config::prepare_homes(&config.database)?;
     let events = events::Hub::new();
     {
-        let guard = database.lock()?;
+        let mut guard = database.lock()?;
         if config.auth.is_none() {
             initialize_local(&guard)?;
         } else {
@@ -544,7 +544,7 @@ async fn async_main() -> db::Result<()> {
         connectors::remove_retired_keys(&config.database);
         data::agent_folders::warn_unknown_bindings(&config, &guard.connection)
             .map_err(|e| e.message)?;
-        events.watch(&guard.connection);
+        events.watch(&mut guard.connection)?;
     }
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     let origin = format!(

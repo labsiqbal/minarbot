@@ -30,11 +30,12 @@ fn repository() -> PathBuf {
 }
 
 /// The path patterns of the scope filter's `case` arms, without its
-/// catch-all.
+/// catch-all. The filter is the last `case` on the path: the ones before it
+/// only add a check.
 fn scoped_patterns() -> Result<Vec<String>> {
     let workflow = fs::read_to_string(repository().join(".github/workflows/ci.yml"))?;
     let (_, cases) = workflow
-        .split_once("case \"${path}\" in\n")
+        .rsplit_once("case \"${path}\" in\n")
         .ok_or("Missing the scope filter's case statement")?;
     let (cases, _) = cases
         .split_once("\n                esac")
