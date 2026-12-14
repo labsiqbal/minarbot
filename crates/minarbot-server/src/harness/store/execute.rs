@@ -70,6 +70,8 @@ pub(super) struct Stream {
     pub(super) steering: steer::Steering,
     /// The tool calls an ACP engine made, each one more model call.
     pub(super) tool_calls: i64,
+    /// The engine summarized the session during this call.
+    pub(super) compacted: bool,
 }
 
 /// Whether the reply to the current prompt is complete.
@@ -217,6 +219,7 @@ pub(super) async fn execute(
         claude_tools: HashMap::new(),
         steering: steer::Steering::default(),
         tool_calls: 0,
+        compacted: false,
     };
     let sent = if send_instructions {
         instructions.as_str()
@@ -236,6 +239,12 @@ pub(super) async fn execute(
             ctx.messages,
             instructions_key.as_slice(),
         )?;
+    }
+    // An engine that summarized its session may have dropped the lasting
+    // context from it, so the next message sends that context again.
+    if stream.compacted {
+        let db = ctx.state.database.lock().map_err(|_| Failure::storage())?;
+        super::sessions::forget_lasting(&db.connection, &stream.session)?;
     }
     finish(&ctx, stream.snapshot, usage, estimated_input)
 }

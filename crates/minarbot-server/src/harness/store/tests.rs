@@ -395,6 +395,7 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         claude_tools: HashMap::new(),
         steering: super::steer::Steering::default(),
         tool_calls: 0,
+        compacted: false,
     };
 
     // Message 1: thinking at index 0, text at index 1, tool_use at index 2 (per-block assistant events).
@@ -563,5 +564,58 @@ async fn swarm_worker_approval_fails_closed_without_blocking() -> crate::db::Res
         |r| r.get(0),
     )?;
     assert_eq!(pending, 0);
+    Ok(())
+}
+
+/// The shapes Codex 0.177 and Claude Code 2.1 send when they summarize a
+/// session of their own accord.
+#[test]
+fn a_session_its_engine_summarized_gets_the_lasting_context_again() -> crate::db::Result<()> {
+    assert!(super::codex::compacted(
+        "item/completed",
+        &json!({"threadId":"sess","turnId":"t","item":{"type":"contextCompaction","id":"i"}})
+    ));
+    assert!(super::codex::compacted(
+        "thread/compacted",
+        &json!({"threadId":"sess","turnId":"t"})
+    ));
+    assert!(!super::codex::compacted(
+        "item/started",
+        &json!({"threadId":"sess","item":{"type":"contextCompaction","id":"i"}})
+    ));
+    assert!(!super::codex::compacted(
+        "item/completed",
+        &json!({"threadId":"sess","item":{"type":"agentMessage","id":"i","text":"Done"}})
+    ));
+    assert!(super::claude::compacted(
+        &json!({"type":"system","subtype":"compact_boundary",
+        "compact_metadata":{"trigger":"auto","pre_tokens":167000}})
+    ));
+    assert!(!super::claude::compacted(
+        &json!({"type":"system","subtype":"init"})
+    ));
+
+    let scratch = process::ProbeHome::new()?;
+    let database = crate::db::open(&scratch.0.join("state.sqlite"), false, 0)?;
+    let db = &database.connection;
+    crate::turns::initialize_canonical(db).map_err(|e| e.message)?;
+    crate::harness::initialize(db).map_err(|e| e.message)?;
+    db.execute_batch(
+        "INSERT INTO agents(id,name,model,instructions) VALUES('agent','Test','','');
+         INSERT INTO harness_sessions VALUES('agent','direct','codex','/workspace','sess'),
+             ('agent','thread','codex','/workspace','other');
+         INSERT INTO harness_session_context VALUES('sess','context:0123'),('sess','turn:a'),
+             ('sess','summary:20'),('other','context:0123');",
+    )?;
+    super::sessions::forget_lasting(db, "sess").map_err(|e| e.message)?;
+    let mut statement =
+        db.prepare("SELECT session||' '||key FROM harness_session_context ORDER BY 1")?;
+    let held = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(
+        held,
+        ["other context:0123", "sess summary:20", "sess turn:a"]
+    );
     Ok(())
 }

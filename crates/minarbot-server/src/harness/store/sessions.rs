@@ -164,3 +164,14 @@ pub(super) fn remember_context(
     }
     Ok(())
 }
+
+/// Forgets that `session` holds the lasting context (the system messages
+/// keyed by their content, see [`key`]). The turns it took part in stay:
+/// the engine's own summary covers them.
+pub(super) fn forget_lasting(db: &rusqlite::Connection, session: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM harness_session_context WHERE session=? AND key LIKE 'context:%'",
+        [session],
+    )?;
+    Ok(())
+}

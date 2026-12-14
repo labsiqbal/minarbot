@@ -180,6 +180,9 @@ pub(super) async fn event(
     {
         return Ok(Flow::Next);
     }
+    if compacted(method, p) {
+        stream.compacted = true;
+    }
     if method == "item/agentMessage/delta" {
         stream
             .snapshot
@@ -396,4 +399,12 @@ mod tests {
         let plain = json!({"content": [{"type": "text", "text": "plain words"}]});
         assert_eq!(mcp_result(&plain), plain);
     }
+}
+
+/// Whether a notification says Codex summarized the thread: the finished
+/// `contextCompaction` item, or the `thread/compacted` notice older versions
+/// send.
+pub(super) fn compacted(method: &str, params: &Value) -> bool {
+    method == "thread/compacted"
+        || method == "item/completed" && params["item"]["type"] == "contextCompaction"
 }
