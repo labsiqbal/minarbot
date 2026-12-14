@@ -7,6 +7,7 @@ mod background;
 mod backup;
 mod cli_modes;
 mod client_build;
+mod compress;
 mod computer;
 mod config;
 mod connectors;
@@ -688,6 +689,7 @@ fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
         ))
     };
     routes
+        .layer(middleware::from_fn(compress::json))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::pairing::gate,
