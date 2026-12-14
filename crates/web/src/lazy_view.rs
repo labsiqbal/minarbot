@@ -36,13 +36,24 @@ fn suspense(label: &'static str, render: SendWrapper<Render>) -> AnyView {
                     // Reads while the view builds must not rebuild it later.
                     match ScopedFuture::new_untracked(view).await {
                         Some(view) => view,
-                        None => view! {
-                            <div class="conversation-startup">
-                                <p class="message-error" role="alert">{format!("Could not load {label}.")}</p>
-                                <button type="button" class="k-btn k-btn--sm"
-                                    on:click=move |_| attempt.update(|value| *value += 1)>"Retry"</button>
-                            </div>
-                        }.into_any(),
+                        None => {
+                            // After an update its code is gone with the build
+                            // this document came from: load the new build.
+                            let updated = crate::session::updated();
+                            if updated {
+                                crate::session::reload_for_update();
+                            }
+                            view! {
+                                <div class="conversation-startup">
+                                    <p class="message-error" role="alert">{if updated { "Minarbot was updated.".to_owned() } else { format!("Could not load {label}.") }}</p>
+                                    <button type="button" class="k-btn k-btn--sm" on:click=move |_| if updated {
+                                        crate::session::reload();
+                                    } else {
+                                        attempt.update(|value| *value += 1);
+                                    }>{if updated { "Reload" } else { "Retry" }}</button>
+                                </div>
+                            }.into_any()
+                        }
                     }
                 }))
             }}
