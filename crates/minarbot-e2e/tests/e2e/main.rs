@@ -57,6 +57,7 @@ mod pr_machine_signin;
 mod pr_machines;
 mod pr_peer_transfer;
 mod pr_remote_agents;
+mod pr_rollback;
 mod pr_room_chat;
 mod pr_support;
 mod pr_tp;

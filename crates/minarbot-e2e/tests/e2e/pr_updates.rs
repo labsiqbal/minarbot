@@ -356,6 +356,10 @@ async fn rust_trial_gates_owner_work_until_matching_private_socket_commit() -> R
     })
     .await?;
     ensure!(status("/api/updates").await? == 200, "updates during trial");
+    ensure!(
+        status("/api/launcher/health").await? == 200,
+        "launcher health during trial"
+    );
     ensure!(status("/api/agents").await? == 503, "agents during trial");
     ensure!(
         status("/api/machines").await? == 503,
