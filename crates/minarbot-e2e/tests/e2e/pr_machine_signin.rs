@@ -38,6 +38,26 @@ async fn machines_pair_with_a_machine_that_requires_browser_sign_in() -> Result<
         );
     }
 
+    // A browser B does not admit is shown the pairing page, and keeps none of
+    // the owner's saved data.
+    let page = b
+        .client()?
+        .get(format!("{}/", b.origin()))
+        .header("Origin", b.origin())
+        .send()
+        .await?;
+    ensure!(
+        page.status().as_u16() == 401
+            && page
+                .headers()
+                .get("clear-site-data")
+                .and_then(|v| v.to_str().ok())
+                == Some("\"storage\""),
+        "pairing page: {} {:?}",
+        page.status(),
+        page.headers()
+    );
+
     // Another machine reaches B's machine routes, which check it themselves.
     peer_call(&b, "/api/environment", None, None, 200).await?;
     let (status, script) = send(&b, "/api/install/script", None, None, false).await?;

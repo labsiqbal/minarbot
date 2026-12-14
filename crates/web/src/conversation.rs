@@ -13,6 +13,7 @@ mod header;
 mod history;
 mod inbox;
 mod input;
+mod leftovers;
 mod live_voice;
 mod message_actions;
 mod minimap;
@@ -511,6 +512,7 @@ fn save(key: &str, value: &str) -> bool {
         if let Some(store) = session() {
             let _ = store.remove_item(key);
         }
+        leftovers::noted(key);
     }
     saved
 }

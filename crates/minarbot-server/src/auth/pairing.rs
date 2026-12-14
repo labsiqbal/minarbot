@@ -576,13 +576,20 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
             && path != "/api"
             && !path.starts_with("/api/")
         {
-            return Ok(page(
+            let mut response = page(
                 state,
                 StatusCode::UNAUTHORIZED,
                 "",
                 secure(&state.config, origin.unwrap_or_default()),
             )
-            .await);
+            .await;
+            // A browser that is not, or no longer, paired keeps none of the
+            // owner's drafts and other saved data.
+            response.headers_mut().insert(
+                header::HeaderName::from_static("clear-site-data"),
+                HeaderValue::from_static("\"storage\""),
+            );
+            return Ok(response);
         }
         return Err(denied());
     }

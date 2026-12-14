@@ -76,6 +76,7 @@ fn storage_key(config: &ConversationConfig, name: &str) -> String {
 impl Chat {
     pub(super) fn new(config: ConversationConfig) -> Self {
         let key = |name| storage_key(&config, name);
+        super::leftovers::forget_old();
         let raw = saved(&key("pending"));
         let pending = raw.and_then(|raw| {
             Some(Pending {
@@ -294,7 +295,14 @@ impl Chat {
 
     pub(super) fn draft(self, text: String) {
         check_draft(self.key("draft-check"));
-        if !save(&self.key("draft"), &text) {
+        // An empty draft leaves nothing behind in storage.
+        let key = self.key("draft");
+        let kept = if text.is_empty() {
+            remove(&key)
+        } else {
+            save(&key, &text)
+        };
+        if !kept {
             self.error
                 .set("Draft was not saved. Copy your message before leaving.".into());
         }
@@ -306,7 +314,13 @@ impl Chat {
             self.error.set("Attach up to four files.".into());
             return;
         }
-        if serde_json::to_string(&files).is_ok_and(|raw| save(&self.key("attachments"), &raw)) {
+        let key = self.key("attachments");
+        let kept = if files.is_empty() {
+            remove(&key)
+        } else {
+            serde_json::to_string(&files).is_ok_and(|raw| save(&key, &raw))
+        };
+        if kept {
             self.files.set(files);
         } else {
             self.error

@@ -143,6 +143,7 @@ pub(super) async fn upload(path: &str, name: &str, file: &Blob) -> Result<String
         }
     };
     storage.set_item(&key, &record).map_err(|_| None)?;
+    super::leftovers::noted(&key);
     match send(path, &id, name, file).await {
         Ok(()) => {
             let _ = storage.remove_item(&key);
