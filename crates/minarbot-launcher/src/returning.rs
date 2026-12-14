@@ -59,7 +59,18 @@ impl Launcher {
     /// Records a return before any step of it runs, so a restart finishes it.
     pub(crate) fn prepare_return(&self, id: &str, reason: Option<String>) -> Result<()> {
         if self.busy.get() || self.stopping.get() {
-            return Err("An update is running. Go back after it finishes.".into());
+            let returning = self
+                .state
+                .borrow()
+                .last_return
+                .as_ref()
+                .is_some_and(|r| r.status == "returning");
+            return Err(if returning {
+                "Minarbot is already going back."
+            } else {
+                "An update is running. Go back after it finishes."
+            }
+            .into());
         }
         let commit = self
             .state
@@ -302,10 +313,14 @@ impl Launcher {
                         .backup("reinstate", &aside, "Putting the newer data back")
                         .await
                     {
-                        return Ok(Err(format!(
+                        // No release starts on the snapshot, where it would carry on
+                        // from the data before the update: the launcher stops, and the
+                        // next start takes this step again.
+                        return Err(format!(
                             "{failure}. {error}; the newer data stays in {}",
                             aside.display()
-                        )));
+                        )
+                        .into());
                     }
                     self.reach(Step::Reinstated, |_| {})?;
                 }
