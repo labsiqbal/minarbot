@@ -252,6 +252,12 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         db.execute_batch(include_str!(
             "../../../minarbot-server/src/data/turn-indexes.sql"
         ))?;
+        // A start replaces an earlier attention view with the one that
+        // starts from the open requests (#227).
+        db.execute_batch("DROP VIEW conversation_attention")?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/attention-view.sql"
+        ))?;
     }
     add_memory_schema(&db, mode, true)?;
     Ok((frozen, fixture_snapshot(&db)?))

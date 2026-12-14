@@ -494,7 +494,7 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     mcp::guide::initialize(db).map_err(|e| e.message)?;
     computer::initialize(db)?;
     updates::initialize(db)?;
-    db.execute_batch(include_str!("data/attention.sql"))?;
+    data::attention::initialize(db)?;
     push::initialize(db).map_err(|e| e.message)?;
     Ok(())
 }

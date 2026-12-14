@@ -33,7 +33,7 @@ impl Fixture {
         checked(crate::connectors::initialize(db))?;
         checked(crate::automation::initialize(db))?;
         crate::computer::initialize(db)?;
-        db.execute_batch(include_str!("../data/attention.sql"))?;
+        crate::data::attention::initialize(db)?;
         db.execute_batch("INSERT INTO agents(id,name,model,instructions) VALUES('agent','Agent','model','');
              INSERT INTO turns(id,agent,text,status,created) VALUES('root','agent','Goal target','queued','2026-11-22');")?;
         let computer = Arc::new(crate::computer::Manager::new(&config)?);
