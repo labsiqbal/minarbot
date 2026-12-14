@@ -76,7 +76,7 @@ fn round_trip(state: &AppState) -> Result<(), String> {
     let id = format!("{PREFIX}{}", uuid::Uuid::new_v4());
     let check = || -> rusqlite::Result<bool> {
         db.execute(
-            "INSERT INTO update_commands VALUES(?,'{}','{\"health\":true}')",
+            "INSERT INTO update_commands(id,request,result) VALUES(?,'{}','{\"health\":true}')",
             [&id],
         )?;
         let read: String = db.query_row(
