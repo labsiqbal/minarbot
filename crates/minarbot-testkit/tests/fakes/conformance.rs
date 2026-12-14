@@ -114,14 +114,15 @@ fn shapes(written: &[Value], sent: &[Value]) -> Shapes {
     shapes
 }
 
-/// The messages of every recording of `engine`: what it wrote and what it
-/// was sent.
-fn recorded(engine: &str) -> Result<(Vec<Value>, Vec<Value>)> {
+/// The shapes of the messages `engine` wrote in its recordings. Each
+/// recording is read on its own: request ids start over in every one.
+fn recorded(engine: &str) -> Result<Shapes> {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("recordings")
         .join(engine);
-    let (mut written, mut sent) = (Vec::new(), Vec::new());
+    let mut real = Shapes::new();
     for entry in std::fs::read_dir(&folder)? {
+        let (mut written, mut sent) = (Vec::new(), Vec::new());
         for line in std::fs::read_to_string(entry?.path())?.lines() {
             let line: Value = serde_json::from_str(line)?;
             match line["dir"].as_str() {
@@ -130,9 +131,12 @@ fn recorded(engine: &str) -> Result<(Vec<Value>, Vec<Value>)> {
                 _ => {}
             }
         }
+        for (kind, messages) in shapes(&written, &sent) {
+            real.entry(kind).or_default().extend(messages);
+        }
     }
-    ensure!(!written.is_empty(), "no recordings in {}", folder.display());
-    Ok((written, sent))
+    ensure!(!real.is_empty(), "no recordings in {}", folder.display());
+    Ok(real)
 }
 
 /// Kinds and fields the engines write that the recordings do not hold.
@@ -204,8 +208,7 @@ fn unrecorded(engine: &str, kind: &str, path: Option<&str>) -> bool {
 
 /// How the fake's messages differ from the real engine's, one line each.
 fn differences(engine: &str, fake: &Shapes) -> Result<Vec<String>> {
-    let (written, sent) = recorded(engine)?;
-    let real = shapes(&written, &sent);
+    let real = recorded(engine)?;
     let mut found = Vec::new();
     for (kind, messages) in fake {
         let Some(samples) = real.get(kind) else {
