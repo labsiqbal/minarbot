@@ -113,6 +113,28 @@ fn an_item_that_fails_is_undone_and_its_failure_recorded() -> TestResult {
 }
 
 #[test]
+fn an_item_that_fails_to_save_is_undone_for_the_next_pass() -> TestResult {
+    let fixture = Fixture::open()?;
+    let guard = fixture.state.database.lock()?;
+    let db = &guard.connection;
+    db.execute_batch("CREATE TABLE notes(text TEXT NOT NULL)")?;
+    let outcome = checked(isolate::item(
+        db,
+        || -> Result<()> {
+            db.execute("INSERT INTO notes VALUES('half done')", [])?;
+            Err(Failure::storage())
+        },
+        |reason| {
+            db.execute("INSERT INTO notes VALUES(?)", [reason])?;
+            Ok(())
+        },
+    ))?;
+    assert_eq!(outcome, None);
+    assert_eq!(count(db, "SELECT count(*) FROM notes")?, 0);
+    Ok(())
+}
+
+#[test]
 fn an_item_whose_failure_cannot_be_recorded_is_undone_and_skipped() -> TestResult {
     crate::supervisor::install_hook();
     let fixture = Fixture::open()?;
