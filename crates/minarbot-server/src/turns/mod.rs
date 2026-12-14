@@ -37,6 +37,7 @@ pub(crate) mod room;
 mod routing;
 mod running;
 mod shell;
+mod shown_images;
 pub(crate) mod step_summary;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -80,6 +81,7 @@ pub struct Runtime {
     pub(crate) swarm: crate::swarm::Runtime,
     pub dev_servers: dev_server::DevServers,
     pub(crate) panel_browsers: crate::computer::panel_browser::Browsers,
+    pub(crate) shown_images: shown_images::ShownImages,
     wake: Arc<Notify>,
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
@@ -95,6 +97,7 @@ impl Runtime {
             swarm: crate::swarm::Runtime::new(),
             dev_servers: Default::default(),
             panel_browsers: Default::default(),
+            shown_images: Default::default(),
             wake: Default::default(),
             requested_pass: Default::default(),
             scheduled: Default::default(),

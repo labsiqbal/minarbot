@@ -132,32 +132,22 @@ pub(super) async fn start(
     Ok(string(&reply["result"]["thread"], "id").into())
 }
 
-/// Starts a Codex turn with the prompt and its attached images.
+/// Starts a Codex turn with the prompt and its images.
 pub(super) async fn prompt(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     stream: &mut Stream,
     instructions: &str,
     prompt: &str,
+    images: &[super::images::Image],
 ) -> Result<()> {
     let TurnContext {
-        messages,
-        judging,
-        binding,
-        ..
+        judging, binding, ..
     } = *ctx;
     let workspace = &binding.directory;
     let context = additional_context(instructions);
     let mut input = vec![json!({"type":"text","text":prompt})];
-    for part in messages
-        .iter()
-        .filter_map(|message| message["content"].as_array())
-        .flatten()
-    {
-        if let Some(url) = part["image_url"]["url"].as_str() {
-            input.push(json!({"type":"image","url":url}));
-        }
-    }
+    input.extend(super::images::codex(images));
     let result=rpc(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":if binding.write{json!({"type":"workspaceWrite","writableRoots":[workspace],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})}else{json!({"type":"readOnly"})}})).await?;
     let Some(id) = result["turn"]["id"].as_str() else {
         return Err(process::stopped());

@@ -98,13 +98,16 @@ pub(super) fn files(v: &Value) -> Result<Value> {
     Ok(files)
 }
 pub fn validate_files(db: &Connection, files: &Value, scope: &str) -> Result<()> {
-    let (mut text_bytes, mut image_bytes, mut audio_bytes) = (0, 0, 0);
+    let (mut text_bytes, mut audio_bytes) = (0, 0);
     for f in files.as_array().ok_or_else(Failure::storage)? {
         let id = f.as_str().ok_or_else(Failure::storage)?;
         let file = crate::files::attachments::file(db, id, scope)?;
         if crate::files::attachments::image_type(&file.bytes).is_some() {
-            image_bytes += file.bytes.len();
-        } else if super::transcription::audio(&file.bytes).is_some() {
+            // Images need no total: each is prepared for the model before
+            // an engine receives it.
+            continue;
+        }
+        if super::transcription::audio(&file.bytes).is_some() {
             audio_bytes += file.bytes.len();
         } else if file.bytes.starts_with(b"%PDF-") {
             if file.bytes.len() > 10 * 1024 * 1024 {
@@ -121,12 +124,6 @@ pub fn validate_files(db: &Connection, files: &Value, scope: &str) -> Result<()>
                 .ok_or_else(|| error(415, "Message attachment must be UTF-8 text."))?;
             text_bytes += file.bytes.len();
         }
-    }
-    if image_bytes > 4 * 1024 * 1024 {
-        return Err(error(
-            413,
-            "Total image attachment limit is 4 MiB per message.",
-        ));
     }
     if audio_bytes > 10 * 1024 * 1024 {
         return Err(error(

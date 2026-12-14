@@ -1,5 +1,6 @@
 mod config;
 pub(crate) mod images;
+pub(crate) mod model_image;
 pub(crate) mod transcription;
 pub(crate) mod voice;
 use crate::data::{closed, error, exists, iso, one, string, transaction, uuid};

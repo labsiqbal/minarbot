@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{db, restore};
 use rusqlite::{params, Connection};
-use rustix::fs::{mkdirat, openat, symlinkat, Mode, OFlags};
+use rustix::fs::{mkdirat, openat, symlinkat, Mode, OFlags, RawMode};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
@@ -64,6 +64,13 @@ fn parent<'a>(root: &File, name: &'a str) -> io::Result<(File, &'a str)> {
     Ok((current, last))
 }
 
+/// The owner's permission bits of an archive entry, and never fewer than
+/// `least`. The archive records a mode as `u32`; the platform's own mode type
+/// is narrower on macOS.
+fn owner(mode: u32, least: Mode) -> Mode {
+    Mode::from_bits_truncate((mode & 0o700) as RawMode) | least
+}
+
 fn extract(
     root: &File,
     entry: &mut (impl Read + ?Sized),
@@ -74,18 +81,16 @@ fn extract(
 ) -> io::Result<()> {
     let (directory, last) = parent(root, name)?;
     match kind {
-        Kind::Directory => {
-            match mkdirat(&directory, last, Mode::from_raw_mode(mode & 0o700 | 0o700)) {
-                Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
-                Err(error) => Err(error.into()),
-            }
-        }
+        Kind::Directory => match mkdirat(&directory, last, owner(mode, Mode::RWXU)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
+            Err(error) => Err(error.into()),
+        },
         Kind::File => {
             let mut file: File = openat(
                 &directory,
                 last,
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(mode & 0o700 | 0o600),
+                owner(mode, Mode::RUSR | Mode::WUSR),
             )?
             .into();
             io::copy(entry, &mut file)?;

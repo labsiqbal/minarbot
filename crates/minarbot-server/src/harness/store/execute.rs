@@ -1,8 +1,9 @@
 //! One harness call for a turn, in stages: prepare, launch, start the harness
 //! session, stream the reply, then persist it.
 
+use super::images::Image;
 use super::launch;
-use super::prepare::{self, Prepared};
+use super::prepare::{self, Prepared, Prompt};
 use super::sessions::save_session;
 use super::usage::Usage;
 use super::{acp, claude, codex, pi, steer};
@@ -134,15 +135,23 @@ pub(super) async fn execute(
     }
     process.clock = clock;
     let mut seq = 0;
-    match ctx.runtime {
-        "codex" => session = codex::start(&ctx, process, &mut seq, &prepared).await?,
-        "claude" => claude::start(&ctx, process).await?,
+    // Whether the engine takes images beside the prompt text.
+    let native = match ctx.runtime {
+        "codex" => {
+            session = codex::start(&ctx, process, &mut seq, &prepared).await?;
+            true
+        }
+        "claude" => {
+            claude::start(&ctx, process).await?;
+            true
+        }
         "pi" => {
-            pi::start(process, &prepared.native_model).await?;
             seq = 10;
+            pi::start(process, &prepared.native_model).await?
         }
         _ => {
-            session = acp::start(
+            let images;
+            (session, images) = acp::start(
                 &ctx,
                 process,
                 &mut seq,
@@ -150,9 +159,11 @@ pub(super) async fn execute(
                 &prepared,
                 launch.antigravity_account,
             )
-            .await?
+            .await?;
+            images
         }
-    }
+    };
+    let prompt = prepare::prompt(&ctx, native)?;
     let is_swarm_worker = ctx.state.database.lock().ok().is_some_and(|guard| {
         crate::swarm::is_worker_turn(&guard.connection, string(ctx.turn, "id")).unwrap_or(false)
     });
@@ -165,12 +176,12 @@ pub(super) async fn execute(
             &session,
         )?;
     }
-    let Prepared {
-        instructions,
-        prompt,
-        ..
-    } = prepared;
-    let estimated_input = (prompt.len() as i64 + 3) / 4;
+    let Prepared { instructions, .. } = prepared;
+    let estimated_input = (prompt.text.len() as i64 + 3) / 4;
+    // While this call runs, `read_attachment` knows the turn's own images
+    // are already in front of the model.
+    let _shown = (!prompt.images.is_empty() && ctx.phase == "answer" && !ctx.judging)
+        .then(|| ctx.state.turns.shown_images.show(string(ctx.turn, "id")));
     let mut snapshot = Snapshot::new(
         ctx.state,
         ctx.call,
@@ -205,14 +216,15 @@ pub(super) async fn execute(
     finish(&ctx, stream.snapshot, usage, estimated_input)
 }
 
-/// Sends the prompt and reads the reply, then once more with the done-check
-/// reminder if the agent stopped early. Returns the summed usage.
+/// Sends the prompt and its images and reads the reply, then once more with
+/// the done-check reminder if the agent stopped early. Returns the summed
+/// usage.
 async fn prompts(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     stream: &mut Stream,
     instructions: &str,
-    mut prompt: String,
+    prompt: Prompt,
 ) -> Result<Option<Usage>> {
     let TurnContext {
         state,
@@ -225,6 +237,10 @@ async fn prompts(
     } = *ctx;
     let turn_id = string(turn, "id");
     let mut usage = None;
+    let Prompt {
+        text: mut prompt,
+        mut images,
+    } = prompt;
     for pass in 0..2 {
         if meter.is_none() {
             let effect = crate::computer::hub::before_effect(
@@ -236,7 +252,7 @@ async fn prompts(
             .await?;
             crate::computer::hub::finish_effect(state, effect, "succeeded").await?;
         }
-        let prompt_id = send_prompt(ctx, process, stream, instructions, &prompt).await?;
+        let prompt_id = send_prompt(ctx, process, stream, instructions, &prompt, &images).await?;
         (stream.usage, stream.codex_start) = (None, None);
         read_reply(ctx, process, stream, &prompt_id).await?;
         usage = if pass == 0 {
@@ -248,6 +264,7 @@ async fn prompts(
             if let Some(reason) = reminder(state, turn, profile, phase)? {
                 stream.snapshot.mark_pass_boundary();
                 prompt = reason;
+                images.clear();
                 continue;
             }
         }
@@ -256,34 +273,45 @@ async fn prompts(
     Ok(usage)
 }
 
-/// Sends one prompt. Returns the request ID that completes it, if any.
+/// Sends one prompt with its images, each engine in its own image blocks.
+/// Returns the request ID that completes it, if any.
 async fn send_prompt(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     stream: &mut Stream,
     instructions: &str,
     prompt: &str,
+    images: &[Image],
 ) -> Result<Value> {
     match ctx.runtime {
         "codex" => {
-            codex::prompt(ctx, process, stream, instructions, prompt).await?;
+            codex::prompt(ctx, process, stream, instructions, prompt, images).await?;
             Ok(Value::Null)
         }
         "claude" => {
+            let content = if images.is_empty() {
+                json!(prompt)
+            } else {
+                std::iter::once(json!({"type":"text","text":prompt}))
+                    .chain(super::images::claude(images))
+                    .collect()
+            };
             process
-                .send(json!({"type":"user","message":{"role":"user","content":prompt}}))
+                .send(json!({"type":"user","message":{"role":"user","content":content}}))
                 .await?;
             Ok(Value::Null)
         }
         "pi" => {
             stream.seq += 1;
             let id = stream.seq;
-            process
-                .send(json!({"id": id, "type": "prompt", "message": prompt}))
-                .await?;
+            let mut command = json!({"id": id, "type": "prompt", "message": prompt});
+            if !images.is_empty() {
+                command["images"] = super::images::acp(images).collect();
+            }
+            process.send(command).await?;
             Ok(json!(id))
         }
-        _ => acp::prompt(process, stream, instructions, prompt).await,
+        _ => acp::prompt(process, stream, instructions, prompt, images).await,
     }
 }
 
