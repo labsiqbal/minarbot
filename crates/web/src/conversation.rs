@@ -33,6 +33,7 @@ mod routes;
 mod routines;
 mod screen;
 mod state;
+mod sync;
 mod tab_stops;
 mod timeline;
 mod transfer;
@@ -553,6 +554,8 @@ struct Chat {
     read_error: RwSignal<String>,
     turns: RwSignal<Option<Vec<Turn>>>,
     latest: RwSignal<Vec<Turn>>,
+    /// Counts changes to the latest page, for what follows them.
+    changed: RwSignal<u64>,
     optimistic: RwSignal<Vec<Turn>>,
     active: RwSignal<Vec<Dispatch>>,
     addressed: RwSignal<String>,

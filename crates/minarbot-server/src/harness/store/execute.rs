@@ -373,7 +373,7 @@ pub(super) fn finish(
         .is_some_and(|row| row["status"] != "running" || row["paused"] == 1)
     };
     if paused {
-        snapshot.flush()?;
+        snapshot.save()?;
         return Ok(String::new());
     }
     let reply = snapshot.finish()?;

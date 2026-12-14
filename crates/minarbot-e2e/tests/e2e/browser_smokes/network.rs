@@ -95,12 +95,20 @@ async fn a_request_that_never_answers_ends_and_holds_nothing_back() -> Result<()
         page.key("Enter").await?;
         page.wait_text("Echo: First").await?;
 
-        // One poll of the conversation never gets an answer.
-        page.pause_requests(&format!("*{turns}")).await?;
-        let held = until("a poll of the conversation", || async {
+        // The page reads the conversation when a change is announced; that
+        // read never gets an answer.
+        page.pause_requests(&format!("*{turns}*")).await?;
+        let id = new_id();
+        app.post_expect(&turns, json!({"id": id, "text": "Second"}), 202)
+            .await?;
+        let held = until("a read of the conversation", || async {
             let mut found = None;
             for request in page.paused() {
-                if found.is_none() && request["request"]["method"] == "GET" {
+                let read = request["request"]["method"] == "GET"
+                    && request["request"]["url"]
+                        .as_str()
+                        .is_some_and(|url| url.contains("/turns?after="));
+                if found.is_none() && read {
                     found = Some(request);
                 } else {
                     page.resume(&request).await?;
@@ -109,13 +117,10 @@ async fn a_request_that_never_answers_ends_and_holds_nothing_back() -> Result<()
             Ok(found)
         })
         .await?;
-        let id = new_id();
-        app.post_expect(&turns, json!({"id": id, "text": "Second"}), 202)
-            .await?;
         app.wait_status(&turns, &id, "done").await?;
         let began = Instant::now();
         until_within(
-            "the reply despite the held poll",
+            "the reply despite the held read",
             Duration::from_secs(45),
             || async {
                 pass_all_but(page, &held).await?;

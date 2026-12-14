@@ -7,6 +7,7 @@ mod background;
 mod backup;
 mod cli_modes;
 mod client_build;
+mod compress;
 mod computer;
 mod config;
 mod connectors;
@@ -508,6 +509,9 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     updates::initialize(db)?;
     data::attention::initialize(db)?;
     push::initialize(db).map_err(|e| e.message)?;
+    turns::memory_worker::initialize(db)?;
+    // Last: its triggers are on tables the steps above create.
+    data::changes::initialize(db)?;
     Ok(())
 }
 
@@ -603,10 +607,6 @@ async fn async_main() -> db::Result<()> {
         mcp::guide::inherit_connection(&state, &db.connection).map_err(|e| e.message)?;
     }
     automation::scripts::sync(&state).map_err(|e| e.message)?;
-    if state.auth.is_none() {
-        let db = state.database.lock()?;
-        turns::memory_worker::initialize(&db.connection)?;
-    }
     let scheduler = turns::scheduler_reader(&state).map_err(|e| e.message)?;
     computer::tailscale::restore(&state).map_err(|e| e.message)?;
     let setup_task = computer::begin_setup(&state);
@@ -700,6 +700,7 @@ fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
         ))
     };
     routes
+        .layer(middleware::from_fn(compress::json))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::pairing::gate,

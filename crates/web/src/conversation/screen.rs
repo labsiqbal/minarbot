@@ -1,6 +1,6 @@
 use super::{
     header::header,
-    polling::{polling, subscribe},
+    polling::{polling, subscribe, Feed},
     turn::turn_view,
     *,
 };
@@ -34,7 +34,8 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
     results::connect(chat);
     let guide = config.agent.clone().filter(|agent| agent.builtin);
     let snapshots = StoredValue::new(HashMap::new());
-    subscribe(chat, snapshots);
+    let feed = Feed::new();
+    subscribe(chat, snapshots, feed);
     let visible = RwSignal::new(!document().hidden());
     crate::connection_ui::on_visibility(move || visible.set(!document().hidden()));
     let generation = RwSignal::new(0_u64);
@@ -58,6 +59,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         polling(
             chat,
             snapshots,
+            feed,
             generation,
             generation.get_untracked(),
             abort,
@@ -65,7 +67,6 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
                 busy: RwSignal::new(false),
                 retry: RwSignal::new((0.0, 0)),
             },
-            0,
         );
     });
     read_aloud::playback();
