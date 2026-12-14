@@ -24,12 +24,11 @@ pub(super) fn lost_session(
     forget_session(state, turn, runtime, workspace, id)?;
     let engine = crate::harness::label(runtime);
     let db = state.database.lock().map_err(|_| Failure::storage())?;
-    crate::turns::notice::show(
+    crate::turns::notices::record(
         &db.connection,
         string(turn, "id"),
-        crate::turns::notice::NEW_SESSION,
-        &format!("{engine} no longer had this conversation's session, so a new one started without its earlier context"),
-        "completed",
+        "new-session",
+        &format!("{engine} no longer had this conversation's session, so a new one started."),
     )?;
     Ok(Failure::new(
         502,

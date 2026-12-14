@@ -10,7 +10,7 @@ use super::composio::{
 };
 use crate::{
     data::{exists, string},
-    turns::notice,
+    turns::notices,
     AppState,
 };
 use serde_json::{json, Value};
@@ -31,12 +31,11 @@ pub async fn tools(state: &AppState, turn: &Value) -> super::Result<Vec<Value>> 
             format!("Some connected app tools unavailable: {}", failure.message)
         };
         let guard = lock(state)?;
-        notice::show(
+        notices::record(
             &guard.connection,
             string(turn, "id"),
-            notice::CONNECTED_APPS,
+            "connected-apps",
             &text,
-            "failed",
         )?;
     }
     Ok(tools)

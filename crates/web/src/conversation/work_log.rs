@@ -354,6 +354,13 @@ pub(super) fn rows(
             state: None,
         });
     }
+    for notice in &activity.notices {
+        rows.push(WorkRow {
+            text: notice.clone(),
+            prose: false,
+            state: None,
+        });
+    }
     rows
 }
 

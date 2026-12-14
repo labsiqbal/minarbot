@@ -76,6 +76,40 @@ struct Preview {
     turn: String,
     digest: String,
     files: Vec<CheckpointFile>,
+    /// Files the restore leaves as they are, with why; the first few.
+    #[serde(default, rename = "leftOut")]
+    left_out: Vec<LeftOut>,
+    #[serde(default, rename = "leftOutCount")]
+    left_out_count: usize,
+}
+
+#[derive(Clone, Deserialize)]
+struct LeftOut {
+    path: String,
+    reason: String,
+}
+
+/// "Not restored: a (kept changing), b (too large), and 3 more"
+fn not_restored(preview: &Preview) -> Option<String> {
+    if preview.left_out_count == 0 {
+        return None;
+    }
+    let named: Vec<String> = preview
+        .left_out
+        .iter()
+        .take(3)
+        .map(|file| format!("{} ({})", file.path, file.reason))
+        .collect();
+    let more = preview.left_out_count.saturating_sub(named.len());
+    Some(format!(
+        "Not restored: {}{}",
+        named.join(", "),
+        if more > 0 {
+            format!(", and {more} more")
+        } else {
+            String::new()
+        }
+    ))
 }
 
 #[derive(Clone, Deserialize)]
@@ -227,6 +261,7 @@ pub(super) fn checkpoint(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                             <li><span>{file.path}</span><span class="k-badge">{file.action}</span></li>
                         }).collect_view()}</ul> }.into_any()
                     })}
+                    {move || preview.with(|value| value.as_ref().and_then(not_restored)).map(|text| view! { <p class="k-field__hint">{text}</p> })}
                 </div>
                 <div class="k-dialog__foot">
                     <button type="button" class="k-btn k-btn--md k-btn--secondary" hidden=move || !invalid.get() && pending.with(Option::is_none) disabled=busy on:click=move |_| controls::dialog_open(clear)>"Clear request"</button>
@@ -291,4 +326,29 @@ pub(super) fn listen(row: RwSignal<Turn>) -> impl IntoView {
             {move || { let message = error(); (!message.is_empty()).then(|| view! { <span class="k-field__error" role="status">{message}</span> }) }}
         </span>
     }.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restore_names_the_files_it_leaves_as_they_are() -> Result<(), serde_json::Error> {
+        let preview: Preview = serde_json::from_value(serde_json::json!({
+            "turn": "t", "digest": "d", "files": [],
+            "leftOut": [
+                {"path": "server.log", "reason": "kept changing"},
+                {"path": "dump.bin", "reason": "too large"}
+            ],
+            "leftOutCount": 5
+        }))?;
+        assert_eq!(
+            not_restored(&preview).as_deref(),
+            Some("Not restored: server.log (kept changing), dump.bin (too large), and 3 more")
+        );
+        let complete: Preview =
+            serde_json::from_value(serde_json::json!({"turn": "t", "digest": "d", "files": []}))?;
+        assert_eq!(not_restored(&complete), None);
+        Ok(())
+    }
 }

@@ -108,11 +108,11 @@ fn thread_records(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
 }
 
 fn new_session_notes(turn: &Value) -> Vec<String> {
-    turn["activity"]["harness"]
+    turn["activity"]["notices"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|step| step["name"].as_str())
+        .filter_map(Value::as_str)
         .filter(|name| name.contains("new one started"))
         .map(str::to_owned)
         .collect()

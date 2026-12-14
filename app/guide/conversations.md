@@ -14,7 +14,7 @@ Open an agent from the sidebar to talk with it. **New conversation** starts a se
 
 ## Replies
 
-- Reply actions: copy, **Fork from here**, **Listen** (needs **Read aloud** in [[settings.general]]) and **Restore to before this turn**. Restore returns workspace files to that turn's checkpoint and leaves the Git HEAD and index unchanged.
+- Reply actions: copy, **Fork from here**, **Listen** (needs **Read aloud** in [[settings.general]]) and **Restore to before this turn**. Restore returns workspace files to that turn's checkpoint and leaves the Git HEAD and index unchanged. A checkpoint leaves out ignored files, files that keep changing while it is saved, files over 16 MiB that Git does not hold yet, and names it cannot write back; the turn says which, and Restore leaves those files as they are. When no checkpoint can be saved, the turn still runs and says so.
 - On a running or failed turn: Retry or Resume, Change model, Pause, Cancel task, and **Resume or reassign** to another agent.
 - Cards in the reply: questions with **Answer**, and forms with **Skip form** (15-minute limit). App action approvals offer **Allow once**, **Always allow for this agent** or **Don't allow**. Command approvals for coding providers are remembered per agent and command prefix. Email drafts have **Approve draft**. A **Waiting for event** card shows the event URL and signing secret.
 - Agents can reply with charts, tables, diagrams, forms and interactive pages. These render above the written reply.

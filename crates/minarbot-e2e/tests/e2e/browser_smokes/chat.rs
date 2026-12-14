@@ -11,6 +11,7 @@ mod frames;
 mod learning;
 mod links;
 mod markdown;
+mod notices;
 mod private_inputs;
 mod remote;
 mod send_stop;

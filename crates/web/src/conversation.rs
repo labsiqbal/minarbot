@@ -188,6 +188,9 @@ struct Activity {
     calls: Vec<ProviderCall>,
     #[serde(default)]
     fallback_model: Option<String>,
+    /// Side steps the turn skipped, such as its checkpoint, and why.
+    #[serde(default)]
+    notices: Vec<String>,
     #[serde(default)]
     stream: Vec<Segment>,
     tools: Vec<Value>,

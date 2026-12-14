@@ -348,3 +348,22 @@ fn excludes_memory_background_calls_and_formats_surface_and_delegation_labels(
     );
     Ok(())
 }
+
+#[test]
+fn a_skipped_side_step_is_a_note_in_the_turn() -> Result<(), Box<dyn Error>> {
+    let mut turn = base_turn();
+    turn.activity = Activity {
+        notices: vec![
+            "No checkpoint for this turn: git operation stopped before completion.".into(),
+            "Folder AGENTS.md not used: it is larger than 64 KiB.".into(),
+        ],
+        ..Activity::default()
+    };
+    let blocks = build(&turn);
+    let TimelineBlock::Work(group) = &blocks[0] else {
+        return Err("expected work group".into());
+    };
+    let titles: Vec<&str> = group.steps.iter().map(|step| step.title.as_str()).collect();
+    assert_eq!(titles, turn.activity.notices);
+    Ok(())
+}

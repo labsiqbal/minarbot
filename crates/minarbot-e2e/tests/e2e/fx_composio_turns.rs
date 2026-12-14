@@ -54,11 +54,11 @@ async fn turn(app: &Server, agent: &str) -> Result<Value> {
 }
 
 fn notes(turn: &Value) -> Vec<String> {
-    turn["activity"]["harness"]
+    turn["activity"]["notices"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|step| step["name"].as_str())
+        .filter_map(Value::as_str)
         .filter(|name| name.contains("onnected app"))
         .map(str::to_owned)
         .collect()
