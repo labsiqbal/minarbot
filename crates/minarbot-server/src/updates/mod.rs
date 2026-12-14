@@ -230,20 +230,12 @@ pub fn initialize(db: &rusqlite::Connection) -> crate::db::Result<()> {
     health::initialize(db)?;
     Ok(())
 }
+/// The version of the running release, which `--version` prints too.
 pub fn version() -> String {
-    let package = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent()?.parent().map(|root| root.join("package.json")));
-    package
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["version"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| {
-            serde_json::from_str::<Value>(include_str!("../../../../app/package.json"))
-                .ok()
-                .and_then(|v| v["version"].as_str().map(str::to_owned))
-                .unwrap_or_default()
-        })
+    std::env::current_exe().map_or_else(
+        |_| minarbot_launcher::about::version_of(std::path::Path::new("")),
+        |executable| minarbot_launcher::about::version_of(&executable),
+    )
 }
 pub async fn status(state: &AppState) -> Result<Value> {
     let options = state.config.update.options();

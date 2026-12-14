@@ -153,3 +153,19 @@ async fn owner_update_api_validates_request_and_replays_launcher_id() -> Result<
         .contains("launcher"));
     Ok(())
 }
+
+/// `--version` names the version the update check compares, and exits 0.
+#[test]
+fn version_flag_prints_the_version_the_update_check_reads() -> Result<()> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_minarbot-server"))
+        .arg("--version")
+        .output()?;
+    let package: Value = serde_json::from_str(include_str!("../../../../app/package.json"))?;
+    let expected = format!(
+        "minarbot-server {}\n",
+        package["version"].as_str().unwrap_or_default()
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    Ok(())
+}
