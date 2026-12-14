@@ -113,6 +113,14 @@ impl Runtime {
             .map(|active| active.inputs.clone())
             .ok_or_else(|| error(409, "The task has stopped."))
     }
+    /// Whether a run of `turn` is in progress here and is not being
+    /// stopped.
+    pub(crate) fn live(&self, turn: &str) -> bool {
+        self.active
+            .lock()
+            .get(turn)
+            .is_some_and(|active| !*active.cancel.borrow())
+    }
     fn running(&self, turn: &str) -> Result<Option<watch::Receiver<bool>>> {
         let active = self.active.lock();
         Ok(active.get(turn).map(|turn| turn.cancel.subscribe()))

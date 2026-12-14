@@ -8,10 +8,13 @@ pub(crate) mod guide;
 pub(crate) mod guide_infra;
 mod project_lookup;
 mod registry;
+#[cfg(test)]
+mod routine_tools_tests;
 pub(crate) mod secrets;
 pub(crate) mod server;
 pub(crate) use server::{offers, rpc as peer_rpc};
 mod stdio;
+mod task_wait;
 pub use stdio::run as stdio;
 pub(crate) mod stdio_client;
 mod template;
