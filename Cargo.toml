@@ -8,7 +8,9 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Bundled SQLite must check FTS5 indexes in read-only update snapshots.
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+# `fallible_uint` keeps u64 and usize parameters and columns, failing on a
+# value past i64::MAX as rusqlite did before 0.38.
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
