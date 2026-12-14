@@ -82,7 +82,8 @@ async fn select_standard_acp_model(
 }
 
 /// Initializes the harness and opens or loads its session. Returns the session
-/// ID and, once the session exists, arms `notification` to cancel it.
+/// ID and whether its prompts take images and, once the session exists, arms
+/// `notification` to cancel it.
 pub(super) async fn start(
     ctx: &TurnContext<'_>,
     process: &mut Process,
@@ -90,7 +91,7 @@ pub(super) async fn start(
     notification: &mut Option<Value>,
     prepared: &Prepared,
     account: Account,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let TurnContext {
         state,
         runtime,
@@ -110,7 +111,8 @@ pub(super) async fn start(
     let saved = &ctx.saved;
 
     if runtime == "antigravity" {
-        antigravity::initialize(process, seq, true).await?;
+        let images =
+            super::images::acp_accepts(&antigravity::initialize(process, seq, true).await?);
         let mut params = json!({
             "cwd": workspace,
             "mcpServers": [{
@@ -186,7 +188,7 @@ pub(super) async fn start(
             )
             .await?;
         }
-        return Ok(session);
+        return Ok((session, images));
     }
 
     // Standard ACP flow for OpenCode and Qwen Code.
@@ -291,20 +293,29 @@ pub(super) async fn start(
     if !native_model.is_empty() {
         select_standard_acp_model(runtime, process, seq, &session, &setup, native_model).await?;
     }
-    Ok(session)
+    Ok((session, super::images::acp_accepts(&init)))
 }
 
-/// Sends the prompt with the Minarbot context. Returns the prompt request ID.
+/// Sends the prompt with the Minarbot context and its images. Returns the
+/// prompt request ID.
 pub(super) async fn prompt(
     process: &mut Process,
     stream: &mut Stream,
     instructions: &str,
     prompt: &str,
+    images: &[super::images::Image],
 ) -> Result<Value> {
     stream.seq += 1;
     let prompt_id = json!(stream.seq);
     stream.acp_segment += 1;
-    process.send(json!({"jsonrpc":"2.0","id":stream.seq,"method":"session/prompt","params":{"sessionId":stream.session,"prompt":[{"type":"text","text":format!("<minarbot_context>\n{instructions}\n</minarbot_context>")},{"type":"text","text":prompt}]}})).await?;
+    let blocks: Vec<Value> = [
+        json!({"type":"text","text":format!("<minarbot_context>\n{instructions}\n</minarbot_context>")}),
+        json!({"type":"text","text":prompt}),
+    ]
+    .into_iter()
+    .chain(super::images::acp(images))
+    .collect();
+    process.send(json!({"jsonrpc":"2.0","id":stream.seq,"method":"session/prompt","params":{"sessionId":stream.session,"prompt":blocks}})).await?;
     Ok(prompt_id)
 }
 
