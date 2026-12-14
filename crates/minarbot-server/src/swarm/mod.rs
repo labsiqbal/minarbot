@@ -125,20 +125,6 @@ pub(crate) struct WorkerHarnessOverride {
 /// from a prior server process as stopped.
 pub fn initialize(db: &Connection) -> crate::db::Result<()> {
     store::ensure_schema(db)?;
-    let has_turns: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='turns')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_turns {
-        // A subagent still waiting for its place never ran; it ends with the
-        // server like the running ones, so its conversation can be deleted.
-        db.execute(
-            "UPDATE turns SET status='interrupted',error=? WHERE status='queued'
-             AND id IN(SELECT worker_turn FROM swarm_workers WHERE state='working')",
-            [store::SERVER_STOPPED],
-        )?;
-    }
     db.execute(
         "UPDATE swarm_workers SET state='stopped',error=CASE WHEN error='' THEN ? ELSE error END WHERE state='working'",
         [store::SERVER_STOPPED],

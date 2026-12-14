@@ -68,9 +68,10 @@ async fn report(app: &Server, path: &str) -> Result<Value> {
     found.into_iter().next().ok_or_else(|| "no report".into())
 }
 
-/// States of the subagents of the conversation's latest swarm, by name.
-async fn subagent_states(app: &Server, agent: &str) -> Result<Vec<(String, String)>> {
-    let listed = app.get(&format!("/api/agents/{agent}/swarms")).await?;
+/// States of the subagents of the latest swarm of a conversation (`scope`,
+/// such as `/api/threads/<id>`), by name.
+async fn subagent_states(app: &Server, scope: &str) -> Result<Vec<(String, String)>> {
+    let listed = app.get(&format!("{scope}/swarms")).await?;
     let Some(swarm) = listed["swarms"].as_array().and_then(|swarms| {
         swarms
             .iter()
@@ -100,9 +101,9 @@ async fn subagent_states(app: &Server, agent: &str) -> Result<Vec<(String, Strin
         .unwrap_or_default())
 }
 
-async fn until_states(app: &Server, agent: &str, wanted: &[(&str, &str)]) -> Result<()> {
+async fn until_states(app: &Server, scope: &str, wanted: &[(&str, &str)]) -> Result<()> {
     wait::until("subagent states", || async {
-        let states = subagent_states(app, agent).await?;
+        let states = subagent_states(app, scope).await?;
         Ok(wanted
             .iter()
             .all(|(name, state)| states.iter().any(|(n, s)| n == name && s == state))
@@ -137,13 +138,22 @@ async fn subagents_outlive_their_turn_and_report_once_while_the_owner_is_answere
     let root = TestRoot::new()?;
     let app = root.start(gated(&model)).await?;
     let lead = coordinator(&app).await?;
-    let turns = format!("/api/agents/{lead}/turns");
+    // A named conversation, where an agent's running conversations are
+    // limited: subagents must not take its places.
+    let thread = id(&app
+        .post(
+            &format!("/api/agents/{lead}/threads"),
+            json!({"id": new_id(), "name": "Build"}),
+        )
+        .await?)?;
+    let scope = format!("/api/threads/{thread}");
+    let turns = format!("{scope}/turns");
     let start = new_id();
     app.post_expect(&turns, json!({"id": start, "text": "Build it"}), 202)
         .await?;
     let started = app.wait_status(&turns, &start, "done").await?;
     ensure!(started["reply"] == "Subagents started.", "start: {started}");
-    until_states(&app, &lead, &[("alpha", "working"), ("beta", "working")]).await?;
+    until_states(&app, &scope, &[("alpha", "working"), ("beta", "working")]).await?;
 
     // The coordinator's turn has ended; both subagents still work, and the
     // owner's next message is answered before they finish.
@@ -156,10 +166,10 @@ async fn subagents_outlive_their_turn_and_report_once_while_the_owner_is_answere
     .await?;
     let answered = app.wait_status(&turns, &question, "done").await?;
     ensure!(answered["reply"] == "Still working.", "answer: {answered}");
-    until_states(&app, &lead, &[("alpha", "working"), ("beta", "working")]).await?;
+    until_states(&app, &scope, &[("alpha", "working"), ("beta", "working")]).await?;
 
     alpha.open();
-    until_states(&app, &lead, &[("alpha", "done"), ("beta", "working")]).await?;
+    until_states(&app, &scope, &[("alpha", "done"), ("beta", "working")]).await?;
     beta.open();
     let report = report(&app, &turns).await?;
     let text = report["text"].as_str().unwrap_or("");
