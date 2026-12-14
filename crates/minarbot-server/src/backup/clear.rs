@@ -309,3 +309,7 @@ pub fn hub_installation(db: &Connection) -> Result<Option<String>> {
     )
     .optional()
 }
+
+#[cfg(test)]
+#[path = "clear_tests.rs"]
+mod tests;
