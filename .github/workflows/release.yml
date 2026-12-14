@@ -13,6 +13,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/web-client-key.sh
+      - .github/intel-mac-target.sh
       - crates/xtask/src/release.rs
       - crates/xtask/src/release/**
       - crates/xtask/src/release_port.rs
@@ -108,14 +109,16 @@ jobs:
             fi
           fi
 
-          # Only Stable builds the Intel Mac, the slowest runner.
+          # Only Stable builds the Intel Mac: its build never finds a compiled
+          # cache. It is compiled on the Apple Silicon runner, see
+          # .github/intel-mac-target.sh.
           # `cargo xtask release --sign-nightly` expects the other three.
           runtimes='{"platform":"linux-x86_64","runner":"ubuntu-22.04"}'
           runtimes+=',{"platform":"linux-aarch64","runner":"ubuntu-22.04-arm"}'
           runtimes+=',{"platform":"macos-aarch64","runner":"macos-15"}'
           runtime_platforms="linux-x86_64,linux-aarch64,macos-aarch64"
           if [[ "${channel}" == "stable" ]]; then
-            runtimes+=',{"platform":"macos-x86_64","runner":"macos-15-intel"}'
+            runtimes+=',{"platform":"macos-x86_64","runner":"macos-15"}'
             runtime_platforms+=",macos-x86_64"
           fi
 
@@ -231,8 +234,8 @@ jobs:
       group: release-${{ github.ref }}-${{ matrix.platform }}
       cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
-    # A cold Intel Mac build can take more than 45 minutes.
-    timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
+    # A Stable build of the Mac runtime took 24 minutes from an empty cache.
+    timeout-minutes: 60
     env:
       MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
@@ -242,10 +245,15 @@ jobs:
       # three times as long. Nightly keeps Cargo's quick release settings.
       CARGO_PROFILE_RELEASE_LTO: ${{ needs.prepare.outputs.channel == 'stable' && 'fat' || 'false' }}
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ needs.prepare.outputs.channel == 'stable' && '1' || '16' }}
+      # Cargo builds into a folder named after the target when one is set.
+      BINARIES: ${{ matrix.platform == 'macos-x86_64' && 'target/x86_64-apple-darwin/release' || 'target/release' }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+      - name: Target the Intel Mac
+        if: matrix.platform == 'macos-x86_64'
+        run: .github/intel-mac-target.sh
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.platform }}
@@ -265,13 +273,18 @@ jobs:
         run: |
           cargo build --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages
           # On Linux, packing also refuses any binary that needs a GLIBC newer than Ubuntu 22.04's.
-          cargo xtask release --pack-ci target/release --output artifacts --notes "$RELEASE_NOTES"
+          cargo xtask release --pack-ci "${BINARIES}" --output artifacts --notes "$RELEASE_NOTES"
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
       - name: Install and exercise the channel service
         if: runner.os == 'macOS' || matrix.platform == 'linux-x86_64'
         run: |
           cargo build --release --locked -p minarbot-testkit --bin fake-codex
-          cargo xtask install-smoke target/release
+          if [[ "${{ matrix.platform }}" == "macos-x86_64" ]]; then
+            # The installer asks Python which Mac it is on. The system Python
+            # runs through Rosetta as the build does; Homebrew's is arm64 only.
+            PATH="/usr/bin:${PATH}"
+          fi
+          cargo xtask install-smoke "${BINARIES}"
       - uses: actions/upload-artifact@v7
         with:
           name: runtime-${{ matrix.platform }}
@@ -292,9 +305,7 @@ jobs:
       group: release-${{ github.ref }}-desktop-${{ matrix.platform }}
       cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
-    # The Intel Mac builds only for Stable, so it finds no compiled cache: its
-    # desktop build alone took 37 minutes.
-    timeout-minutes: ${{ matrix.platform == 'macos-x86_64' && 90 || 45 }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -307,6 +318,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+      - name: Target the Intel Mac
+        if: matrix.platform == 'macos-x86_64'
+        run: .github/intel-mac-target.sh
       # The root workspace builds xtask; desktop/tauri is its own workspace.
       - uses: Swatinem/rust-cache@v2
         with:
