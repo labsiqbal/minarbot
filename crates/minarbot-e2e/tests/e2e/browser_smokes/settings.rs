@@ -31,12 +31,13 @@ pub(super) async fn check_sections(page: &Browser) -> Result<()> {
     Ok(())
 }
 
-/// Holds every request whose URL contains `part` until `window.__release()` runs, and
-/// resolves `window.__released` once the held requests have answered.
-const HOLD_REQUESTS: &str = "(part) => { const fetch = window.fetch; let release; \
+/// Holds every request whose URL contains `part`, and whose method is `method` when one is
+/// given, until `window.__release()` runs; that resolves once the held requests answered.
+pub(super) const HOLD_REQUESTS: &str = "(part, method) => { const fetch = window.fetch; let release; \
     const gate = new Promise(done => { release = done; }); const held = []; \
     window.__release = () => { release(); return Promise.allSettled(held).then(() => true); }; \
-    window.fetch = (input, init) => { if (!String(input?.url ?? input).includes(part)) return fetch(input, init); \
+    window.fetch = (input, init) => { const verb = (init?.method ?? input?.method ?? 'GET').toUpperCase(); \
+        if (!String(input?.url ?? input).includes(part) || method && verb !== method) return fetch(input, init); \
         const answer = gate.then(() => fetch(input, init)); held.push(answer); return answer; }; return true; }";
 
 /// A panel closed while its data is loading takes the late answer without stopping

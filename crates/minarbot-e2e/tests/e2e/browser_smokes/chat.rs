@@ -120,6 +120,50 @@ async fn pasted_image_shows_a_thumbnail_in_the_composer_and_removes() -> Result<
     .await
 }
 
+/// An image pasted while a message is still sending waits and attaches to the next one.
+#[tokio::test]
+async fn image_pasted_while_sending_attaches_to_the_next_message() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = catalog_model().await?;
+    model.respond(|_| Reply::text("Got it."));
+    let app = start(&root).await?;
+    seed_instance(&app, &root, &model).await?;
+    let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
+        .field("model", MODELS[0])
+        .instance("smoke-codex")
+        .create(&app)
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    let bytes = minarbot_testkit::image::png(40, 30, [40, 120, 220, 255])?;
+    let bytes = bytes
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    browser::smoke("paste-while-sending", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let composer = page.find("textbox", "Message Smoke Agent").await?;
+        page.evaluate(&format!("({})('/turns', 'POST')", settings::HOLD_REQUESTS))
+            .await?;
+        page.fill_element(composer, "First message").await?;
+        page.key("Enter").await?;
+        page.find("button", "Sending...").await?;
+        page.evaluate(&format!(
+            "(() => {{ const data = new DataTransfer(); \
+             data.items.add(new File([new Uint8Array([{bytes}])], 'pasted.png', {{ type: 'image/png' }})); \
+             document.getElementById('message').dispatchEvent(new ClipboardEvent('paste', \
+                 {{ clipboardData: data, bubbles: true, cancelable: true }})); return true; }})()"
+        ))
+        .await?;
+        page.evaluate("window.__release()").await?;
+        page.wait_text("Got it.").await?;
+        let group = page.find("group", "Composer attachments").await?;
+        page.find_in("image", "pasted.png", Some(group)).await?;
+        Ok(())
+    })
+    .await
+}
+
 /// Distance in pixels from the transcript's scroll position to its end.
 const TRANSCRIPT_GAP: &str = "(() => { const node = document.querySelector('.transcript'); \
     return node ? node.scrollHeight - node.clientHeight - node.scrollTop : -1; })()";
