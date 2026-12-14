@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import plistlib
+import pwd
 import re
 import shutil
 import signal
@@ -320,6 +321,23 @@ def unit_name(channel):
     return 'minarbot-nightly.service' if channel == 'nightly' else 'minarbot.service'
 
 
+def linger():
+    """Keeps the user's service manager, and so Minarbot, running after the last session closes
+    and starts it at boot. Says what to run when it cannot."""
+    user = pwd.getpwuid(os.getuid()).pw_name
+    loginctl = shutil.which('loginctl')
+    if loginctl:
+        state = subprocess.run([loginctl, 'show-user', user, '--property=Linger', '--value'],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+        if state.returncode == 0 and state.stdout.strip() == 'yes':
+            return
+        if subprocess.run([loginctl, '--no-ask-password', 'enable-linger', user], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
+            return
+    print(f'Minarbot stops when you log out. To keep it running, run: sudo loginctl enable-linger {user}',
+          flush=True)
+
+
 def service(home, root, system, command, channel='stable', upgraded=False):
     if system == 'linux':
         unit = unit_name(channel)
@@ -328,6 +346,7 @@ def service(home, root, system, command, channel='stable', upgraded=False):
         subprocess.run(['systemctl', '--user', 'enable', '--now', unit], check=True)
         if upgraded:
             subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
+        linger()
     else:
         label = 'com.minarbot.server.nightly' if channel == 'nightly' else 'com.minarbot.server'
         agent = home / 'Library/LaunchAgents' / (label + '.plist')

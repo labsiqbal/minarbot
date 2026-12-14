@@ -268,6 +268,19 @@ echo "$!" > "$HOME/launcher.pid"
         config = channel.config_subdir()
     );
     durable(&bin.join("systemctl"), systemctl.as_bytes(), 0o700)?;
+    // Records each call; lingering is refused while `linger-denied` exists.
+    durable(
+        &bin.join("loginctl"),
+        br#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/loginctl.log"
+case "$1" in
+  show-user) if [ -f "$HOME/lingering" ]; then echo yes; else echo no; fi ;;
+  --no-ask-password) [ ! -f "$HOME/linger-denied" ] && : > "$HOME/lingering" ;;
+  *) exit 1 ;;
+esac
+"#,
+        0o700,
+    )?;
     let path = env::join_paths(
         std::iter::once(bin).chain(
             env::var_os("PATH")
@@ -320,10 +333,20 @@ echo "$!" > "$HOME/launcher.pid"
     fixture.mode.store(0, Ordering::Relaxed);
     let environment = "MINARBOT_SMOKE_CONFIG=private\n";
     durable(&env_file, environment.as_bytes(), 0o600)?;
+    let linger_denied = home.join("linger-denied");
+    durable(&linger_denied, b"", 0o600)?;
     let stdout = output(&mut launch(&home, port))?;
     if !stdout.contains("is ready at") {
         return Err("Installer did not report readiness".into());
     }
+    let hint = "run: sudo loginctl enable-linger";
+    if !mac && stdout.matches(hint).count() != 1 {
+        return Err(format!(
+            "Installer did not say once how to keep Minarbot running after logout: {stdout}"
+        )
+        .into());
+    }
+    fs::remove_file(&linger_denied)?;
     let origin = format!("http://127.0.0.1:{port}");
     let opened = home.join("opened-url");
     for _ in 0..30 {
@@ -446,7 +469,22 @@ echo "$!" > "$HOME/launcher.pid"
             format!("Installed provider turn did not return the fixture reply: {last}").into(),
         );
     }
-    output(&mut launch(&home, port))?;
+    let rerun = output(&mut launch(&home, port))?;
+    let lingered = |calls: usize| -> Result<()> {
+        let log = fs::read_to_string(home.join("loginctl.log"))?;
+        if log.matches("enable-linger").count() != calls {
+            return Err(
+                format!("Installer asked to linger other than {calls} times: {log}").into(),
+            );
+        }
+        Ok(())
+    };
+    if !mac {
+        lingered(2)?;
+        if rerun.contains(hint) {
+            return Err("Installer printed how to linger although lingering worked".into());
+        }
+    }
     if !mac {
         let response = request(
             &client,
@@ -485,6 +523,6 @@ echo "$!" > "$HOME/launcher.pid"
     }
     drop(service);
     println!("Installer smoke passed for {}: signature, digest, private config, service, UI, fake provider turn, rerun{}",
-        channel.as_str(), if mac { "." } else { ", pairing." });
+        channel.as_str(), if mac { "." } else { ", lingering, pairing." });
     Ok(())
 }
