@@ -11,7 +11,7 @@ pub const MAX_HTML_BYTES: usize = 512 * 1024;
 pub const MAX_ASSET_BYTES: usize = 512 * 1024;
 pub const MAX_INLINED_BUDGET: usize = 2 * 1024 * 1024;
 
-pub const WORKSPACE_PREVIEW_CSP: &str = "default-src 'none'; style-src 'unsafe-inline' data:; script-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+pub const WORKSPACE_PREVIEW_CSP: &str = "default-src 'none'; style-src 'unsafe-inline' data:; script-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts; frame-ancestors 'self'";
 
 #[derive(Debug)]
 struct ParsedAttr {

@@ -3,7 +3,9 @@ use super::permission_fields::{
     default_model_options, ensure_default_permission_mode, reset_provider_options,
 };
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
-use super::swarm_fields::{model_section, number, switch_row, ModelSectionProps, SwarmState};
+use super::swarm_fields::{
+    blocked_switch_row, model_section, number, switch_row, ModelSectionProps, SwarmState,
+};
 use super::validation::*;
 use super::*;
 use crate::{
@@ -588,14 +590,22 @@ pub(super) fn agent_form(
     let backup_fields = view! {
         <BackupSection backup locked remote instances instance_options clear_error />
     };
+    let sandbox_unavailable = Signal::derive(move || {
+        instances.data.with(|data| {
+            data.as_ref()
+                .and_then(|data| data.sandbox_unavailable.clone())
+        })
+    });
     let limits = move || {
         view! {
             {number("threadLimit", "Parallel chats", threads, 1, 32, locked, clear_error)}
             {number("toolBudget", "Tool step limit", budget, 10, 200, locked, clear_error)}
             <Show when=move || !remote.get()>
                 <div class="k-stack">
-                    <Card>{switch_row("Sandboxed environment", sandboxed.into(), locked, Callback::new(move |value| { sandboxed.set(value); clear_error.run(()); }))}</Card>
-                    <p class="k-field__hint">"Runs commands in a Linux bwrap sandbox with an isolated $HOME directory, hiding personal host files."</p>
+                    <Card>{blocked_switch_row("Sandboxed environment", sandboxed.into(), locked, sandbox_unavailable, Callback::new(move |value| { sandboxed.set(value); clear_error.run(()); }))}</Card>
+                    <Show when=move || sandbox_unavailable.with(Option::is_none)>
+                        <p class="k-field__hint">"Runs commands in a Linux bwrap sandbox with an isolated $HOME directory, hiding personal host files."</p>
+                    </Show>
                 </div>
             </Show>
         }

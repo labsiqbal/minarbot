@@ -48,6 +48,29 @@ pub(super) fn switch_row(
     view! { <Row title=text(label) trailing=content(move || view! { <Switch label=label checked disabled change /> }) /> }
 }
 
+/// A switch that cannot be turned on while `blocked` gives the reason, shown
+/// under its label. It can still be turned off.
+pub(super) fn blocked_switch_row(
+    label: &'static str,
+    checked: Signal<bool>,
+    disabled: Signal<bool>,
+    blocked: Signal<Option<String>>,
+    change: Callback<bool>,
+) -> impl IntoView {
+    let off_limits =
+        Signal::derive(move || disabled.get() || blocked.with(Option::is_some) && !checked.get());
+    move || {
+        match blocked.get() {
+        Some(reason) => view! {
+            <Row title=text(label) meta=content(move || reason)
+                trailing=content(move || view! { <Switch label=label checked disabled=off_limits change /> }) />
+        }
+        .into_any(),
+        None => switch_row(label, checked, disabled, change).into_any(),
+    }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SwarmState {
     pub enabled: RwSignal<bool>,

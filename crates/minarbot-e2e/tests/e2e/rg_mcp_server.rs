@@ -689,6 +689,8 @@ async fn agent_session_binds_agent_turn_reuses_conversation_history_rules_and_re
 #[tokio::test]
 async fn failed_bearer_authentication_is_rate_limited_with_uniform_responses() -> Result<()> {
     let f = Fixture::start().await?;
+    let created = peer(&f.app, "Laptop", &ALL).await?;
+    let valid = token(&created)?;
     let long = "A".repeat(43);
     for attempt in 0..12 {
         let response = rpc(&f.app, Some(&long), "tools/list", json!({}), &[]).await?;
@@ -706,6 +708,13 @@ async fn failed_bearer_authentication_is_rate_limited_with_uniform_responses() -
             );
         }
     }
+    // A valid token is checked before any limit, so another caller's
+    // failures never refuse it.
+    let listed = rpc(&f.app, Some(&valid), "tools/list", json!({}), &[]).await?;
+    ensure!(
+        listed.status == 200,
+        "valid token after failures: {listed:?}"
+    );
     Ok(())
 }
 

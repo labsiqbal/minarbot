@@ -323,3 +323,68 @@ async fn signed_webhooks_deliver_when_browser_pairing_is_required() -> Result<()
     assert!(server.terminate(Signal::TERM).await?.success());
     Ok(())
 }
+
+#[tokio::test]
+async fn browsers_reach_machine_identity_only_through_minarbots_own_address() -> Result<()> {
+    let root = TestRoot::new()?;
+    let server = root.start(json!({})).await?;
+    let local = &server.origin;
+    let own = local.trim_start_matches("http://");
+    let port = own.rsplit(':').next().ok_or("server port")?;
+    let other = format!("rebound.example:{port}");
+    // Other machines, the launcher and tools reach it under any address.
+    let machine = server
+        .get("/api/environment")
+        .header(header::HOST, &other)
+        .send()
+        .await?;
+    assert_eq!(machine.status(), StatusCode::OK);
+    // A browser reaches it only under Minarbot's own address, from its own pages.
+    for (host, site) in [
+        (other.as_str(), "same-origin"),
+        (own, "cross-site"),
+        (own, "same-site"),
+    ] {
+        let browser = server
+            .get("/api/environment")
+            .header(header::HOST, host)
+            .header("sec-fetch-site", site)
+            .send()
+            .await?;
+        assert_eq!(browser.status(), StatusCode::FORBIDDEN, "{host} {site}");
+    }
+    let page = server
+        .get("/api/environment")
+        .header("sec-fetch-site", "same-origin")
+        .send()
+        .await?;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert!(server.terminate(Signal::TERM).await?.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_minarbots_own_pages_use_its_api_from_a_browser() -> Result<()> {
+    let root = TestRoot::new()?;
+    let server = root.start(json!({})).await?;
+    let models = format!("/api/provider-instances/{}/models", uuid::Uuid::new_v4());
+    for path in ["/api/agents", models.as_str()] {
+        for site in ["same-site", "cross-site"] {
+            let response = server
+                .get(path)
+                .header("sec-fetch-site", site)
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path} {site}");
+        }
+    }
+    for site in [None, Some("same-origin"), Some("none")] {
+        let mut request = server.get("/api/agents");
+        if let Some(site) = site {
+            request = request.header("sec-fetch-site", site);
+        }
+        assert_eq!(request.send().await?.status(), StatusCode::OK, "{site:?}");
+    }
+    assert!(server.terminate(Signal::TERM).await?.success());
+    Ok(())
+}

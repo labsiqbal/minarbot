@@ -378,6 +378,7 @@ mod tests {
                 sample_instance("primary-ide", "Google Antigravity", "antigravity"),
                 sample_instance("agy-work", "Work IDE", "custom"),
             ],
+            sandbox_unavailable: None,
         });
 
         if is_antigravity_provider("claude-main", &instances) {

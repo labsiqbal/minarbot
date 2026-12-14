@@ -197,10 +197,9 @@ async fn apply(state: &AppState, enabled: bool) -> Result<()> {
                 "INSERT INTO machine_tailscale VALUES(1,?,?)",
                 rusqlite::params![origin, managed],
             )?;
-            db.connection.execute(
-                "INSERT OR IGNORE INTO browser_pairing_settings VALUES(1,1)",
-                [],
-            )?;
+            // Remote access always starts with pairing required, whatever
+            // the owner chose before.
+            crate::data::device_pairing::set_required(&db.connection, true)?;
             state.events.publish("browser-pairing".to_owned());
             *state.computer.tailscale.origin.write() = Some(origin.clone());
             Ok::<_, Failure>(())
