@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 mod schema;
 #[cfg(test)]
-use schema::turn_change_tables;
+pub(crate) use schema::turn_change_tables;
 use schema::{turn_change_objects, TURN_CHANGE_TABLES};
 
 /// More changed turns than this are read as a whole page instead.

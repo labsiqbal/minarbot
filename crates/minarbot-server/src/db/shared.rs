@@ -88,6 +88,19 @@ impl Shared {
 
     #[track_caller]
     pub fn lock(&self) -> std::result::Result<Guard<'_>, LockError> {
+        self.hold(true)
+    }
+
+    /// A lock whose commits call no `on_change` listener: for upkeep that
+    /// only removes or rearranges what no reader shows, so nobody wakes to
+    /// look for a change that is not there.
+    #[track_caller]
+    pub fn lock_unannounced(&self) -> std::result::Result<Guard<'_>, LockError> {
+        self.hold(false)
+    }
+
+    #[track_caller]
+    fn hold(&self, announce: bool) -> std::result::Result<Guard<'_>, LockError> {
         let address = self as *const Self as usize;
         if HELD
             .try_with(|held| held.borrow().contains(&address))
@@ -114,6 +127,7 @@ impl Shared {
             guard,
             address,
             changes: &self.changes,
+            announce,
         })
     }
 }
@@ -131,6 +145,8 @@ pub struct Guard<'a> {
     guard: MutexGuard<'a, Database>,
     address: usize,
     changes: &'a Changes,
+    /// Whether a change committed under this guard calls the listener.
+    announce: bool,
 }
 
 impl Drop for Guard<'_> {
@@ -141,7 +157,7 @@ impl Drop for Guard<'_> {
         if let Some(listener) = self.changes.listener.get() {
             let total = self.guard.connection.total_changes();
             let changed = self.changes.seen.swap(total, Ordering::Relaxed) != total;
-            if self.changes.committed.swap(false, Ordering::Relaxed) && changed {
+            if self.changes.committed.swap(false, Ordering::Relaxed) && changed && self.announce {
                 listener();
             }
         }
@@ -235,6 +251,30 @@ mod tests {
                 .query_row("SELECT count(*) FROM notes", [], |row| row.get::<_, i64>(0))?,
             1
         );
+        Ok(())
+    }
+
+    #[test]
+    fn upkeep_under_an_unannounced_lock_wakes_nobody() -> Result<()> {
+        let shared = shared_memory()?;
+        let calls = std::sync::Arc::new(AtomicU64::new(0));
+        let counted = calls.clone();
+        shared.on_change(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        })?;
+        shared
+            .lock_unannounced()?
+            .connection
+            .execute("INSERT INTO notes VALUES('quiet')", [])?;
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        // The quiet change is not announced later either.
+        drop(shared.lock()?);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        shared
+            .lock()?
+            .connection
+            .execute("INSERT INTO notes VALUES('seen')", [])?;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         Ok(())
     }
 }
