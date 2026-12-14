@@ -3,16 +3,35 @@ use super::*;
 thread_local! {
     /// Draft checks that wait for a frame to paint.
     static CHECKING: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    static UNLOADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A document that unloads before the frame painted closed in good order: its draft did
+/// not stop it, and its marks go with it.
+fn clear_checks_on_unload() {
+    if UNLOADS.replace(true) {
+        return;
+    }
+    let handle = window_event_listener(leptos::ev::pagehide, |_| {
+        if !crate::failure::failed() {
+            for mark in CHECKING.take() {
+                let _ = remove(&mark);
+            }
+        }
+    });
+    std::mem::forget(handle);
 }
 
 /// Marks the draft as unchecked until the next frame has painted. A change to the draft,
 /// or showing a saved one, runs code that once stopped the client on some text; a mark still
 /// there at the next load means the draft stopped it, and the draft is then set aside rather
-/// than stopping the client again. A healthy draft is never marked across a reload.
+/// than stopping the client again. A healthy draft is never marked across a reload, or
+/// across the tab or app closing: marks live in local storage, with the draft.
 fn check_draft(mark: String) {
     if !CHECKING.with_borrow_mut(|marks| marks.insert(mark.clone())) {
         return;
     }
+    clear_checks_on_unload();
     if !save(&mark, "1") {
         CHECKING.with_borrow_mut(|marks| marks.remove(&mark));
         return;
