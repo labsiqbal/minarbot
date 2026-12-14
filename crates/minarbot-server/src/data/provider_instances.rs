@@ -167,11 +167,13 @@ fn public_environment(raw: &str) -> Value {
     };
     Value::Array(values.into_iter().map(|value| {
         let secret = value["secret"] == true;
+        // A secret a restore cleared is empty: it shows as not set, to enter again.
+        let set = secret && value["value"].as_str().is_some_and(|v| !v.is_empty());
         json!({
             "name":value["name"],
             "value":if secret { Value::String(String::new()) } else { value["value"].clone() },
             "secret":secret,
-            "valueRedacted":secret
+            "valueRedacted":set
         })
     }).collect())
 }
@@ -260,8 +262,7 @@ pub(crate) fn secret_values(state: &AppState, id: &str) -> Result<Vec<String>> {
         .iter()
         .filter(|value| value["secret"] == true)
         .map(|value| {
-            provider_store::decrypt_secret(state, id, string(value, "value"))
-                .ok_or_else(Failure::storage)
+            provider_store::open_secret(state, id, string(value, "value"))
         })
         .collect()
 }
@@ -291,7 +292,7 @@ pub(crate) fn launch_config_from_db(
         let name = string(&value, "name").to_owned();
         let raw = string(&value, "value");
         let resolved = if value["secret"] == true {
-            provider_store::decrypt_secret(state, id, raw).ok_or_else(Failure::storage)?
+            provider_store::open_secret(state, id, raw)?
         } else {
             raw.to_owned()
         };
@@ -341,8 +342,7 @@ pub(crate) fn secret_environment_values(
         .into_iter()
         .filter(|value| value["secret"] == true)
         .map(|value| {
-            provider_store::decrypt_secret(state, id, string(&value, "value"))
-                .ok_or_else(Failure::storage)
+            provider_store::open_secret(state, id, string(&value, "value"))
         })
         .collect()
 }

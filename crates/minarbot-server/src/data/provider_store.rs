@@ -22,13 +22,17 @@ fn wrapping_key(database: &Path, create: bool) -> Result<LessSafeKey> {
     let name = key_path.file_name().ok_or_else(Failure::storage)?;
     let file = match operator_file::file_at(&directory, name) {
         Err(error) if create && error.kind() == ErrorKind::NotFound => {
+            crate::backup::keys::may_create(database, ".provider-key")?;
             operator_file::publish(&directory, name, &random::<32>()?)
                 .map_err(|_| Failure::storage())?;
             operator_file::file_at(&directory, name)
         }
         result => result,
     }
-    .map_err(|_| Failure::storage())?;
+    .map_err(|error| match error.kind() {
+        ErrorKind::NotFound => crate::backup::keys::missing(database, ".provider-key"),
+        _ => Failure::storage(),
+    })?;
     if !operator_file::private(&file) {
         return Err(Failure::storage());
     }
@@ -41,39 +45,59 @@ fn wrapping_key(database: &Path, create: bool) -> Result<LessSafeKey> {
     ))
 }
 
-fn decrypt(database: &Path, id: &str, ciphertext: &str) -> Option<String> {
-    let key = wrapping_key(database, false).ok()?;
-    let mut bytes = B64.decode(ciphertext).ok()?;
-    let nonce = bytes.get(..12)?.try_into().ok()?;
+fn open(database: &Path, id: &str, ciphertext: &str) -> Result<String> {
+    if ciphertext.is_empty() {
+        return Err(Failure::new(
+            409,
+            "secret_cleared",
+            "A saved key was cleared when this Minarbot was restored. Enter it again in Settings.",
+        ));
+    }
+    let key = wrapping_key(database, false)?;
+    let mut bytes = B64.decode(ciphertext).map_err(|_| Failure::storage())?;
+    let nonce = bytes
+        .get(..12)
+        .and_then(|n| n.try_into().ok())
+        .ok_or_else(Failure::storage)?;
     let plain = key
         .open_in_place(
             Nonce::assume_unique_for_key(nonce),
             Aad::from(id.as_bytes()),
             &mut bytes[12..],
         )
-        .ok()?;
-    String::from_utf8(plain.to_vec()).ok()
+        .map_err(|_| Failure::storage())?;
+    String::from_utf8(plain.to_vec()).map_err(|_| Failure::storage())
 }
 
-fn encrypt(database: &Path, id: &str, value: &str) -> Option<String> {
-    let key = wrapping_key(database, true).ok()?;
-    let nonce = random::<12>().ok()?;
+fn decrypt(database: &Path, id: &str, ciphertext: &str) -> Option<String> {
+    open(database, id, ciphertext).ok()
+}
+
+fn encrypt(database: &Path, id: &str, value: &str) -> Result<String> {
+    let key = wrapping_key(database, true)?;
+    let nonce = random::<12>()?;
     let mut bytes = value.as_bytes().to_vec();
     key.seal_in_place_append_tag(
         Nonce::assume_unique_for_key(nonce),
         Aad::from(id.as_bytes()),
         &mut bytes,
     )
-    .ok()?;
-    Some(B64.encode([nonce.as_slice(), &bytes].concat()))
+    .map_err(|_| Failure::storage())?;
+    Ok(B64.encode([nonce.as_slice(), &bytes].concat()))
 }
 
 pub(crate) fn encrypt_secret(state: &AppState, id: &str, value: &str) -> Result<String> {
-    encrypt(&state.config.database, id, value).ok_or_else(Failure::storage)
+    encrypt(&state.config.database, id, value)
 }
 
 pub(crate) fn decrypt_secret(state: &AppState, id: &str, value: &str) -> Option<String> {
     decrypt(&state.config.database, id, value)
+}
+
+/// Decrypts a stored secret, saying why when it cannot: its key file is
+/// missing, or a restore cleared it for re-entry.
+pub(crate) fn open_secret(state: &AppState, id: &str, value: &str) -> Result<String> {
+    open(&state.config.database, id, value)
 }
 
 pub(crate) fn reencrypt_legacy_secret(
@@ -83,7 +107,7 @@ pub(crate) fn reencrypt_legacy_secret(
     ciphertext: &str,
 ) -> Option<String> {
     let value = decrypt(database, account_id, ciphertext)?;
-    encrypt(database, instance_id, &value)
+    encrypt(database, instance_id, &value).ok()
 }
 
 #[cfg(test)]
@@ -92,5 +116,5 @@ pub(crate) fn encrypt_legacy_secret(
     id: &str,
     value: &str,
 ) -> crate::db::Result<String> {
-    encrypt(database, id, value).ok_or_else(|| "Cannot encrypt legacy fixture secret".into())
+    encrypt(database, id, value).map_err(|_| "Cannot encrypt legacy fixture secret".into())
 }

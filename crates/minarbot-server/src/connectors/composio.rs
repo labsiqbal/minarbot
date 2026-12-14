@@ -44,11 +44,15 @@ fn encrypt(state: &AppState, text: &str) -> Result<String> {
     super::secrets::encrypt(state, ".composio-key", b"composio-api-key", text)
 }
 pub(crate) fn decrypt(state: &AppState, text: &str) -> Result<String> {
-    super::secrets::decrypt(state, ".composio-key", b"composio-api-key", text).map_err(|_| {
-        error(
-            409,
-            "Stored Composio key is unavailable. Save a new key on this host.",
-        )
+    super::secrets::decrypt(state, ".composio-key", b"composio-api-key", text).map_err(|failure| {
+        if failure.code == "key_missing" {
+            failure
+        } else {
+            error(
+                409,
+                "Stored Composio key is unavailable. Save a new key on this host.",
+            )
+        }
     })
 }
 async fn environment_key(state: &AppState) -> Result<String> {
