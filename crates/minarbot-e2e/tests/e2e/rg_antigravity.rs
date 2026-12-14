@@ -158,3 +158,72 @@ async fn antigravity_fake_peer_runs_turns_resumes_auto_approves_own_mcp_and_canc
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn antigravity_session_lost_starts_a_new_one_with_the_conversation() -> Result<()> {
+    let root = TestRoot::new()?;
+    let workspace = root.dir("agy-workspace")?;
+    let agent_id = new_id();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .option("timeout", 10_000)
+                .workspace(&agent_id, &workspace, true),
+        )
+        .await?;
+    providers::fake_instance(&app, "agy-work", Fake::Antigravity).await?;
+    AgentSpec::new("AGY Coder")
+        .field("id", agent_id.clone())
+        .field("model", "gemini-4-carbon-medium")
+        .instance("agy-work")
+        .create(&app)
+        .await?;
+    let turns = format!("/api/agents/{agent_id}/turns");
+    let send = |text: &'static str| {
+        let (app, turns) = (&app, &turns);
+        async move {
+            let id = new_id();
+            app.post_expect(turns, json!({"id": id, "text": text}), 202)
+                .await?;
+            app.wait_row(turns, &id, |row| {
+                ["done", "failed"].contains(&row["status"].as_str().unwrap_or_default())
+            })
+            .await
+        }
+    };
+    let first = send("Remember the word cobalt").await?;
+    ensure!(first["status"] == "done", "first turn: {first}");
+    fs::remove_dir_all(workspace.join("fake-agy-sessions"))?;
+    let second = send("Which word?").await?;
+    ensure!(
+        second["status"] == "done",
+        "second turn: {}",
+        second["error"]
+    );
+    let notes = second["activity"]["notices"].to_string();
+    ensure!(
+        notes.contains("Antigravity no longer had this conversation's session"),
+        "notices: {notes}"
+    );
+    let events = read_agy_log(&workspace)?;
+    let last = events
+        .iter()
+        .rev()
+        .find(|event| event["event"] == "session/prompt")
+        .ok_or("no prompt")?;
+    ensure!(
+        last["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("cobalt")),
+        "the new session did not get the conversation: {last}"
+    );
+    let third = send("And now?").await?;
+    ensure!(
+        third["status"] == "done"
+            && !third["activity"]["notices"]
+                .to_string()
+                .contains("no longer had"),
+        "third turn: {third}"
+    );
+    Ok(())
+}

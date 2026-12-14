@@ -204,7 +204,7 @@ pub fn tools(width: u32, height: u32) -> Value {
     let tool = |name: &str, description: String, properties: Value, required: Value| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}});
     let entry = json!({"type":"string","pattern":"^[a-z0-9-]{1,64}$"});
     let mut tools = vec![
-        tool("computer_screenshot",format!("See your own {width}x{height} desktop, returned as a PNG image scaled to 960x600. Input coordinates use original {width}x{height} pixels. Starts your desktop on demand."),json!({}),json!([])),
+        tool("computer_screenshot",format!("See your own {width}x{height} desktop, returned as an image scaled to 960x600. Input coordinates use original {width}x{height} pixels. Starts your desktop on demand."),json!({}),json!([])),
         tool("computer_click","Click your desktop at original screen coordinates.".into(),json!({"x":{"type":"integer","minimum":0,"maximum":width-1},"y":{"type":"integer","minimum":0,"maximum":height-1},"button":{"type":"integer","enum":[1,2,3],"description":"1 left, 2 middle, 3 right."}}),json!(["x","y"])),
         tool("computer_type","Type literal text into the focused field on your desktop.".into(),json!({"text":{"type":"string","minLength":1,"maxLength":4000}}),json!(["text"])),
         tool("computer_key","Press a key or chord on your desktop. Keys: single ASCII letters/digits, Return, Escape, Tab, space, BackSpace, Delete, arrows, Home, End, Page_Up, Page_Down, F1-F12; modifiers Control_L, Alt_L, Shift_L, Super_L.".into(),json!({"keys":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"string"}}}),json!(["keys"])),

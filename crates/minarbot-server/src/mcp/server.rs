@@ -315,6 +315,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         .ok_or_else(|| error(403, "MCP authorization failed."))?;
     if name == "read_skill" && !data::closed(&args, &["id"]) {
         return Ok(reply(
+            &caller,
             &body["id"],
             Err(error(400, "Invalid skill request.")),
         ));
@@ -345,6 +346,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
             .ok_or_else(|| error(403, "MCP authorization failed."))?
         };
         return Ok(reply(
+            &caller,
             &body["id"],
             super::guide::call(state, &turn, name, &args).await,
         ));
@@ -382,7 +384,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         // turn, free the conversation, and the scheduler resumes the turn
         // once every reply settles.
         let result = harness::tool(state, string(&caller, "turn"), name, &native, &call_id).await?;
-        return Ok(reply(&body["id"], Ok(result)));
+        return Ok(reply(&caller, &body["id"], Ok(result)));
     }
     if crate::files::components::TOOLS.contains(&name)
         && super::secrets::reflected(args.to_string().as_bytes(), &bearer)
@@ -421,7 +423,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
                 Ok(v)
             }
         });
-        return Ok(reply(&body["id"], result));
+        return Ok(reply(&caller, &body["id"], result));
     }
     if ![
         "list_agents",
@@ -439,7 +441,7 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         {
             return Err(error(403, "MCP authorization failed."));
         }
-        return Ok(reply(&body["id"], result));
+        return Ok(reply(&caller, &body["id"], result));
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let db = &guard.connection;
@@ -535,12 +537,16 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
         };
         Ok(value)
     })();
-    Ok(reply(&body["id"], result))
+    Ok(reply(&caller, &body["id"], result))
 }
-fn reply(id: &Value, result: Result<Value>) -> Response {
+/// The `tools/call` answer for `result`. An object result goes as its JSON
+/// text. Engines (session callers) read that text, so they get the result
+/// once; a Minarbot peer reads `structuredContent`, so every other caller gets
+/// both, as MCP recommends.
+fn reply(caller: &Value, id: &Value, result: Result<Value>) -> Response {
     let value = match result {
         Ok(value) if value["content"].is_array() => value,
-        Ok(value) if value.is_object() => {
+        Ok(value) if value.is_object() && caller["kind"] != "session" => {
             json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
         }
         Ok(value) => json!({"content":[{"type":"text","text":value.to_string()}]}),
@@ -723,10 +729,34 @@ mod tests {
             json!({"content":[{"type":"image","data":"aW1hZ2U=","mimeType":"image/png"}]}),
             json!({"isError":true,"content":[{"type":"text","text":"Denied"}]}),
         ] {
-            let response = reply(&json!(1), Ok(value.clone()));
+            let response = reply(&json!({"kind": "session"}), &json!(1), Ok(value.clone()));
             let body = axum::body::to_bytes(response.into_body(), 1024).await?;
             let actual: Value = serde_json::from_slice(&body)?;
             assert_eq!(actual["result"], value);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_engine_gets_an_object_result_once_and_a_peer_also_structured(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let value = json!({"output": "x".repeat(1000), "exitCode": 0});
+        for (kind, structured) in [("session", false), ("peer", true)] {
+            let response = reply(&json!({"kind": kind}), &json!(1), Ok(value.clone()));
+            let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+            let actual: Value = serde_json::from_slice(&body)?;
+            let text = actual["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default();
+            assert_eq!(serde_json::from_str::<Value>(text)?, value, "{kind}");
+            assert_eq!(
+                actual["result"].get("structuredContent").is_some(),
+                structured,
+                "{kind}"
+            );
+            if !structured {
+                assert!(body.len() < 1200, "{kind}: {} bytes", body.len());
+            }
         }
         Ok(())
     }

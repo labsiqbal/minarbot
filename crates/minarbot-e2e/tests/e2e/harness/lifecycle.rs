@@ -1,13 +1,72 @@
 //! A native engine that goes away mid-turn: the turn ends with it instead of
-//! waiting out its time limit, and a session the engine lost starts over in
-//! the open.
+//! waiting out its time limit, a session the engine lost starts over in the
+//! open, and a long task runs to its end.
 
 use super::*;
 
 per_runtime!(
     crash_fails_once_preserves_unfinished_text_and_never_replays,
     engine_exit_during_approval_fails_the_turn_and_expires_the_card,
+    a_long_task_runs_to_its_end_and_keeps_every_step,
 );
+
+/// The most stream segments one engine call keeps; older ones are folded.
+const SEGMENTS: usize = 512;
+/// How long a long task may take on a slow host.
+const LONG: Duration = Duration::from_secs(120);
+
+async fn a_long_task_runs_to_its_end_and_keeps_every_step(runtime: &'static str) -> Result<()> {
+    // Codex runs commands back to back; Claude Code says a line before each
+    // call, so each of its steps is two segments.
+    let steps = if runtime == "codex" { 600 } else { 300 };
+    let f = Harness::new(runtime, Options::default()).await?;
+    let id = f.send(&format!("LONG_TASK {steps}")).await?;
+    // The test proves the turn ends, not how fast: a slow host gets time.
+    let done = minarbot_testkit::wait::until_within("the long task", LONG, || async {
+        let row = f.row(&id).await?;
+        Ok(["done", "failed"].contains(&status(&row)).then_some(row))
+    })
+    .await?;
+    ensure!(
+        status(&done) == "done"
+            && done["reply"]
+                .as_str()
+                .is_some_and(|reply| reply.ends_with("finished")),
+        "turn: {}",
+        done["error"]
+    );
+    let harness = done["activity"]["harness"].as_array().ok_or("no steps")?;
+    let long = harness
+        .iter()
+        .filter(|step| {
+            step["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("long-"))
+        })
+        .count();
+    ensure!(long == steps, "{long} of {steps} steps recorded");
+    let stream = done["activity"]["stream"].as_array().ok_or("no stream")?;
+    ensure!(
+        stream.len() <= SEGMENTS,
+        "{} stream segments kept",
+        stream.len()
+    );
+    // The folded steps' commentary is kept, oldest first.
+    if runtime == "claude" {
+        let text = stream
+            .iter()
+            .filter(|segment| segment["kind"] == "text")
+            .map(|segment| segment["text"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let first = text.find("Step 0.").ok_or("first step's text lost")?;
+        let last = text
+            .find(&format!("Step {}.", steps - 1))
+            .ok_or("last step's text lost")?;
+        ensure!(first < last, "commentary out of order");
+    }
+    Ok(())
+}
 
 /// How long a turn may take to notice its engine is gone. The turn's own
 /// limits are minutes long, so finishing inside this proves the wait ended.
@@ -156,6 +215,34 @@ async fn codex_thread_lost_starts_a_new_one_with_the_conversation_and_says_so() 
         "third turn: {third}"
     );
     ensure!(f.resumes()? >= 2, "the new thread was not kept");
+    Ok(())
+}
+
+#[tokio::test]
+async fn codex_thread_archived_starts_a_new_one_with_the_conversation() -> Result<()> {
+    let f = Harness::new("codex", Options::default()).await?;
+    let first = f.send("Remember the word cobalt").await?;
+    ensure!(status(&f.settled(&first).await?) == "done", "first turn");
+    let mut archived = 0;
+    // Records sit in one folder per Codex home.
+    for folder in thread_records(f.root.path())? {
+        for home in std::fs::read_dir(folder)? {
+            for record in std::fs::read_dir(home?.path())? {
+                std::fs::write(record?.path(), "archived")?;
+                archived += 1;
+            }
+        }
+    }
+    ensure!(archived > 0, "fake Codex kept no thread record");
+    let second = f.send("Which word?").await?;
+    let done = f.settled(&second).await?;
+    ensure!(status(&done) == "done", "second turn: {}", done["error"]);
+    ensure!(new_session_notes(&done).len() == 1, "notes: {done}");
+    let prompts = prompts(&f)?;
+    ensure!(
+        prompts.last().is_some_and(|p| p.contains("cobalt")),
+        "the new session did not get the conversation: {prompts:?}"
+    );
     Ok(())
 }
 

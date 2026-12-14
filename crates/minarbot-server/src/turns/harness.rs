@@ -330,27 +330,27 @@ pub async fn tool(
     }
     if name == "read_attachment" && result["media_type"].is_string() {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        // The turn's own attachments already reach the harness as images.
+        // The turn's own attachments are in front of the model when this
+        // engine call sent them as pictures.
         let attached: Vec<String> =
             serde_json::from_str(row["attachments"].as_str().unwrap_or("[]")).unwrap_or_default();
-        if attached.iter().any(|id| id == string(&result, "id")) {
+        if attached.iter().any(|id| id == string(&result, "id"))
+            && state.turns.shown_images.shown(turn)
+        {
             return Ok(
                 json!({"id":result["id"],"name":result["name"],"note":"Image already included in this execution."}),
             );
         }
-        if let Some(file) =
+        let file = {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
             super::history::readable_file(&guard.connection, &row, string(&result, "id"))?
-        {
-            if file.bytes.len() * 4 / 3 > 2 * 1024 * 1024 {
-                return Ok(
-                    json!({"error":"Image context exceeds 4 MiB. Continue without reading another image."}),
-                );
-            }
-            return Ok(json!({"content":[
+        };
+        if let Some(file) = file {
+            return Ok(crate::media::model_image::content(json!({"content":[
                 {"type":"text","text":result.to_string()},
                 {"type":"image","mimeType":result["media_type"],"data":STANDARD.encode(file.bytes)}
-            ]}));
+            ]}))
+            .await);
         }
     }
     if name == "list_skills" {
@@ -370,10 +370,11 @@ pub async fn tool(
             .as_object_mut()
             .and_then(|v| v.remove("data"))
             .ok_or_else(Failure::storage)?;
-        return Ok(json!({"content":[
+        return Ok(crate::media::model_image::content(json!({"content":[
             {"type":"text","text":result.to_string()},
             {"type":"image","mimeType":"image/png","data":image}
-        ]}));
+        ]}))
+        .await);
     }
     let vault_secrets = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -382,21 +383,23 @@ pub async fn tool(
     crate::mcp::secrets::redact_content(&mut result, &vault_secrets);
     if crate::computer::actions::is_computer_tool(name) {
         use base64::Engine;
-        let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let db = &guard.connection;
-        let image = db
-            .query_row(
-                "SELECT image FROM computer_actions WHERE turn=? AND call_id=?",
-                [turn, call_id],
-                |r| r.get::<_, Option<Vec<u8>>>(0),
-            )
-            .optional()?
-            .flatten();
+        let image = {
+            let guard = state.database.lock().map_err(|_| Failure::storage())?;
+            guard
+                .connection
+                .query_row(
+                    "SELECT image FROM computer_actions WHERE turn=? AND call_id=?",
+                    [turn, call_id],
+                    |r| r.get::<_, Option<Vec<u8>>>(0),
+                )
+                .optional()?
+                .flatten()
+        };
         let mut content = vec![json!({"type":"text","text":result.to_string()})];
         if let Some(image) = image {
             content.push(json!({"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(image)}));
         }
-        return Ok(json!({"content":content}));
+        return Ok(crate::media::model_image::content(json!({"content":content})).await);
     }
     Ok(result)
 }

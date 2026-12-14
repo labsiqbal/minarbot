@@ -412,11 +412,11 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
     )
     .await?;
     ensure!(
-        normal["structuredContent"]["exitCode"] == 0,
+        minarbot_testkit::protocol::tool_object(&normal)["exitCode"] == 0,
         "normal shell: {normal}"
     );
     ensure!(
-        normal["structuredContent"]["verification"]
+        minarbot_testkit::protocol::tool_object(&normal)["verification"]
             == json!({"recorded": true, "evidenceInWorkLog": true}),
         "verification: {normal}"
     );
@@ -427,11 +427,11 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
     )
     .await?;
     ensure!(
-        custom["structuredContent"]["exitCode"] == 0,
+        minarbot_testkit::protocol::tool_object(&custom)["exitCode"] == 0,
         "custom check: {custom}"
     );
     ensure!(
-        custom["structuredContent"]["verification"]
+        minarbot_testkit::protocol::tool_object(&custom)["verification"]
             == json!({"recorded": true, "evidenceInWorkLog": true}),
         "custom verification: {custom}"
     );
@@ -499,8 +499,8 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
     };
     let (answer, receipt) = tokio::try_join!(ask, respond)?;
     ensure!(
-        answer["structuredContent"]["status"] == "provided"
-            && answer["structuredContent"]["secretRef"]
+        minarbot_testkit::protocol::tool_object(&answer)["status"] == "provided"
+            && minarbot_testkit::protocol::tool_object(&answer)["secretRef"]
                 .as_str()
                 .is_some_and(|r| r.starts_with("once:")),
         "The coding provider did not receive a one-use reference"

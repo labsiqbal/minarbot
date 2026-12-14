@@ -1,5 +1,5 @@
-//! Image attachments: scope, exact bytes, retry identity and bounded
-//! rereading.
+//! Image attachments: scope, exact bytes, retry identity, and large pictures
+//! prepared for the model instead of refused.
 
 use crate::sa_support::{lock, Shared};
 use minarbot_testkit::{
@@ -10,7 +10,8 @@ use minarbot_testkit::{
     Server,
 };
 
-const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
+/// The most bytes of one image as the model receives it.
+const MODEL_IMAGE_BYTES: usize = 300 * 1024;
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ84AAAAASUVORK5CYII=";
 
@@ -34,6 +35,15 @@ fn images(request: &ModelRequest) -> Vec<Value> {
 
 fn exact(part: &Value) -> bool {
     part["image_url"]["url"] == format!("data:image/png;base64,{PNG}").as_str()
+}
+
+/// The bytes of an image part, as the model received them.
+fn bytes(part: &Value) -> Vec<u8> {
+    part["image_url"]["url"]
+        .as_str()
+        .and_then(|url| url.split_once(";base64,"))
+        .and_then(|(_, data)| STANDARD.decode(data).ok())
+        .unwrap_or_default()
 }
 
 async fn upload(app: &Server, scope: &str, bytes: &[u8], name: &str) -> Result<String> {
@@ -253,19 +263,39 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
         images(&model.requests().last().cloned().ok_or("no request")?).is_empty(),
         "unsent image read"
     );
-    let large = upload(
-        &app,
-        main,
-        &[png.clone(), vec![0; IMAGE_LIMIT]].concat(),
-        "renamed.bin",
-    )
-    .await?;
-    app.post_expect(
+    // A picture far over the model's budget is sent prepared: scaled down
+    // and re-encoded, while the stored file keeps its bytes.
+    let photo = minarbot_testkit::noise::noise_png(1800, 1200, 7)?;
+    ensure!(
+        photo.len() > 4 * 1024 * 1024,
+        "photo is {} bytes",
+        photo.len()
+    );
+    let large = upload(&app, main, &photo, "photo.png").await?;
+    let large_turn = new_id();
+    app.post(
         &format!("{main}/turns"),
-        json!({"id": new_id(), "text": "Large", "files": [large]}),
-        413,
+        json!({"id": large_turn, "text": "Large", "files": [large]}),
     )
     .await?;
+    let settled = settle(&app, main, &large_turn).await?;
+    ensure!(settled["status"] == "done", "large turn: {settled}");
+    let last = model.requests().last().cloned().ok_or("no request")?;
+    let sent = images(&last);
+    ensure!(sent.len() == 1, "large images: {}", sent.len());
+    let sent = bytes(&sent[0]);
+    ensure!(
+        !sent.is_empty() && sent.len() <= MODEL_IMAGE_BYTES,
+        "large image sent as {} bytes",
+        sent.len()
+    );
+    let stored = app
+        .request(Method::GET, &format!("{main}/files/{large}"))?
+        .send()
+        .await?
+        .bytes()
+        .await?;
+    ensure!(stored.as_ref() == photo.as_slice(), "stored photo changed");
     let binary = upload(&app, main, &[0, 255], "fake.png").await?;
     app.post_expect(
         &format!("{main}/turns"),
@@ -283,17 +313,23 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
         400,
     )
     .await?;
-    let half = [png.clone(), vec![0; IMAGE_LIMIT / 2]].concat();
+    // Two pictures of about 2.4 MB each, over the model's budget.
     let halves = [
-        upload(&app, main, &half, "renamed.bin").await?,
-        upload(&app, main, &half, "renamed.bin").await?,
+        upload(
+            &app,
+            main,
+            &minarbot_testkit::noise::noise_png(1000, 800, 1)?,
+            "renamed.bin",
+        )
+        .await?,
+        upload(
+            &app,
+            main,
+            &minarbot_testkit::noise::noise_png(1000, 800, 2)?,
+            "renamed.bin",
+        )
+        .await?,
     ];
-    app.post_expect(
-        &format!("{main}/turns"),
-        json!({"id": new_id(), "text": "Total", "files": halves}),
-        413,
-    )
-    .await?;
     lock(&script)?.read = false;
     let older = new_id();
     app.post(
@@ -315,16 +351,17 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
         "budget turn: {}",
         budget["error"]
     );
+    // Both pictures reach the model, each prepared within the budget.
     let last = model.requests().last().cloned().ok_or("no request")?;
-    ensure!(
-        images(&last).len() == 1,
-        "budget images: {}",
-        images(&last).len()
-    );
-    ensure!(
-        last.mentions("Image context exceeds 4 MiB"),
-        "budget error missing"
-    );
+    let sent = images(&last);
+    ensure!(sent.len() == 2, "budget images: {}", sent.len());
+    for part in &sent {
+        let size = bytes(part).len();
+        ensure!(
+            size > 0 && size <= MODEL_IMAGE_BYTES,
+            "budget image of {size} bytes"
+        );
+    }
     read(&files[0])?;
     let duplicate = new_id();
     app.post(

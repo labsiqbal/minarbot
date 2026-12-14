@@ -316,6 +316,15 @@ pub(super) fn rows(
                 state: None,
             });
         } else if let Some(id) = segment.id.strip_prefix("tool-") {
+            // A step without a segment of its own, such as one a long reply
+            // folded away, comes just before the next step that has one.
+            if let Some(at) = activity.harness.iter().position(|step| step["id"] == id) {
+                for earlier in &activity.harness[..at] {
+                    if let Some(earlier) = earlier["id"].as_str() {
+                        show(&mut rows, earlier);
+                    }
+                }
+            }
             show(&mut rows, id);
         }
     }

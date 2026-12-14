@@ -260,6 +260,6 @@ pub(super) fn tools() -> Vec<Value> {
         tool("browser_tabs", "List, open, switch or close Chrome tabs. Switch and close take an ID from list. Open optionally takes an HTTP or HTTPS URL.", json!({"action":{"type":"string","enum":["list","open","switch","close"]},"tab":{"type":"string","maxLength":48},"url":url,"profile":{"type":"string","enum":["Default"]}}), json!(["action"])),
         tool("browser_wait", "Wait for one condition in the active tab: visible text, a visible element ref, or 500 ms of network idle. Timeout defaults to 5 seconds.", json!({"text":{"type":"string","minLength":1,"maxLength":500},"ref":reference,"network_idle":{"type":"boolean"},"timeout_ms":{"type":"integer","minimum":1,"maximum":8000}}), json!([])),
         tool("browser_extract", "Read bounded visible text from the current page or an element ref.", reference_args.clone(), json!([])),
-        tool("browser_screenshot", "Capture the active Chrome viewport or the visible part of an element by ref, as a PNG image.", reference_args, json!([])),
+        tool("browser_screenshot", "Capture the active Chrome viewport or the visible part of an element by ref, as an image.", reference_args, json!([])),
     ]
 }
