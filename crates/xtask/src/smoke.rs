@@ -30,27 +30,43 @@ use std::{
 };
 use uuid::Uuid;
 
-struct Fixture {
-    channel: Channel,
-    manifest_url: String,
-    signature_url: String,
+/// One signed release the fixture feed offers.
+struct Release {
+    id: String,
+    version: String,
     archive: Vec<u8>,
     archive_url: String,
     manifest: String,
     signature: String,
+}
+
+struct Fixture {
+    channel: Channel,
+    manifest_url: String,
+    signature_url: String,
+    /// The release the feed offers now, then the one a later run updates to.
+    releases: [Release; 2],
+    offered: AtomicU8,
     mode: AtomicU8,
+}
+
+impl Fixture {
+    fn offered(&self) -> &Release {
+        &self.releases[usize::from(self.offered.load(Ordering::Relaxed) == 1)]
+    }
 }
 
 async fn respond(State(fixture): State<Arc<Fixture>>, request: Request<Body>) -> Response {
     let mode = fixture.mode.load(Ordering::Relaxed);
+    let release = fixture.offered();
     let (status, body) = match request.uri().path() {
-        path if path == fixture.manifest_url => (200, fixture.manifest.clone().into_bytes()),
+        path if path == fixture.manifest_url => (200, release.manifest.clone().into_bytes()),
         path if path == fixture.signature_url && mode == 1 => {
             (200, STANDARD.encode([0; 64]).into_bytes())
         }
-        path if path == fixture.signature_url => (200, fixture.signature.clone().into_bytes()),
-        path if path == fixture.archive_url && mode == 2 => (200, vec![0; fixture.archive.len()]),
-        path if path == fixture.archive_url => (200, fixture.archive.clone()),
+        path if path == fixture.signature_url => (200, release.signature.clone().into_bytes()),
+        path if path == release.archive_url && mode == 2 => (200, vec![0; release.archive.len()]),
+        path if path == release.archive_url => (200, release.archive.clone()),
         _ => (404, Vec::new()),
     };
     (
@@ -129,39 +145,15 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         .map_or_else(|| root.join("target/debug"), PathBuf::from);
     let scratch = scratch("minarbot-install-")?;
     let scratch = scratch.path();
-    let stage = scratch.join("content");
-    fs::create_dir_all(stage.join("bin"))?;
-    for name in ["minarbot-server", "minarbot-launcher"] {
-        copy(&binaries.join(name), &stage.join("bin").join(name))?;
-    }
     let codex = fs::canonicalize(binaries.join("fake-codex"))
         .map_err(|_| "Missing fake-codex beside the server: build minarbot-testkit first")?;
     let app = root.join("app");
     let version = release::version(&app)?;
     crate::leptos::require_build(&app)?;
-    release::stage_runtime(&app, &stage)?;
-    let commit = "1234567890abcdef1234567890abcdef12345678";
-    let id = format!("{version}-{}", &commit[..8]);
-    fs::write(
-        stage.join("release.json"),
-        serde_json::to_vec(
-            &json!({"id": id, "version": version, "commit": commit, "files": files::manifest(&stage)?}),
-        )?,
-    )?;
-    let name = format!(
-        "minarbot-{version}-{}-{}.tar.gz",
-        env::consts::OS,
-        env::consts::ARCH
-    );
-    let archive_file = scratch.join(&name);
-    archive(&stage, &archive_file)?;
-    let archive = fs::read(&archive_file)?;
-    let manifest = json!({"id": id, "version": version, "commit": commit, "assets": { &name: {"sha256": sha256(&archive_file)?, "size": archive.len() }}}).to_string();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
         .map_err(|_| "Cannot generate smoke-test Ed25519 key")?;
     let key =
         Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| "Invalid smoke-test Ed25519 key")?;
-    let signature = STANDARD.encode(key.sign(manifest.as_bytes()).as_ref());
     let public_key = STANDARD.encode(key.public_key().as_ref());
     let script = release::pattern(r"(?m)^PUBLIC_KEY = '.*'$");
     let original = fs::read_to_string(root.join("scripts/install.sh"))?;
@@ -177,14 +169,21 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
     )?;
     let channel = Channel::from_env()?;
     let feed = channel.github_release_path();
+    let stage = |version: &str, commit: &str| {
+        signed_release(&app, &binaries, scratch, &key, channel, version, commit)
+    };
     let fixture = Arc::new(Fixture {
         channel,
         manifest_url: format!("/{feed}/{}", channel.manifest_name()),
         signature_url: format!("/{feed}/{}", channel.signature_name()),
-        archive,
-        archive_url: format!("/download/{}/{name}", channel.github_archive_tag(&version)),
-        manifest,
-        signature,
+        releases: [
+            stage(&version, "1234567890abcdef1234567890abcdef12345678")?,
+            stage(
+                &following(&version)?,
+                "abcdef1234567890abcdef1234567890abcdef12",
+            )?,
+        ],
+        offered: AtomicU8::new(0),
         mode: AtomicU8::new(0),
     });
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -205,9 +204,7 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
                     .await
             })
     });
-    let result = exercise(
-        root, scratch, &installer, &base, &fixture, &version, &id, &codex,
-    );
+    let result = exercise(root, scratch, &installer, &base, &fixture, &codex);
     let _ = shutdown.send(());
     server
         .join()
@@ -215,17 +212,68 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A patch release after `version`, which the installer must take as newer.
+fn following(version: &str) -> Result<String> {
+    let core = version.split('-').next().unwrap_or(version);
+    let (head, patch) = core.rsplit_once('.').ok_or("Invalid app version")?;
+    Ok(format!("{head}.{}", patch.parse::<u64>()? + 1))
+}
+
+/// Stages this build as release `version` and signs its feed manifest with `key`.
+fn signed_release(
+    app: &Path,
+    binaries: &Path,
+    scratch: &Path,
+    key: &Ed25519KeyPair,
+    channel: Channel,
+    version: &str,
+    commit: &str,
+) -> Result<Release> {
+    let stage = scratch.join(format!("content-{version}"));
+    fs::create_dir_all(stage.join("bin"))?;
+    for name in ["minarbot-server", "minarbot-launcher"] {
+        copy(&binaries.join(name), &stage.join("bin").join(name))?;
+    }
+    release::stage_runtime(app, &stage)?;
+    let package = stage.join("package.json");
+    let mut stamped = files::json(&package)?;
+    stamped["version"] = json!(version);
+    durable(&package, &serde_json::to_vec_pretty(&stamped)?, 0o644)?;
+    let id = format!("{version}-{}", &commit[..8]);
+    fs::write(
+        stage.join("release.json"),
+        serde_json::to_vec(&json!({"id": id, "version": version, "commit": commit,
+            "notes": "Smoke release.", "created": "2026-12-01T09:00:00.000Z",
+            "files": files::manifest(&stage)?}))?,
+    )?;
+    let name = format!(
+        "minarbot-{version}-{}-{}.tar.gz",
+        env::consts::OS,
+        env::consts::ARCH
+    );
+    let archive_file = scratch.join(&name);
+    archive(&stage, &archive_file)?;
+    let archive = fs::read(&archive_file)?;
+    let manifest = json!({"id": id, "version": version, "commit": commit, "assets": { &name: {"sha256": sha256(&archive_file)?, "size": archive.len() }}}).to_string();
+    Ok(Release {
+        signature: STANDARD.encode(key.sign(manifest.as_bytes()).as_ref()),
+        archive_url: format!("/download/{}/{name}", channel.github_archive_tag(version)),
+        id,
+        version: version.to_owned(),
+        archive,
+        manifest,
+    })
+}
+
 fn exercise(
     root: &Path,
     scratch: &Path,
     installer: &Path,
     base: &str,
     fixture: &Fixture,
-    version: &str,
-    id: &str,
     codex: &Path,
 ) -> Result<()> {
+    let Release { id, version, .. } = &fixture.releases[0];
     let mac = cfg!(target_os = "macos");
     let channel = fixture.channel;
     let launch_target = if mac {
@@ -256,12 +304,22 @@ fn exercise(
     let systemctl = format!(
         r#"#!/bin/sh
 set -eu
-[ "$*" = '--user daemon-reload' ] && exit 0
-[ "$*" = '--user enable --now {unit}' ]
-test -s "$HOME/.config/systemd/user/{unit}"
-[ ! -f "$HOME/launcher.pid" ] || exit 0
-nohup "$HOME/{data}/releases/current/bin/minarbot-launcher" --config "$HOME/{config}/launcher.json" >"$HOME/server.log" 2>&1 </dev/null &
-echo "$!" > "$HOME/launcher.pid"
+start() {{
+  nohup "$HOME/{data}/releases/current/bin/minarbot-launcher" --config "$HOME/{config}/launcher.json" >>"$HOME/server.log" 2>&1 </dev/null &
+  echo "$!" > "$HOME/launcher.pid"
+}}
+case "$*" in
+  '--user daemon-reload') ;;
+  '--user enable --now {unit}')
+    test -s "$HOME/.config/systemd/user/{unit}"
+    [ -f "$HOME/launcher.pid" ] || start ;;
+  '--user restart {unit}')
+    pid=$(cat "$HOME/launcher.pid")
+    kill "$pid"
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+    start ;;
+  *) exit 1 ;;
+esac
 "#,
         unit = channel.systemd_unit(),
         data = channel.data_subdir(),
@@ -384,7 +442,7 @@ esac
         .no_proxy()
         .timeout(Duration::from_secs(15))
         .build()?;
-    if request(&client, &origin, "/api/environment", None)?["version"] != version {
+    if request(&client, &origin, "/api/environment", None)?["version"] != version.as_str() {
         return Err("Installed version mismatch".into());
     }
     let html = client.get(&origin).send()?.error_for_status()?.text()?;
@@ -485,7 +543,11 @@ esac
             return Err("Installer printed how to linger although lingering worked".into());
         }
     }
+    updates_in_place(&client, &home, &origin, fixture, agent, || {
+        output(&mut launch(&home, port))
+    })?;
     if !mac {
+        lingered(2)?;
         let response = request(
             &client,
             &origin,
@@ -522,7 +584,56 @@ esac
         }
     }
     drop(service);
-    println!("Installer smoke passed for {}: signature, digest, private config, service, UI, fake provider turn, rerun{}",
+    println!("Installer smoke passed for {}: signature, digest, private config, service, UI, fake provider turn, rerun, update in place{}",
         channel.as_str(), if mac { "." } else { ", lingering, pairing." });
+    Ok(())
+}
+
+/// Running the installer again when a newer release is out updates the running
+/// install through its launcher and keeps its data, port, channel, settings and
+/// service.
+fn updates_in_place(
+    client: &Client,
+    home: &Path,
+    origin: &str,
+    fixture: &Fixture,
+    agent: Uuid,
+    rerun: impl FnOnce() -> Result<String>,
+) -> Result<()> {
+    let channel = fixture.channel;
+    let config = home.join(channel.config_subdir());
+    let kept = |name: &str| fs::read(config.join(name));
+    let unit = home
+        .join(".config/systemd/user")
+        .join(channel.systemd_unit());
+    let before = (
+        kept("launcher.json")?,
+        kept("launcher.env")?,
+        fs::read(&unit).ok(),
+    );
+    let (old, new) = (&fixture.releases[0], &fixture.releases[1]);
+    fixture.offered.store(1, Ordering::Relaxed);
+    let stdout = rerun()?;
+    let data = home.join(channel.data_subdir());
+    let state = files::json(&data.join("data/update-state.json"))?;
+    let agents = request(client, origin, "/api/agents", None)?.to_string();
+    if !stdout.contains(&format!("Minarbot {} is ready at {origin}", new.id))
+        || request(client, origin, "/api/environment", None)?["version"] != new.version
+        || state["current"] != new.id
+        || state["previous"] != old.id
+        || fs::read_link(data.join("releases/current"))? != Path::new(&new.id)
+        || (
+            kept("launcher.json")?,
+            kept("launcher.env")?,
+            fs::read(&unit).ok(),
+        ) != before
+        || !agents.contains(&agent.to_string())
+    {
+        return Err(format!(
+            "Installer did not update {} to {} in place: {stdout}\nlauncher state: {state}",
+            old.id, new.id
+        )
+        .into());
+    }
     Ok(())
 }
