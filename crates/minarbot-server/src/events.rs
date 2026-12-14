@@ -97,7 +97,7 @@ impl Hub {
     }
     /// Announces `"database"` after each lock of `db` that committed a
     /// change; see `Shared::on_change`.
-    pub fn watch(&self, db: &crate::db::Shared) -> Result<(), crate::db::LockError> {
+    pub fn watch(&self, db: &crate::db::Shared) -> crate::db::Result<()> {
         let hub = self.clone();
         db.on_change(move || hub.publish("database".to_owned()))
     }
@@ -277,14 +277,14 @@ fn stream_response(body: Body) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestResult = crate::db::Result<()>;
 
     /// Runs `sql` under one lock and returns how many announcements followed.
     fn announcements(
         db: &crate::db::Shared,
         listener: &mut broadcast::Receiver<String>,
         sql: &str,
-    ) -> Result<usize, Box<dyn std::error::Error>> {
+    ) -> crate::db::Result<usize> {
         db.lock()?.connection.execute_batch(sql)?;
         let mut count = 0;
         while let Ok(scope) = listener.try_recv() {

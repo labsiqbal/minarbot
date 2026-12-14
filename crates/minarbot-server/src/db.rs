@@ -112,7 +112,7 @@ impl Database {
 mod shared;
 #[cfg(test)]
 mod statements_tests;
-pub use shared::{Guard, LockError, Shared};
+pub use shared::{Guard, Shared};
 
 pub fn open(path: &Path, canonical_mode: bool, now: i64) -> Result<Database> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

@@ -63,16 +63,13 @@ impl Shared {
     /// committed a change. A commit that changed no row calls nothing, so a
     /// background loop that finds nothing to do wakes nobody. Rows changed
     /// and rolled back call nothing either. Only the first listener counts.
-    pub fn on_change(
-        &self,
-        listener: impl Fn() + Send + Sync + 'static,
-    ) -> std::result::Result<(), LockError> {
-        let guard = self.lock()?;
+    pub fn on_change(&self, listener: impl Fn() + Send + Sync + 'static) -> super::Result<()> {
+        let mut guard = self.lock()?;
         let committed = self.changes.committed.clone();
         guard.connection.commit_hook(Some(move || {
             committed.store(true, Ordering::Relaxed);
             false
-        }));
+        }))?;
         self.changes
             .seen
             .store(guard.connection.total_changes(), Ordering::Relaxed);

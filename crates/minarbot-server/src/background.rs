@@ -112,8 +112,10 @@ mod tests {
     };
 
     static STATEMENTS: AtomicU64 = AtomicU64::new(0);
+    const STATEMENT_STARTS: rusqlite::trace::TraceEventCodes =
+        rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT;
 
-    fn count(_: &str) {
+    fn count(_: rusqlite::trace::TraceEvent<'_>) {
         STATEMENTS.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -146,7 +148,9 @@ mod tests {
              INSERT INTO turns(id,agent,text,reply,status,created)
                SELECT 'turn-'||i,'agent','Ask','Answer',CASE WHEN i%20=0 THEN 'interrupted' ELSE 'done' END,'2026-12-01' FROM n;",
         )?;
-        database.connection.trace(Some(count));
+        database
+            .connection
+            .trace_v2(STATEMENT_STARTS, Some(count))?;
         let database = Arc::new(crate::db::Shared::new(database));
         let events = crate::events::Hub::new();
         events.watch(&database)?;
@@ -163,7 +167,7 @@ mod tests {
         let reader = crate::turns::scheduler_reader(&state)
             .map_err(|failure| failure.message)?
             .ok_or("a local server schedules turns")?;
-        reader.lock().trace(Some(count));
+        reader.lock().trace_v2(STATEMENT_STARTS, Some(count))?;
         let mut changes = state.events.subscribe();
         let mut flood = state.events.subscribe();
         let services = super::start(&state, Some(reader));

@@ -56,12 +56,13 @@ pub(super) fn known(db: &Connection, name: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::setup_seeded_board;
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static SCHEMA_READS: AtomicUsize = AtomicUsize::new(0);
 
-    fn count(sql: &str) {
-        if sql.contains("sqlite_schema") {
+    fn count(event: TraceEvent<'_>) {
+        if matches!(event, TraceEvent::Stmt(_, sql) if sql.contains("sqlite_schema")) {
             SCHEMA_READS.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -77,12 +78,16 @@ mod tests {
                 [format!("page-turn-{n}")],
             )?;
         }
-        guard.connection.trace(Some(count));
+        guard
+            .connection
+            .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(count))?;
         let before = SCHEMA_READS.load(Ordering::Relaxed);
         let page = crate::data::history::read(&env.1, &guard.connection, "threads", "th-ask", &[])
             .map_err(|failure| failure.message)?;
         let reads = SCHEMA_READS.load(Ordering::Relaxed) - before;
-        guard.connection.trace(None);
+        guard
+            .connection
+            .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)?;
         assert!(page.to_string().contains("page-turn-0"), "{page}");
         Ok(reads)
     }

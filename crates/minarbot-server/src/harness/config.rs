@@ -168,6 +168,11 @@ impl TurnClock {
         });
     }
 
+    /// Whether the turn is waiting on the owner, with its clock paused.
+    pub(super) fn waiting(&self) -> bool {
+        self.deadlines.borrow().waiting_since.is_some()
+    }
+
     fn pause(&self) -> super::Result<CardWait> {
         let paused = self.deadlines.send_if_modified(|d| {
             let now = ClockInstant::now();

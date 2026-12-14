@@ -14,6 +14,7 @@ mod prepare;
 mod rpc;
 mod run;
 mod sessions;
+mod stall;
 mod steer;
 mod usage;
 

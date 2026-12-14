@@ -1,6 +1,9 @@
 #[cfg(unix)]
 mod android;
 
+#[cfg(all(unix, test))]
+mod ci_scope;
+
 mod desktop;
 
 #[cfg(unix)]

@@ -524,7 +524,28 @@ async fn save(
                 "Provider instance changed. Reopen it before saving.",
             ));
         }
+        // Sessions live in the engine's home and depend on how it starts, so
+        // agents on this instance start new ones after either changes.
+        let launch = |v: &Value| {
+            [
+                "binary_path",
+                "home_path",
+                "shadow_home_path",
+                "launch_args",
+                "environment",
+            ]
+            .map(|key| string(v, key).to_owned())
+        };
         let saved = row(db, id)?.ok_or_else(Failure::storage)?;
+        if previous
+            .as_ref()
+            .is_some_and(|old| launch(old) != launch(&saved))
+        {
+            db.execute(
+                "DELETE FROM harness_sessions WHERE agent IN(SELECT id FROM agents WHERE provider_instance=?)",
+                [id],
+            )?;
+        }
         public(state, &saved)
     };
     auth::hydrate(state, std::slice::from_mut(&mut saved), Some(id), false).await;

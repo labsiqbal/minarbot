@@ -223,3 +223,26 @@ async fn dev_server_survives_across_turns_serves_http_and_stops_cleanly() -> Res
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_killed_server_leaves_no_dev_server_running() -> Result<()> {
+    let (mut fx, _workspace) = DevServerFixture::start().await?;
+    let (_row, started) = fx
+        .run_turn(
+            true,
+            json!({
+                "action": "start",
+                "name": "detached",
+                "command": "setsid sleep 600 & exec sleep 600"
+            }),
+        )
+        .await?;
+    ensure!(started["status"] == "running", "start status: {started}");
+    let root = fx.app.root().path().to_path_buf();
+    until("the dev server and its detached child", || async {
+        Ok((minarbot_testkit::reap::processes_under(&root).len() >= 2).then_some(()))
+    })
+    .await?;
+    fx.app.crash().await?;
+    minarbot_testkit::reap::none_left_under(&root, std::time::Duration::from_secs(5)).await
+}

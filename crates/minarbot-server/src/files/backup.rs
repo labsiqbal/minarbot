@@ -66,7 +66,7 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
     crate::supervisor::spawn_blocking("backup", move || -> Result<()> {
         let db = database.lock().map_err(|_| Failure::storage())?;
         db.connection
-            .backup(rusqlite::DatabaseName::Main, &destination, None)?;
+            .backup(rusqlite::MAIN_DB, &destination, None::<fn(rusqlite::backup::Progress)>)?;
         let backup = Connection::open(&destination)?;
         backup.execute_batch("CREATE TABLE IF NOT EXISTS minarbot_backup(format TEXT NOT NULL,version INTEGER NOT NULL,created TEXT NOT NULL) STRICT;DELETE FROM minarbot_backup;")?;
         let (format, version) = minarbot_launcher::data_format::WORKSPACE_BACKUP;

@@ -48,7 +48,7 @@ pub(in crate::harness) async fn response(
 }
 /// A JSON-RPC error from the harness, with the method and the harness's own
 /// reason so the owner can act on it.
-fn rejected(method: &str, failure: &Value) -> Failure {
+pub(in crate::harness) fn rejected(method: &str, failure: &Value) -> Failure {
     let reason: String = failure["message"]
         .as_str()
         .unwrap_or_default()

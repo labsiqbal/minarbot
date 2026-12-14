@@ -1,95 +1,14 @@
 use super::*;
 use crate::platform::{process_identity, processes};
 use crate::sync::Mutex;
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-    process::Stdio,
-    sync::Arc,
-};
+use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
 };
 
-pub(super) fn mise_shim(path: &Path) -> bool {
-    if std::fs::canonicalize(path)
-        .ok()
-        .is_some_and(|target| target.file_name().is_some_and(|name| name == "mise"))
-    {
-        return true;
-    }
-    // ponytail: Match shell wrappers' direct mise calls. Add explicit config for indirect wrappers if needed.
-    let mut prefix = Vec::new();
-    path.is_file()
-        && File::open(path)
-            .and_then(|file| file.take(8192).read_to_end(&mut prefix))
-            .is_ok()
-        && prefix.starts_with(b"#!")
-        && String::from_utf8_lossy(&prefix)
-            .lines()
-            .filter(|line| !line.trim_start().starts_with('#'))
-            .flat_map(|line| line.split(';'))
-            .any(|command| {
-                let mut words = command.split_ascii_whitespace();
-                matches!(
-                    (words.next(), words.next(), words.next()),
-                    (Some("mise"), Some("x" | "exec"), _)
-                        | (Some("exec"), Some("mise"), Some("x" | "exec"))
-                )
-            })
-}
-
-const MISE_DIRS: [(&str, &str, &str); 3] = [
-    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"),
-    ("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
-    ("MISE_CACHE_DIR", "XDG_CACHE_HOME", ".cache"),
-];
-
-pub(super) fn configure_mise(env: &mut HashMap<String, String>) {
-    let home = std::env::home_dir().filter(|path| path.is_absolute());
-    let absolute = |key| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    for (key, xdg, default) in MISE_DIRS {
-        let path = absolute(key).or_else(|| {
-            absolute(xdg)
-                .or_else(|| home.as_ref().map(|home| home.join(default)))
-                .map(|base| base.join("mise"))
-        });
-        if let Some(path) = path.and_then(|path| path.into_os_string().into_string().ok()) {
-            env.insert(key.into(), path);
-        }
-    }
-    // A login PATH can list mise's own install and shim dirs after the shim's dir; then `mise x`
-    // resolves the tool back to the shim and loops. Let `mise x` supply tool paths instead.
-    if let (Some(data), Some(path)) = (env.get("MISE_DATA_DIR").cloned(), env.get("PATH").cloned())
-    {
-        let data = Path::new(&data);
-        let kept = path
-            .split(':')
-            .filter(|entry| !Path::new(entry).starts_with(data))
-            .collect::<Vec<_>>()
-            .join(":");
-        env.insert("PATH".into(), kept);
-    }
-    // mise records trust for every new HOME in its state dir, so keep state in the isolated home
-    // and trust only the owner's mise config.
-    if let Some(home) = env.get("HOME").cloned() {
-        env.insert("MISE_STATE_DIR".into(), format!("{home}/.local/state/mise"));
-    }
-    if let Some(config) = env.get("MISE_CONFIG_DIR").cloned() {
-        env.insert("MISE_TRUSTED_CONFIG_PATHS".into(), config);
-    }
-    // Keep config-sourced env and hooks out of harness launches.
-    for key in ["MISE_NO_ENV", "MISE_NO_HOOKS"] {
-        env.insert(key.into(), "1".into());
-    }
-}
+mod mise;
+pub(super) use mise::{configure_mise, mise_shim};
 
 fn track(root: u32, birth: &str, owned: &mut HashMap<u32, String>) {
     let processes = processes();
@@ -270,7 +189,7 @@ pub struct Process {
     root: u32,
     birth: String,
     owned: Arc<Mutex<HashMap<u32, String>>>,
-    watch: tokio::task::JoinHandle<()>,
+    watch: Option<tokio::task::JoinHandle<()>>,
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_reader: tokio::task::JoinHandle<()>,
     stderr_destination: Option<(AppState, i64, Vec<String>)>,
@@ -285,7 +204,8 @@ impl Process {
         cwd: &std::path::Path,
         env: &HashMap<String, String>,
     ) -> Result<Self> {
-        let mut command = Command::new(path);
+        let guarded = crate::process_guard::guarded();
+        let mut command = crate::process_guard::command(path);
         command
             .args(args)
             .current_dir(cwd)
@@ -293,7 +213,7 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
+            .kill_on_drop(!guarded)
             .process_group(0);
         for key in ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TERM"] {
             if let Some(value) = std::env::var_os(key) {
@@ -301,12 +221,7 @@ impl Process {
             }
         }
         command.envs(env);
-        let mut child = command.spawn().map_err(|_| {
-            error(
-                502,
-                "Agent engine could not start. Check its executable on PATH.",
-            )
-        })?;
+        let mut child = command.spawn().map_err(|_| not_started())?;
         let root = child.id().ok_or_else(Failure::storage)?;
         let birth = process_identity(root).map(|v| v.1).unwrap_or_default();
         let stdin = child.stdin.take().ok_or_else(Failure::storage)?;
@@ -328,14 +243,18 @@ impl Process {
         let owned = Arc::new(Mutex::new(HashMap::new()));
         let descendants = owned.clone();
         let start = birth.clone();
-        let watch = crate::supervisor::spawn("harness process", async move {
-            loop {
-                {
-                    let mut map = descendants.lock();
-                    track(root, &start, &mut map);
+        // A guard ends the engine's descendants itself; without one, the
+        // server keeps a list of them to end.
+        let watch = (!guarded).then(|| {
+            crate::supervisor::spawn("harness process", async move {
+                loop {
+                    {
+                        let mut map = descendants.lock();
+                        track(root, &start, &mut map);
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
+            })
         });
         Ok(Self {
             child,
@@ -370,10 +289,25 @@ impl Process {
 
     pub(crate) async fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         let stdin = self.stdin.as_mut().ok_or_else(stopped)?;
-        tokio::time::timeout(Duration::from_secs(15), stdin.write_all(bytes))
+        let written = tokio::time::timeout(Duration::from_secs(15), stdin.write_all(bytes))
             .await
-            .map_err(|_| error(502, "Agent engine input timed out."))?
-            .map_err(|_| stopped())
+            .map_err(|_| error(502, "Agent engine input timed out."))?;
+        match written {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.ended().await),
+        }
+    }
+
+    /// Why the engine's streams closed: its guard could not start it, or it
+    /// stopped.
+    async fn ended(&mut self) -> Failure {
+        let status = tokio::time::timeout(Duration::from_millis(500), self.child.wait()).await;
+        match status {
+            Ok(Ok(status)) if status.code() == Some(crate::process_guard::NOT_STARTED) => {
+                not_started()
+            }
+            _ => stopped(),
+        }
     }
     pub fn close_stdin(&mut self) {
         self.stdin = None;
@@ -392,12 +326,38 @@ impl Process {
             tokio::time::sleep_until(deadline).await;
         }
     }
+    /// Runs `work` until it finishes, or fails once the engine exits or
+    /// closes its output first: nothing is left to answer, so waiting on, for
+    /// example, an approval card would hold the turn until its time limit.
+    pub async fn unless_gone<F: std::future::Future>(&mut self, work: F) -> Result<F::Output> {
+        let output_closed = async {
+            // Unread output keeps the engine counted as present; its exit still ends the wait.
+            if self
+                .stdout
+                .fill_buf()
+                .await
+                .is_ok_and(|buf| !buf.is_empty())
+            {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            output = work => Ok(output),
+            _ = self.child.wait() => Err(gone()),
+            () = output_closed => Err(gone()),
+        }
+    }
     pub async fn next(&mut self) -> Result<Value> {
         loop {
-            let buf = self.stdout.fill_buf().await.map_err(|_| stopped())?;
-            if buf.is_empty() {
-                return Err(stopped());
+            if !self
+                .stdout
+                .fill_buf()
+                .await
+                .is_ok_and(|buf| !buf.is_empty())
+            {
+                return Err(self.ended().await);
             }
+            let buf = self.stdout.buffer();
             // No await between the scan and `consume`, so a cancelled read
             // keeps its partial line in `self.line`.
             let (used, done) = self.line.feed(buf)?;
@@ -422,33 +382,42 @@ impl Process {
         }
     }
 }
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.watch.abort();
+impl Process {
+    /// Saves the end of the engine's error output with its call.
+    fn record_tail(&mut self) {
         self.stderr_reader.abort();
-        if let Some((state, call, secrets)) = self.stderr_destination.take() {
-            {
-                let bytes = self.stderr.lock();
-                let raw = if bytes.len() == STDERR_BYTES {
-                    let start = bytes.iter().position(|byte| *byte == b'\n');
-                    start.map_or(&[][..], |index| &bytes[index + 1..])
-                } else {
-                    &bytes
-                };
-                let raw = String::from_utf8_lossy(raw);
-                let tail = raw.lines().rev().take(20).collect::<Vec<_>>();
-                let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-                let tail = crate::turns::diagnostics::text(&tail, &secrets);
-                if !tail.is_empty() {
-                    if let Ok(guard) = state.database.lock() {
-                        let _ = guard.connection.execute(
-                            "INSERT INTO harness_stderr(call,tail) VALUES(?,?)",
-                            rusqlite::params![call, crate::turns::diagnostics::bounded(&tail)],
-                        );
-                    }
-                }
+        let Some((state, call, secrets)) = self.stderr_destination.take() else {
+            return;
+        };
+        let bytes = self.stderr.lock();
+        let raw = if bytes.len() == STDERR_BYTES {
+            let start = bytes.iter().position(|byte| *byte == b'\n');
+            start.map_or(&[][..], |index| &bytes[index + 1..])
+        } else {
+            &bytes
+        };
+        let raw = String::from_utf8_lossy(raw);
+        let tail = raw.lines().rev().take(20).collect::<Vec<_>>();
+        let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        let tail = crate::turns::diagnostics::text(&tail, &secrets);
+        if !tail.is_empty() {
+            if let Ok(guard) = state.database.lock() {
+                let _ = guard.connection.execute(
+                    "INSERT INTO harness_stderr(call,tail) VALUES(?,?)",
+                    rusqlite::params![call, crate::turns::diagnostics::bounded(&tail)],
+                );
             }
         }
+    }
+}
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.record_tail();
+        let Some(watch) = &self.watch else {
+            crate::process_guard::stop(&mut self.child);
+            return;
+        };
+        watch.abort();
         {
             let mut owned = self.owned.lock();
             track(self.root, &self.birth, &mut owned);
@@ -465,6 +434,18 @@ impl Drop for Process {
         }
         let _ = self.child.start_kill();
     }
+}
+fn not_started() -> Failure {
+    error(
+        502,
+        "Agent engine could not start. Check its executable on PATH.",
+    )
+}
+fn gone() -> Failure {
+    error(
+        502,
+        "Agent engine stopped while this turn was waiting for an answer.",
+    )
 }
 pub fn stopped() -> Failure {
     error(502,"Agent engine stopped before completion. Check workspace changes before retrying; this turn was not replayed.")
