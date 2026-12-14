@@ -9,37 +9,49 @@ use std::{io::SeekFrom, time::Instant};
 use tokio::io::AsyncSeekExt;
 
 pub async fn peer_statuses(state: &AppState) -> Result<Value> {
-    let mut result = Vec::new();
-    for machine in machines::list(state)? {
-        let id = string(&machine, "id");
-        let mut item = if machine["allowUpdates"] != true {
-            json!({"machine":id,"available":false,"reason":"Enable updates on both machines."})
-        } else if !["online", "version-mismatch"].contains(&string(&machine, "status")) {
-            json!({"machine":id,"available":false,"reason":"Machine is offline."})
-        } else {
-            match machines::update_remote(state, id, None, 0, |_| Ok(())).await {
-                Ok(value) => {
-                    let mut item = json!({"machine":id,"available":true});
-                    if let Some(map) = value.as_object() {
-                        for (key, value) in map {
-                            if key != "fanOutAttempt" {
-                                item[key] = value.clone();
-                            }
-                        }
-                    }
-                    item
-                }
-                Err(_) => {
-                    json!({"machine":id,"available":false,"reason":"Receiving owner must allow updates and start the launcher."})
-                }
-            }
-        };
-        if let Some(attempt) = attempts::latest(state, id)? {
+    let machines = machines::list(state)?;
+    let mut result = statuses(&machines, |machine| peer_status(state, machine)).await;
+    for (item, machine) in result.iter_mut().zip(&machines) {
+        if let Some(attempt) = attempts::latest(state, string(machine, "id"))? {
             item["fanOutAttempt"] = attempt;
         }
-        result.push(item);
     }
     Ok(json!({"machines":result}))
+}
+
+/// Asks every machine at once, so the page waits for the slowest machine
+/// rather than for each in turn, and answers in the order of `machines`.
+async fn statuses<'a, F: std::future::Future<Output = Value>>(
+    machines: &'a [Value],
+    probe: impl FnMut(&'a Value) -> F,
+) -> Vec<Value> {
+    futures_util::future::join_all(machines.iter().map(probe)).await
+}
+
+async fn peer_status(state: &AppState, machine: &Value) -> Value {
+    let id = string(machine, "id");
+    if machine["allowUpdates"] != true {
+        return json!({"machine":id,"available":false,"reason":"Enable updates on both machines."});
+    }
+    if !["online", "version-mismatch"].contains(&string(machine, "status")) {
+        return json!({"machine":id,"available":false,"reason":"Machine is offline."});
+    }
+    match machines::update_remote(state, id, None, 0, |_| Ok(())).await {
+        Ok(value) => {
+            let mut item = json!({"machine":id,"available":true});
+            if let Some(map) = value.as_object() {
+                for (key, value) in map {
+                    if key != "fanOutAttempt" {
+                        item[key] = value.clone();
+                    }
+                }
+            }
+            item
+        }
+        Err(_) => {
+            json!({"machine":id,"available":false,"reason":"Receiving owner must allow updates and start the launcher."})
+        }
+    }
 }
 
 pub async fn fan_out(state: &AppState, value: &Value) -> Result<Value> {
@@ -630,3 +642,7 @@ async fn peer_request(state: &AppState, request: Request) -> Result<Response> {
     }
     Err(error(405, "Method not allowed."))
 }
+
+#[cfg(test)]
+#[path = "tests/peer_statuses.rs"]
+mod peer_statuses_tests;
