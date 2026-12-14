@@ -103,7 +103,11 @@ async fn connected_app_failures_leave_the_turn_running_without_them() -> Result<
     // One tool Minarbot cannot offer is left out; the others stay.
     let done = turn(&app, &apps).await?;
     ensure!(done["status"] == "done", "turn with one bad tool: {done}");
-    let offered = model.requests().last().map(|r| r.tool_names()).unwrap_or_default();
+    let offered = model
+        .requests()
+        .last()
+        .map(|r| r.tool_names())
+        .unwrap_or_default();
     ensure!(
         offered.contains(&tool_name("GMAIL_FETCH_EMAILS"))
             && !offered.contains(&tool_name("GMAIL_UNPINNED")),
@@ -114,8 +118,15 @@ async fn connected_app_failures_leave_the_turn_running_without_them() -> Result<
     // Composio failing leaves the turn without the tools, and it says so.
     failing.store(true, Ordering::SeqCst);
     let done = turn(&app, &apps).await?;
-    ensure!(done["status"] == "done", "turn while Composio fails: {done}");
-    let offered = model.requests().last().map(|r| r.tool_names()).unwrap_or_default();
+    ensure!(
+        done["status"] == "done",
+        "turn while Composio fails: {done}"
+    );
+    let offered = model
+        .requests()
+        .last()
+        .map(|r| r.tool_names())
+        .unwrap_or_default();
     ensure!(
         !offered.iter().any(|name| name.starts_with("composio__")),
         "offered tools: {offered:?}"
@@ -137,10 +148,16 @@ async fn connected_app_failures_leave_the_turn_running_without_them() -> Result<
     app.start_stopped(config).await?;
     let calls = remote.requests().len();
     let done = turn(&app, &plain).await?;
-    ensure!(done["status"] == "done", "turn of an agent without apps: {done}");
+    ensure!(
+        done["status"] == "done",
+        "turn of an agent without apps: {done}"
+    );
     ensure!(remote.requests().len() == calls, "Composio called");
     let done = turn(&app, &apps).await?;
-    ensure!(done["status"] == "done", "turn with an unreadable key: {done}");
+    ensure!(
+        done["status"] == "done",
+        "turn with an unreadable key: {done}"
+    );
     ensure!(
         notes(&done)
             .iter()

@@ -17,8 +17,8 @@ mod lifecycle;
 mod sign_in;
 
 use super::{check, cwd, env, log, spawn_idle_child, Args, Out, Result};
-use sign_in::{claude_sign_in, device_sign_in, status};
 use serde_json::{json, Value};
+use sign_in::{claude_sign_in, device_sign_in, status};
 use std::{
     path::Path,
     process::ExitCode,
