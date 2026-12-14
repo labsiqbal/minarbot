@@ -4,14 +4,34 @@ use std::collections::BTreeSet;
 
 use crate::mcp::secrets::redact;
 
+/// How often a streaming reply's new text goes to open pages.
+const PUBLISH: Duration = Duration::from_millis(40);
+/// How often it is saved: a crash loses at most this much of it.
+const SAVE: Duration = Duration::from_secs(1);
+
+/// Where a reply streams to, looked up once.
+struct Target {
+    conversation: String,
+    room: bool,
+    model: String,
+}
+
+/// A provider call's reply as it streams: open pages get each change from
+/// memory (`events::live`), and the database gets it about once a second and
+/// whenever a tool step starts, ends or the reply finishes.
 pub struct Snapshot {
     state: AppState,
     call: i64,
     turn: String,
     segments: Vec<Value>,
+    /// Segments not saved yet.
     dirty: BTreeSet<usize>,
+    /// Text not sent to open pages yet.
+    fresh: bool,
     revision: i64,
-    last: Instant,
+    saved: Instant,
+    published: Instant,
+    target: Option<Target>,
     secrets: Vec<String>,
     closed: bool,
     private: bool,
@@ -27,8 +47,11 @@ impl Snapshot {
             turn: turn.into(),
             segments: Vec::new(),
             dirty: BTreeSet::new(),
+            fresh: false,
             revision: 0,
-            last: Instant::now() - Duration::from_secs(1),
+            saved: Instant::now() - SAVE,
+            published: Instant::now() - PUBLISH,
+            target: None,
             secrets,
             closed: false,
             private: false,
@@ -97,7 +120,8 @@ impl Snapshot {
         }
         self.segments[index]["text"] = json!(next);
         self.dirty.insert(index);
-        if self.last.elapsed() >= Duration::from_millis(40) {
+        self.fresh = true;
+        if self.published.elapsed() >= PUBLISH || self.saved.elapsed() >= SAVE {
             self.flush()?;
         }
         Ok(())
@@ -163,7 +187,7 @@ impl Snapshot {
                 | "error"
                 | "aborted"
         );
-        self.flush()?;
+        self.save()?;
         let index = if let Some(index) = existing {
             index
         } else {
@@ -197,9 +221,26 @@ impl Snapshot {
         self.segments[index]["text"] = json!(name);
         self.segments[index]["state"] = json!(state);
         self.dirty.insert(index);
-        self.flush()
+        self.save()
     }
+    /// Sends new text to open pages, and saves it when the last save is a
+    /// second old. A caller that waits for more calls this now and then, so
+    /// a pause in the reply still reaches pages and the database.
     pub fn flush(&mut self) -> Result<()> {
+        if self.private {
+            return Ok(());
+        }
+        if self.fresh {
+            self.revision += 1;
+            self.publish()?;
+        }
+        if (!self.dirty.is_empty() || self.pruned) && self.saved.elapsed() >= SAVE {
+            self.save()?;
+        }
+        Ok(())
+    }
+    /// Saves what changed since the last save, then sends it to open pages.
+    pub fn save(&mut self) -> Result<()> {
         if self.private || (self.dirty.is_empty() && !self.pruned) {
             return Ok(());
         }
@@ -224,10 +265,57 @@ impl Snapshot {
             db.execute("INSERT INTO provider_streams VALUES(?,?) ON CONFLICT(call) DO UPDATE SET text=excluded.text",rusqlite::params![self.call,redact(self.current(),&self.secrets,self.segments.last().is_none_or(|s|s["final"]!=1))])?;
             Ok(())
         })?;
+        drop(guard);
         self.dirty.clear();
         self.pruned = false;
-        self.last = Instant::now();
-        self.state.events.turn(db, &self.turn)?;
+        self.saved = Instant::now();
+        self.publish()
+    }
+    /// Sends the reply as it stands to the open pages of its conversation,
+    /// the same fields `data::partial` reads from the database.
+    fn publish(&mut self) -> Result<()> {
+        self.fresh = false;
+        self.published = Instant::now();
+        if self.target.is_none() {
+            let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
+            let Some(row) = crate::data::one(&guard.connection, "SELECT CASE WHEN t.channel IS NOT NULL THEN 'channels:'||t.channel WHEN t.thread IS NOT NULL THEN 'threads:'||t.thread ELSE 'agents:'||t.agent END AS conversation,EXISTS(SELECT 1 FROM room_turns WHERE turn=t.id) AS room,coalesce((SELECT model FROM provider_calls WHERE seq=?2),'') AS model FROM turns t WHERE t.id=?1", rusqlite::params![self.turn, self.call])? else {
+                return Ok(());
+            };
+            self.target = Some(Target {
+                conversation: string(&row, "conversation").to_owned(),
+                room: row["room"] == 1,
+                model: string(&row, "model").to_owned(),
+            });
+        }
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        let last = self.segments.last();
+        let mut text = redact(
+            self.current(),
+            &self.secrets,
+            last.is_none_or(|s| s["final"] != 1),
+        );
+        if target.room && crate::data::history::silence(&text)? {
+            text.clear();
+        }
+        let segment = match last {
+            Some(s) if s["kind"] == "text" => string(s, "id").to_owned(),
+            _ => format!("text-{}", self.segments.len()),
+        };
+        self.state.events.partial(
+            &target.conversation,
+            &self.turn,
+            crate::events::live::Partial {
+                seq: self.call,
+                text,
+                model: target.model.clone(),
+                status: "pending".to_owned(),
+                segment,
+                revision: self.revision,
+                last: last.is_some_and(|s| s["final"] == 1),
+            },
+        );
         Ok(())
     }
     pub fn finish(mut self) -> Result<String> {
@@ -240,8 +328,8 @@ impl Snapshot {
                 last["final"] = json!(1);
                 self.dirty.insert(self.segments.len() - 1);
             }
-            self.flush()?;
-            self.closed = true;
+            self.save()?;
+            self.close();
             return Ok(redact(&text, &self.secrets, false));
         }
         let first_tail = self
@@ -279,15 +367,21 @@ impl Snapshot {
             last["final"] = json!(1);
             self.dirty.insert(self.segments.len() - 1);
         }
-        self.flush()?;
-        self.closed = true;
+        self.save()?;
+        self.close();
         Ok(redact(&text, &self.secrets, false))
+    }
+    /// The database holds the whole reply now.
+    fn close(&mut self) {
+        self.closed = true;
+        self.state.events.ended(&self.turn);
     }
 }
 impl Drop for Snapshot {
     fn drop(&mut self) {
         if !self.closed {
-            let _ = self.flush();
+            let _ = self.save();
+            self.state.events.ended(&self.turn);
             if let Ok(db) = self.state.database.lock() {
                 let _=db.connection.execute("UPDATE provider_calls SET status='failed',finished=? WHERE seq=? AND status='pending'",rusqlite::params![data::iso(&db.connection,self.state.config.now()).ok(),self.call]);
             }
@@ -345,37 +439,45 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?)
         };
+        let later = Instant::now() + Duration::from_secs(60);
+        let due = Instant::now() - SAVE;
         let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
         writer.text("A", None, false).map_err(|e| e.message)?;
-        writer.last = Instant::now() + Duration::from_secs(60);
+        // Text keeps reaching open pages, but is saved once a second.
+        writer.saved = later;
         for _ in 0..199 {
+            writer.published = due;
             writer.text("x", None, false).map_err(|e| e.message)?;
         }
         assert_eq!(read(1)?, (1, "A".to_owned()));
-        writer.last = Instant::now() - Duration::from_millis(40);
+        writer.saved = due;
         writer.text("x", None, false).map_err(|e| e.message)?;
         assert_eq!(read(1)?, (2, format!("A{}", "x".repeat(200))));
+        // A tool step is saved at once, with the text before it.
+        writer.saved = later;
+        writer.text("y", None, false).map_err(|e| e.message)?;
         writer
             .tool("tool", "Read", "running", &Value::Null, &Value::Null)
             .map_err(|e| e.message)?;
-        writer.last = Instant::now() + Duration::from_secs(60);
+        assert_eq!(read(1)?, (4, String::new()));
+        writer.saved = later;
         writer.text("Draft", None, false).map_err(|e| e.message)?;
-        assert_eq!(read(1)?, (3, String::new()));
+        assert_eq!(read(1)?, (4, String::new()));
         writer.text("OK", None, true).map_err(|e| e.message)?;
         assert_eq!(writer.finish().map_err(|e| e.message)?, "OK");
-        assert_eq!(read(1)?, (4, "OK".to_owned()));
+        assert_eq!(read(1)?, (5, "OK".to_owned()));
 
         let mut interrupted = Snapshot::new(&state, 2, "turn", Vec::new());
         interrupted
             .text("First", None, false)
             .map_err(|e| e.message)?;
-        interrupted.last = Instant::now() + Duration::from_secs(60);
+        interrupted.saved = later;
         interrupted
             .text(" buffered tail", None, false)
             .map_err(|e| e.message)?;
-        assert_eq!(read(2)?, (5, "First".to_owned()));
+        assert_eq!(read(2)?, (6, "First".to_owned()));
         drop(interrupted);
-        assert_eq!(read(2)?, (6, "First buffered tail".to_owned()));
+        assert_eq!(read(2)?, (7, "First buffered tail".to_owned()));
 
         let db = state
             .database
@@ -385,12 +487,75 @@ mod tests {
         assert_eq!(
             json!(segments),
             json!([
-                {"call":1,"ordinal":0,"kind":"text","text":format!("A{}", "x".repeat(200)),"final":0},
+                {"call":1,"ordinal":0,"kind":"text","text":format!("A{}y", "x".repeat(200)),"final":0},
                 {"call":1,"ordinal":1,"kind":"tool","text":"Read","final":0},
                 {"call":1,"ordinal":2,"kind":"text","text":"OK","final":1},
                 {"call":2,"ordinal":0,"kind":"text","text":"First buffered tail","final":0}
             ])
         );
+        Ok(())
+    }
+
+    /// Frames an open page of the fixture's conversation receives.
+    fn frames(
+        receiver: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<crate::events::live::Frame>>,
+    ) -> Vec<std::sync::Arc<crate::events::live::Frame>> {
+        let mut frames = Vec::new();
+        while let Ok(frame) = receiver.try_recv() {
+            frames.push(frame);
+        }
+        frames
+    }
+
+    #[test]
+    fn a_streamed_reply_reaches_pages_as_new_text_and_is_saved_once_a_second(
+    ) -> crate::db::Result<()> {
+        let (_scratch, state) = fixture()?;
+        let mut pages = state.events.subscribe_text();
+        let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
+        let piece = "Lorem ipsum dolor sit amet. ";
+        let mut sent = Vec::new();
+        for _ in 0..400 {
+            writer.published = Instant::now() - PUBLISH;
+            writer.text(piece, None, false).map_err(|e| e.message)?;
+            sent.extend(frames(&mut pages));
+        }
+        assert_eq!(writer.finish().map_err(|e| e.message)?, piece.repeat(400));
+        sent.extend(frames(&mut pages));
+        let frames = sent;
+        let sent: usize = frames.iter().map(|frame| frame.event().len()).sum();
+        let reply = piece.len() * 400;
+        // The first frame is whole; then each carries a piece.
+        assert!(frames.len() >= 400, "{} frames", frames.len());
+        assert!(frames.iter().skip(1).all(|frame| frame.at.is_some()));
+        assert!(
+            sent < reply + frames.len() * 200,
+            "{sent} bytes sent for a {reply}-byte reply"
+        );
+        let mut text = String::new();
+        for frame in &frames {
+            match frame.at {
+                Some(at) => {
+                    assert_eq!(at, text.len(), "a frame skipped text");
+                    text.push_str(&frame.partial.text[at..]);
+                }
+                None => text = frame.partial.text.clone(),
+            }
+        }
+        assert_eq!(text, piece.repeat(400));
+        assert!(frames
+            .iter()
+            .all(|frame| frame.conversation == "agents:agent"));
+        let db = state
+            .database
+            .lock()
+            .map_err(|_| "database lock poisoned")?;
+        let writes: i64 = db
+            .connection
+            .query_row("SELECT count(*) FROM writes", [], |row| row.get(0))?;
+        // The first piece and the finished reply; the test ran in well under
+        // a second.
+        assert_eq!(writes, 2);
         Ok(())
     }
 
@@ -483,7 +648,7 @@ mod tests {
         writer
             .text("Extra note.", None, false)
             .map_err(|e| e.message)?;
-        writer.flush().map_err(|e| e.message)?;
+        writer.save().map_err(|e| e.message)?;
 
         // Before finish, trailing messages stay distinct segments (no silent concatenation).
         let live_segments = {
