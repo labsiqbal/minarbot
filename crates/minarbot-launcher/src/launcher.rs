@@ -35,8 +35,15 @@ pub(crate) struct Launcher {
     pub(crate) stopping: Cell<bool>,
     pub(crate) job: RefCell<Option<JoinHandle<()>>>,
     pub(crate) fatal: Notify,
+    /// What the launcher says when it stops on `fatal`.
+    pub(crate) fatal_reason: Cell<&'static str>,
 }
 impl Launcher {
+    /// Stops the launcher from a background job that left no server running.
+    pub(crate) fn fail(&self, reason: &'static str) {
+        self.fatal_reason.set(reason);
+        self.fatal.notify_one();
+    }
     pub(crate) fn start(&self, id: &str, trial: bool) -> Result<()> {
         if self.stopping.get() {
             return Ok(());

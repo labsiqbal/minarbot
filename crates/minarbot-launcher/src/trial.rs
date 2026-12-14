@@ -196,7 +196,7 @@ impl Launcher {
                 if !launcher.stopping.get() {
                     if let Err(error) = launcher.rollback(&error.to_string()).await {
                         eprintln!("[minarbot-launcher] {error}");
-                        launcher.fatal.notify_one();
+                        launcher.fail("Update rollback failed. Server remains stopped.");
                     }
                 }
             }

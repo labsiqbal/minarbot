@@ -67,6 +67,7 @@ pub(crate) async fn run(
         stopping: Cell::new(false),
         job: RefCell::new(None),
         fatal: Notify::new(),
+        fatal_reason: Cell::new(""),
     });
     launcher.save()?;
     if let Mode::Return = mode {
@@ -96,7 +97,7 @@ pub(crate) async fn run(
             tokio::select! {
                 _ = term.recv() => break,
                 _ = interrupt.recv() => break,
-                _ = launcher.fatal.notified() => return Err("Update rollback failed. Server remains stopped.".into()),
+                _ = launcher.fatal.notified() => return Err(launcher.fatal_reason.get().into()),
                 accepted = socket.listener.accept() => { let (socket, _) = accepted?; clients.spawn_local(control::control(launcher.clone(), socket)); },
                 Some(_) = clients.join_next(), if !clients.is_empty() => {},
                 _ = tick.tick() => {

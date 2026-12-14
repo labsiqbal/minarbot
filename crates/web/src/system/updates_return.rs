@@ -129,11 +129,11 @@ mod tests {
     fn summary_says_which_data_the_owner_is_on() -> Result<(), String> {
         let kept = record(json!({"id": "a", "status": "done", "version": "1.0.0",
             "started": "2026-12-14T10:00:00Z", "automatic": true, "data": "kept",
-            "reason": "Minarbot 1.1.0 stopped 3 seconds after the update: panic"}))?;
+            "reason": "Minarbot 1.1.0 stopped 3 s after the update: panic"}))?;
         let (tone, title, lines) = kept.summary();
         assert_eq!((tone, title.as_str()), ("info", "Back on Minarbot 1.0.0"));
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("stopped 3 seconds"));
+        assert!(lines[0].contains("stopped 3 s after"));
         let restored = record(json!({"id": "b", "status": "done", "version": "1.0.0",
             "data": "restored", "setAside": "/data/.updates/x-newer.sqlite"}))?;
         let (tone, _, lines) = restored.summary();

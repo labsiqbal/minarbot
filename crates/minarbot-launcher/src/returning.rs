@@ -99,7 +99,7 @@ impl Launcher {
         *self.job.borrow_mut() = Some(tokio::task::spawn_local(async move {
             if let Err(error) = launcher.go_back().await {
                 eprintln!("[minarbot-launcher] {error}");
-                launcher.fatal.notify_one();
+                launcher.fail("Going back to the previous version failed. Server remains stopped.");
             }
             launcher.busy.set(false);
         }));
@@ -130,7 +130,7 @@ impl Launcher {
             .map_or_else(String::new, |error| format!(": {error}"));
         let version = version_of(&self.state.borrow().current).to_owned();
         let reason = format!(
-            "Minarbot {version} stopped {} seconds after the update{error}",
+            "Minarbot {version} stopped {} s after the update{error}",
             elapsed.as_secs()
         );
         self.prepare_return(&uuid::Uuid::new_v4().to_string(), Some(reason))?;

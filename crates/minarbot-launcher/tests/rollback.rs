@@ -94,9 +94,11 @@ async fn server_stopping_during_probation_returns_and_keeps_accepted_data() -> R
     assert_eq!(back["from"], next.id);
     assert_eq!(back["to"], first.id);
     let reason = back["reason"].as_str().ok_or("missing reason")?;
+    let seconds = reason
+        .strip_prefix("Minarbot 1.0.1 stopped ")
+        .and_then(|rest| rest.strip_suffix(" s after the update: Fixture server stopped."));
     assert!(
-        reason.starts_with("Minarbot 1.0.1 stopped ")
-            && reason.ends_with(": Fixture server stopped."),
+        seconds.is_some_and(|n| n.parse::<u64>().is_ok()),
         "{reason}"
     );
     assert_eq!(status["current"], first.id);
