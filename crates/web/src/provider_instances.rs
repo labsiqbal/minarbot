@@ -553,7 +553,7 @@ fn detail(
     };
     let show_reason = !auth_reason.is_empty() && !status.contains(&auth_reason);
     let is_openai = provider.kind == openai_ui::KIND;
-    let test_conn = openai_ui::test_action(provider_id.clone(), busy, error, saved);
+    let check_conn = openai_ui::test_action(provider_id.clone(), busy, error, saved);
     let can_sign_in = supports_interactive_sign_in(&provider.kind)
         && (provider.kind != "antigravity"
             || !provider
@@ -573,7 +573,7 @@ fn detail(
                 <div class="provider-instance-title"><span class="provider-instance-detail__icon"><ProviderMark kind=provider_kind_view.clone() /></span><div><h2>{display_name.clone()}</h2><p>{kind_label(&provider_kind_view)}{version.clone().map(|version| format!(" · v{version}"))}</p></div></div>
                 <Badge success=provider_enabled>{if provider_enabled { "Enabled" } else { "Disabled" }}</Badge>
             </div>
-            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=test_conn /> })}{can_sign_in.then(|| view! { <Button label=detail_sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
+            <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=check_conn /> })}{can_sign_in.then(|| view! { <Button label=detail_sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
                 <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready class:is-expired=is_expired></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>

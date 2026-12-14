@@ -230,6 +230,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: needs.changes.outputs.run_file_size == 'true'
         run: cargo xtask file-size
+      - if: needs.changes.outputs.run_file_size == 'true'
+        run: cargo xtask test-seams
       - if: needs.changes.outputs.run_leptos == 'true' || needs.changes.outputs.run_xtask_tests == 'true'
         run: cargo xtask string-slices
       # The e2e browser smokes serve the built client in the runner's Chrome.

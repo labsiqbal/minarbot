@@ -305,6 +305,16 @@ from the fixed clock (`FIXED_CLOCK`, or `fixed_clock` per start). Tests use
 only temporary directories and loopback ports. Servers get a hermetic `PATH`
 (`/usr/bin:/bin`), so host Codex or Claude installations are never found.
 
+A test proves the shipped server only when it runs the code the owner runs.
+The server, the launcher and the web client take no branch only tests take:
+no test mode flag, no option or environment variable only the kit sets, and
+no difference between debug and release builds. Where a test must control
+something (time, a port, a peer address), it goes through a seam production
+uses too: configuration the owner could set, or an injected dependency.
+`cargo xtask test-seams` finds such branches outside `#[cfg(test)]` code and
+fails when a file gains one; `crates/xtask/test-seam-baseline.txt` lists the
+ones not yet removed, and `--update` lowers it, `--list` shows each site.
+
 ## Honest tests
 
 A failing test means a product bug or a named removed behaviour. Skipped,

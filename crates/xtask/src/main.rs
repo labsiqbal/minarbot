@@ -49,6 +49,9 @@ mod smoke;
 mod string_slices;
 
 #[cfg(unix)]
+mod test_seams;
+
+#[cfg(unix)]
 include!("unix.rs");
 
 #[cfg(windows)]
