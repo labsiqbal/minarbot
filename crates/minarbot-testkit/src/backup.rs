@@ -20,7 +20,9 @@ pub async fn download_with(app: &Server, passphrase: &str) -> Result<Vec<u8>> {
     let response = app
         .request(reqwest::Method::POST, "/api/backup")?
         .header("Content-Type", "application/json")
-        .body(json!({"id": crate::new_id(), "confirmed": true, "passphrase": passphrase}).to_string())
+        .body(
+            json!({"id": crate::new_id(), "confirmed": true, "passphrase": passphrase}).to_string(),
+        )
         .send()
         .await?;
     let status = response.status().as_u16();

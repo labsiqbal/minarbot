@@ -235,7 +235,11 @@ impl<'a, R: Read> Walk<'a, R> {
     /// The next entry, or `None` once the trailer has been read and its
     /// checksum matches everything before it.
     pub fn next(&mut self) -> io::Result<Option<Entry<'_, 'a, R>>> {
-        let entry = self.entries.next().ok_or_else(invalid)?.map_err(|_| invalid())?;
+        let entry = self
+            .entries
+            .next()
+            .ok_or_else(invalid)?
+            .map_err(|_| invalid())?;
         let name = String::from_utf8(entry.path_bytes().into_owned()).map_err(|_| invalid())?;
         let size = entry.size();
         let mode = entry.header().mode().map_err(|_| invalid())?;

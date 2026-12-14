@@ -33,11 +33,11 @@ async fn provider_instance(app: &Server, stub: &HttpStub, instance: &str) -> Res
     app.post_expect(
         "/api/provider-instances",
         json!({"id": new_id(), "instanceId": instance, "kind": "openai-compatible",
-            "displayName": instance, "enabled": true,
-            "environment": [
-                {"name": "OPENAI_BASE_URL", "value": format!("{}/v1", stub.origin()), "secret": false},
-                {"name": "OPENAI_API_KEY", "value": PROVIDER_KEY, "secret": true}
-            ]}),
+        "displayName": instance, "enabled": true,
+        "environment": [
+            {"name": "OPENAI_BASE_URL", "value": format!("{}/v1", stub.origin()), "secret": false},
+            {"name": "OPENAI_API_KEY", "value": PROVIDER_KEY, "secret": true}
+        ]}),
         201,
     )
     .await
@@ -137,7 +137,14 @@ async fn a_missing_provider_key_file_is_reported_not_replaced() -> Result<()> {
 
 fn git(folder: &Path, args: &[&str]) -> Result<()> {
     let output = Command::new("git")
-        .args(["-c", "core.hooksPath=/dev/null", "-c", "user.name=Keeper", "-c", "user.email=keeper@example.test"])
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Keeper",
+            "-c",
+            "user.email=keeper@example.test",
+        ])
         .args(args)
         .current_dir(folder)
         .env_clear()
@@ -179,12 +186,11 @@ async fn agent_checkpoints_work_in_the_restored_folder() -> Result<()> {
     app.post_expect(&turns, json!({"id": turn, "text": "Work"}), 202)
         .await?;
     let row = app
-        .wait_row(&turns, &turn, |row| row["status"] == "done" || row["status"] == "failed")
+        .wait_row(&turns, &turn, |row| {
+            row["status"] == "done" || row["status"] == "failed"
+        })
         .await?;
-    ensure!(
-        row["checkpoint"]["restorable"] == true,
-        "checkpoint: {row}"
-    );
+    ensure!(row["checkpoint"]["restorable"] == true, "checkpoint: {row}");
 
     let restored = backup::restore_into_new_root(&app).await?;
     ensure!(restored.path() != root.path(), "the same folder");
@@ -210,7 +216,10 @@ async fn agent_checkpoints_work_in_the_restored_folder() -> Result<()> {
     );
     copy.shutdown().await?;
     let stale = old_paths(&restored.database(), &root.path().to_string_lossy())?;
-    ensure!(stale.is_empty(), "stored paths still in the old folder: {stale:?}");
+    ensure!(
+        stale.is_empty(),
+        "stored paths still in the old folder: {stale:?}"
+    );
     Ok(())
 }
 
@@ -220,7 +229,10 @@ fn old_paths(database: &Path, old: &str) -> Result<Vec<String>> {
     let mut found = Vec::new();
     for table in db.rows("SELECT name FROM sqlite_schema WHERE type='table'", [])? {
         let table = table["name"].as_str().unwrap_or_default().to_owned();
-        for column in db.rows(&format!("SELECT name FROM pragma_table_info('{table}')"), [])? {
+        for column in db.rows(
+            &format!("SELECT name FROM pragma_table_info('{table}')"),
+            [],
+        )? {
             let column = column["name"].as_str().unwrap_or_default().to_owned();
             let hits: i64 = db.scalar(
                 &format!("SELECT count(*) FROM \"{table}\" WHERE instr(CAST(\"{column}\" AS TEXT), ?1)>0"),
@@ -254,10 +266,12 @@ async fn a_backup_keeps_links_and_leaves_out_engine_homes() -> Result<()> {
     let summary = app.get("/api/backup").await?;
     ensure!(
         summary["agentFiles"]["files"] == 1
-            && summary["databaseBytes"].as_u64().is_some_and(|bytes| bytes > 0)
-            && summary["leavesOut"]
-                .as_array()
-                .is_some_and(|items| items.iter().any(|item| item.as_str().is_some_and(|item| item.contains("sign-ins")))),
+            && summary["databaseBytes"]
+                .as_u64()
+                .is_some_and(|bytes| bytes > 0)
+            && summary["leavesOut"].as_array().is_some_and(|items| items
+                .iter()
+                .any(|item| item.as_str().is_some_and(|item| item.contains("sign-ins")))),
         "summary: {summary}"
     );
     let bytes = backup::download(&app).await?;
@@ -274,7 +288,10 @@ async fn a_backup_keeps_links_and_leaves_out_engine_homes() -> Result<()> {
     ensure!(
         std::fs::read_to_string(moved.join("kept.txt"))? == "kept"
             && std::fs::read_link(moved.join("link"))? == outside
-            && !restored.path().join("data/state.sqlite.harness-homes").exists(),
+            && !restored
+                .path()
+                .join("data/state.sqlite.harness-homes")
+                .exists(),
         "restored folders"
     );
     Ok(())
@@ -326,9 +343,12 @@ async fn a_backup_from_a_newer_minarbot_is_refused() -> Result<()> {
     let restored = TestRoot::new()?;
     let file = restored.path().join("newer.tar");
     std::fs::write(&file, &bytes)?;
-    let (code, result) =
-        backup::restore_attempt(&file, &restored.database(), backup::Passphrase::Given(backup::PASSPHRASE))
-            .await?;
+    let (code, result) = backup::restore_attempt(
+        &file,
+        &restored.database(),
+        backup::Passphrase::Given(backup::PASSPHRASE),
+    )
+    .await?;
     ensure!(
         code != 0
             && result["error"]
@@ -399,7 +419,9 @@ async fn the_server_answers_while_a_backup_is_taken() -> Result<()> {
     let took = started.elapsed();
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     let (longest, answered) = poller.await?;
-    eprintln!("backup of {size} bytes took {took:?}; the longest of {answered} requests took {longest:?}");
+    eprintln!(
+        "backup of {size} bytes took {took:?}; the longest of {answered} requests took {longest:?}"
+    );
     ensure!(size > 400_000_000, "backup of {size} bytes");
     ensure!(
         answered > 0 && longest * 10 < took,
@@ -415,8 +437,12 @@ async fn a_backup_link_works_once() -> Result<()> {
     let root = TestRoot::new()?;
     let app = root.start(ServerConfig::new()).await?;
     let take = json!({"id": new_id(), "confirmed": true, "passphrase": backup::PASSPHRASE});
-    app.post_expect("/api/backup", json!({"id": new_id(), "confirmed": true, "passphrase": "short"}), 400)
-        .await?;
+    app.post_expect(
+        "/api/backup",
+        json!({"id": new_id(), "confirmed": true, "passphrase": "short"}),
+        400,
+    )
+    .await?;
     let prepared = app.post_expect("/api/backup", take.clone(), 200).await?;
     let link = prepared["download"].as_str().ok_or("download link")?;
     ensure!(
@@ -432,11 +458,18 @@ async fn a_backup_link_works_once() -> Result<()> {
         .header("origin", "https://example.com")
         .send()
         .await?;
-    ensure!(foreign.status() == 403, "foreign page: {}", foreign.status());
+    ensure!(
+        foreign.status() == 403,
+        "foreign page: {}",
+        foreign.status()
+    );
     let file = client.get(app.url(link)).send().await?;
     ensure!(
         file.status() == 200
-            && file.headers().get("content-disposition").and_then(|value| value.to_str().ok())
+            && file
+                .headers()
+                .get("content-disposition")
+                .and_then(|value| value.to_str().ok())
                 == Some("attachment; filename=\"minarbot-backup.tar\""),
         "download: {} {:?}",
         file.status(),
@@ -445,7 +478,11 @@ async fn a_backup_link_works_once() -> Result<()> {
     let bytes = file.bytes().await?;
     ensure!(bytes.len() > 1024, "backup of {} bytes", bytes.len());
     let reused = client.get(app.url(link)).send().await?;
-    ensure!(reused.status() == 404, "second download: {}", reused.status());
+    ensure!(
+        reused.status() == 404,
+        "second download: {}",
+        reused.status()
+    );
     let mut next = take;
     next["id"] = json!(new_id());
     app.post_expect("/api/backup", next, 200).await?;

@@ -95,9 +95,10 @@ fn walk(data: &Path, mut visit: impl FnMut(Item<'_>) -> io::Result<()>) -> io::R
             }
             FileType::Symlink => {
                 let target = rustix::fs::readlinkat(directory, name, Vec::new())?;
-                let modified = rustix::fs::statat(directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
-                    .map(|s| u64::try_from(s.st_mtime).unwrap_or(0))
-                    .unwrap_or(0);
+                let modified =
+                    rustix::fs::statat(directory, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+                        .map(|s| u64::try_from(s.st_mtime).unwrap_or(0))
+                        .unwrap_or(0);
                 visit(Item::Link(&item, target.into_bytes(), modified))?;
             }
             _ => summary.skipped += 1,
@@ -163,7 +164,9 @@ mod tests {
             .env("MINARBOT_WIDE_WALK", "1")
             .status()?;
         if !status.success() {
-            return Err(io::Error::other(format!("the limited walk failed: {status}")));
+            return Err(io::Error::other(format!(
+                "the limited walk failed: {status}"
+            )));
         }
         Ok(())
     }

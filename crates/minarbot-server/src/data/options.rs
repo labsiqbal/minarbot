@@ -178,9 +178,9 @@ impl Options {
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
             if self.test_data_keyring {
                 return self.write_with_system(name, value, mail, |_, _, _| {
-                    Err(keyring::Error::NoStorageAccess(Box::new(std::io::Error::other(
-                        "no system keyring in tests",
-                    ))))
+                    Err(keyring::Error::NoStorageAccess(Box::new(
+                        std::io::Error::other("no system keyring in tests"),
+                    )))
                 });
             }
             return Err(unavailable(mail));

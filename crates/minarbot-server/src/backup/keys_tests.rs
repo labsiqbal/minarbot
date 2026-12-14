@@ -109,10 +109,13 @@ fn a_key_from_a_real_system_keyring_is_restored_into_the_data_folder() -> TestRe
         return Err("Run this only inside a private keyring session.".into());
     }
     let written = RefCell::new(Vec::new());
-    let result = carries_a_system_keyring_key(crate::system_keyring::read, |service, name, value| {
-        written.borrow_mut().push((service.to_owned(), name.to_owned()));
-        crate::system_keyring::write(service, name, value)
-    });
+    let result =
+        carries_a_system_keyring_key(crate::system_keyring::read, |service, name, value| {
+            written
+                .borrow_mut()
+                .push((service.to_owned(), name.to_owned()));
+            crate::system_keyring::write(service, name, value)
+        });
     for (service, name) in written.into_inner() {
         crate::system_keyring::remove(&service, &name)?;
     }
@@ -122,7 +125,9 @@ fn a_key_from_a_real_system_keyring_is_restored_into_the_data_folder() -> TestRe
 fn provider_database(folder: &Path, secret: bool) -> crate::db::Result<PathBuf> {
     let database = folder.join("state.sqlite");
     let db = Connection::open(&database)?;
-    db.execute_batch("CREATE TABLE provider_instances(id TEXT PRIMARY KEY,environment TEXT NOT NULL)")?;
+    db.execute_batch(
+        "CREATE TABLE provider_instances(id TEXT PRIMARY KEY,environment TEXT NOT NULL)",
+    )?;
     let environment = json!([{"name": "OPENAI_API_KEY", "value": if secret { "sealed" } else { "" }, "secret": true}]);
     db.execute(
         "INSERT INTO provider_instances VALUES('keyed',?)",
@@ -136,7 +141,10 @@ fn no_new_key_is_made_while_secrets_sealed_with_the_old_one_exist() -> TestResul
     let folder = Folder::new("key-guard")?;
     let database = provider_database(&folder.0, true)?;
     let refused = may_create(&database, ".provider-key").err();
-    let message = refused.as_ref().map(|failure| failure.message.clone()).unwrap_or_default();
+    let message = refused
+        .as_ref()
+        .map(|failure| failure.message.clone())
+        .unwrap_or_default();
     if refused.map(|failure| failure.code) != Some("key_missing")
         || !message.contains("the key file state.sqlite.provider-key is missing")
     {
@@ -162,7 +170,10 @@ fn the_data_folder_keyring_makes_no_new_key_over_its_entries() -> TestResult {
     crate::local_keyring::write(&folder.0, "minarbot-vault", "first", "one")?;
     std::fs::remove_file(folder.0.join(".local-keyring.key"))?;
     let refused = crate::local_keyring::write(&folder.0, "minarbot-vault", "second", "two");
-    if !refused.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+    if !refused
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
         return Err(format!("write without the key: {refused:?}").into());
     }
     if folder.0.join(".local-keyring.key").exists() {

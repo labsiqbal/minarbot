@@ -239,7 +239,9 @@ pub(crate) fn write(data_dir: &Path, service: &str, name: &str, value: &str) -> 
     ensure_dir(data_dir)?;
     let store = load_store(data_dir)?;
     // A new master key would leave every entry sealed with the old one unreadable.
-    if store.as_ref().is_some_and(|store| !store.entries.is_empty())
+    if store
+        .as_ref()
+        .is_some_and(|store| !store.entries.is_empty())
         && fs::symlink_metadata(key_path(data_dir)).is_err()
     {
         return Err(io::Error::new(

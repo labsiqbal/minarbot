@@ -130,7 +130,9 @@ pub fn collect(state: &AppState) -> Result<Zeroizing<Vec<u8>>, Failure> {
         let entries: Map<String, Value> = HUB_KEYS
             .iter()
             .filter_map(|name| {
-                let value = crate::local_keyring::get(state, &service, name).ok().flatten()?;
+                let value = crate::local_keyring::get(state, &service, name)
+                    .ok()
+                    .flatten()?;
                 Some(((*name).to_owned(), json!(value)))
             })
             .collect();
@@ -167,7 +169,8 @@ pub fn install(
     database: &std::ffi::OsStr,
     channel: minarbot_launcher::channel::Channel,
 ) -> crate::db::Result<Installed> {
-    let bundle: Value = serde_json::from_slice(bundle).map_err(|_| "The backup's keys are damaged.")?;
+    let bundle: Value =
+        serde_json::from_slice(bundle).map_err(|_| "The backup's keys are damaged.")?;
     let mut installed = Installed::default();
     let target = folder.join(database);
     if let Some(files) = bundle["files"].as_object() {
@@ -186,7 +189,10 @@ pub fn install(
             installed.files.insert(suffix.clone());
         }
     }
-    if let (Some(name), Some(value)) = (bundle["vault"]["name"].as_str(), bundle["vault"]["value"].as_str()) {
+    if let (Some(name), Some(value)) = (
+        bundle["vault"]["name"].as_str(),
+        bundle["vault"]["value"].as_str(),
+    ) {
         crate::local_keyring::write(folder, channel.vault_keyring_service(), name, value)?;
         installed.vault = true;
     }
@@ -238,11 +244,7 @@ pub fn unreadable(state: &AppState) -> Result<Vec<Value>, Failure> {
                 Err(error) => Some(Err(error)),
             })
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        (
-            held,
-            clear::vault_key_name(db)?,
-            clear::holds_vault(db)?,
-        )
+        (held, clear::vault_key_name(db)?, clear::holds_vault(db)?)
     };
     let mut missing: Vec<Value> = held
         .into_iter()

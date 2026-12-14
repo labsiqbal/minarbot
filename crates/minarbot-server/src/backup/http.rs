@@ -12,7 +12,9 @@
 //! streamed out with the agent folders, which are read after it.
 
 use super::{archive, clear, folders, keys, seal};
-use crate::files::{body, error, keys as allowed_keys, mutation, text, timestamp, valid_id, Result};
+use crate::files::{
+    body, error, keys as allowed_keys, mutation, text, timestamp, valid_id, Result,
+};
 use crate::{web::Failure, AppState};
 use axum::{
     body::{Body, Bytes},
@@ -79,7 +81,9 @@ fn snapshot(database: &Path, target: &Path, created: &str) -> crate::db::Result<
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     source.busy_timeout(std::time::Duration::from_secs(30))?;
-    let path = target.to_str().ok_or("The data folder's path is not valid text.")?;
+    let path = target
+        .to_str()
+        .ok_or("The data folder's path is not valid text.")?;
     source.execute("VACUUM INTO ?", [path])?;
     drop(source);
     let copy = Connection::open(target)?;
@@ -101,10 +105,16 @@ async fn summary(state: &AppState) -> Result<Value> {
     let database = fs::metadata(&state.config.database)
         .map(|m| m.len())
         .unwrap_or(0);
-    let agent_files = crate::supervisor::spawn_blocking("backup size", move || folders::measure(&data))
-        .await
-        .map_err(|_| Failure::storage())?
-        .map_err(|_| error(409, "The agent folders cannot be read. Check their permissions."))?;
+    let agent_files =
+        crate::supervisor::spawn_blocking("backup size", move || folders::measure(&data))
+            .await
+            .map_err(|_| Failure::storage())?
+            .map_err(|_| {
+                error(
+                    409,
+                    "The agent folders cannot be read. Check their permissions.",
+                )
+            })?;
     let unreadable = keys::unreadable(state)?;
     let reenter = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -195,7 +205,9 @@ async fn prepare(state: &AppState, input: &Value) -> Result<Value> {
         .mode(0o700)
         .create(&staging.directory)
         .map_err(|_| Failure::storage())?;
-    let needed = fs::metadata(&state.config.database).map(|m| m.len()).unwrap_or(0);
+    let needed = fs::metadata(&state.config.database)
+        .map(|m| m.len())
+        .unwrap_or(0);
     if free_bytes(&data).is_some_and(|free| free < needed) {
         return Err(error(
             507,
@@ -217,17 +229,19 @@ async fn prepare(state: &AppState, input: &Value) -> Result<Value> {
     let target = staging.directory.join(archive::DATABASE);
     let passphrase = zeroize::Zeroizing::new(passphrase.to_owned());
     let context = manifest.clone();
-    let sealed = crate::supervisor::spawn_blocking("backup", move || -> crate::db::Result<Vec<u8>> {
-        snapshot(&database, &target, &created)?;
-        let sealed = seal::seal(&passphrase, &context, &bundle).map_err(|_| "Sealing failed.")?;
-        Ok(sealed.to_string().into_bytes())
-    })
-    .await
-    .map_err(|_| Failure::storage())?
-    .map_err(|failure| {
-        eprintln!("[backup] The database copy failed: {failure}");
-        Failure::storage()
-    })?;
+    let sealed =
+        crate::supervisor::spawn_blocking("backup", move || -> crate::db::Result<Vec<u8>> {
+            snapshot(&database, &target, &created)?;
+            let sealed =
+                seal::seal(&passphrase, &context, &bundle).map_err(|_| "Sealing failed.")?;
+            Ok(sealed.to_string().into_bytes())
+        })
+        .await
+        .map_err(|_| Failure::storage())?
+        .map_err(|failure| {
+            eprintln!("[backup] The database copy failed: {failure}");
+            Failure::storage()
+        })?;
     let prepared = Prepared {
         staging,
         manifest,
@@ -257,7 +271,10 @@ fn stream(token: &str) -> Result<Response> {
             Some((expected, prepared)) if expected == token => prepared,
             other => {
                 *ready = other;
-                return Err(error(404, "This backup link has expired. Create the backup again."));
+                return Err(error(
+                    404,
+                    "This backup link has expired. Create the backup again.",
+                ));
             }
         }
     };
@@ -301,7 +318,9 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
     }
     match path.as_str() {
         "/api/backup" => {
-            if !allowed_keys(&input, &["id", "confirmed", "passphrase"]) || input["confirmed"] != true {
+            if !allowed_keys(&input, &["id", "confirmed", "passphrase"])
+                || input["confirmed"] != true
+            {
                 return Err(error(
                     400,
                     "Confirmation is required for sensitive backup data.",

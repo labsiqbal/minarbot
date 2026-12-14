@@ -232,7 +232,9 @@ async fn execute(database: &Path, operation: Operation<'_>) -> db::Result<Value>
     {
         let source = Path::new(source);
         if !canonical && crate::backup::restore::is_archive(source)? {
-            let passphrase = passphrase.then(crate::backup::passphrase::read).transpose()?;
+            let passphrase = passphrase
+                .then(crate::backup::passphrase::read)
+                .transpose()?;
             return crate::backup::restore::archive(source, database, passphrase);
         }
         return match workspace(source, database, canonical)? {

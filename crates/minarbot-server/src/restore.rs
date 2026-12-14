@@ -112,11 +112,13 @@ pub(crate) fn verify(
         return Err("Read-only restore requires a canonical backup.".into());
     }
     if !canonical && manifest.0 == workspace_format && manifest.1 > local_version {
-        return Err(if local_version == minarbot_launcher::data_format::WORKSPACE_BACKUP.1 {
-            "This is the database inside a backup file. Restore the whole backup file.".into()
-        } else {
-            "Unsupported Minarbot backup format.".into()
-        });
+        return Err(
+            if local_version == minarbot_launcher::data_format::WORKSPACE_BACKUP.1 {
+                "This is the database inside a backup file. Restore the whole backup file.".into()
+            } else {
+                "Unsupported Minarbot backup format.".into()
+            },
+        );
     }
     let has_authority = table(connection, "authority_state").map_err(|e| e.message)?;
     if canonical != has_authority

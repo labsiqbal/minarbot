@@ -261,9 +261,7 @@ pub(crate) fn secret_values(state: &AppState, id: &str) -> Result<Vec<String>> {
     values
         .iter()
         .filter(|value| value["secret"] == true)
-        .map(|value| {
-            provider_store::open_secret(state, id, string(value, "value"))
-        })
+        .map(|value| provider_store::open_secret(state, id, string(value, "value")))
         .collect()
 }
 
@@ -341,9 +339,7 @@ pub(crate) fn secret_environment_values(
     values
         .into_iter()
         .filter(|value| value["secret"] == true)
-        .map(|value| {
-            provider_store::open_secret(state, id, string(&value, "value"))
-        })
+        .map(|value| provider_store::open_secret(state, id, string(&value, "value")))
         .collect()
 }
 

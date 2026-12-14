@@ -12,13 +12,21 @@ fn line(input: &mut impl Read) -> io::Result<Zeroizing<String>> {
     let mut bytes = Zeroizing::new(Vec::new());
     input.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "The passphrase is too long."));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The passphrase is too long.",
+        ));
     }
-    let end = bytes.iter().position(|b| *b == b'\n').unwrap_or(bytes.len());
-    let mut text = Zeroizing::new(
-        String::from_utf8(bytes[..end].to_vec())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "The passphrase is not valid text."))?,
-    );
+    let end = bytes
+        .iter()
+        .position(|b| *b == b'\n')
+        .unwrap_or(bytes.len());
+    let mut text = Zeroizing::new(String::from_utf8(bytes[..end].to_vec()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The passphrase is not valid text.",
+        )
+    })?);
     if text.ends_with('\r') {
         text.pop();
     }
@@ -51,8 +59,14 @@ mod tests {
 
     #[test]
     fn the_first_line_is_the_passphrase() -> io::Result<()> {
-        assert_eq!(line(&mut &b"correct horse\n"[..])?.as_str(), "correct horse");
-        assert_eq!(line(&mut &b"correct horse\r\nmore"[..])?.as_str(), "correct horse");
+        assert_eq!(
+            line(&mut &b"correct horse\n"[..])?.as_str(),
+            "correct horse"
+        );
+        assert_eq!(
+            line(&mut &b"correct horse\r\nmore"[..])?.as_str(),
+            "correct horse"
+        );
         assert_eq!(line(&mut &b"no newline"[..])?.as_str(), "no newline");
         assert!(line(&mut &[b'a'; 5000][..]).is_err());
         Ok(())

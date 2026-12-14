@@ -498,7 +498,9 @@ async fn mcp_tests_before_save_protects_credentials_grants_and_journals_success_
     ensure!(
         restored["reenter"]
             .as_array()
-            .is_some_and(|items| items.iter().any(|item| item.as_str().is_some_and(|item| item.starts_with("MCP connection")))),
+            .is_some_and(|items| items.iter().any(|item| item
+                .as_str()
+                .is_some_and(|item| item.starts_with("MCP connection")))),
         "restore lists the MCP token for re-entry: {restored}"
     );
     let app = restored_root.start(options).await?;
@@ -523,7 +525,10 @@ async fn mcp_tests_before_save_protects_credentials_grants_and_journals_success_
     )
     .await?;
     let missing = run(&app, &ap, "call").await?;
-    ensure!(refused(&missing, "Enter it again"), "cleared token: {missing}");
+    ensure!(
+        refused(&missing, "Enter it again"),
+        "cleared token: {missing}"
+    );
     ensure!(calls(&state) == 3, "restored call reached the server");
     lock(&state)?.paged = true;
     let pages = post_secret_free(

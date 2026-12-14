@@ -161,7 +161,11 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
     match suffix {
         ".provider-key" => {
             clear_provider_instances(db)?;
-            if exists(db, "voice_settings", "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>''")? {
+            if exists(
+                db,
+                "voice_settings",
+                "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>''",
+            )? {
                 db.execute("UPDATE voice_settings SET api_key=NULL", [])?;
                 note(db, "Voice service key".into())?;
             }
@@ -184,7 +188,11 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
             }
         }
         ".mcp-key" => {
-            for name in names(db, "mcp_connections", "SELECT name FROM mcp_connections WHERE token NOT IN('','cleared')")? {
+            for name in names(
+                db,
+                "mcp_connections",
+                "SELECT name FROM mcp_connections WHERE token NOT IN('','cleared')",
+            )? {
                 note(db, format!("MCP connection {name}: token"))?;
             }
             if table(db, "mcp_connections")? {
@@ -206,7 +214,9 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
         ".agent-mail-key" => {
             if holds(db, suffix)? {
                 let messages: i64 = if table(db, "agent_email_messages")? {
-                    db.query_row("SELECT count(*) FROM agent_email_messages", [], |r| r.get(0))?
+                    db.query_row("SELECT count(*) FROM agent_email_messages", [], |r| {
+                        r.get(0)
+                    })?
                 } else {
                     0
                 };
@@ -233,7 +243,10 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
             }
             for (name, sql) in [
                 ("project_environment", "DELETE FROM project_environment"),
-                ("project_environment_redactions", "DELETE FROM project_environment_redactions"),
+                (
+                    "project_environment_redactions",
+                    "DELETE FROM project_environment_redactions",
+                ),
             ] {
                 if table(db, name)? {
                     db.execute(sql, [])?;
@@ -275,14 +288,16 @@ pub fn clear_hub(db: &Connection) -> Result<()> {
 }
 
 pub fn create(db: &Connection) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS secret_reentry(item TEXT PRIMARY KEY) STRICT;",
-    )
+    db.execute_batch("CREATE TABLE IF NOT EXISTS secret_reentry(item TEXT PRIMARY KEY) STRICT;")
 }
 
 /// The secrets cleared since the owner last dismissed the list.
 pub fn reentry(db: &Connection) -> Result<Vec<String>> {
-    names(db, "secret_reentry", "SELECT item FROM secret_reentry ORDER BY item")
+    names(
+        db,
+        "secret_reentry",
+        "SELECT item FROM secret_reentry ORDER BY item",
+    )
 }
 
 pub fn dismiss(db: &Connection) -> Result<()> {
@@ -297,8 +312,10 @@ pub fn vault_key_name(db: &Connection) -> Result<Option<String>> {
     if !table(db, "vault_key")? {
         return Ok(None);
     }
-    db.query_row("SELECT name FROM vault_key WHERE id=1", [], |row| row.get(0))
-        .optional()
+    db.query_row("SELECT name FROM vault_key WHERE id=1", [], |row| {
+        row.get(0)
+    })
+    .optional()
 }
 
 /// The hub link's installation, whose keyring entries hold its identity keys.

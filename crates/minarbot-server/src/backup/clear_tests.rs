@@ -11,7 +11,8 @@ impl Drop for Folder {
 
 /// A database holding one secret of every kind a key protects.
 fn seeded() -> db::Result<(Folder, db::Database)> {
-    let folder = Folder(std::env::temp_dir().join(format!("minarbot-clear-{}", uuid::Uuid::new_v4())));
+    let folder =
+        Folder(std::env::temp_dir().join(format!("minarbot-clear-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir(&folder.0)?;
     let database = db::open(&folder.0.join("state.sqlite"), false, 0)?;
     crate::initialize_local(&database)?;
