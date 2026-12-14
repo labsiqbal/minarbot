@@ -33,13 +33,16 @@ impl Failure {
         error
     }
 }
-/// What the owner reads when a statement failed in a way repeating cannot fix.
+/// What the owner reads when a statement failed for a reason that does not
+/// pass by itself.
 pub const STORAGE_FAILED: &str = "Save failed. Details are in the server log.";
 
 impl From<rusqlite::Error> for Failure {
     /// Logs SQLite's message with the place that ran the statement (the `?`
-    /// that converted the error). Only a busy or locked database is worth
-    /// repeating the request for.
+    /// that converted the error). Every failed statement may be repeated:
+    /// the work around it is undone, and automation tries its item again on
+    /// its next pass. Only a busy or locked database passes by itself, so
+    /// only then is the owner asked to repeat the request.
     #[track_caller]
     fn from(error: rusqlite::Error) -> Self {
         let at = std::panic::Location::caller();
@@ -49,14 +52,14 @@ impl From<rusqlite::Error> for Failure {
             at.line(),
             at.column()
         ));
-        if matches!(
+        let mut failure = Self::storage();
+        if !matches!(
             error.sqlite_error_code(),
             Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
         ) {
-            Self::storage()
-        } else {
-            Self::new(500, "storage_failed", STORAGE_FAILED)
+            failure.message = STORAGE_FAILED.to_owned();
         }
+        failure
     }
 }
 
@@ -199,13 +202,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_statement_is_logged_where_it_ran_and_offered_again_only_when_busy(
+    fn a_failed_statement_is_logged_where_it_ran_and_only_a_busy_one_asks_to_repeat(
     ) -> crate::db::Result<()> {
         let db = rusqlite::Connection::open_in_memory()?;
         let failure = run(&db, "SELECT * FROM web_rs_missing_table")
             .err()
             .ok_or("the statement must fail")?;
-        assert!(!failure.retryable);
+        // Automation undoes the item and tries it again on its next pass.
+        assert!(failure.retryable);
         assert_eq!(
             (failure.status, failure.code, failure.message.as_str()),
             (500, "storage_failed", STORAGE_FAILED)
