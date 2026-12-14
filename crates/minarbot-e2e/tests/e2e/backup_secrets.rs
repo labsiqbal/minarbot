@@ -110,9 +110,19 @@ async fn api_key(app: &Server, instance: &str) -> Result<Value> {
         .ok_or_else(|| format!("instance {instance}: {list}"))?;
     row["environment"]
         .as_array()
-        .and_then(|values| values.iter().find(|value| value["name"] == "OPENAI_API_KEY"))
+        .and_then(|values| {
+            values
+                .iter()
+                .find(|value| value["name"] == "OPENAI_API_KEY")
+        })
         .cloned()
         .ok_or_else(|| format!("no API key entry: {row}").into())
+}
+
+fn home_file(root: &TestRoot, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf> {
+    let file = root.path().join(name);
+    std::fs::write(&file, bytes)?;
+    Ok(file)
 }
 
 /// Backs `app` up and returns the file and an empty root to restore into.
@@ -130,9 +140,12 @@ async fn a_restore_with_the_passphrase_keeps_every_secret_working() -> Result<()
     seed(&app, &stubs).await?;
     let (file, restored) = backup_file(&app, &root).await?;
 
-    let (code, refused) =
-        backup::restore_attempt(&file, &restored.database(), Passphrase::Given("not the passphrase"))
-            .await?;
+    let (code, refused) = backup::restore_attempt(
+        &file,
+        &restored.database(),
+        Passphrase::Given("not the passphrase"),
+    )
+    .await?;
     ensure!(
         code != 0
             && refused["error"]
@@ -140,9 +153,35 @@ async fn a_restore_with_the_passphrase_keeps_every_secret_working() -> Result<()
                 .is_some_and(|error| error.starts_with("The passphrase does not open this backup.")),
         "wrong passphrase: {refused}"
     );
+    // A changed byte in the sealed keys is damage, not a wrong passphrase.
+    let mut bytes = std::fs::read(&file)?;
+    let sealed = br#""sealed":""#;
+    let at = bytes
+        .windows(sealed.len())
+        .position(|window| window == sealed)
+        .ok_or("no sealed keys")?
+        + sealed.len()
+        + 4;
+    bytes[at] = if bytes[at] == b'A' { b'B' } else { b'A' };
+    let damaged = home_file(&root, "damaged.tar", &bytes)?;
+    let (code, refused) = backup::restore_attempt(
+        &damaged,
+        &restored.database(),
+        Passphrase::Given(backup::PASSPHRASE),
+    )
+    .await?;
+    ensure!(
+        code != 0 && refused["error"] == "This backup file is damaged or incomplete.",
+        "damaged keys: {refused}"
+    );
     let data = restored.path().join("data");
     let left: Vec<_> = std::fs::read_dir(&data)
-        .map(|entries| entries.filter_map(|entry| entry.ok()).map(|entry| entry.file_name()).collect())
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name())
+                .collect()
+        })
         .unwrap_or_default();
     ensure!(left.is_empty(), "a refused restore left {left:?}");
 
@@ -184,9 +223,11 @@ async fn a_restore_without_the_passphrase_asks_for_every_secret_again() -> Resul
     let result = backup::restore_with(&file, &restored.database(), Passphrase::Without).await?;
     let listed = result["reenter"].clone();
     let lists = |prefix: &str| {
-        listed
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item.as_str().is_some_and(|item| item.starts_with(prefix))))
+        listed.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.as_str().is_some_and(|item| item.starts_with(prefix)))
+        })
     };
     ensure!(
         result["keys"] == "left out" && lists("keyed: OPENAI_API_KEY") && lists("Vault entry "),
@@ -201,7 +242,10 @@ async fn a_restore_without_the_passphrase_asks_for_every_secret_again() -> Resul
     }
     let tested = test_instance(&copy, "keyed").await?;
     if !says(&tested, 409, "Enter it again") {
-        problems.push(format!("provider key in use: {} {}", tested.status, tested.body));
+        problems.push(format!(
+            "provider key in use: {} {}",
+            tested.status, tested.body
+        ));
     }
     let decisions = copy.get(DECISIONS).await?;
     if decisions["keys"]["openrouter"] != false {
@@ -214,12 +258,20 @@ async fn a_restore_without_the_passphrase_asks_for_every_secret_again() -> Resul
     if summary["reenter"] != listed || summary["unreadable"] != json!([]) {
         problems.push(format!("backup screen: {summary}"));
     }
-    ensure!(problems.is_empty(), "after a restore without the passphrase: {problems:?}");
+    ensure!(
+        problems.is_empty(),
+        "after a restore without the passphrase: {problems:?}"
+    );
 
     // Each secret can be entered again.
     add_instance(&copy, &stubs, "again", 201).await?;
     let again = test_instance(&copy, "again").await?;
-    ensure!(again.status == 200, "re-entered provider key: {} {}", again.status, again.body);
+    ensure!(
+        again.status == 200,
+        "re-entered provider key: {} {}",
+        again.status,
+        again.body
+    );
     copy.post_expect(
         DECISIONS,
         json!({"id": new_id(), "revision": decisions["revision"], "enabled": true, "memory": false,
@@ -229,7 +281,12 @@ async fn a_restore_without_the_passphrase_asks_for_every_secret_again() -> Resul
     )
     .await?;
     let checked = check_decisions(&copy).await?;
-    ensure!(checked.status == 200, "re-entered decision key: {} {}", checked.status, checked.body);
+    ensure!(
+        checked.status == 200,
+        "re-entered decision key: {} {}",
+        checked.status,
+        checked.body
+    );
     let dismissed = copy
         .post_expect("/api/backup/dismiss", json!({"id": new_id()}), 200)
         .await?;
@@ -273,6 +330,11 @@ async fn a_missing_key_file_can_be_cleared_from_the_backup_screen() -> Result<()
     );
     add_instance(&app, &stubs, "again", 201).await?;
     let again = test_instance(&app, "again").await?;
-    ensure!(again.status == 200, "new key: {} {}", again.status, again.body);
+    ensure!(
+        again.status == 200,
+        "new key: {} {}",
+        again.status,
+        again.body
+    );
     Ok(())
 }

@@ -5,9 +5,9 @@
 //! salt into a 32-byte key with 64 MiB of memory, 3 passes and 1 lane.
 //! AES-256-GCM seals the key bundle with that key under a random 96-bit nonce.
 //! The backup's manifest is the associated data, so a sealed key section only
-//! opens inside the backup it was made for. GCM's tag tells a wrong passphrase
-//! apart from an intact section: the archive's own checksum has already shown
-//! the section's bytes are the ones that were written.
+//! opens inside the backup it was made for. A section that does not open means
+//! a wrong passphrase once the archive's own checksum shows its bytes are the
+//! ones that were written, which a restore checks before it says so.
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -87,7 +87,11 @@ pub fn seal(passphrase: &str, context: &[u8], plain: &[u8]) -> Result<Value, Ope
 }
 
 /// Opens a section made by [`seal`].
-pub fn open(passphrase: &str, context: &[u8], section: &Value) -> Result<Zeroizing<Vec<u8>>, OpenError> {
+pub fn open(
+    passphrase: &str,
+    context: &[u8],
+    section: &Value,
+) -> Result<Zeroizing<Vec<u8>>, OpenError> {
     let number = |name: &str| {
         section[name]
             .as_u64()
@@ -159,10 +163,16 @@ mod tests {
     fn a_crafted_section_cannot_ask_for_unbounded_work() -> Result<(), String> {
         let mut sealed = seal("correct horse", b"m", b"k").map_err(|e| format!("{e:?}"))?;
         sealed["memoryKib"] = json!(MOST_MEMORY_KIB + 1);
-        assert_eq!(open("correct horse", b"m", &sealed).err(), Some(OpenError::Invalid));
+        assert_eq!(
+            open("correct horse", b"m", &sealed).err(),
+            Some(OpenError::Invalid)
+        );
         sealed["memoryKib"] = json!(MEMORY_KIB);
         sealed["passes"] = json!(1000);
-        assert_eq!(open("correct horse", b"m", &sealed).err(), Some(OpenError::Invalid));
+        assert_eq!(
+            open("correct horse", b"m", &sealed).err(),
+            Some(OpenError::Invalid)
+        );
         Ok(())
     }
 }

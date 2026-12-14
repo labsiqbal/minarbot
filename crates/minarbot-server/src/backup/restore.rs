@@ -64,13 +64,22 @@ fn parent<'a>(root: &File, name: &'a str) -> io::Result<(File, &'a str)> {
     Ok((current, last))
 }
 
-fn extract(root: &File, entry: &mut (impl Read + ?Sized), name: &str, kind: Kind, mode: u32, link: &[u8]) -> io::Result<()> {
+fn extract(
+    root: &File,
+    entry: &mut (impl Read + ?Sized),
+    name: &str,
+    kind: Kind,
+    mode: u32,
+    link: &[u8],
+) -> io::Result<()> {
     let (directory, last) = parent(root, name)?;
     match kind {
-        Kind::Directory => match mkdirat(&directory, last, Mode::from_raw_mode(mode & 0o700 | 0o700)) {
-            Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
-            Err(error) => Err(error.into()),
-        },
+        Kind::Directory => {
+            match mkdirat(&directory, last, Mode::from_raw_mode(mode & 0o700 | 0o700)) {
+                Ok(()) | Err(rustix::io::Errno::EXIST) => Ok(()),
+                Err(error) => Err(error.into()),
+            }
+        }
         Kind::File => {
             let mut file: File = openat(
                 &directory,
@@ -125,7 +134,9 @@ pub fn archive(
 ) -> db::Result<Value> {
     let folder = restore::check_target(target)?;
     let folder = fs::canonicalize(&folder)?;
-    let target_name = target.file_name().ok_or("Restore target needs a file name.")?;
+    let target_name = target
+        .file_name()
+        .ok_or("Restore target needs a file name.")?;
     let staging = restore::staging(&folder)?;
     let root: File = openat(
         rustix::fs::CWD,
@@ -143,7 +154,8 @@ pub fn archive(
         }
         entry.small()?
     };
-    let manifest: Value = serde_json::from_slice(&manifest_bytes).map_err(|_| archive::invalid())?;
+    let manifest: Value =
+        serde_json::from_slice(&manifest_bytes).map_err(|_| archive::invalid())?;
     let version = manifest["version"].as_i64().unwrap_or(0);
     if manifest["format"] != archive::FORMAT {
         return Err("This file is not a Minarbot backup.".into());
@@ -164,12 +176,16 @@ pub fn archive(
     let bundle = match &passphrase {
         Some(passphrase) => {
             let section: Value = serde_json::from_slice(&sealed).map_err(|_| archive::invalid())?;
-            Some(
-                seal::open(passphrase, &manifest_bytes, &section).map_err(|error| match error {
-                    seal::OpenError::WrongPassphrase => WRONG_PASSPHRASE,
-                    seal::OpenError::Invalid => "This backup file is damaged or incomplete.",
-                })?,
-            )
+            match seal::open(passphrase, &manifest_bytes, &section) {
+                Ok(bundle) => Some(bundle),
+                Err(seal::OpenError::WrongPassphrase) => {
+                    // The keys fail to open the same way when their bytes are
+                    // damaged: only a whole, unchanged file means a wrong passphrase.
+                    while walk.next()?.is_some() {}
+                    return Err(WRONG_PASSPHRASE.into());
+                }
+                Err(seal::OpenError::Invalid) => return Err(archive::invalid().into()),
+            }
         }
         None => None,
     };
@@ -193,7 +209,12 @@ pub fn archive(
             return Err(archive::invalid().into());
         }
         agent_folders = true;
-        let (name, kind, mode, link) = (entry.name.clone(), entry.kind, entry.mode, entry.link.clone());
+        let (name, kind, mode, link) = (
+            entry.name.clone(),
+            entry.kind,
+            entry.mode,
+            entry.link.clone(),
+        );
         extract(&root, &mut entry, &name, kind, mode, &link)?;
     }
     drop(walk);
@@ -226,7 +247,10 @@ pub fn archive(
     let mut moved = Vec::new();
     for key in &super::clear::FILE_KEYS {
         if installed.files.contains(key.suffix) {
-            moved.push(minarbot_launcher::files::sidecar(Path::new(target_name), key.suffix));
+            moved.push(minarbot_launcher::files::sidecar(
+                Path::new(target_name),
+                key.suffix,
+            ));
         }
     }
     for name in [".local-keyring.key", "local-keyring.json"] {
