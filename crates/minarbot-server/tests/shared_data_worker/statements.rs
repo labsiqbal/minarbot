@@ -112,10 +112,6 @@ fn parameters_bind_in_order() -> Result {
         json!([["a", 1, 1.5, null, "real"]])
     );
     assert_eq!(
-        bound(&mut db, "SELECT ?, ?", json!([true, false]))?,
-        json!([[1, 0]])
-    );
-    assert_eq!(
         bound(&mut db, "SELECT :a, @b", json!([5, 6]))?,
         json!([[5, 6]])
     );
@@ -131,22 +127,19 @@ fn parameters_bind_in_order() -> Result {
         refused(&mut db, "SELECT 1", json!([1]))?,
         "Incorrect number of bindings supplied. The current statement uses 0, and there are 1 supplied."
     );
-    assert_eq!(
-        refused(&mut db, "SELECT ?, ?", json!([1, [1]]))?,
-        "Error binding parameter 2: type 'list' is not supported"
-    );
-    assert_eq!(
-        refused(&mut db, "SELECT ?", json!([{"a": 1}]))?,
-        "Error binding parameter 1: type 'dict' is not supported"
-    );
-    assert_eq!(
-        refused(&mut db, "SELECT ?", json!([9223372036854775808_u64]))?,
-        "Python int too large to convert to SQLite INTEGER"
-    );
-    assert_eq!(
-        refused(&mut db, "SELECT ?", json!(null))?,
-        "parameters are of unsupported type"
-    );
+    // The server sends a list of nulls, texts and numbers that fit SQLite.
+    for (sql, parameters) in [
+        ("SELECT ?, ?", json!([1, [1]])),
+        ("SELECT ?", json!([{"a": 1}])),
+        ("SELECT ?", json!([true])),
+        ("SELECT ?", json!([9223372036854775808_u64])),
+        ("SELECT :a", json!({"a": 1})),
+        ("SELECT ?", json!("a")),
+        ("SELECT 1", json!(null)),
+    ] {
+        let reply = Request::query("a", sql).parameters(parameters).send()?;
+        assert!(reply.stopped(), "{sql}: {reply:?}");
+    }
     Ok(())
 }
 

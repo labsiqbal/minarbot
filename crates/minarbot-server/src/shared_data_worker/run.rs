@@ -58,7 +58,7 @@ fn too_large() -> Failure {
 
 /// A page of tables after `after`, each with its owner and columns.
 fn list(db: &Connection, request: &Value) -> Result<Answer, Failure> {
-    let after = statement::sql_value(1, request.get("after").unwrap_or(&json!("")))?;
+    let after = statement::sql_value(request.get("after").unwrap_or(&json!("")))?;
     let tables = texts::<2>(
         db,
         "SELECT m.name,o.owner FROM sqlite_schema m JOIN minarbot_owners o ON o.name=m.name WHERE m.type='table' AND m.name>? ORDER BY m.name LIMIT 21",

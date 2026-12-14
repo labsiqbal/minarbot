@@ -208,87 +208,57 @@ fn variable(z: &[u8]) -> usize {
     i
 }
 
-/// Binds the request's parameters: a list (or text, one character each) by
-/// position, an object by name.
+/// Binds the request's parameters by position. The server sends a list of
+/// nulls, texts and numbers; anything else is a request the worker cannot
+/// read.
 pub(super) fn bind(
     statement: Option<&mut Statement<'_>>,
     parameters: Option<&Value>,
 ) -> Result<(), Failure> {
     let needed = statement.as_ref().map_or(0, |s| s.parameter_count());
-    let empty = Value::Array(Vec::new());
-    let positional: Vec<Value> = match parameters.unwrap_or(&empty) {
-        Value::Array(items) => items.clone(),
-        Value::String(text) => text.chars().map(|c| Value::String(c.into())).collect(),
-        Value::Object(names) => {
-            let Some(statement) = statement else {
-                return Ok(());
-            };
-            for index in 1..=needed {
-                let Some(name) = statement.parameter_name(index) else {
-                    return Err(Failure::Answer(format!(
-                        "Binding {index} has no name, but you supplied a dictionary (which has only names)."
-                    )));
-                };
-                let key = name.get(1..).unwrap_or_default().to_owned();
-                let Some(value) = names.get(&key) else {
-                    return Err(Failure::Answer(format!(
-                        "You did not supply a value for binding parameter :{key}."
-                    )));
-                };
-                bind_one(statement, index, value)?;
-            }
-            return Ok(());
-        }
-        _ => {
-            return Err(Failure::Answer(
-                "parameters are of unsupported type".to_owned(),
-            ))
-        }
+    let supplied = match parameters {
+        None => &[][..],
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(unreadable()),
     };
-    if positional.len() != needed {
+    if supplied.len() != needed {
         return Err(Failure::Answer(format!(
             "Incorrect number of bindings supplied. The current statement uses {needed}, and there are {} supplied.",
-            positional.len()
+            supplied.len()
         )));
     }
     if let Some(statement) = statement {
-        for (index, value) in positional.iter().enumerate() {
+        for (index, value) in supplied.iter().enumerate() {
             bind_one(statement, index + 1, value)?;
         }
     }
     Ok(())
 }
 
-/// Binds one JSON value: booleans as 0 or 1, numbers as integers when written
-/// without a fraction or exponent.
+/// Binds one JSON value.
 pub(super) fn bind_one(
     statement: &mut Statement<'_>,
     index: usize,
     value: &Value,
 ) -> Result<(), Failure> {
-    statement.raw_bind_parameter(index, sql_value(index, value)?)?;
+    statement.raw_bind_parameter(index, sql_value(value)?)?;
     Ok(())
 }
 
-/// The SQLite value for a JSON value bound at `index`.
-pub(super) fn sql_value(index: usize, value: &Value) -> Result<Sql, Failure> {
+/// The SQLite value for a JSON value: a number written without a fraction
+/// or exponent is an integer.
+pub(super) fn sql_value(value: &Value) -> Result<Sql, Failure> {
     Ok(match value {
         Value::Null => Sql::Null,
-        Value::Bool(b) => Sql::Integer(i64::from(*b)),
-        Value::Number(n) if n.is_i64() || n.is_u64() => {
-            Sql::Integer(n.as_i64().ok_or_else(|| {
-                Failure::Answer("Python int too large to convert to SQLite INTEGER".to_owned())
-            })?)
-        }
-        Value::Number(n) => Sql::Real(n.as_f64().unwrap_or(0.0)),
+        Value::Number(n) if n.is_f64() => Sql::Real(n.as_f64().ok_or_else(unreadable)?),
+        Value::Number(n) => Sql::Integer(n.as_i64().ok_or_else(unreadable)?),
         Value::String(text) => Sql::Text(text.clone()),
-        Value::Array(_) | Value::Object(_) => {
-            let kind = if value.is_array() { "list" } else { "dict" };
-            return Err(Failure::Answer(format!(
-                "Error binding parameter {index}: type '{kind}' is not supported"
-            )));
-        }
+        Value::Bool(_) | Value::Array(_) | Value::Object(_) => return Err(unreadable()),
     })
+}
+
+fn unreadable() -> Failure {
+    Failure::Stop("The request holds a value that is not null, text or a number.".to_owned())
 }
 
 /// The error for a text value that is not UTF-8, as the worker first wrote
