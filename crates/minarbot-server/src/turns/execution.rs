@@ -26,8 +26,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         tools::workspace(state, &guard.connection, &turn)?
             .filter(|b| b.write && !(turn["routing"] == "pending" && turn["channel"].is_string()))
     };
+    // The checkpoint is a side step: the turn runs whether or not it is saved.
     if let Some(binding) = binding {
-        crate::files::git::writes::capture(state, &binding, id).await?;
+        crate::files::git::checkpoints::capture(state, &binding, id).await?;
     }
     {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -146,7 +147,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             ));
         }
         if let Some(workspace) = tools::workspace(state, db, &turn)? {
-            system.push_str(&workspace_conventions(&workspace.directory)?);
+            system.push_str(&super::conventions::prompt(db, id, &workspace.directory)?);
         }
         let custom_instructions = string(&profile, "instructions").trim();
         if vulp_direct {
@@ -436,25 +437,6 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             Ok(())
         })?;
         return Ok(());
-    }
-}
-fn workspace_conventions(root: &std::path::Path) -> Result<String> {
-    match crate::files::workspace::download(root, "AGENTS.md") {
-        Ok((_, bytes)) => {
-            if bytes.len() > 65536 {
-                return Err(error(502, "Workspace AGENTS.md exceeds 64 KiB."));
-            }
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_| error(502, "Cannot read workspace AGENTS.md safely."))?;
-            Ok(format!(
-                "\n\n<project_conventions>\n{text}\n</project_conventions>"
-            ))
-        }
-        Err(e) if e.status == 404 => Ok(String::new()),
-        Err(_) if root.join("AGENTS.md").symlink_metadata().is_ok() => {
-            Err(error(502, "Cannot read workspace AGENTS.md safely."))
-        }
-        Err(_) => Ok(String::new()),
     }
 }
 pub(super) fn base_instructions(
@@ -756,45 +738,6 @@ mod tests {
             &[json!({"function":{"name":"list_mcp_tools"}})],
         )?;
         assert!(mcp.contains("Call list_mcp_tools before call_mcp_tool"));
-        Ok(())
-    }
-
-    #[test]
-    fn workspace_conventions_reject_links_oversized_and_non_utf8_files() -> Result<()> {
-        struct TemporaryWorkspace(std::path::PathBuf);
-        impl Drop for TemporaryWorkspace {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let root = TemporaryWorkspace(
-            std::env::temp_dir().join(format!("minarbot-conventions-{}", uuid::Uuid::new_v4())),
-        );
-        let io = |_| Failure::storage();
-        std::fs::create_dir(&root.0).map_err(io)?;
-        let path = root.0.join("AGENTS.md");
-        let target = root.0.join("target");
-        assert_eq!(workspace_conventions(&root.0)?, "");
-        std::fs::write(&target, "Do not read this file via a link.").map_err(io)?;
-        std::os::unix::fs::symlink(&target, &path).map_err(io)?;
-        assert_eq!(
-            workspace_conventions(&root.0).err().map(|e| e.status),
-            Some(502)
-        );
-        std::fs::remove_file(&path).map_err(io)?;
-
-        std::fs::write(&path, vec![b'x'; 65537]).map_err(io)?;
-        assert_eq!(
-            workspace_conventions(&root.0).err().map(|e| e.message),
-            Some("Workspace AGENTS.md exceeds 64 KiB.".into())
-        );
-        std::fs::write(&path, [0xff]).map_err(io)?;
-        assert!(workspace_conventions(&root.0).is_err());
-        std::fs::write(&path, "Project fixtures only.").map_err(io)?;
-        assert_eq!(
-            workspace_conventions(&root.0)?,
-            "\n\n<project_conventions>\nProject fixtures only.\n</project_conventions>"
-        );
         Ok(())
     }
 }
