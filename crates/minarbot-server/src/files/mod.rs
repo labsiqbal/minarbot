@@ -203,6 +203,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/backup", any(entry))
         .route("/api/backup/clear", any(entry))
         .route("/api/backup/dismiss", any(entry))
+        .route("/api/backup/file/{token}", any(entry))
         .route("/api/data", any(entry))
         .route("/api/data/query", any(entry))
         .route("/api/data/drop", any(entry))
@@ -299,7 +300,8 @@ pub(crate) async fn entry(State(state): State<AppState>, req: Request) -> Respon
         if matches!(
             path.as_str(),
             "/api/backup" | "/api/backup/clear" | "/api/backup/dismiss"
-        ) {
+        ) || path.starts_with(crate::backup::http::FILE_ROUTE)
+        {
             return crate::backup::http::handle(&state, req).await;
         }
         if path == "/api/data" || path == "/api/data/query" || path == "/api/data/drop" {

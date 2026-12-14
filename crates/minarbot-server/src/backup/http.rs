@@ -1,6 +1,11 @@
 //! `/api/backup`: what a backup holds, taking one, and clearing secrets whose
 //! key is gone.
 //!
+//! Taking a backup has two steps so a browser can save a backup of any size
+//! straight to disk: `POST /api/backup` copies the database and seals the keys,
+//! then answers with a single-use link; `GET /api/backup/file/<token>` streams
+//! the backup file. A link that is not fetched within ten minutes is dropped.
+//!
 //! A backup is taken without holding the server's database lock: `VACUUM INTO`
 //! runs on its own read connection, which sees one committed moment while the
 //! server keeps reading and writing. The copy is staged in the data folder and
@@ -27,7 +32,12 @@ use std::{
 use tokio::sync::mpsc;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// The prepared backup waiting for its download, with the link's token.
+static READY: crate::sync::Mutex<Option<(String, Prepared)>> = crate::sync::Mutex::new(None);
+const FILE_NAME: &str = "minarbot-backup.tar";
 const CHUNK_BYTES: usize = 256 * 1024;
+const LINK_LIFETIME: std::time::Duration = std::time::Duration::from_secs(600);
+pub const FILE_ROUTE: &str = "/api/backup/file/";
 
 pub const LEAVES_OUT: [&str; 5] = [
     "The engines' own folders with their sign-ins: sign the engines in again",
@@ -169,7 +179,7 @@ fn produce(prepared: Prepared, sender: mpsc::Sender<io::Result<Bytes>>) {
     drop(staging);
 }
 
-async fn download(state: &AppState, input: &Value) -> Result<Response> {
+async fn prepare(state: &AppState, input: &Value) -> Result<Value> {
     let passphrase = text(input, "passphrase");
     if !seal::valid_passphrase(passphrase) {
         return Err(error(400, "Choose a passphrase of at least 8 characters."));
@@ -218,13 +228,40 @@ async fn download(state: &AppState, input: &Value) -> Result<Response> {
         eprintln!("[backup] The database copy failed: {failure}");
         Failure::storage()
     })?;
-    let (sender, receiver) = mpsc::channel::<io::Result<Bytes>>(4);
     let prepared = Prepared {
         staging,
         manifest,
         keys: sealed,
         data,
     };
+    let mut token = [0u8; 32];
+    getrandom::getrandom(&mut token).map_err(|_| Failure::storage())?;
+    let token = archive::hex(&token);
+    *READY.lock() = Some((token.clone(), prepared));
+    let expiring = token.clone();
+    crate::supervisor::spawn("backup link", async move {
+        tokio::time::sleep(LINK_LIFETIME).await;
+        let mut ready = READY.lock();
+        if ready.as_ref().is_some_and(|(token, _)| *token == expiring) {
+            *ready = None;
+        }
+    });
+    Ok(json!({"download": format!("{FILE_ROUTE}{token}"), "name": FILE_NAME}))
+}
+
+/// Streams the prepared backup behind `token`, once.
+fn stream(token: &str) -> Result<Response> {
+    let prepared = {
+        let mut ready = READY.lock();
+        match ready.take() {
+            Some((expected, prepared)) if expected == token => prepared,
+            other => {
+                *ready = other;
+                return Err(error(404, "This backup link has expired. Create the backup again."));
+            }
+        }
+    };
+    let (sender, receiver) = mpsc::channel::<io::Result<Bytes>>(4);
     crate::supervisor::spawn_blocking("backup", move || produce(prepared, sender));
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
         receiver.recv().await.map(|item| (item, receiver))
@@ -234,8 +271,9 @@ async fn download(state: &AppState, input: &Value) -> Result<Response> {
         .header(header::CONTENT_TYPE, "application/x-tar")
         .header(
             header::CONTENT_DISPOSITION,
-            "attachment; filename=\"minarbot-backup.tar\"",
+            format!("attachment; filename=\"{FILE_NAME}\""),
         )
+        .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from_stream(stream))
         .map_err(|_| Failure::storage())
 }
@@ -245,6 +283,13 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
     if req.method() == Method::GET && path == "/api/backup" {
         crate::files::origin(state, &req)?;
         return Ok(crate::json_response(200, summary(state).await?));
+    }
+    if let Some(token) = path.strip_prefix(FILE_ROUTE) {
+        if req.method() != Method::GET {
+            return Err(error(404, "Route not found."));
+        }
+        crate::files::origin(state, &req)?;
+        return stream(token);
     }
     if req.method() != Method::POST {
         return Err(error(404, "Route not found."));
@@ -262,7 +307,7 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
                     "Confirmation is required for sensitive backup data.",
                 ));
             }
-            download(state, &input).await
+            Ok(crate::json_response(200, prepare(state, &input).await?))
         }
         "/api/backup/clear" => {
             if !allowed_keys(&input, &["id", "confirmed"]) || input["confirmed"] != true {

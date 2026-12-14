@@ -14,7 +14,8 @@ pub async fn download(app: &Server) -> Result<Vec<u8>> {
     download_with(app, PASSPHRASE).await
 }
 
-/// Download a confirmed workspace backup sealed with `passphrase`.
+/// Download a confirmed workspace backup sealed with `passphrase`: the server
+/// prepares it and answers with a single-use link, which streams the file.
 pub async fn download_with(app: &Server, passphrase: &str) -> Result<Vec<u8>> {
     let response = app
         .request(reqwest::Method::POST, "/api/backup")?
@@ -27,6 +28,20 @@ pub async fn download_with(app: &Server, passphrase: &str) -> Result<Vec<u8>> {
     if status != 200 {
         return Err(format!(
             "POST /api/backup: HTTP {status}: {}",
+            String::from_utf8_lossy(&bytes)
+        )
+        .into());
+    }
+    let prepared: Value = serde_json::from_slice(&bytes)?;
+    let link = prepared["download"]
+        .as_str()
+        .ok_or_else(|| format!("POST /api/backup: no download link in {prepared}"))?;
+    let response = app.client()?.get(app.url(link)).send().await?;
+    let status = response.status().as_u16();
+    let bytes = response.bytes().await?.to_vec();
+    if status != 200 {
+        return Err(format!(
+            "GET {link}: HTTP {status}: {}",
             String::from_utf8_lossy(&bytes)
         )
         .into());

@@ -476,17 +476,7 @@ async fn mcp_tests_before_save_protects_credentials_grants_and_journals_success_
             .contains(TOKEN),
         "token in connection view"
     );
-    let backup = app
-        .request(minarbot_testkit::http::Method::POST, "/api/backup")?
-        .header("content-type", "application/json")
-        .body(
-            json!({"id": new_id(), "confirmed": true, "passphrase": "mcp backup passphrase"})
-                .to_string(),
-        )
-        .send()
-        .await?;
-    ensure!(backup.status().is_success(), "backup: {}", backup.status());
-    let bytes = backup.bytes().await?;
+    let bytes = minarbot_testkit::backup::download(&app).await?;
     let backup_path = root.path().join("backup.tar");
     std::fs::write(&backup_path, &bytes)?;
     app.shutdown().await?;
