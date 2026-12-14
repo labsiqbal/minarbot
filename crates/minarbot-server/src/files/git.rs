@@ -261,24 +261,24 @@ fn path(value: &str) -> Result<&str> {
     }
     Ok(value)
 }
+/// The query for the names of the filter settings a repository configures.
+const FILTERS: [&str; 6] = [
+    "config",
+    "--includes",
+    "--null",
+    "--name-only",
+    "--get-regexp",
+    r"^filter\..*\.(clean|smudge|process|required)$",
+];
 async fn filters(repo: &Repo) -> Result<Vec<String>> {
-    let (bytes, _, _) = run(
-        &repo.directory,
-        &args(&[
-            "config",
-            "--includes",
-            "--null",
-            "--name-only",
-            "--get-regexp",
-            r"^filter\..*\.(clean|smudge|process|required)$",
-        ]),
-        &[1],
-        512 * 1024,
-        false,
-    )
-    .await?;
+    let (bytes, _, _) = run(&repo.directory, &args(&FILTERS), &[1], 512 * 1024, false).await?;
+    filters_off(&bytes)
+}
+/// The options that turn off every filter [`FILTERS`] named in `names`, so
+/// Git runs no program a repository configures for its files.
+fn filters_off(names: &[u8]) -> Result<Vec<String>> {
     let source =
-        std::str::from_utf8(&bytes).map_err(|_| error(400, "Unsupported Git filter name."))?;
+        std::str::from_utf8(names).map_err(|_| error(400, "Unsupported Git filter name."))?;
     let mut drivers = std::collections::BTreeSet::new();
     for key in source.split('\0').filter(|s| !s.is_empty()) {
         let driver = key
@@ -305,6 +305,23 @@ async fn filters(repo: &Repo) -> Result<Vec<String>> {
             ]
         })
         .collect())
+}
+/// Git in `root` as [`git`] runs it and with the repository's filters off,
+/// for a caller outside an async task: the subcommand and its arguments are
+/// still to be added.
+pub(crate) fn blocking(root: &Path) -> Result<std::process::Command> {
+    let names = git(root, &args(&FILTERS))
+        .into_std()
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|_| Failure::storage())?;
+    if !matches!(names.status.code(), Some(0 | 1)) {
+        return Err(Failure::storage());
+    }
+    let mut command = git(root, &[]).into_std();
+    command.args(filters_off(&names.stdout)?);
+    Ok(command)
 }
 async fn changed(repo: &Repo) -> Result<Vec<Value>> {
     let mut a = filters(repo).await?;
