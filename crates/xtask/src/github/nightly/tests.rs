@@ -1,4 +1,5 @@
 use super::*;
+use crate::github::fixtures::executable;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::signature::{self, Ed25519KeyPair, KeyPair};
 
@@ -76,19 +77,7 @@ impl Fixture {
         let scratch = scratch("nightly-runtime-")?;
         let stage = scratch.path();
         fs::create_dir(stage.join("bin"))?;
-        let mut header = [0u8; 20];
-        match target {
-            "linux-x86_64" | "linux-aarch64" => {
-                header[..6].copy_from_slice(b"\x7fELF\x02\x01");
-                header[18] = if target == "linux-x86_64" { 62 } else { 183 };
-            }
-            "macos-x86_64" | "macos-aarch64" => {
-                header[..4].copy_from_slice(&[0xcf, 0xfa, 0xed, 0xfe]);
-                header[4] = if target == "macos-x86_64" { 7 } else { 12 };
-                header[7] = 1;
-            }
-            _ => return Err("Invalid test target".into()),
-        }
+        let header = executable(target, "GLIBC_2.17")?;
         for binary in ["minarbot-server", "minarbot-launcher"] {
             durable(&stage.join("bin").join(binary), &header, 0o755)?;
         }
@@ -114,6 +103,7 @@ impl Fixture {
             stage,
             &self.info.commit,
             &self.signer,
+            desktop::fixture_sign,
         )
     }
 }
@@ -320,40 +310,72 @@ fn accepts_direct_workflow_downloads_without_merging_duplicate_filenames() -> Re
 }
 
 #[test]
-fn checks_desktop_feeds_before_signing_and_keeps_their_mutable_names_separate() -> Result<()> {
+fn signs_ci_desktop_bundles_here_and_keeps_their_feeds_separate() -> Result<()> {
     let fixture = Fixture::new()?;
     let dir = fixture.directory.path();
-    let desktop_build = |platform: &str| -> Result<()> {
-        let [sig, installer, feed] = desktop::tauri_names(VERSION, platform);
-        fs::write(dir.join(sig), "fixture signature")?;
-        fs::write(dir.join(&installer), "fixture installer")?;
-        fs::write(dir.join(feed), json!({
-            "version": VERSION,
-            "url": format!("https://github.com/labsiqbal/minarbot/releases/download/nightly/{installer}"),
-            "signature":"fixture signature"
-        }).to_string())?;
+    let bundle = |platform: &str| -> Result<()> {
+        let bytes = if platform == desktop::DEB {
+            let binary = executable("linux-x86_64", "GLIBC_2.35")?;
+            crate::glibc::tests::deb(&[("./usr/bin/minarbot-desktop", &binary)])?
+        } else {
+            b"installer".to_vec()
+        };
+        fs::write(dir.join(desktop::bundle_name(VERSION, platform)), bytes)?;
         Ok(())
     };
     let (targets, platforms) = platforms();
     assert!(!platforms.contains(&"darwin-x86_64"));
     for platform in &platforms {
-        desktop_build(platform)?;
+        bundle(platform)?;
     }
     let stage = scratch("nightly-desktop-")?;
     let build = fixture.build(stage.path())?;
     assert_eq!(build.archives.len(), targets.len() + platforms.len() * 2);
     assert_eq!(build.feeds.len(), FEED.len() + platforms.len());
     assert!(build.archives.iter().all(|a| a.name.contains(VERSION)));
-    desktop_build("darwin-x86_64")?;
+    for platform in &platforms {
+        desktop::verify_feed(stage.path(), VERSION, platform)?;
+    }
+    bundle("darwin-x86_64")?;
     let intel = scratch("intel-desktop-")?;
     assert!(fixture.build(intel.path()).is_err());
-    for name in desktop::tauri_names(VERSION, "darwin-x86_64") {
-        fs::remove_file(dir.join(name))?;
-    }
+    fs::remove_file(dir.join(desktop::bundle_name(VERSION, "darwin-x86_64")))?;
+    // A feed from CI means the bundle was not built for local signing.
     let [_, _, feed] = desktop::tauri_names(VERSION, platforms[0]);
     fs::write(dir.join(feed), "{}")?;
     let bad = scratch("invalid-desktop-")?;
     assert!(fixture.build(bad.path()).is_err());
     assert!(!bad.path().join(FEED[0]).exists());
+    Ok(())
+}
+
+#[test]
+fn refuses_a_linux_runtime_built_on_a_newer_glibc() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let scratch_dir = scratch("nightly-glibc-")?;
+    let stage = scratch_dir.path();
+    fs::create_dir(stage.join("bin"))?;
+    for binary in ["minarbot-server", "minarbot-launcher"] {
+        durable(
+            &stage.join("bin").join(binary),
+            &executable("linux-aarch64", "GLIBC_2.39")?,
+            0o755,
+        )?;
+    }
+    fs::write(
+        stage.join("package.json"),
+        json!({"version": VERSION}).to_string(),
+    )?;
+    let release = release::ci_metadata(fixture.info.clone(), files::manifest(stage)?)?;
+    fs::write(stage.join("release.json"), serde_json::to_vec(&release)?)?;
+    archive(stage, &fixture.path("linux-aarch64"))?;
+    let signed = scratch("nightly-glibc-sign-")?;
+    let error = fixture
+        .build(signed.path())
+        .err()
+        .ok_or("A runtime needing GLIBC 2.39 was signed.")?
+        .to_string();
+    assert!(error.contains("GLIBC_2.39"), "{error}");
+    assert!(!signed.path().join(FEED[0]).exists());
     Ok(())
 }

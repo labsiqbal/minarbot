@@ -50,6 +50,15 @@ pub fn pack_ci(root: &Path, binaries: &Path, directory: &Path, notes: String) ->
     stage_runtime(&source, stage.path())?;
     native_runtime(root, binaries, stage.path())?;
     machine(root, stage.path(), true)?;
+    if target.starts_with("linux-") {
+        // Nothing that needs a newer GLIBC than the oldest supported Linux is packed.
+        let count = crate::glibc::check_path(stage.path())?;
+        println!(
+            "{count} ELF files need at most GLIBC {}.{}.",
+            crate::glibc::NEWEST[0],
+            crate::glibc::NEWEST[1]
+        );
+    }
     let value = ci_metadata(identity, files::manifest(stage.path())?)?;
     let mut bytes = serde_json::to_vec(&value)?;
     bytes.push(b'\n');

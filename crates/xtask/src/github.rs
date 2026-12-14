@@ -1,21 +1,27 @@
 use super::*;
-use crate::release::{self, Identity, Info, Ready};
+use crate::release::{self, Identity, Info};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{ffi::OsStr, process::Stdio};
 
+mod ci;
+pub use ci::{draft_ci, sign_ci, DesktopSigner, Plan};
+#[cfg(test)]
+mod fixtures;
 mod nightly;
 pub use nightly::sign_nightly;
+mod runtime;
 mod signing;
 use signing::{signed_pair, Signer};
 
+/// The runtime platforms, the Linux x86_64 archive first: it is the primary
+/// archive every signed feed names.
 pub const TARGETS: [&str; 4] = [
     "linux-x86_64",
     "linux-aarch64",
     "macos-x86_64",
     "macos-aarch64",
 ];
-const CHECKSUMS: &str = "ci-checksums.json";
 const SIGNED: [&str; 2] = ["latest.json", "latest.json.sig"];
 const IMAGE_SIGNED: [&str; 2] = ["computer-image.json", "computer-image.json.sig"];
 
@@ -24,16 +30,14 @@ pub struct ImageCredentials {
     token: String,
 }
 impl ImageCredentials {
-    pub fn read(ci: bool) -> Result<Self> {
+    pub fn read() -> Result<Self> {
         let user = env::var("MINARBOT_GHCR_USER").unwrap_or_default();
         let token = env::var("MINARBOT_GHCR_TOKEN").unwrap_or_default();
         if user.is_empty() || token.is_empty() {
-            let message = if ci {
+            return Err(
                 "Set MINARBOT_GHCR_USER and MINARBOT_GHCR_TOKEN to publish the CI Computer image."
-            } else {
-                "Set MINARBOT_GHCR_USER and MINARBOT_GHCR_TOKEN to publish the Computer image, or pass --no-image."
-            };
-            return Err(message.into());
+                    .into(),
+            );
         }
         Ok(Self { user, token })
     }
@@ -191,7 +195,6 @@ struct Release {
     is_draft: bool,
     #[serde(default)]
     is_prerelease: bool,
-    name: Option<String>,
     target_commitish: String,
 }
 
@@ -199,7 +202,7 @@ fn remote(root: &Path, tag: &str, ci: bool) -> Result<Option<Release>> {
     let fields = if ci {
         "assets,body,isDraft,targetCommitish"
     } else {
-        "assets,body,isDraft,isPrerelease,name,targetCommitish"
+        "assets,body,isDraft,isPrerelease,targetCommitish"
     };
     let result = Command::new("gh")
         .current_dir(root)
@@ -324,167 +327,6 @@ fn runtime_manifest(info: &Info, archive: &Asset) -> Result<Value> {
     }))
 }
 
-fn signed_assets(
-    releases: &Path,
-    directory: &Path,
-    info: &Info,
-    signer: &Signer,
-    desktop: &[Asset],
-) -> Result<Vec<Asset>> {
-    let bundle = directory.join("signed");
-    let cached = bundle.exists();
-    let stage = if cached {
-        None
-    } else {
-        Some(private_stage(".signing-", directory)?)
-    };
-    let path = stage.as_ref().map_or(bundle.as_path(), |dir| dir.path());
-    let archive_name = format!("minarbot-{}-linux-x86_64.tar.gz", info.version);
-    let archive_path = path.join(&archive_name);
-    if !cached {
-        archive(&releases.join(&info.id), &archive_path)?;
-    }
-    let archive = Asset::read(archive_path)?;
-    let mut value = runtime_manifest(info, &archive)?;
-    if !desktop.is_empty() {
-        let mut summary = json!({});
-        for asset in std::iter::once(&archive).chain(desktop) {
-            summary[&asset.name] =
-                json!({"size": fs::metadata(&asset.path)?.len(), "sha256": asset.hash});
-        }
-        value["assets"] = summary;
-    }
-    signed_pair(path, SIGNED, &value, signer, cached)?;
-    let mut assets = vec![archive_name, SIGNED[0].into(), SIGNED[1].into()];
-    if let Some(image) = &info.computer_image {
-        // Legacy updater rejects unknown fields in latest.json.
-        value["computer_image"] = json!(image);
-        signed_pair(path, IMAGE_SIGNED, &value, signer, cached)?;
-        assets.extend(IMAGE_SIGNED.map(str::to_owned));
-    }
-    if let Some(stage) = stage {
-        fs::rename(stage.path(), &bundle)?;
-        files::sync_dir(directory)?;
-    }
-    assets
-        .into_iter()
-        .map(|name| Asset::read(bundle.join(name)))
-        .collect()
-}
-
-fn publish(
-    root: &Path,
-    releases: &Path,
-    id: &str,
-    key_path: &Path,
-    public_key: &[u8],
-) -> Result<()> {
-    let info = release::verify(releases, id)?;
-    let directory = releases.join(".github").join(id);
-    if directory.join("dry-run").exists() {
-        return Err("Dry-run assets cannot be uploaded.".into());
-    }
-    let ready_path = directory.join("ready.json");
-    if !ready_path.exists() {
-        return Err(
-            "This local release has no completed public release build with explicit --notes."
-                .into(),
-        );
-    }
-    let ready: Ready = serde_json::from_slice(&fs::read(ready_path)?)?;
-    if ready.release != sha256(&releases.join(id).join("release.json"))? {
-        return Err("Local release metadata changed after the release build.".into());
-    }
-    let mut desktop = Vec::new();
-    if !ready.tauri.is_empty() {
-        let platform = format!("linux-{}", env::consts::ARCH);
-        let names = desktop::release_names(&info.version, &platform);
-        if ready.tauri.len() != names.len() {
-            return Err("Missing staged Tauri release assets.".into());
-        }
-        for target in desktop::bundle_platforms(&platform) {
-            desktop::verify_feed(&directory, &info.version, target)?;
-        }
-        for name in names {
-            let asset = Asset::read(directory.join(&name))?;
-            if ready.tauri.get(&name) != Some(&asset.hash) {
-                return Err("Local Tauri assets changed after the release build.".into());
-            }
-            desktop.push(asset);
-        }
-    }
-    let signer = Signer::read(key_path, public_key)?;
-    let mut assets = signed_assets(releases, &directory, &info, &signer, &desktop)?;
-    assets.extend(desktop);
-    let tag = format!("v{}", info.version);
-    let title = format!("Minarbot {}", info.version);
-    let existing = remote(root, &tag, false)?;
-    let target = tag_target(root, &tag)?;
-    if target
-        .as_ref()
-        .is_some_and(|target| target.kind != "commit" || target.sha != info.commit)
-        || (target.is_none() && existing.as_ref().is_some_and(|release| !release.is_draft))
-    {
-        return Err(format!(
-            "GitHub tag {tag} does not point to release commit {}.",
-            info.commit
-        )
-        .into());
-    }
-    if let Some(existing) = existing {
-        if existing.name.as_deref() != Some(&title)
-            || existing.body != info.notes
-            || (target.is_none() && existing.target_commitish != info.commit)
-        {
-            return Err(format!("GitHub release {tag} has different release metadata.").into());
-        }
-        let pending = check_assets(&tag, &existing, &assets, false)?;
-        if existing.is_draft {
-            check_clean(root)?;
-            upload_pending(root, &tag, &directory, pending)?;
-            check_clean(root)?;
-            gh(
-                root,
-                &["release", "edit", &tag, "-R", REPOSITORY, "--draft=false"],
-            )?;
-        }
-    } else {
-        check_clean(root)?;
-        // gh creates a draft and publishes after uploading these assets.
-        let mut command = Command::new("gh");
-        command.current_dir(&directory).args([
-            "release",
-            "create",
-            &tag,
-            "-R",
-            REPOSITORY,
-            "--target",
-            &info.commit,
-            "--title",
-            &title,
-            "--notes",
-            &info.notes,
-        ]);
-        for asset in &assets {
-            command.arg(asset.path.strip_prefix(&directory)?);
-        }
-        output(&mut command)?;
-    }
-    println!("Published {tag} to {REPOSITORY}");
-    Ok(())
-}
-
-pub fn upload(
-    root: &Path,
-    releases: &Path,
-    id: &str,
-    key_path: &Path,
-    public_key: &[u8],
-) -> Result<()> {
-    publish(root, releases, id, key_path, public_key).map_err(|error|
-        format!("GitHub publication failed. Local release {id} is unchanged. {error}\nAfter resolving the error, retry with --github-only {id} and the same --releases directory.").into())
-}
-
 pub fn preview(releases: &Path, directory: &Path, info: &Info) -> Result<()> {
     files::mkdir(directory)?;
     let path = directory.join(format!("minarbot-{}-linux-x86_64.tar.gz", info.version));
@@ -502,12 +344,27 @@ pub fn preview(releases: &Path, directory: &Path, info: &Info) -> Result<()> {
     Ok(())
 }
 
-/// The runtime archives, then the desktop installers, signatures and feeds of
-/// one CI build. Stable passes every platform; Nightly skips the Intel Mac.
-fn ci_names(version: &str, targets: &[&str], platforms: &[&str]) -> Vec<String> {
+/// The runtime archive of each target.
+fn runtime_names(version: &str, targets: &[&str]) -> Vec<String> {
     targets
         .iter()
         .map(|target| format!("minarbot-{version}-{target}.tar.gz"))
+        .collect()
+}
+
+/// The unsigned desktop bundle of each platform, as CI builds it.
+fn bundle_names(version: &str, platforms: &[&str]) -> Vec<String> {
+    platforms
+        .iter()
+        .map(|platform| desktop::bundle_name(version, platform))
+        .collect()
+}
+
+/// The runtime archives, then the desktop installers, signatures and feeds of
+/// one signed build. Stable passes every platform; Nightly skips the Intel Mac.
+fn ci_names(version: &str, targets: &[&str], platforms: &[&str]) -> Vec<String> {
+    runtime_names(version, targets)
+        .into_iter()
         .chain(
             platforms
                 .iter()
@@ -539,6 +396,9 @@ fn ci_assets(directory: &Path, names: &[String]) -> Result<(Vec<Asset>, Value)> 
     Ok((assets, summary))
 }
 
+/// The signed feed: the build identity, the primary archive, and the size and
+/// digest of every asset, so each platform's installer and updater find their
+/// own archive.
 fn ci_manifest(info: &Identity, primary: &str, summary: Value) -> Result<Value> {
     let mut manifest = serde_json::to_value(info)?;
     manifest["archive"] = json!(primary);
@@ -546,237 +406,4 @@ fn ci_manifest(info: &Identity, primary: &str, summary: Value) -> Result<Value> 
     manifest["sha256"] = summary[primary]["sha256"].clone();
     manifest["assets"] = summary;
     Ok(manifest)
-}
-
-#[derive(Serialize, Deserialize)]
-struct Checksums {
-    #[serde(flatten)]
-    identity: Identity,
-    assets: Value,
-    #[serde(rename = "computerImage", skip_serializing_if = "Option::is_none")]
-    computer_image: Option<String>,
-}
-
-fn check_draft(
-    root: &Path,
-    tag: &str,
-    release: Option<Release>,
-    info: &Identity,
-) -> Result<Release> {
-    let release = release
-        .filter(|release| {
-            release.is_draft
-                && release.target_commitish == info.commit
-                && release.body == info.notes
-        })
-        .ok_or_else(|| {
-            format!(
-                "Expected a draft {tag} for commit {} with matching notes.",
-                info.commit
-            )
-        })?;
-    if tag_target(root, tag)?
-        .is_some_and(|target| target.kind != "commit" || target.sha != info.commit)
-    {
-        return Err(format!("GitHub tag {tag} points at a different commit.").into());
-    }
-    Ok(release)
-}
-
-pub fn draft_ci(root: &Path, directory: &Path, notes: String) -> Result<()> {
-    let info = release::ci_identity(
-        root,
-        release::version(&root.join("app"))?,
-        git(root, &["rev-parse", "HEAD"])?,
-        notes,
-    )?;
-    let tag = format!("v{}", info.version);
-    let names = ci_names(&info.version, &TARGETS, &desktop::PLATFORMS);
-    verify_ci_tauri(directory, &info.version, &desktop::PLATFORMS)?;
-    let entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
-    for entry in entries {
-        let name = entry.file_name();
-        if name != CHECKSUMS
-            && !names
-                .iter()
-                .any(|allowed| *allowed == name.to_string_lossy())
-        {
-            return Err("Unexpected CI build output.".into());
-        }
-    }
-    let (mut assets, summary) = ci_assets(directory, &names)?;
-    let credentials = ImageCredentials::read(true)?;
-    let stage = scratch("minarbot-ci-image-")?;
-    run(Command::new("tar")
-        .arg("-xzf")
-        .arg(directory.join(&names[0]))
-        .arg("-C")
-        .arg(stage.path())
-        .arg("./bin/minarbot-server"))?;
-    let image = publish_image(
-        root,
-        &info.commit,
-        &stage.path().join("bin/minarbot-server"),
-        credentials,
-    )?;
-    let checksums = Checksums {
-        identity: info.clone(),
-        assets: summary,
-        computer_image: Some(image),
-    };
-    files::durable(&directory.join(CHECKSUMS), &serde_json::to_vec(&checksums)?)?;
-    assets.push(Asset::read(directory.join(CHECKSUMS))?);
-    if remote(root, &tag, true)?.is_none() {
-        gh(
-            root,
-            &[
-                "release",
-                "create",
-                &tag,
-                "-R",
-                REPOSITORY,
-                "--draft",
-                "--target",
-                &info.commit,
-                "--title",
-                &format!("Minarbot {}", info.version),
-                "--notes",
-                &info.notes,
-            ],
-        )?;
-    }
-    let draft = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
-    upload_pending(
-        root,
-        &tag,
-        directory,
-        check_assets(&tag, &draft, &assets, true)?,
-    )?;
-    println!(
-        "Draft {tag} is ready. Sign and publish with --sign-ci {}.",
-        info.version
-    );
-    Ok(())
-}
-
-pub fn sign_ci(root: &Path, version: &str, key: &Path, public_key: &[u8]) -> Result<()> {
-    if !release::valid_version(version) {
-        return Err("Pass --sign-ci the release version, without v.".into());
-    }
-    let tag = format!("v{version}");
-    let draft = remote(root, &tag, true)?
-        .filter(|release| release.is_draft)
-        .ok_or_else(|| format!("Expected a draft release for {tag}."))?;
-    let info = release::ci_identity(
-        root,
-        version.into(),
-        draft.target_commitish.clone(),
-        draft.body.clone(),
-    )?;
-    git(root, &["merge-base", "--is-ancestor", &info.commit, "HEAD"])?;
-    let package: Value = serde_json::from_str(&git(
-        root,
-        &["show", &format!("{}:app/package.json", info.commit)],
-    )?)?;
-    if package["version"] != version {
-        return Err("Draft version does not match the release commit.".into());
-    }
-    let draft = check_draft(root, &tag, Some(draft), &info)?;
-    let names = ci_names(version, &TARGETS, &desktop::PLATFORMS);
-    let required: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .chain([CHECKSUMS])
-        .collect();
-    if draft.assets.iter().any(|asset| {
-        !required.contains(&asset.name.as_str())
-            && !SIGNED.contains(&asset.name.as_str())
-            && !IMAGE_SIGNED.contains(&asset.name.as_str())
-    }) || required.iter().any(|name| {
-        !draft
-            .assets
-            .iter()
-            .any(|asset| asset.name == *name && asset.state == "uploaded")
-    }) {
-        return Err("Draft is missing CI assets or has unexpected assets.".into());
-    }
-    let stage = scratch("minarbot-ci-sign-")?;
-    let directory = stage.path();
-    let mut command = Command::new("gh");
-    command
-        .current_dir(root)
-        .args(["release", "download", &tag, "-R", REPOSITORY, "--dir"])
-        .arg(directory);
-    for name in required {
-        command.args(["--pattern", name]);
-    }
-    output(&mut command)?;
-    verify_ci_tauri(directory, version, &desktop::PLATFORMS)?;
-    let (mut assets, summary) = ci_assets(directory, &names)?;
-    assets.push(Asset::read(directory.join(CHECKSUMS))?);
-    for asset in &assets {
-        if !draft
-            .assets
-            .iter()
-            .any(|remote| remote.name == asset.name && remote.matches(&asset.hash))
-        {
-            return Err(format!("GitHub asset digest mismatch: {}", asset.name).into());
-        }
-    }
-    let bytes = fs::read(directory.join(CHECKSUMS))?;
-    let checksums: Checksums = serde_json::from_slice(&bytes)?;
-    if checksums
-        .computer_image
-        .as_deref()
-        .is_some_and(|image| !release::image_digest(image))
-    {
-        return Err("Invalid CI Computer image digest.".into());
-    }
-    let expected = Checksums {
-        identity: info.clone(),
-        assets: summary.clone(),
-        computer_image: checksums.computer_image.clone(),
-    };
-    if bytes != serde_json::to_vec(&expected)? {
-        return Err("CI checksums do not match the downloaded assets.".into());
-    }
-    let mut manifest = ci_manifest(&info, &names[0], summary)?;
-    let signer = Signer::read(key, public_key)?;
-    signed_pair(directory, SIGNED, &manifest, &signer, false)?;
-    for name in SIGNED {
-        assets.push(Asset::read(directory.join(name))?);
-    }
-    if let Some(image) = checksums.computer_image {
-        manifest["computer_image"] = json!(image);
-        signed_pair(directory, IMAGE_SIGNED, &manifest, &signer, false)?;
-        for name in IMAGE_SIGNED {
-            assets.push(Asset::read(directory.join(name))?);
-        }
-    }
-    check_clean(root)?;
-    let latest = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
-    upload_pending(
-        root,
-        &tag,
-        directory,
-        check_assets(&tag, &latest, &assets, true)?,
-    )?;
-    let ready = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
-    if !check_assets(&tag, &ready, &assets, true)?.is_empty() {
-        return Err("Draft changed during signing.".into());
-    }
-    gh(
-        root,
-        &[
-            "release",
-            "edit",
-            &tag,
-            "-R",
-            REPOSITORY,
-            "--draft=false",
-            "--latest",
-        ],
-    )?;
-    println!("Signed and published {tag} to {REPOSITORY}");
-    Ok(())
 }
