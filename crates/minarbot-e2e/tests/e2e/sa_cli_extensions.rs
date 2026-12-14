@@ -15,11 +15,11 @@ async fn a_cli_agent_hears_its_own_skills_may_apply_but_shows_with_minarbot() ->
     model.respond(|_| Reply::text("Done."));
     let root = TestRoot::new()?;
     let app = root.start(ServerConfig::new()).await?;
+    let home = fakes::codex_provider_home(root.dir("cli-home")?, &model.base_url(), None)?;
     app.post_expect(
         "/api/provider-instances",
         json!({"id": new_id(), "instanceId": "cli", "kind": "codex", "displayName": "CLI",
-            "enabled": true, "binaryPath": fakes::path(Fake::Gateway)?,
-            "environment": [{"name": "MINARBOT_GATEWAY_BASE_URL", "value": model.base_url(), "secret": false}]}),
+            "enabled": true, "binaryPath": fakes::path(Fake::Gateway)?, "homePath": home}),
         201,
     )
     .await?;

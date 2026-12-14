@@ -85,7 +85,7 @@ async fn guide_proposes_a_project_with_write_members_and_apply_creates_it() -> R
         &format!("/api/agents/{guide_id}/edit"),
         Some(
             json!({"id": new_id(), "revision": guide["revision"], "model": "fixture",
-            "confirmRuntime": true}),
+            "providerInstance": "codex-test-gateway"}),
         ),
         200,
     )
@@ -194,7 +194,7 @@ async fn guide_lists_connections_and_the_server_keeps_answering() -> Result<()> 
         &format!("/api/agents/{guide_id}/edit"),
         Some(
             json!({"id": new_id(), "revision": guide["revision"], "model": "fixture",
-            "confirmRuntime": true}),
+            "providerInstance": "codex-test-gateway"}),
         ),
         200,
     )

@@ -129,9 +129,8 @@ async fn streaming_agent(root: &TestRoot, model: &GatedModel) -> Result<(Server,
             "displayName": "Smoke Codex",
             "enabled": true,
             "binaryPath": fakes::path(Fake::Gateway)?,
-            "homePath": codex_home(root)?,
+            "homePath": codex_home(root, &model.base_url())?,
             "environment": [
-                {"name": "MINARBOT_GATEWAY_BASE_URL", "value": model.base_url(), "secret": false},
                 {"name": "MINARBOT_GATEWAY_STREAM", "value": "true", "secret": false}
             ]
         }),

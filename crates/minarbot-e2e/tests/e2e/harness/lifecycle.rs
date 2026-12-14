@@ -345,7 +345,7 @@ async fn stalling(names: &[&str]) -> Result<(TestRoot, Server, Vec<String>)> {
         app.post(
             &format!("/api/agents/{agent}/edit"),
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": "codex", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "providerInstance": "codex"}),
                 profile,
             ),
         )

@@ -3,24 +3,9 @@
 
 use serde_json::{json, Value};
 
-/// Messages embedded in a prompt: `<minarbot-message>{json}</minarbot-message>`
-/// tags, else `role: ` blocks separated by blank lines.
+/// Messages in a prompt: `role: ` blocks separated by blank lines, the form
+/// in which Minarbot writes a conversation into an engine prompt.
 pub(super) fn transcript(prompt: &str) -> Vec<Value> {
-    let mut tagged = Vec::new();
-    let mut rest = prompt;
-    while let Some(start) = rest.find("<minarbot-message>") {
-        let after = &rest[start + "<minarbot-message>".len()..];
-        let Some(end) = after.find("</minarbot-message>") else {
-            break;
-        };
-        if let Ok(message) = serde_json::from_str(&after[..end]) {
-            tagged.push(message);
-        }
-        rest = &after[end + "</minarbot-message>".len()..];
-    }
-    if !tagged.is_empty() {
-        return tagged;
-    }
     let mut markers = Vec::new();
     for role in ["system", "user", "assistant", "tool"] {
         let marker = format!("{role}: ");
@@ -36,6 +21,7 @@ pub(super) fn transcript(prompt: &str) -> Vec<Value> {
         }
     }
     markers.sort_by_key(|marker| marker.0);
+    let mut calls = 0;
     markers
         .iter()
         .enumerate()
@@ -43,9 +29,42 @@ pub(super) fn transcript(prompt: &str) -> Vec<Value> {
             let end = markers
                 .get(position + 1)
                 .map_or(prompt.len(), |next| next.0);
-            json!({"role": role, "content": &prompt[index + length..end]})
+            let content = &prompt[index + length..end];
+            match *role {
+                "assistant" => step(content, &mut calls),
+                "tool" => json!({"role": role, "content": content,
+                    "tool_call_id": format!("call-{calls}")}),
+                _ => json!({"role": role, "content": content}),
+            }
         })
         .collect()
+}
+
+/// An assistant message, with each `Called <name> with <arguments>` line
+/// Minarbot writes for an earlier tool step read back as a tool call.
+fn step(content: &str, calls: &mut usize) -> Value {
+    let mut text = Vec::new();
+    let mut tool_calls = Vec::new();
+    for line in content.lines() {
+        match line
+            .strip_prefix("Called ")
+            .and_then(|rest| rest.split_once(" with "))
+        {
+            Some((name, arguments)) => {
+                *calls += 1;
+                tool_calls.push(json!({"id": format!("call-{calls}"), "type": "function",
+                    "function": {"name": name, "arguments": arguments}}));
+            }
+            None => text.push(line),
+        }
+    }
+    let text = text.join("\n");
+    let mut message = json!({"role": "assistant",
+        "content": if text.is_empty() { Value::Null } else { json!(text) }});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    message
 }
 
 /// The model's view of a turn whose prompt carries Minarbot messages: Codex

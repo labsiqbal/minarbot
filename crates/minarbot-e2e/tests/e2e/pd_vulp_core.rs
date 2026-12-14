@@ -105,7 +105,7 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
             "name": "Chief Vulp",
             "role": "Operations",
             "model": "fixture",
-            "confirmRuntime": true,
+            "providerInstance": "codex-test-gateway",
             "instructions": "Always delegate UI work to Kira.",
             "swarmEnabled": true,
             "swarmMaxParallel": 4
@@ -340,7 +340,7 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
             "id": new_id(),
             "revision": vulp["revision"],
             "model": "fixture",
-            "confirmRuntime": true
+            "providerInstance": "codex-test-gateway"
         })),
         200,
     )
@@ -597,7 +597,7 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
             "id": new_id(),
             "revision": vulp["revision"],
             "model": "fixture",
-            "confirmRuntime": true
+            "providerInstance": "codex-test-gateway"
         })),
         200,
     )

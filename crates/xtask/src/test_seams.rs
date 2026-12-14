@@ -310,8 +310,8 @@ fn test_attribute(tokens: &[(Token, usize)], i: usize) -> Option<usize> {
     let mut depth = 0;
     let mut names_test = false;
     let mut negated = false;
-    for k in i + 1..tokens.len() {
-        match &tokens[k].0 {
+    for (k, (token, _)) in tokens.iter().enumerate().skip(i + 1) {
+        match token {
             Token::Punct('[') | Token::Punct('(') => depth += 1,
             Token::Punct(']') | Token::Punct(')') => {
                 depth -= 1;

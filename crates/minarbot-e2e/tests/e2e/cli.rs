@@ -12,6 +12,8 @@ use minarbot_testkit::{
 };
 use std::time::Duration;
 
+mod models;
+
 /// `--timeout` for CLI waits that should settle, generous because a loaded
 /// shared host can take several seconds. Expiry itself is tested with 1 s.
 const WAIT_SECONDS: &str = "30";
@@ -24,7 +26,7 @@ macro_rules! args {
 }
 
 /// Root, scripts directory and config for a CLI test.
-fn setup(model: Option<&ScriptedModel>) -> Result<(TestRoot, Script, ServerConfig)> {
+pub(super) fn setup(model: Option<&ScriptedModel>) -> Result<(TestRoot, Script, ServerConfig)> {
     let root = TestRoot::new()?;
     let directory = root.path().join("scripts");
     let mut config = ServerConfig::new().script_directory(&directory);
@@ -34,7 +36,7 @@ fn setup(model: Option<&ScriptedModel>) -> Result<(TestRoot, Script, ServerConfi
     Ok((root, Script::new(directory)?, config))
 }
 
-async fn agent(app: &Server, name: &str, model: &str) -> Result<Value> {
+pub(super) async fn agent(app: &Server, name: &str, model: &str) -> Result<Value> {
     app.post(
         "/api/agents",
         json!({"id": new_id(), "name": name, "model": model, "instructions": "Help"}),
@@ -42,11 +44,16 @@ async fn agent(app: &Server, name: &str, model: &str) -> Result<Value> {
     .await
 }
 
-fn id(value: &Value) -> Result<String> {
+pub(super) fn id(value: &Value) -> Result<String> {
     Ok(value["id"].as_str().ok_or("missing id")?.to_owned())
 }
 
-async fn scripts(app: &Server, agent: &str, revision: i64, enabled: bool) -> Result<Value> {
+pub(super) async fn scripts(
+    app: &Server,
+    agent: &str,
+    revision: i64,
+    enabled: bool,
+) -> Result<Value> {
     app.post(
         &format!("/api/agents/{agent}/scripts"),
         json!({"id": new_id(), "revision": revision, "enabled": enabled}),
@@ -54,7 +61,7 @@ async fn scripts(app: &Server, agent: &str, revision: i64, enabled: bool) -> Res
     .await
 }
 
-fn code(run: &Run, expected: i32, label: &str) -> Result<()> {
+pub(super) fn code(run: &Run, expected: i32, label: &str) -> Result<()> {
     ensure!(
         run.code == expected,
         "{label}: exit {} (expected {expected}): {}",
@@ -610,11 +617,13 @@ async fn cli_routine_lists_and_histories_stay_within_the_selected_granted_agent(
     }
     let settings = cli.run(&["provider", &a_id]).await?;
     code(&settings, 0, "provider")?;
+    let gateway = |p: &Value| p["id"] == "codex-test-gateway" && p["enabled"] == true;
     ensure!(
         settings["provider"]["model"] == json!("fixture")
             && settings["provider"]["providerInstance"] == "codex-test-gateway"
-            && settings["provider"]["providers"][0]["id"] == "codex-test-gateway"
-            && settings["provider"]["providers"][0]["enabled"] == true,
+            && settings["provider"]["providers"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(gateway)),
         "incorrect provider settings"
     );
     ensure!(
@@ -912,34 +921,6 @@ async fn cli_routine_lists_and_histories_stay_within_the_selected_granted_agent(
     code(&cli.run(&retry).await?, 5, "revoked workflow-retry")?;
     code(&cli.run(&["provider", &a_id]).await?, 5, "revoked provider")?;
     code(&cli.run(&save).await?, 5, "revoked provider-save")?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn cli_models_reads_the_granted_provider_instance_catalog() -> Result<()> {
-    let model = ScriptedModel::start().await?;
-    model.catalog(["fixture", "fixture-alt"]);
-    let (root, cli, config) = setup(Some(&model))?;
-    let app = root.start(config).await?;
-    let agent = id(&agent(&app, "Owner", "fixture").await?)?;
-    scripts(&app, &agent, 0, true).await?;
-    let models = cli.run(&["models", &agent]).await?;
-    code(&models, 0, "models")?;
-    ensure!(
-        models["models"] == json!(["fixture", "fixture-alt"]),
-        "models: {}",
-        models.json
-    );
-    code(
-        &cli.run(&["models", &agent, "--wait"]).await?,
-        2,
-        "models --wait",
-    )?;
-    model.fail_catalog(true);
-    code(&cli.run(&["models", &agent]).await?, 1, "catalog failure")?;
-    model.fail_catalog(false);
-    scripts(&app, &agent, 1, false).await?;
-    code(&cli.run(&["models", &agent]).await?, 5, "revoked models")?;
     Ok(())
 }
 

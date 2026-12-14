@@ -92,9 +92,6 @@ fn home_cli_dirs() -> Vec<PathBuf> {
 pub async fn hydrate(config: &mut config::Config) {
     let inherited = std::env::var("PATH").unwrap_or_default();
     config.environment.insert("PATH".into(), inherited.clone());
-    if config.test_mode {
-        return;
-    }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let shells = [
         std::env::var("SHELL").unwrap_or_default(),
@@ -156,26 +153,15 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
     if !RUNTIMES.contains(&runtime) {
         return None;
     }
-    if let Some(path) = state
-        .config
-        .harness
-        .harness
-        .as_ref()
-        .and_then(|v| v["executables"][runtime].as_str())
-    {
-        return Some(path.into());
-    }
     let names: &[&str] = match runtime {
         "antigravity" => &["agy", "antigravity"],
         "qwen" => &["qwen", "qwen-code"],
         _ => std::slice::from_ref(&runtime),
     };
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path(state)).collect();
-    if !state.config.harness.test_mode {
-        for extra in home_cli_dirs() {
-            if !dirs.contains(&extra) {
-                dirs.push(extra);
-            }
+    for extra in home_cli_dirs() {
+        if !dirs.contains(&extra) {
+            dirs.push(extra);
         }
     }
     for name in names {
@@ -186,12 +172,6 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
                 || !path
                     .metadata()
                     .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-            {
-                continue;
-            }
-            if state.config.harness.test_mode
-                && !path.starts_with("/dev/shm")
-                && !path.starts_with("/tmp")
             {
                 continue;
             }

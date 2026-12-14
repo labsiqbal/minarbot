@@ -157,7 +157,7 @@ async fn vulp_batch_apply_settings_auto_section_and_zero_token_report() -> Resul
             "name": "Vulp",
             "role": "Chief of Staff",
             "model": "fixture",
-            "confirmRuntime": true,
+            "providerInstance": "codex-test-gateway",
             "instructions": ""
         })),
         200,

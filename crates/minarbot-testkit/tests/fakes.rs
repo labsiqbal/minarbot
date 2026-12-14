@@ -931,9 +931,9 @@ async fn gateway(
     mcp: &str,
     extra: &[(&str, &str)],
 ) -> Result<Peer> {
-    let base = model.base_url();
+    let home = fakes::codex_provider_home(workspace.path().join("home"), &model.base_url(), None)?;
     let mut env = vec![
-        ("MINARBOT_GATEWAY_BASE_URL", base.as_str()),
+        ("CODEX_HOME", home.to_str().ok_or("non-UTF-8 home")?),
         ("MINARBOT_PROVIDER_KEY", "provider-key"),
         ("MINARBOT_MCP_TOKEN", TOKEN),
     ];

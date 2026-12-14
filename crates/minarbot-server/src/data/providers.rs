@@ -89,6 +89,7 @@ pub fn openai_address(base: &str) -> crate::db::Result<url::Url> {
     Ok(url)
 }
 
+#[cfg(test)]
 pub fn address(base: &str) -> crate::db::Result<url::Url> {
     let url = url::Url::parse(base)
         .map_err(|_| "Invalid provider instance address. Use an absolute URL.")?;

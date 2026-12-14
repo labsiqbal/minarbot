@@ -586,8 +586,6 @@ async fn async_main() -> db::Result<()> {
         computer: computer.clone(),
     };
     if state.auth.is_none() {
-        data::provider_instances::configure_test_gateway(&state).map_err(|e| e.message)?;
-
         let db = state.database.lock()?;
         mcp::guide::inherit_connection(&state, &db.connection).map_err(|e| e.message)?;
     }

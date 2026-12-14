@@ -148,28 +148,11 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
             message
         })
         .collect();
-    let mut prompt = if state.config.harness.test_mode {
-        prompt_messages
-            .iter()
-            .map(|v| format!("<minarbot-message>{}</minarbot-message>", v))
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    } else {
-        prompt_messages
-            .iter()
-            .map(|v| {
-                format!(
-                    "{}: {}",
-                    string(v, "role"),
-                    v["content"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| v["content"].to_string())
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
+    let mut prompt = prompt_messages
+        .iter()
+        .map(|v| format!("{}: {}", string(v, "role"), message_text(v)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     prompt = redact(&prompt, secrets, false);
     if !judging {
         prompt = format!(
@@ -197,4 +180,63 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
         text: prompt,
         images: if native { images } else { Vec::new() },
     })
+}
+
+/// A message as prompt text: its text parts, and for an earlier tool step
+/// the tool and arguments, so the engine sees which call each `tool:` result
+/// answers.
+fn message_text(message: &Value) -> String {
+    let content = match &message["content"] {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
+    };
+    let calls = message["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|call| {
+            format!(
+                "Called {} with {}",
+                string(&call["function"], "name"),
+                string(&call["function"], "arguments")
+            )
+        });
+    [content]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .chain(calls)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_text;
+    use crate::harness::Result;
+    use serde_json::json;
+
+    #[test]
+    fn prompt_text_names_tool_steps_and_keeps_only_text_parts() -> Result<()> {
+        let step = json!({"role": "assistant", "content": null, "tool_calls": [
+            {"id": "a", "type": "function",
+             "function": {"name": "ask_user", "arguments": "{\"question\":\"Which?\"}"}}]});
+        assert_eq!(
+            message_text(&step),
+            "Called ask_user with {\"question\":\"Which?\"}"
+        );
+        let parts = json!({"role": "user", "content": [
+            {"type": "text", "text": "Describe this"}, {"type": "text", "text": "[image]"}]});
+        assert_eq!(message_text(&parts), "Describe this\n[image]");
+        assert_eq!(
+            message_text(&json!({"role": "user", "content": "Hi"})),
+            "Hi"
+        );
+        Ok(())
+    }
 }

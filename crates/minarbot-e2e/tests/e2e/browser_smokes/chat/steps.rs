@@ -24,8 +24,7 @@ async fn a_codex_reply_lists_its_steps_by_action() -> Result<()> {
         .ok_or("body")?
         .extend(profile.as_object().cloned().ok_or("profile")?);
     app.post("/api/agents", body).await?;
-    let mut edit =
-        json!({"id": new_id(), "revision": 1, "runtime": "codex", "confirmRuntime": true});
+    let mut edit = json!({"id": new_id(), "revision": 1, "providerInstance": "codex"});
     edit.as_object_mut()
         .ok_or("edit")?
         .extend(profile.as_object().cloned().ok_or("profile")?);

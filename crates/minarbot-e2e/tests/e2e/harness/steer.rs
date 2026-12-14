@@ -137,7 +137,8 @@ async fn addressed_room_steer_joins_only_the_selected_member_and_room_stop_fence
         .post(
             "/api/agents",
             with(
-                json!({"id": new_id(), "providerInstance": runtime}),
+                json!({"id": new_id(), "providerInstance": runtime,
+                       "modelOptions": {"permissionMode": "ask"}}),
                 profile(),
             ),
         )

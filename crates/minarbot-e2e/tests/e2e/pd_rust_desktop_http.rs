@@ -128,7 +128,7 @@ async fn harness_stdio_mcp_bridge_delivers_computer_images_input_scoped_access_a
     app.post(
         &format!("/api/agents/{agent}/edit"),
         json!({"id": new_id(), "revision": 1, "name": "Default coder", "model": "fixture",
-            "instructions": "Help.", "runtime": "codex", "confirmRuntime": true}),
+            "instructions": "Help.", "providerInstance": "codex"}),
     )
     .await?;
     let path = format!("/api/agents/{agent}/computer");

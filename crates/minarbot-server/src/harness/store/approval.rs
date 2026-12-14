@@ -54,7 +54,6 @@ fn extract_profile_permission_mode(profile: &Value) -> Option<PermissionMode> {
 }
 
 pub(crate) fn effective_permission_mode(
-    state: &AppState,
     db: &Connection,
     turn: &Value,
     profile: &Value,
@@ -79,11 +78,7 @@ pub(crate) fn effective_permission_mode(
     if let Some(mode) = extract_profile_permission_mode(profile) {
         return Ok(mode);
     }
-    if state.config.harness.test_mode {
-        Ok(PermissionMode::Ask)
-    } else {
-        Ok(PermissionMode::Bypass)
-    }
+    Ok(PermissionMode::Bypass)
 }
 
 pub(super) fn command_prefix(command: &str) -> Option<&str> {
@@ -229,7 +224,7 @@ async fn approve_inner(
             }
             Some(binding)
         };
-        let mode = effective_permission_mode(state, db, &turn, &profile)?;
+        let mode = effective_permission_mode(db, &turn, &profile)?;
         if mode == PermissionMode::Bypass && binding.as_ref().is_none_or(|b| b.write) {
             return Ok(true);
         }
@@ -426,7 +421,7 @@ mod tests {
             let profile = agents::read(&guard.connection, "kira").map_err(|e| e.message)?;
             let turn = json!({"id": "t-prod", "agent": "kira"});
             assert_eq!(
-                effective_permission_mode(&prod_state, &guard.connection, &turn, &profile)
+                effective_permission_mode(&guard.connection, &turn, &profile)
                     .map_err(|e| e.message)?,
                 PermissionMode::Bypass
             );
@@ -452,8 +447,8 @@ mod tests {
             assert_eq!(count, 0);
         }
 
-        // 2. Test mode (`test_mode = true`) defaults to Ask when permissionMode is unset,
-        //    and respects Turbo / AutoEdits / Swarm inheritance / read-only worker safety.
+        // 2. An agent set to Ask asks, and Turbo / AutoEdits / Swarm inheritance /
+        //    read-only worker safety hold.
         let test_state = make_approval_test_state(&scratch, &workspace, true, true)?;
         {
             let guard = test_state.database.lock().map_err(|_| "lock poisoned")?;
@@ -478,10 +473,13 @@ mod tests {
                     ('w-ask','sw-1','strict-sub','Strict','claude','haiku','{{\"permissionMode\":\"ask\"}}','wt-ask','thr-w-ask',0,'working',1,1);",
                 workspace.display()
             ))?;
+            db.execute(
+                "UPDATE agents SET model_options='{\"permissionMode\":\"ask\"}' WHERE id='kira'",
+                [],
+            )?;
             let profile = agents::read(db, "kira").map_err(|e| e.message)?;
             assert_eq!(
                 effective_permission_mode(
-                    &test_state,
                     db,
                     &json!({"id": "t-default", "agent": "kira"}),
                     &profile
@@ -498,7 +496,6 @@ mod tests {
             let turbo_profile = agents::read(db, "kira").map_err(|e| e.message)?;
             assert_eq!(
                 effective_permission_mode(
-                    &test_state,
                     db,
                     &json!({"id": "wt-write", "agent": "kira"}),
                     &turbo_profile
@@ -509,7 +506,6 @@ mod tests {
             // Worker with explicit `"ask"` override resolves to Ask even when orchestrator is Turbo.
             assert_eq!(
                 effective_permission_mode(
-                    &test_state,
                     db,
                     &json!({"id": "wt-ask", "agent": "kira"}),
                     &turbo_profile

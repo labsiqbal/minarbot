@@ -22,7 +22,6 @@ type AntigravityAuthCache = HashMap<(String, u64), (Instant, Value)>;
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
-    pub harness: Option<Value>,
     pub test_harness_bridge: Option<Bridge>,
     pub test_pdf_bridge: Option<Bridge>,
     #[serde(skip)]
@@ -43,19 +42,6 @@ pub struct Config {
     clocks: Arc<SyncMutex<HashMap<String, TurnClock>>>,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TestGateway {
-    #[serde(rename = "baseURL")]
-    pub base_url: String,
-    pub api_key: Option<String>,
-    pub default_model: Option<String>,
-    pub provider: Option<String>,
-    pub binary: String,
-    pub stream: Option<bool>,
-    pub stream_termination: Option<String>,
-    pub max_tokens: Option<u64>,
-}
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bridge {

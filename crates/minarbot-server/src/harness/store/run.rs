@@ -212,18 +212,16 @@ pub async fn run_with_override(
     );
     let fingerprint = home_fingerprint(&instance, instance_id, model)?;
     let mut env = environment(state, &turn, turn_id, judging, &instance_environment)?;
-    let test_gateway = state.config.harness.test_mode && instance_id == "codex-test-gateway";
     let meter = crate::hub::meter::start(
         state,
         turn_id,
         runtime,
         &env,
         instance_args.as_deref().unwrap_or_default(),
-        test_gateway,
         json!({"model": model, "phase": phase}),
     )?;
     if let Some(meter) = &meter {
-        meter_environment(&mut env, meter, runtime, test_gateway);
+        meter_environment(&mut env, meter, runtime);
     }
     tool_budget(state, &profile, turn_id, &mut env)?;
     let (same_home, sandbox_home) = home_matches(
@@ -459,19 +457,10 @@ fn environment(
 }
 
 /// Points the provider client at the in-process meter.
-fn meter_environment(
-    env: &mut HashMap<String, String>,
-    meter: &Handle<'_>,
-    runtime: &str,
-    test_gateway: bool,
-) {
-    match runtime {
-        "claude" => env.insert("ANTHROPIC_BASE_URL".into(), meter.url.clone()),
-        "codex" if test_gateway => {
-            env.insert("MINARBOT_GATEWAY_BASE_URL".into(), meter.url.clone())
-        }
-        _ => None,
-    };
+fn meter_environment(env: &mut HashMap<String, String>, meter: &Handle<'_>, runtime: &str) {
+    if runtime == "claude" {
+        env.insert("ANTHROPIC_BASE_URL".into(), meter.url.clone());
+    }
     // Provider clients must reach the in-process meter directly.
     env.insert("NO_PROXY".into(), "*".into());
     env.insert("no_proxy".into(), "*".into());

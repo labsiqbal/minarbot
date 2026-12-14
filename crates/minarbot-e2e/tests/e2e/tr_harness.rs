@@ -66,7 +66,11 @@ async fn folder_browser_and_runtime_discovery_retain_json_strings() -> Result<()
         .executable("opencode", "/missing-harness")
         .executable("qwen", "/missing-harness");
     let app = root.start(config).await?;
-    let folders = app.get("/api/project-folders").await?;
+    let mut folders = app.get("/api/project-folders").await?;
+    // The server's login shell may add dot folders such as `.cache` to HOME.
+    if let Some(list) = folders["folders"].as_array_mut() {
+        list.retain(|folder| !folder["name"].as_str().unwrap_or_default().starts_with('.'));
+    }
     ensure!(
         folders
             == json!({"path": home, "parent": null,

@@ -405,6 +405,7 @@ async fn detected_offers_each_installed_kind_until_it_has_an_instance() -> Resul
     let app = root
         .start(
             ServerConfig::new()
+                .providers_unopened()
                 .executable("claude", fakes::path(Fake::Claude)?)
                 .executable("codex", fakes::path(Fake::Codex)?),
         )

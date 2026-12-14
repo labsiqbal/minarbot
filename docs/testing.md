@@ -112,7 +112,7 @@ step keeps each of these true:
 
 | Module | Use it for |
 | --- | --- |
-| `server` | `TestRoot` (one temp dir and database). `ServerConfig` accepts only the server test options the kit knows (others fail with `not ported: option X`). Builders: `fixed_clock` (on by default), `real_clock`, `model`, `gateway`, `executable`, `issuer`, `workspace`, `script_directory`, `concurrency`, `path_prefix`, `sync_key`, `computer_bridge`, `canonical_bridge`, `pdf_bridge` and `composio`. `Server` has `get`, `post`, `post_expect`, `get_expect`, `call`, `wait_get`, `wait_row`, `wait_status`, `restart`, `restart_with`, `shutdown`, `crash`, `start_stopped`, `edit_database`, `refresh_machines` and `output`. `TestRoot::start_error_beside` runs a failing start on the caller's slot; `server::start_pair` starts two servers on both slots at once. |
+| `server` | `TestRoot` (one temp dir and database). `ServerConfig` accepts only the server test options the kit knows (others fail with `not ported: option X`). Builders: `fixed_clock` (on by default), `real_clock`, `model`, `gateway`, `executable`, `providers_unopened`, `issuer`, `workspace`, `script_directory`, `concurrency`, `path_prefix`, `sync_key`, `computer_bridge`, `canonical_bridge`, `pdf_bridge` and `composio`. `Server` has `get`, `post`, `post_expect`, `get_expect`, `call`, `wait_get`, `wait_row`, `wait_status`, `restart`, `restart_with`, `shutdown`, `crash`, `start_stopped`, `edit_database`, `refresh_machines` and `output`. `TestRoot::start_error_beside` runs a failing start on the caller's slot; `server::start_pair` starts two servers on both slots at once. |
 | `http` | `Reply` (status and JSON), `SseReader`, and `SplitRequest` for a request whose last body bytes are held back. |
 | `wait` | `until`, `until_within`, `until_value` (the timeout shows the last value; each pauses at least as long as its last check took, so polling never starves the server) and `never`. |
 | `db` | `Inspector` (read-only, works while the server runs) and `Fixture` (writable, only for seeding the API cannot do and for fault triggers). |
@@ -145,11 +145,21 @@ step keeps each of these true:
 | `peer` | `PeerBridge`: a computer bridge with a recording peer token issuer and loopback `peer-http`; pair two servers with `server::start_pair` on a multi-thread test runtime. |
 | `signing`, `noise` | `hmac_sha256_hex` for signed event deliveries; `noise_png` for large generated images. |
 
-Configuring a model (`ServerConfig::model` or `gateway`) makes `fake-gateway`
-the Codex executable, so native Codex tests configure no model. Agents
-created with `"runtime": "api"` then use the gateway peer. Otherwise `runtime`
-on create is ignored, so bind an agent to an instance with
-`AgentSpec::instance` (or edit with `runtime`/`confirmRuntime` in test mode).
+Engines reach a test server as they reach an installed one. The kit links
+each configured engine into a folder first on the server's `PATH` under its
+command name (`codex`, `claude`, `agy`), and after each start it opens the
+Providers list as the app does, which adds every installed engine as an
+instance named after its kind (`providers_unopened` skips this, for the state
+before the app first shows its providers). Configuring a model
+(`ServerConfig::model` or `gateway`) makes `fake-gateway` the `codex` command
+and saves the provider instance `codex-test-gateway` (`GATEWAY_INSTANCE`):
+`fake-gateway` with a Codex home whose `config.toml` names the scripted model
+as its OpenAI-compatible provider. A new agent binds the default instance,
+the first installed and signed-in one with Codex ahead, which is the gateway
+when a model is configured; bind another with `providerInstance` or
+`AgentSpec::instance`. Agents run in the production permission mode, Bypass,
+unless a test sets `modelOptions.permissionMode` (`"ask"` for approval
+cards).
 
 ## Worked example
 
@@ -281,7 +291,7 @@ name) and, where listed, end to end by an e2e module.
 | G6 | MCP HTTP 4xx -> tool error to the model; 5xx -> turn error. | agent_create (`escape`) |
 | G7 | An "uncertain" MCP error fails the turn. | - |
 | G8 | `MINARBOT_TOOL_BUDGET`: then "Tools are now disabled"; tools after that fail the turn. | agent_create (`escape`) |
-| G9 | `<minarbot-message>` tags or `role: ` blocks rebuild the transcript; `.fake-gateway-<thread>.json` restores the session on resume. `additionalContext` leads the system prompt, and a resumed thread keeps its earlier turns as a plain transcript (no tool steps or image bytes) ahead of the new messages, as Codex does. | agent_create (`hold`), `harness::context` |
+| G9 | `role: ` blocks rebuild the transcript, with each `Called <tool> with <arguments>` line of an assistant block read back as a tool call; `.fake-gateway-<thread>.json` restores the session on resume. `additionalContext` leads the system prompt, and a resumed thread keeps its earlier turns as a plain transcript (no tool steps or image bytes) ahead of the new messages, as Codex does. | agent_create (`hold`), `harness::context` |
 | G10 | Provider HTTP errors -> `error` notification. | - |
 | G11 | `turn/interrupt` aborts the turn with no further output. | threads |
 | G12 | `Initial name:` turns offer only `ask_user` and `edit_profile`. | agent_create |
@@ -289,7 +299,7 @@ name) and, where listed, end to end by an e2e module.
 | G14 | Image tool results are forwarded as an `image_url` user message. | - |
 | G15 | Without an MCP session (goal judges, routing, compaction), no tools are offered. | goals |
 | G16 | `model/list` returns the provider's `GET /models` as one page. | cli |
-| G17 | Provider requests carry `MINARBOT_PROVIDER_KEY` as a bearer token and the thread's model. | goals |
+| G17 | The provider is the `model_provider` of `$CODEX_HOME/config.toml` with `-c` overrides, as Codex reads it; requests carry the key from its `env_key` variable as a bearer token and the thread's model. | goals |
 | G18 | `fake-gateway-log.jsonl`: method, ID, thread and run stage (`tools`, `provider`, `error`). | - |
 | G19 | Every extra `mcp_servers.<name>` entry with a `command` (CodeGraph) is mounted as a stdio MCP server: its tools are offered and called next to Minarbot's. Proven end to end only. | `pd_local_projects::built_in_codegraph...` |
 | G20 | `turn/steer` input joins the conversation as a user message before the next provider request; a final answer with input still unread asks the provider once more before `turn/completed`. `STEER_LATE` refuses steers as N28. Proven end to end only. | `fx_dispatch::steer_joins...`, `fx_dispatch::steer_during...` |
@@ -302,8 +312,11 @@ requests) before it exits.
 Agent replies always come from fake peers through the server's options.
 Stored features call their API directly, without an agent turn. Time comes
 from the fixed clock (`FIXED_CLOCK`, or `fixed_clock` per start). Tests use
-only temporary directories and loopback ports. Servers get a hermetic `PATH`
-(`/usr/bin:/bin`), so host Codex or Claude installations are never found.
+only temporary directories and loopback ports. Servers get a hermetic `PATH`:
+the test's engines, then `/usr/bin:/bin`, where a system folder holding an
+installed engine is replaced by links to its other entries in the server
+home's `.local/bin` (which a sandboxed engine also sees), so host engine
+installations are never found.
 
 A test proves the shipped server only when it runs the code the owner runs.
 The server, the launcher and the web client take no branch only tests take:
