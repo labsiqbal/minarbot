@@ -55,6 +55,7 @@ Before adding a test, a crate, a top-level folder, a CI job or a release step, a
 
 ## Release tooling
 
+Before tagging a Stable release, run `cargo xtask engine-smoke` on the release commit with the engines signed in.
 The release workflow compiles every shipped file from a `v*` tag and drafts the release; publish the draft from the repository root with `cargo xtask release --sign-ci <version> --issues <numbers>`, as [docs/releasing.md](docs/releasing.md) describes. The ancestry gate checks that the release commit holds each claimed branch, or the commit its pull request merged as.
 
 For artifact verification, run `cargo xtask leptos` and build the release binaries first. Run `cargo xtask release --dry-run --releases <temporary-directory> --notes <notes>`. Pass `--desktop`, after the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release), to include the fixture-signed Tauri AppImage and updater metadata. See [docs/releasing.md](docs/releasing.md) for retry, CI and smoke commands.

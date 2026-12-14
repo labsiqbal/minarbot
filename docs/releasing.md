@@ -31,14 +31,20 @@ Linux runtime and desktop builds run on **Ubuntu 22.04 (`GLIBC 2.35`)**, so they
 ## Publish a Stable release
 
 1. Merge the commit that sets the release version in `app/package.json`.
-2. Tag that commit `v<version>` and push the tag:
+2. On a machine where Codex, Claude Code and Antigravity are installed and signed in, build that commit's server and run one short real turn per engine:
+   ```sh
+   cargo build --release -p minarbot-server
+   cargo xtask engine-smoke
+   ```
+   The smoke starts the built server with its own temporary data folder and a free port, finds the engines as an owner's server does, and has each signed-in one call a shell command and answer. A failed turn stops the release; an engine that is not installed or not signed in is skipped and named in the output. With all three engines signed in it takes under a minute (40 to 50 seconds measured), after the build. The fakes cover each engine's protocol in CI; this step is the only one that runs the real engines, which CI cannot sign in to.
+3. Tag that commit `v<version>` and push the tag:
    ```sh
    git tag v<version> <commit>
    git push origin v<version>
    ```
    A tag that differs from `app/package.json` stops the run before anything is built.
-3. Wait for the **Release channels** run of the tag. Its publish job checks the build, pushes the Computer image and uploads everything to the draft `v<version>`, titled `Minarbot <version>` with the notes `Minarbot v<version>`.
-4. From a clean checkout that contains the release commit, sign and publish the draft:
+4. Wait for the **Release channels** run of the tag. Its publish job checks the build, pushes the Computer image and uploads everything to the draft `v<version>`, titled `Minarbot <version>` with the notes `Minarbot v<version>`.
+5. From a clean checkout that contains the release commit, sign and publish the draft:
    ```sh
    cargo xtask release --sign-ci <version> --issues <numbers>
    ```

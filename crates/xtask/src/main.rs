@@ -10,6 +10,9 @@ mod desktop;
 pub const REPOSITORY: &str = "labsiqbal/minarbot";
 
 #[cfg(unix)]
+mod engine_smoke;
+
+#[cfg(unix)]
 mod file_size;
 
 #[cfg(unix)]
