@@ -58,7 +58,7 @@ pub(super) fn poll(watching: RwSignal<Option<String>>) -> RwSignal<Vec<AgentTab>
                 return;
             };
             let tabs = parse(&reply);
-            if let Some(agent) = watching.get_untracked() {
+            if let Some(agent) = watching.try_get_untracked().flatten() {
                 if !tabs.iter().any(|tab| tab.agent == agent) {
                     let _ = watching.try_set(None);
                 }

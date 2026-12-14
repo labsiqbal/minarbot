@@ -101,7 +101,7 @@ pub(crate) fn SignIn(target: Target, close: UiAction, signed_in: UiAction) -> im
                         .any(|row| row.id == key && row.auth.status == "authenticated");
                     if done && started.try_get_untracked().flatten().is_some() {
                         started.set(None);
-                        signed_in.run(());
+                        signed_in.try_run(());
                     }
                 }
                 let _ = checking.try_set_value(false);

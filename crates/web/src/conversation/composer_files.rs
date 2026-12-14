@@ -17,26 +17,62 @@ fn previewable(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/webp")
 }
 
-pub(super) fn files(
+const TOO_MANY: &str = "Attach up to four files.";
+
+/// Files the owner adds to the next message. Files that arrive while the composer cannot
+/// take them, because a message is sending or another upload is running, wait here and
+/// upload once it can, so a paste or drop during a send is kept.
+#[derive(Clone, Copy)]
+pub(super) struct Incoming {
     chat: Chat,
-    selected: web_sys::FileList,
-    uploading: RwSignal<bool>,
-    file_names: Picks,
-) {
-    if chat.locked() || uploading.get_untracked() {
-        return;
+    held: RwSignal<Vec<web_sys::File>, LocalStorage>,
+}
+
+impl Incoming {
+    pub(super) fn new(chat: Chat, uploading: RwSignal<bool>, file_names: Picks) -> Self {
+        let held = RwSignal::new_local(Vec::new());
+        Effect::new(move |_| {
+            if held.with(Vec::is_empty) || chat.locked() || uploading.get() {
+                return;
+            }
+            let files = held.try_update(std::mem::take).unwrap_or_default();
+            if files.len() + chat.files.with_untracked(Vec::len) > MAX_FILES {
+                chat.error.set(TOO_MANY.into());
+                return;
+            }
+            upload(chat, files, uploading, file_names);
+        });
+        Self { chat, held }
     }
-    let selected: Vec<_> = (0..selected.length())
-        .filter_map(|index| selected.get(index))
-        .collect();
-    let length = selected.len();
-    if length + chat.files.with_untracked(Vec::len) > MAX_FILES {
-        chat.error.set("Attach up to four files.".into());
-        return;
+
+    /// Adds the files in `list`, up to four per message.
+    pub(super) fn add(self, list: web_sys::FileList) {
+        if self.chat.config.with_value(|config| config.archived) {
+            return;
+        }
+        let selected: Vec<_> = (0..list.length())
+            .filter_map(|index| list.get(index))
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+        // The files of a message being sent leave with it.
+        let sending =
+            self.chat.busy.get_untracked() || self.chat.pending.with_untracked(Option::is_some);
+        let attached = if sending {
+            0
+        } else {
+            self.chat.files.with_untracked(Vec::len)
+        };
+        if selected.len() + attached + self.held.with_untracked(Vec::len) > MAX_FILES {
+            self.chat.error.set(TOO_MANY.into());
+            return;
+        }
+        self.held.update(|held| held.extend(selected));
     }
-    if length == 0 {
-        return;
-    }
+}
+
+fn upload(chat: Chat, selected: Vec<web_sys::File>, uploading: RwSignal<bool>, file_names: Picks) {
     uploading.set(true);
     let path = format!("{}/files", chat.base());
     leptos::task::spawn_local(async move {

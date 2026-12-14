@@ -341,7 +341,8 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                     draft.set(Some(value));
                     request_animation_frame(move || {
                         if let Some(dialog) = file
-                            .get_untracked()
+                            .try_get_untracked()
+                            .flatten()
                             .and_then(|input| input.closest("dialog").ok().flatten())
                             .and_then(|element| {
                                 element.dyn_into::<web_sys::HtmlDialogElement>().ok()

@@ -195,6 +195,8 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             on_cleanup(move || handle.with_value(|(observer, _)| observer.disconnect()));
         }
     });
+    let pane = NodeRef::<leptos::html::Main>::new();
+    super::pane_width::observe(pane);
     let navigation = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         let loaded = chat.turns.with(Option::is_some);
@@ -285,7 +287,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         {move || (chat.workspace.get() && !memory_open.get()).then(|| workspace.get_value())
             .flatten().map(|(agent, name)| files::workspace_page(chat, agent, name))}
         <div class="chat-row conversation-layout bs-root" hidden=move || chat.workspace.get() || memory_open.get() on:click=move |event| results::follow(chat, event)>
-            <main class="chat conversation-chat" class:is-finding=chat.finding aria-label=label>
+            <main class="chat conversation-chat" class:is-finding=chat.finding aria-label=label node_ref=pane>
                 {history::find(chat, timeline, follow)}
                 <div class="transcript-wrap">
                 <section class="transcript" aria-label="Conversation history" node_ref=timeline

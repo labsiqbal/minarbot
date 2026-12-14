@@ -36,19 +36,20 @@ pub(super) fn matching_commands(draft: &str) -> Vec<SlashCommand> {
         .collect()
 }
 
+/// The draft after a leading `/swarm` command, or `None` when it does not start with one.
+fn swarm_rest(draft: &str) -> Option<&str> {
+    crate::text::strip_prefix_ignore_ascii_case(draft.trim_start(), "/swarm")
+        .filter(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+}
+
 pub(super) fn is_swarm_mode(draft: &str) -> bool {
-    let trimmed = draft.trim_start();
-    trimmed.len() >= 6
-        && trimmed[..6].eq_ignore_ascii_case("/swarm")
-        && trimmed[6..].chars().next().is_none_or(char::is_whitespace)
+    swarm_rest(draft).is_some()
 }
 
 pub(super) fn strip_swarm_prefix(draft: &str) -> String {
-    let trimmed = draft.trim_start();
-    if !is_swarm_mode(trimmed) {
+    let Some(rest) = swarm_rest(draft) else {
         return draft.to_owned();
-    }
-    let rest = &trimmed[6..];
+    };
     rest.strip_prefix([' ', '\t', '\n'])
         .unwrap_or(rest)
         .to_owned()
@@ -149,6 +150,41 @@ pub(super) fn swarm_mode_pill(
 mod tests {
     use super::*;
     use std::error::Error;
+
+    /// Whether `text` starts with `/swarm` in any case, followed by its end or whitespace,
+    /// worked out character by character.
+    fn starts_swarm(text: &str) -> bool {
+        let mut chars = text.trim_start().chars();
+        "/swarm".chars().all(|want| {
+            chars
+                .next()
+                .is_some_and(|got| got.eq_ignore_ascii_case(&want))
+        }) && chars.next().is_none_or(char::is_whitespace)
+    }
+
+    #[test]
+    fn swarm_mode_survives_any_text() -> Result<(), Box<dyn Error>> {
+        for base in [
+            "/swarm",
+            "/swarm go",
+            "/SWARM\tgo",
+            "ok there",
+            "/swarmy",
+            "  /swarm x",
+        ] {
+            for draft in crate::text::tests::variants(base) {
+                let swarm = is_swarm_mode(&draft);
+                if swarm != starts_swarm(&draft) {
+                    return Err(format!("{draft:?}: swarm mode {swarm}").into());
+                }
+                let rest = strip_swarm_prefix(&draft);
+                if !draft.ends_with(&rest) || (swarm && rest.len() > draft.len() - 6) {
+                    return Err(format!("{draft:?} stripped to {rest:?}").into());
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn matches_swarm_slash_commands_only_before_whitespace() -> Result<(), Box<dyn Error>> {

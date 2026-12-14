@@ -238,15 +238,15 @@ impl HintPopup {
         wasm_bindgen_futures::spawn_local(async move {
             match wasm_bindgen_futures::JsFuture::from(promise).await {
                 Ok(_) => {
-                    if self.generation.get_untracked() == seq {
+                    if self.generation.try_get_untracked() == Some(seq) {
                         let media: &web_sys::HtmlMediaElement = video.as_ref();
                         self.paused.set(media.paused());
                         self.muted.set(media.muted());
                     }
                 }
                 Err(err) => {
-                    if self.generation.get_untracked() != seq
-                        || self.active.get_untracked().is_none()
+                    if self.generation.try_get_untracked() != Some(seq)
+                        || self.active.try_get_untracked().flatten().is_none()
                         || is_abort_error(&err)
                     {
                         return;
@@ -258,7 +258,7 @@ impl HintPopup {
                         self.autoplay_muted_fallback.set(true);
                         if let Ok(fallback) = media.play() {
                             let res = wasm_bindgen_futures::JsFuture::from(fallback).await;
-                            if self.generation.get_untracked() == seq {
+                            if self.generation.try_get_untracked() == Some(seq) {
                                 self.paused.set(res.is_err() || media.paused());
                             }
                         } else {

@@ -420,7 +420,7 @@ fn queued_run(chat: Chat, row: RwSignal<Turn>, turn: String) -> impl IntoView {
                         </Show>
                         "Send now"
                     </button>
-                    <span hidden=move || row.with(|turn| turn.revision == 0)>{cancel_button(chat, turn, false)}</span>
+                    <span hidden=move || row.with(|turn| turn.revision == 0)>{cancel_button(chat, turn, false, Signal::stored(true))}</span>
                 </div>
             </div>
             {move || row.with(|row| match (row.dispatch_mode.as_deref(), row.dispatch_label.as_deref()) {
@@ -673,7 +673,13 @@ fn order_dialog(
     }
 }
 
-pub(super) fn cancel_button(chat: Chat, turn: String, primary: bool) -> impl IntoView {
+/// `ready` false holds the button back: it shows as unavailable and ignores activation.
+pub(super) fn cancel_button(
+    chat: Chat,
+    turn: String,
+    primary: bool,
+    ready: Signal<bool>,
+) -> impl IntoView {
     let scope = format!("{}/turns", chat.base());
     let key = StoredValue::new(format!("minarbot:cancel:{scope}:{turn}"));
     let path = StoredValue::new(format!("{scope}/{turn}/cancel"));
@@ -699,8 +705,9 @@ pub(super) fn cancel_button(chat: Chat, turn: String, primary: bool) -> impl Int
         <span class=if primary { "composer-stop" } else { "queue-remove" } data-turn=turn
             hidden=move || chat.config.with_value(|config| config.archived)>
             <button type="button" class=if primary { "composer__cta composer__cta--stop" } else { "k-icon-btn" }
-                aria-label=label title=label disabled=busy on:click=move |_| {
-                    if busy.get_untracked() { return; }
+                aria-label=label title=label disabled=busy aria-disabled=move || (!ready.get()).then_some("true")
+                on:click=move |_| {
+                    if busy.get_untracked() || !ready.get_untracked() { return; }
                     let key = key.get_value();
                     let Some(id) = saved(&key).or_else(uuid).filter(|id| protocol::id(id)) else {
                         error.set("Stop recovery could not be read. Check browser storage.".into()); return;

@@ -17,6 +17,7 @@ mod live_voice;
 mod message_actions;
 mod minimap;
 mod minimap_preview;
+mod pane_width;
 mod panels;
 mod polling;
 mod protocol;

@@ -363,7 +363,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                 Ok(receipt) => {
                     if receipt.status == "applied" {
                         if let Some(refresh) = refresh {
-                            refresh.0.run(());
+                            refresh.0.try_run(());
                         }
                     }
                     status.try_set(Some(receipt.status));
@@ -585,7 +585,9 @@ pub(super) fn connection(
         leptos::task::spawn_local(async move {
             match onboarding::connections().await {
                 Ok((items, automatic)) => {
-                    let current = agent.get_untracked();
+                    let Some(current) = agent.try_get_untracked() else {
+                        return;
+                    };
                     let choice = items
                         .iter()
                         .find(|choice| {
@@ -642,7 +644,7 @@ pub(super) fn connection(
                     opened.try_set(false);
                     update(next);
                     if let Some(refresh) = refresh {
-                        refresh.0.run(());
+                        refresh.0.try_run(());
                     }
                 }
                 Err(message) => {

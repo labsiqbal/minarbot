@@ -169,6 +169,23 @@ pub(super) fn preview_text(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn previews_survive_any_text() -> Result<(), String> {
+        for base in [
+            "&amp; &#x26; &lt;b&gt;",
+            "**a** `b` [c](d)",
+            "x".repeat(1499).as_str(),
+        ] {
+            for text in crate::text::tests::variants(base) {
+                let preview = preview_text(&text);
+                if preview.encode_utf16().count() > PREVIEW_UNITS {
+                    return Err(format!("{text:?} previewed as {preview:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Replies and the preview text the minimap shows for each.
     const PARITY: &str = include_str!("fixtures/minimap_preview.json");
 

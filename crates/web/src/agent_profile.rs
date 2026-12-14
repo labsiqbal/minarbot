@@ -630,12 +630,12 @@ fn availability(
         spawn_local(async move {
             match api::read::<Directory>(&lifecycle.api("/api/agents")).await {
                 Ok(data) => {
-                    if let Some(agent) = data
-                        .agents
-                        .iter()
-                        .chain(&data.guide)
-                        .find(|agent| agent.id == id.get_value())
-                    {
+                    if let Some(agent) = id.try_get_value().and_then(|id| {
+                        data.agents
+                            .iter()
+                            .chain(&data.guide)
+                            .find(|agent| agent.id == id)
+                    }) {
                         hidden.try_set(agent.hidden);
                         version.try_set(agent.visibility_revision);
                     }

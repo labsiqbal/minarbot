@@ -1,5 +1,6 @@
 //! Client-side cleanup for historical step summaries and legacy error strings
 //! persisted in older conversation turns.
+use crate::text::strip_prefix_ignore_ascii_case;
 
 /// Replaces legacy "Coding harness" and "Harness approval" terminology with
 /// clearer product wording.
@@ -102,13 +103,6 @@ fn clean_delegate_summary(text: &str) -> Option<String> {
     }
 }
 
-fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
-    value
-        .get(..prefix.len())
-        .filter(|head| head.eq_ignore_ascii_case(prefix))
-        .map(|_| &value[prefix.len()..])
-}
-
 fn extract_trailing_timeout(value: &str) -> (&str, Option<&str>) {
     let trimmed = value.trim_end();
     if !trimmed.ends_with(')') {
@@ -149,6 +143,21 @@ fn capitalize_first(text: &str) -> String {
 mod tests {
     use super::*;
     use std::error::Error;
+
+    #[test]
+    fn step_summaries_survive_any_text() -> Result<(), Box<dyn Error>> {
+        for base in [
+            "Delegate: Workspace folder: /w x",
+            "wait for task abc (30s)",
+            "x (12s)",
+        ] {
+            for text in crate::text::tests::variants(base) {
+                clean_step_summary(&text);
+                clean_harness_jargon(&text);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn cleans_historical_delegate_and_wait_summaries() -> Result<(), Box<dyn Error>> {

@@ -244,3 +244,31 @@ fn normalize(html: &str) -> String {
     out.push_str(rest);
     out
 }
+
+/// Markdown, entities, links, mentions and file chips render any text without splitting a
+/// character, wherever a multi-byte character falls.
+#[test]
+fn replies_render_any_text() -> Result {
+    let page = Page {
+        origin: "http://127.0.0.1:4317",
+        href: "http://127.0.0.1:4317/agents/a",
+        urls: &Native,
+    };
+    for base in [
+        "**bold** _em_ ~~s~~ `code`",
+        "&amp;&#38;&#x26;&copy &nbsp;",
+        "see https://a.b/c, www.x.y and [l](u)",
+        "```rs\nfn x() {}\n```",
+        "- [x] done\n> quote\n# head",
+        "<a href=\"x\">a</a> <b>",
+        "[^1]: note\n[r]: http://r",
+        "src/app.rs:12 file://localhost/a",
+        "\\*esc\\_",
+    ] {
+        for text in crate::text::tests::variants(base) {
+            render(&text, "agents/a", Some("[]"), &page);
+            markdown_blocks(&text);
+        }
+    }
+    Ok(())
+}

@@ -1,6 +1,59 @@
 //! The rightmost action in the composer occupies one spot throughout a turn.
 
 use super::*;
+use std::time::Duration;
+
+/// How long after Send the Stop that takes its place ignores activation.
+const AFTER_SEND_MS: f64 = 1500.0;
+/// How long a Stop that has just appeared ignores activation.
+const AFTER_SHOWN_MS: f64 = 500.0;
+
+/// Milliseconds the Stop button shown at `shown` waits before it accepts activation, when
+/// the owner pressed Send at `sent`. Stop appears where Send was, so the second click of a
+/// double click, or a click meant for Send, would otherwise stop the turn just sent.
+fn stop_wait(sent: Option<f64>, shown: f64) -> f64 {
+    sent.map_or(0.0, |sent| {
+        ((sent + AFTER_SEND_MS).max(shown + AFTER_SHOWN_MS) - shown).max(0.0)
+    })
+}
+
+/// Holds Stop back while it takes Send's place: false from the moment it appears after a
+/// send until [`stop_wait`] has passed.
+fn stop_ready(chat: Chat, action: Memo<Action>, ready: RwSignal<bool>) {
+    let sent = StoredValue::new(None::<f64>);
+    let generation = StoredValue::new(0_u32);
+    Effect::new(move |was_busy: Option<bool>| {
+        let busy = chat.busy.get();
+        if busy && was_busy != Some(true) {
+            sent.set_value(Some(js_sys::Date::now()));
+        }
+        busy
+    });
+    Effect::new(move |was: Option<Action>| {
+        let now = action.get();
+        if now == Action::Stop && was != Some(Action::Stop) {
+            // Only the first Stop after a send waits; the turn may show up a poll later.
+            let wait = stop_wait(sent.get_value(), js_sys::Date::now());
+            sent.set_value(None);
+            if wait > 0.0 {
+                generation.update_value(|n| *n = n.wrapping_add(1));
+                let current = generation.get_value();
+                ready.set(false);
+                set_timeout(
+                    move || {
+                        if generation.try_get_value() == Some(current) {
+                            ready.try_set(true);
+                        }
+                    },
+                    Duration::from_millis(wait as u64),
+                );
+            }
+        } else if now != Action::Stop {
+            ready.set(true);
+        }
+        now
+    });
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -21,8 +74,9 @@ pub(super) fn control(
 ) -> (impl IntoView, impl IntoView, impl IntoView) {
     let icons = use_context::<Icons>().unwrap_or_default();
     let (voice, dialog, captions) = live_voice::control(chat, rows, recording, uploading, config);
+    let ready = RwSignal::new(true);
     let (running, stop) = if chat.config.with_value(|config| config.channel) {
-        let (running, stop) = rooms::stop(chat, rows, icons.stop);
+        let (running, stop) = rooms::stop(chat, rows, icons.stop, ready.into());
         (running, stop.into_any())
     } else {
         let target = Memo::new(move |_| {
@@ -38,7 +92,7 @@ pub(super) fn control(
         });
         let stop = view! {
             <For each=move || target.get() key=String::clone
-                children=move |id| queue::cancel_button(chat, id, true) />
+                children=move |id| queue::cancel_button(chat, id, true, ready.into()) />
         };
         (
             Memo::new(move |_| target.with(Option::is_some)),
@@ -63,6 +117,7 @@ pub(super) fn control(
             (false, false) => Action::Voice,
         }
     });
+    stop_ready(chat, action, ready);
     let label = move || {
         if chat.busy.get() {
             "Sending..."
@@ -92,4 +147,31 @@ pub(super) fn control(
         <span class="composer__primary" hidden=move || action.get() != Action::Stop>{stop}</span>
     };
     (toolbar, dialog, captions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stop_wait;
+
+    #[test]
+    fn stop_waits_after_a_send_then_accepts_clicks() -> Result<(), String> {
+        for (sent, shown, want) in [
+            // No send: Stop works at once.
+            (None, 5000.0, 0.0),
+            // A quick reply: Stop holds until 1.5 s after Send.
+            (Some(1000.0), 1250.0, 1250.0),
+            (Some(1000.0), 1800.0, 700.0),
+            // A slow reply: Stop still holds briefly once it appears.
+            (Some(1000.0), 2400.0, 500.0),
+            (Some(1000.0), 9000.0, 500.0),
+        ] {
+            let got = stop_wait(sent, shown);
+            if (got - want).abs() > f64::EPSILON {
+                return Err(format!(
+                    "sent {sent:?}, shown {shown}: waited {got}, want {want}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }

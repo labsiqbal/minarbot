@@ -438,8 +438,10 @@ pub(super) fn page(machine: String, agent: String, installation: String) -> impl
     });
     let retry = move || pending.with(Option::is_some);
     let icons = use_context::<Icons>().unwrap_or_default();
+    let pane = NodeRef::<leptos::html::Main>::new();
+    super::pane_width::observe(pane);
     view! {
-        <main class="chat bs-root remote-conversation" aria-label=move || agent.with(|agent| machine.with(|machine| {
+        <main class="chat bs-root remote-conversation" node_ref=pane aria-label=move || agent.with(|agent| machine.with(|machine| {
             agent.as_ref().zip(machine.as_ref()).map_or_else(|| "Remote agent unavailable".into(), |(agent, machine)| format!("Conversation {} on {}", agent.name, machine.name))
         }))>
             <header class="chat__header"><span class="chat__pill-anchor">

@@ -22,6 +22,8 @@ mod switcher;
 mod workspace;
 
 pub(crate) use phone::phone_tabs;
+#[cfg(feature = "workspace")]
+pub(crate) use phone::track_editing;
 // Hosted Hub links the shell module without the workspace app.
 #[cfg_attr(feature = "hub", allow(unused_imports))]
 pub(crate) use workspace::WorkspaceShell;

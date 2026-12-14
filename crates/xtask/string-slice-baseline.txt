@@ -1,0 +1,27 @@
+# Byte-index string slices (clippy::string_slice) per web client file, written by
+# `cargo xtask string-slices --update`. Each count may only go down: slice text
+# with the char-boundary-safe helpers in crates/web/src/text.rs.
+2 crates/web/src/../../shared/skill_files.rs
+2 crates/web/src/conversation/browser_panel/mod.rs
+1 crates/web/src/conversation/find_ranges.rs
+1 crates/web/src/conversation/guide.rs
+1 crates/web/src/conversation/history.rs
+2 crates/web/src/conversation/live_voice/bridge.rs
+8 crates/web/src/conversation/minimap_preview.rs
+2 crates/web/src/conversation/panels/swarm_api/mod.rs
+1 crates/web/src/conversation/panels/swarm_files.rs
+1 crates/web/src/conversation/panels/swarm_hive_geom.rs
+1 crates/web/src/conversation/panels/swarm_overview_preview/mod.rs
+14 crates/web/src/conversation/panels/swarm_rich_text.rs
+4 crates/web/src/conversation/timeline/clean.rs
+4 crates/web/src/markdown/autolink.rs
+6 crates/web/src/markdown/blocks.rs
+11 crates/web/src/markdown/enhance.rs
+13 crates/web/src/markdown/entity.rs
+22 crates/web/src/markdown/file_chips.rs
+4 crates/web/src/markdown/html.rs
+12 crates/web/src/markdown/items.rs
+1 crates/web/src/markdown/link.rs
+6 crates/web/src/markdown/mentions.rs
+1 crates/web/src/skill_import.rs
+8 crates/web/src/surface.rs

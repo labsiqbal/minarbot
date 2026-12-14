@@ -121,7 +121,7 @@ pub(crate) fn settings_extras(reload_skills: UiAction) -> impl IntoView {
                                                 }
                                             });
                                             notice.set(format!("Added '{}' to your Skills library.", item.name));
-                                            reload_skills.run(());
+                                            reload_skills.try_run(());
                                         }
                                         Err(msg) => error.set(msg),
                                     }

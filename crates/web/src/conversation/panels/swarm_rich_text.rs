@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use super::delegations::open_workspace_file;
 use crate::conversation::*;
+use crate::text::starts_with_ignore_ascii_case as starts_with_ignore_case;
 
 const ACCENT_FILE_EXTENSIONS: &[&str] = &[
     "html", "htm", "css", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "py", "go", "toml", "json",
@@ -152,13 +153,17 @@ pub(super) fn tokenize_feed_text_in(
                 ("[waiting]", "is-warn"),
             ]
             .into_iter()
-            .find(|(pat, _)| {
-                rest.len() >= pat.len() && rest[..pat.len()].eq_ignore_ascii_case(pat)
+            .find_map(|(pat, tone)| {
+                crate::text::strip_prefix_ignore_ascii_case(rest, pat)
+                    .map(|after| (rest.len() - after.len(), tone))
             });
-            if let Some((pat, tone)) = matched {
+            if let Some((len, tone)) = matched {
                 flush_plain(&mut plain, &mut out);
-                out.push(RichToken::Tag(rest[..pat.len()].to_owned(), tone));
-                i += pat.len();
+                out.push(RichToken::Tag(
+                    crate::text::head(rest, len).to_owned(),
+                    tone,
+                ));
+                i += len;
                 continue;
             }
         }
@@ -191,12 +196,6 @@ pub(super) fn tokenize_feed_text_in(
 
     flush_plain(&mut plain, &mut out);
     out
-}
-
-fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
-    text.len() >= prefix.len()
-        && text.is_char_boundary(prefix.len())
-        && text[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 fn is_token_boundary_before(text: &str, byte_idx: usize) -> bool {
@@ -469,6 +468,36 @@ pub(super) fn render_rich_message_clamped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_text_survives_any_text() -> Result<(), Box<dyn std::error::Error>> {
+        for base in [
+            "[done] ok",
+            "@all [waiting] x",
+            "`code` src/app.rs:12",
+            "https://a.b/c d",
+            "[DONE]",
+        ] {
+            for text in crate::text::tests::variants(base) {
+                let tokens = tokenize_feed_text(&text);
+                let joined: String = tokens
+                    .iter()
+                    .map(|token| match token {
+                        RichToken::Plain(text)
+                        | RichToken::Mention(text)
+                        | RichToken::Broadcast(text)
+                        | RichToken::Tag(text, _) => text.clone(),
+                        RichToken::AccentCode(text) => format!("`{text}`"),
+                        RichToken::FileRef { display, .. } => display.clone(),
+                    })
+                    .collect();
+                if joined.len() > text.len() + 2 {
+                    return Err(format!("{text:?} tokenized to {joined:?}").into());
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn tokenizes_mentions_broadcasts_and_status_tags() -> Result<(), Box<dyn std::error::Error>> {

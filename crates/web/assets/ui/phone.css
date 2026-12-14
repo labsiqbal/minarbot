@@ -70,7 +70,7 @@
   .phone-tabs__tab[aria-current="page"] svg { color: var(--color-brand-text); }
   .phone-tabs__tab:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -4px; border-radius: 12px; }
   /* The keyboard covers the tabs; give its space to the page instead. */
-  :is(.leptos-workspace, #appearance-dialog):has(:is(input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit], [type=file]), textarea, [contenteditable="true"]):focus) .phone-tabs { display: none; }
+  .is-editing .phone-tabs { display: none; }
 
   /* Routines, Workflows and Calendar share the Automations tab. */
   .phone-segments {

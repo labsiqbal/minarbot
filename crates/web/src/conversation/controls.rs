@@ -226,6 +226,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             .unwrap_or_else(|| chat.files.get())
     });
     let file_names = composer_files::names(chat, attachments);
+    let incoming = composer_files::Incoming::new(chat, uploading, file_names);
     let (primary_action, live_dialog, live_captions) =
         primary::control(chat, rows, recording, uploading, voice_config, move || {
             submit(true)
@@ -357,7 +358,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                     }
                     on:drop=move |event: web_sys::DragEvent| {
                         if let Some(list) = event.data_transfer().and_then(|data| data.files()).filter(|list| list.length() != 0) {
-                            event.prevent_default(); composer_files::files(chat, list, uploading, file_names);
+                            event.prevent_default(); incoming.add(list);
                         }
                     }>
                     {slash::slash_menu(slash_commands, slash_index, apply_slash)}
@@ -407,7 +408,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         }
                         on:paste=move |event: web_sys::ClipboardEvent| {
                             if let Some(list) = event.clipboard_data().and_then(|data| data.files()).filter(|list| list.length() != 0) {
-                                event.prevent_default(); composer_files::files(chat, list, uploading, file_names);
+                                event.prevent_default(); incoming.add(list);
                             }
                         }
                         on:beforeinput=move |event| {
@@ -477,7 +478,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
                         <input node_ref=file_input type="file" multiple hidden on:change=move |_| {
                             if let Some(element) = file_input.get_untracked() {
                                 if let Some(list) = element.files() {
-                                    composer_files::files(chat, list, uploading, file_names);
+                                    incoming.add(list);
                                     if let Some(editor) = input.get_untracked() { let _ = editor.focus(); }
                                 }
                                 element.set_value("");

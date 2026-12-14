@@ -32,15 +32,15 @@ pub(super) fn watch(
         for id in online.get_untracked() {
             leptos::task::spawn_local(async move {
                 if generation.try_get_untracked() != Some(current)
-                    || !visible.get_untracked()
-                    || !online.with_untracked(|ids| ids.contains(&id))
+                    || visible.try_get_untracked() != Some(true)
+                    || online.try_with_untracked(|ids| ids.contains(&id)) != Some(true)
                 {
                     return;
                 }
                 let url = format!("/api/machines/{id}/forward/projects");
                 let result = api::read_status::<Projects>(&url).await;
                 if generation.try_get_untracked() != Some(current)
-                    || !online.with_untracked(|ids| ids.contains(&id))
+                    || online.try_with_untracked(|ids| ids.contains(&id)) != Some(true)
                 {
                     return;
                 }

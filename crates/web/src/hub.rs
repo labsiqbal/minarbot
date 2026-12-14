@@ -591,13 +591,11 @@ fn NodeApproval(actor: Session) -> impl IntoView {
         error.set(String::new());
         spawn_local(async move {
             let current = code.get_untracked();
-            match read::<Candidate>(&format!(
-                "/api/nodes/enrollment?humanCode={}",
-                encode(&current)
-            ))
-            .await
-            {
-                Ok(result) if code.get_untracked() == current => candidate.set(Some(result)),
+            let url = format!("/api/nodes/enrollment?humanCode={}", encode(&current));
+            match read::<Candidate>(&url).await {
+                Ok(result) if code.try_get_untracked().as_ref() == Some(&current) => {
+                    candidate.set(Some(result));
+                }
                 Ok(_) => {}
                 Err(failure) => error.set(failure.message),
             }

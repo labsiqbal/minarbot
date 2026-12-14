@@ -3,6 +3,7 @@
 //! punctuation that ends the sentence around them.
 
 use super::js_space;
+use crate::text::starts_with_ignore_ascii_case as starts_ignore_case;
 
 /// Whether a `www.` address may start after this character.
 pub(super) fn www_boundary(before: char) -> bool {
@@ -21,11 +22,6 @@ pub(super) fn candidates(text: &str) -> impl Iterator<Item = usize> + '_ {
         };
         starts.then_some(index)
     })
-}
-
-fn starts_ignore_case(text: &str, prefix: &str) -> bool {
-    text.get(..prefix.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
 /// The length of the address at the start of `text`, or `None`.

@@ -138,7 +138,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
         spawn_local(async move {
             match api::read::<LearningSnapshot>(&format!("/api/agents/{aid}/learning")).await {
                 Ok(data) => {
-                    if !weights_dirty.get_untracked() {
+                    if weights_dirty.try_get_untracked() == Some(false) {
                         w_outcome.try_set(data.weights.outcome.to_string());
                         w_interventions.try_set(data.weights.interventions.to_string());
                         w_efficiency.try_set(data.weights.efficiency.to_string());
@@ -194,7 +194,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                 Ok(_) => {
                     weights_dirty.try_set(false);
                     notice.try_set("Scoring weights saved and recent runs rescored.".into());
-                    load.run(());
+                    load.try_run(());
                 }
                 Err(reason) => {
                     error.try_set(reason);
@@ -222,7 +222,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                         .unwrap_or("Learning check complete.")
                         .to_owned();
                     notice.try_set(msg);
-                    load.run(());
+                    load.try_run(());
                 }
                 Err(reason) => {
                     error.try_set(reason);
@@ -248,12 +248,12 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                     };
                     notice.try_set(label.into());
                     if action == "approve" || action == "revert" {
-                        on_skill_applied.run(());
+                        on_skill_applied.try_run(());
                     }
-                    load.run(());
+                    load.try_run(());
                 }
                 Err(reason) => {
-                    load.run(());
+                    load.try_run(());
                     error.try_set(reason);
                 }
             }
@@ -455,7 +455,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                         <div class="k-card">
                             {scores.into_iter().map(|row| {
                                 let title = if row.prompt.trim().is_empty() {
-                                    format!("Run {}", &row.turn[..row.turn.len().min(8)])
+                                    format!("Run {}", crate::text::head(&row.turn, 8))
                                 } else {
                                     row.prompt.clone()
                                 };
