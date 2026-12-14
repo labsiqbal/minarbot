@@ -4,7 +4,7 @@
 use super::approval::{approve, inside};
 use super::execute::{reminder, Flow, Stream, TurnContext};
 use super::prepare::Prepared;
-use super::sessions::{forget_session, SESSION_MISSING};
+use super::sessions::{lost_session, SESSION_MISSING};
 use crate::data::{error, string};
 use crate::harness::{
     process::{self, Process},
@@ -75,7 +75,7 @@ fn claude_failure(
 ) -> Result<Failure> {
     if value["startup_failure_reason"] == "resume_target_not_found" {
         if let Some(id) = saved {
-            forget_session(state, turn, "claude", workspace, id)?;
+            return lost_session(state, turn, "claude", workspace, id);
         }
         return Ok(Failure::new(
             502,

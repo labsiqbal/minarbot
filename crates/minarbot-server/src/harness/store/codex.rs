@@ -3,7 +3,8 @@
 use super::approval::approve;
 use super::execute::{Flow, Stream, TurnContext};
 use super::prepare::Prepared;
-use super::rpc::rpc;
+use super::rpc::{rejected, response, rpc};
+use super::sessions::lost_session;
 use crate::data::{self, error, string};
 use crate::harness::{
     process::{self, Process},
@@ -112,18 +113,30 @@ pub(super) async fn start(
         // included, and Minarbot reads only the thread ID.
         params["excludeTurns"] = json!(true);
     }
-    let response = rpc(
-        process,
-        seq,
-        if saved.is_some() {
-            "thread/resume"
-        } else {
-            "thread/start"
-        },
-        params,
-    )
-    .await?;
-    Ok(string(&response["thread"], "id").into())
+    let method = if saved.is_some() {
+        "thread/resume"
+    } else {
+        "thread/start"
+    };
+    let reply = response(process, seq, method, params).await?;
+    if let Some(failure) = reply.get("error") {
+        return Err(match saved {
+            Some(id) if missing_thread(failure) => {
+                lost_session(state, turn, runtime, workspace, id)?
+            }
+            _ => rejected(method, failure),
+        });
+    }
+    Ok(string(&reply["result"]["thread"], "id").into())
+}
+
+/// Whether Codex refused `thread/resume` because it has no record of the
+/// thread, as when its home folder changed or the thread was deleted.
+fn missing_thread(failure: &Value) -> bool {
+    failure["code"] == -32600
+        && failure["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("no rollout found for thread id "))
 }
 
 /// Starts a Codex turn with the prompt and its attached images.

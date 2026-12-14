@@ -124,7 +124,7 @@ pub(super) async fn start(
         if let Some(id) = saved {
             params["sessionId"] = json!(id);
         }
-        let setup = antigravity::session(
+        let setup = match antigravity::session(
             process,
             seq,
             account,
@@ -135,7 +135,18 @@ pub(super) async fn start(
             },
             params,
         )
-        .await?;
+        .await
+        {
+            Err(failure) if failure.code == super::SESSION_MISSING => {
+                return Err(match saved {
+                    Some(id) => super::sessions::lost_session(
+                        state, ctx.turn, runtime, workspace, id,
+                    )?,
+                    None => failure,
+                });
+            }
+            setup => setup?,
+        };
         let session = saved
             .clone()
             .unwrap_or_else(|| string(&setup, "sessionId").into());
