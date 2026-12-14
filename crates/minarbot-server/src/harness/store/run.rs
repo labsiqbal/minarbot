@@ -171,12 +171,26 @@ pub async fn run_with_override(
         let instance = launch_config_from_db(state, &db.connection, &id)?;
         (id, instance, chosen_model)
     };
-    let instance_id = instance_id.as_str();
-    let model = model_owned.as_str();
     let runtime = instance
         .as_ref()
         .map(|instance| instance.0.as_str())
         .ok_or_else(|| error(503, "Choose a provider instance before starting this task."))?;
+    // Background work the owner chose no model for runs on the smallest
+    // model of its provider instance; the agent's own model is the fallback
+    // on the agent's own instance.
+    let model_owned = if judging && model_owned.is_empty() && matches!(runtime, "codex" | "claude")
+    {
+        let fallback = if instance_id == original {
+            string(&profile, "model")
+        } else {
+            ""
+        };
+        crate::harness::background_model::choose(state, &instance_id, fallback).await
+    } else {
+        model_owned
+    };
+    let instance_id = instance_id.as_str();
+    let model = model_owned.as_str();
     let executable = instance
         .as_ref()
         .and_then(|instance| instance.1.clone())
@@ -257,6 +271,10 @@ pub async fn run_with_override(
     let call = start_call(state, &turn, turn_id, model, phase, runtime, memory)?;
     let (mut lease, token) = mcp_session(state, &turn, turn_id, judging).await?;
     session_environment(state, &mut env, runtime, &token, judging, mise, &key)?;
+    // A background Codex call runs in a home holding only the sign-in.
+    let background_home = (judging && runtime == "codex")
+        .then(|| super::background_home::codex(state, &mut env))
+        .transpose()?;
     let secrets = turn_secrets(state, &token, meter.as_ref(), instance_id)?;
     let operation = |clock| {
         execute(
@@ -314,6 +332,9 @@ pub async fn run_with_override(
     };
     let result = metered(state, turn_id, meter.as_ref(), result)?;
     drop(meter);
+    if background_home.is_some_and(|home| home.settle().is_err()) {
+        eprintln!("[server] Codex background home could not return a refreshed sign-in");
+    }
     if memory && result.is_err() {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         db.connection.execute(

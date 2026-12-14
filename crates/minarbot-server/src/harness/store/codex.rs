@@ -83,7 +83,7 @@ pub(super) async fn start(
             string(turn, "agent"),
         )?
     };
-    let mut params = json!({"cwd":workspace,"approvalPolicy":"on-request","sandbox":if binding.write{"workspace-write"}else{"read-only"},"config":{"mcp_servers":{"minarbot":{"url":mcp_url,"bearer_token_env_var":"MINARBOT_MCP_TOKEN","tool_timeout_sec":crate::files::components::FORM_WAIT_SECONDS+10}},"approvals_reviewer":"user","shell_environment_policy.inherit":"none","shell_environment_policy.set":{"PATH":crate::harness::path(state),"LANG":"C.UTF-8","HOME":workspace},"shell_environment_policy.exclude":["MINARBOT_PROVIDER_KEY","MINARBOT_MCP_TOKEN","ANTHROPIC_API_KEY"]}});
+    let mut params = json!({"cwd":workspace,"approvalPolicy":"on-request","sandbox":if binding.write{"workspace-write"}else{"read-only"},"config":{"mcp_servers":{"minarbot":{"url":mcp_url,"bearer_token_env_var":"MINARBOT_MCP_TOKEN","tool_timeout_sec":crate::files::components::FORM_WAIT_SECONDS+10}},"approvals_reviewer":"user","project_doc_max_bytes":0,"shell_environment_policy.inherit":"none","shell_environment_policy.set":{"PATH":crate::harness::path(state),"LANG":"C.UTF-8","HOME":workspace},"shell_environment_policy.exclude":["MINARBOT_PROVIDER_KEY","MINARBOT_MCP_TOKEN","ANTHROPIC_API_KEY"]}});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut params);
     if judging {
         params["approvalPolicy"] = json!("never");
@@ -179,6 +179,9 @@ pub(super) async fn event(
         .is_some_and(|id| id != stream.session)
     {
         return Ok(Flow::Next);
+    }
+    if compacted(method, p) {
+        stream.compacted = true;
     }
     if method == "item/agentMessage/delta" {
         stream
@@ -379,6 +382,14 @@ fn mcp_result(result: &Value) -> Value {
         }
         _ => result.clone(),
     }
+}
+
+/// Whether a notification says Codex summarized the thread: the finished
+/// `contextCompaction` item, or the `thread/compacted` notice older versions
+/// send.
+pub(super) fn compacted(method: &str, params: &Value) -> bool {
+    method == "thread/compacted"
+        || method == "item/completed" && params["item"]["type"] == "contextCompaction"
 }
 
 #[cfg(test)]

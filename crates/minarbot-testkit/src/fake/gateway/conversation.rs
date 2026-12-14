@@ -51,16 +51,31 @@ pub(super) fn transcript(prompt: &str) -> Vec<Value> {
 /// The model's view of a turn whose prompt carries Minarbot messages: Codex
 /// puts `additionalContext` ahead of the prompt, and a resumed thread keeps
 /// its earlier turns, so the prompt adds only what the thread has not seen.
-/// The leading system message is the turn's own; later ones (a summary, a
-/// restart note) stay in the thread like any other input.
+/// The leading system message of a new thread is the turn's own; later ones
+/// (a summary, a restart note) stay in the thread like any other input. A
+/// resumed thread keeps the context it already holds, and what the prompt
+/// adds follows the thread.
 pub(super) fn with_context(parsed: &[Value], context: &str, saved: Option<&[Value]>) -> Vec<Value> {
-    let lead = parsed.first().filter(|message| message["role"] == "system");
+    let held = saved
+        .and_then(<[Value]>::first)
+        .filter(|message| message["role"] == "system")
+        .and_then(|message| message["content"].as_str())
+        .map(|held| {
+            held.strip_prefix(context)
+                .map_or(held, |rest| rest.trim_start_matches('\n'))
+        });
+    let lead = parsed
+        .first()
+        .filter(|message| held.is_none() && message["role"] == "system");
     let rest = &parsed[usize::from(lead.is_some())..];
-    let system: Vec<&str> = [Some(context), lead.and_then(|m| m["content"].as_str())]
-        .into_iter()
-        .flatten()
-        .filter(|text| !text.is_empty())
-        .collect();
+    let system: Vec<&str> = [
+        Some(context),
+        lead.and_then(|m| m["content"].as_str()).or(held),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|text| !text.is_empty())
+    .collect();
     let mut messages = Vec::new();
     if !system.is_empty() {
         messages.push(json!({"role": "system", "content": system.join("\n\n")}));

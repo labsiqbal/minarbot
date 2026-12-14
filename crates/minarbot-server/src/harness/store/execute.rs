@@ -68,6 +68,10 @@ pub(super) struct Stream {
     pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
     /// Messages the owner sends into the running turn.
     pub(super) steering: steer::Steering,
+    /// The tool calls an ACP engine made, each one more model call.
+    pub(super) tool_calls: i64,
+    /// The engine summarized the session during this call.
+    pub(super) compacted: bool,
 }
 
 /// Whether the reply to the current prompt is complete.
@@ -177,7 +181,16 @@ pub(super) async fn execute(
         )?;
     }
     let Prepared { instructions, .. } = prepared;
-    let estimated_input = (prompt.text.len() as i64 + 3) / 4;
+    // An ACP session keeps the instructions it was given in its prompt, so
+    // they go once per session and again only when they change.
+    let instructions_key = acp_runtime(ctx.runtime).then(|| {
+        use sha2::{Digest, Sha256};
+        format!("instructions:{:x}", Sha256::digest(instructions.as_bytes()))
+    });
+    let send_instructions = match &instructions_key {
+        Some(key) => !prepare::seen(&ctx)?.contains(key),
+        None => true,
+    };
     // While this call runs, `read_attachment` knows the turn's own images
     // are already in front of the model.
     let _shown = (!prompt.images.is_empty() && ctx.phase == "answer" && !ctx.judging)
@@ -205,27 +218,47 @@ pub(super) async fn execute(
         claude_assistant_text: 0,
         claude_tools: HashMap::new(),
         steering: steer::Steering::default(),
+        tool_calls: 0,
+        compacted: false,
     };
-    let usage = prompts(&ctx, process, &mut stream, &instructions, prompt).await?;
+    let sent = if send_instructions {
+        instructions.as_str()
+    } else {
+        ""
+    };
+    let (usage, sent) = prompts(&ctx, process, &mut stream, sent, prompt).await?;
+    let estimated_input = estimate(&ctx, usage, sent, stream.tool_calls)?;
     child.notification = None;
     // Routing and compaction calls may run in the session too, but only an
     // answer settles what the session has seen of the conversation.
     if ctx.phase == "answer" {
-        super::sessions::remember_context(ctx.state, &stream.session, ctx.turn, ctx.messages)?;
+        super::sessions::remember_context(
+            ctx.state,
+            &stream.session,
+            ctx.turn,
+            ctx.messages,
+            instructions_key.as_slice(),
+        )?;
+    }
+    // An engine that summarized its session may have dropped the lasting
+    // context from it, so the next message sends that context again.
+    if stream.compacted {
+        let db = ctx.state.database.lock().map_err(|_| Failure::storage())?;
+        super::sessions::forget_lasting(&db.connection, &stream.session)?;
     }
     finish(&ctx, stream.snapshot, usage, estimated_input)
 }
 
 /// Sends the prompt and its images and reads the reply, then once more with
 /// the done-check reminder if the agent stopped early. Returns the summed
-/// usage.
+/// usage and the bytes of instructions and prompts sent.
 async fn prompts(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     stream: &mut Stream,
-    instructions: &str,
+    mut instructions: &str,
     prompt: Prompt,
-) -> Result<Option<Usage>> {
+) -> Result<(Option<Usage>, usize)> {
     let TurnContext {
         state,
         turn,
@@ -237,6 +270,7 @@ async fn prompts(
     } = *ctx;
     let turn_id = string(turn, "id");
     let mut usage = None;
+    let mut sent = 0;
     let Prompt {
         text: mut prompt,
         mut images,
@@ -252,6 +286,7 @@ async fn prompts(
             .await?;
             crate::computer::hub::finish_effect(state, effect, "succeeded").await?;
         }
+        sent += instructions.len() + prompt.len();
         let prompt_id = send_prompt(ctx, process, stream, instructions, &prompt, &images).await?;
         (stream.usage, stream.codex_start) = (None, None);
         read_reply(ctx, process, stream, &prompt_id).await?;
@@ -265,12 +300,42 @@ async fn prompts(
                 stream.snapshot.mark_pass_boundary();
                 prompt = reason;
                 images.clear();
+                // The session took the instructions with the first prompt.
+                if acp_runtime(ctx.runtime) {
+                    instructions = "";
+                }
                 continue;
             }
         }
         break;
     }
-    Ok(usage)
+    Ok((usage, sent))
+}
+
+/// The input tokens of a call whose engine reported no usage, estimated at
+/// four bytes a token: everything sent (instructions, prompts and tool
+/// definitions) once for each model call the engine made.
+fn estimate(
+    ctx: &TurnContext<'_>,
+    usage: Option<Usage>,
+    sent: usize,
+    tool_calls: i64,
+) -> Result<i64> {
+    let tools = if usage.is_some() || ctx.judging {
+        0
+    } else {
+        let db = ctx.state.database.lock().map_err(|_| Failure::storage())?;
+        crate::turns::tools::offered(ctx.state, &db.connection, ctx.turn)?
+            .iter()
+            .map(|tool| tool.to_string().len())
+            .sum()
+    };
+    Ok(((sent + tools) as i64 * (1 + tool_calls) + 3) / 4)
+}
+
+/// Whether `runtime` speaks ACP (Antigravity, OpenCode, Qwen Code).
+fn acp_runtime(runtime: &str) -> bool {
+    !matches!(runtime, "codex" | "claude" | "pi")
 }
 
 /// Sends one prompt with its images, each engine in its own image blocks.

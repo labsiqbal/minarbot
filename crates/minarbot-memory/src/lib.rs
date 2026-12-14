@@ -11,7 +11,7 @@ mod retain;
 pub use models::LocalModels;
 pub use recall::{Hit, Query};
 pub use reflect::{reflect, Evidence, Reflection};
-pub use retain::Work;
+pub use retain::{Work, CONSOLIDATE_AFTER_MS};
 
 use rusqlite::{params, Connection};
 use serde::Serialize;

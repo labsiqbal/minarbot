@@ -380,13 +380,13 @@ pub(super) async fn tool(
 pub(crate) fn completion_agent(db: &Connection, turn: &str, phase: &str) -> Result<Value> {
     let sql = match phase {
         "memory_reflect" =>
-            "SELECT a.*,coalesce(nullif(a.memory_model,''),a.model) AS learning_model
+            "SELECT a.*,a.memory_model AS learning_model
              FROM turns t JOIN agents a ON a.id=t.agent WHERE t.id=? AND t.status='running' AND t.paused=0",
         "memory_refresh" =>
-            "SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_candidates r
+            "SELECT a.*,a.memory_model AS learning_model FROM agents a JOIN memory_learning_candidates r
              ON r.agent=a.id WHERE r.id=?",
         _ =>
-            "SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_ready r
+            "SELECT a.*,a.memory_model AS learning_model FROM agents a JOIN memory_learning_ready r
              ON r.agent=a.id WHERE r.id=?",
     };
     one(db, sql, [turn])?.ok_or_else(|| error(409, "Memory completion is unavailable."))

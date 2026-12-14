@@ -243,9 +243,11 @@ pub(super) async fn start(
             };
             (res, sid)
         } else {
-            let res = rpc(process, seq, "session/new", base_params).await?;
-            let sid = string(&res, "sessionId").to_owned();
-            (res, sid)
+            // A new session here would hold none of the conversation this
+            // turn leaves out, so the turn runs again with all of it.
+            return Err(super::sessions::lost_session(
+                state, ctx.turn, runtime, workspace, id,
+            )?);
         }
     } else {
         let res = rpc(process, seq, "session/new", base_params).await?;
@@ -308,13 +310,13 @@ pub(super) async fn prompt(
     stream.seq += 1;
     let prompt_id = json!(stream.seq);
     stream.acp_segment += 1;
-    let blocks: Vec<Value> = [
-        json!({"type":"text","text":format!("<minarbot_context>\n{instructions}\n</minarbot_context>")}),
-        json!({"type":"text","text":prompt}),
-    ]
-    .into_iter()
-    .chain(super::images::acp(images))
-    .collect();
+    // Empty `instructions`: the session already holds them.
+    let blocks: Vec<Value> = (!instructions.is_empty())
+        .then(|| json!({"type":"text","text":format!("<minarbot_context>\n{instructions}\n</minarbot_context>")}))
+        .into_iter()
+        .chain([json!({"type":"text","text":prompt})])
+        .chain(super::images::acp(images))
+        .collect();
     process.send(json!({"jsonrpc":"2.0","id":stream.seq,"method":"session/prompt","params":{"sessionId":stream.session,"prompt":blocks}})).await?;
     Ok(prompt_id)
 }
@@ -331,6 +333,7 @@ pub(super) async fn event(
         if value["result"]["stopReason"] != "end_turn" {
             return Err(process::stopped());
         }
+        stream.usage = super::usage::Usage::acp(&value["result"]["usage"]);
         return Ok(Flow::Done);
     }
     let p = &value["params"];
@@ -352,6 +355,7 @@ pub(super) async fn event(
     if ["tool_call", "tool_call_update"].contains(&string(update, "sessionUpdate")) {
         if update["sessionUpdate"] == "tool_call" {
             stream.acp_segment += 1;
+            stream.tool_calls += 1;
         }
         stream.snapshot.tool(
             string(update, "toolCallId"),
