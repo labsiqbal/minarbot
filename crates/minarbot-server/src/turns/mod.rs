@@ -8,6 +8,7 @@ pub(crate) mod admission;
 #[cfg(test)]
 mod background_tests;
 mod compaction;
+mod conventions;
 mod coordination;
 pub(crate) mod decisions;
 pub(crate) mod dev_server;
@@ -24,6 +25,7 @@ pub(crate) mod library_docs;
 pub(crate) mod memory;
 pub(crate) mod memory_worker;
 pub(crate) mod messaging;
+pub(crate) mod notices;
 pub mod options;
 #[cfg(test)]
 mod panic_tests;
@@ -137,6 +139,7 @@ impl Runtime {
 
 pub fn initialize_canonical(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
+    notices::initialize(db)?;
     verification::migrate(db)?;
     library_docs::initialize(db)?;
     decisions::initialize(db)?;

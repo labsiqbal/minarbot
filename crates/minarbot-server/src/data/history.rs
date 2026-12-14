@@ -644,6 +644,11 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
     }
     v["stream"] = json!(stream);
     v["fallback_model"] = agents::fallback::turn_model(db, id)?;
+    v["notices"] = if table(db, "turn_notices")? {
+        json!(crate::turns::notices::list(db, id)?)
+    } else {
+        json!([])
+    };
     v["checkpoints"] = json!(rows(
         db,
         "workspace_checkpoints",

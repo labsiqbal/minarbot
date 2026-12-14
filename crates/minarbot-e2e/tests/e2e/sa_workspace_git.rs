@@ -2,9 +2,10 @@
 
 use crate::sa_support::{id, lock, offers, turn_tool_results, Shared};
 use minarbot_testkit::{
+    db::Inspector,
     model::{Reply, ScriptedModel},
     prelude::*,
-    Server,
+    wait, Server,
 };
 use std::{path::Path, process::Command};
 
@@ -399,6 +400,87 @@ async fn a_large_workspace_is_checkpointed_and_restored() -> Result<()> {
             && !repo.join("new.txt").exists()
             && std::fs::metadata(repo.join("data.bin"))?.len() == 34 * 1024 * 1024,
         "workspace after restore"
+    );
+    Ok(())
+}
+
+/// The server is killed while a queued turn's checkpoint is being saved.
+/// The turn had not acted yet, so after the restart it saves its checkpoint
+/// again and runs, and that checkpoint restores the folder.
+#[tokio::test]
+async fn a_turn_whose_checkpoint_was_cut_short_runs_after_a_restart() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|_| Reply::text("Done"));
+    let root = TestRoot::new()?;
+    let repo = root.dir("repo")?;
+    repository(&repo)?;
+    // Enough new files that saving them takes the server a few seconds.
+    for group in 0..100 {
+        let folder = repo.join(format!("drafts/part{group}"));
+        std::fs::create_dir_all(&folder)?;
+        for file in 0..200 {
+            std::fs::write(
+                folder.join(format!("draft{file}.txt")),
+                format!("draft {group}/{file}\n"),
+            )?;
+        }
+    }
+    let agent = new_id();
+    let config = ServerConfig::new()
+        .model(&model)
+        .workspace(&agent, &repo, true);
+    let mut app = root.start(config.clone()).await?;
+    app.post_expect(
+        "/api/agents",
+        json!({"runtime": "api", "id": agent, "name": "Restart", "model": "fixture",
+            "instructions": "Help"}),
+        201,
+    )
+    .await?;
+    let turns = format!("/api/agents/{agent}/turns");
+    let turn = new_id();
+    app.post_expect(&turns, json!({"id": turn, "text": "Edit the drafts"}), 202)
+        .await?;
+    let db = Inspector::open(root.database())?;
+    wait::until("the checkpoint being saved", || async {
+        let saving: i64 = db.scalar(
+            "SELECT count(*) FROM workspace_checkpoints WHERE turn=? AND state='prepared'",
+            [&turn],
+        )?;
+        Ok((saving == 1).then_some(()))
+    })
+    .await?;
+    app.crash().await?;
+    ensure!(
+        model.calls() == 0,
+        "the turn reached the model before the kill"
+    );
+    app.start_stopped(config).await?;
+    let row = app
+        .wait_row(&turns, &turn, |row| {
+            row["status"] == "done" || row["status"] == "failed"
+        })
+        .await?;
+    ensure!(row["status"] == "done", "turn after restart: {row}");
+    ensure!(
+        row["checkpoint"]["restorable"] == true,
+        "checkpoint: {}",
+        row["checkpoint"]
+    );
+    ensure!(row["activity"]["notices"] == json!([]), "notices: {row}");
+    std::fs::write(repo.join("drafts/part7/draft7.txt"), "changed\n")?;
+    let path = format!("/api/agents/{agent}/git");
+    let preview = app.get(&format!("{path}/checkpoints/{turn}")).await?;
+    let restored = app
+        .post(
+            &format!("{path}/checkpoints/{turn}/restore"),
+            json!({"id": new_id(), "checkpointId": turn, "digest": preview["digest"]}),
+        )
+        .await?;
+    ensure!(restored["restored"] == true, "restore: {restored}");
+    ensure!(
+        std::fs::read_to_string(repo.join("drafts/part7/draft7.txt"))? == "draft 7/7\n",
+        "draft after restore"
     );
     Ok(())
 }

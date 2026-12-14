@@ -449,8 +449,9 @@ async fn queued_project_room_routing_assigns_picked_member_and_defers_git_checkp
     );
     assert_eq!(checkpoints_after_route, 0);
 
-    // Pass 2: once assigned to the chosen member, git::writes::capture succeeds cleanly.
-    let captured = checked(crate::files::git::writes::capture(&state, &binding, turn_id).await)?;
+    // Pass 2: once assigned to the chosen member, git::checkpoints::capture succeeds cleanly.
+    let captured =
+        checked(crate::files::git::checkpoints::capture(&state, &binding, turn_id).await)?;
     assert!(captured.is_some());
     Ok(())
 }
