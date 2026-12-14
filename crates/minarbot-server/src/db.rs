@@ -69,6 +69,9 @@ const CANONICAL_INDEXES: &str = concat!(
     include_str!("automation/project-indexes.sql"),
 );
 
+/// The size the write-ahead log is cut back to after a checkpoint empties it.
+const WAL_LIMIT: i64 = 16 * 1024 * 1024;
+
 pub fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
@@ -128,10 +131,17 @@ pub fn open(path: &Path, canonical_mode: bool, now: i64) -> Result<Database> {
     connection.set_prepared_statement_cache_capacity(128);
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     let guard = server_guard(path)?;
+    // A new database returns free pages to the disk on request. The mode
+    // must come before its first page; an existing database keeps its own,
+    // as changing it there rewrites the whole file.
+    if connection.pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))? == 0 {
+        connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL")?;
+        data_format::mark(&connection)?;
+    }
     if !data_format::adopt(&connection)? {
         return Err(data_format::UNMARKED.into());
     }
-    connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000")?;
+    connection.execute_batch(&format!("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA journal_size_limit={WAL_LIMIT}"))?;
     if canonical_mode {
         migrate(&connection, now, SCHEMA_VERSION)?;
     } else {
