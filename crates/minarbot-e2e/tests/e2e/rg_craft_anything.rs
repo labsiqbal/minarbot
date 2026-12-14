@@ -95,7 +95,7 @@ async fn craft_anything_is_built_in_and_maps_its_approvals_to_allow_once_cards()
     std::fs::write(version.join("craft-anything-cli"), "fixture")?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Craft fixture", "model": "fixture",
+        json!({"id": agent, "name": "Craft fixture", "model": "fixture",
             "instructions": "Study websites."}),
         201,
     )

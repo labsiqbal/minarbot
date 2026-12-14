@@ -123,7 +123,7 @@ impl Room {
             let member = room
                 .post(
                     "/api/agents",
-                    json!({"runtime": "api", "id": new_id(), "name": name, "role": role,
+                    json!({"id": new_id(), "name": name, "role": role,
                         "model": name, "instructions": format!("Work as {role}.")}),
                     201,
                 )
@@ -1800,7 +1800,7 @@ async fn same_name_unicode_speakers_retain_distinct_ids_in_bounded_committed_con
         peers.push(
             f.post(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": "林 Smith", "role": "Researcher",
+                json!({"id": new_id(), "name": "林 Smith", "role": "Researcher",
                     "model": format!("unicode-{index}"), "instructions": "Help."}),
                 201,
             )

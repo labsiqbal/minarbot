@@ -64,7 +64,7 @@ impl Fixture {
     async fn agent(&self, name: &str, id: &str) -> Result<Value> {
         self.request(
             "/api/agents",
-            Some(json!({"runtime": "api", "id": id, "name": name, "model": "fake", "instructions": "Help."})),
+            Some(json!({"id": id, "name": name, "model": "fake", "instructions": "Help."})),
             201,
         )
         .await

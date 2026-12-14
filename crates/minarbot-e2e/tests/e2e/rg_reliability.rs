@@ -45,7 +45,6 @@ async fn restarting_mid_workflow_preserves_interrupted_step_until_cancelled_or_r
         .post_expect(
             "/api/agents",
             json!({
-                "runtime": "api",
                 "id": new_id(),
                 "name": "Alpha",
                 "model": "alpha",
@@ -58,7 +57,6 @@ async fn restarting_mid_workflow_preserves_interrupted_step_until_cancelled_or_r
         .post_expect(
             "/api/agents",
             json!({
-                "runtime": "api",
                 "id": new_id(),
                 "name": "Beta",
                 "model": "beta",
@@ -163,7 +161,6 @@ async fn protected_credential_folders_are_rejected_for_agent_workspaces() -> Res
         .post_expect(
             "/api/agents",
             json!({
-                "runtime": "api",
                 "id": new_id(),
                 "name": "FolderCheck",
                 "model": "fixture",

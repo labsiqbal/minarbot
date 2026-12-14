@@ -121,7 +121,7 @@ async fn parallel_workflow_joins_once_in_branch_order_retains_failures_and_cance
     let a = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "a",
+            json!({"id": new_id(), "name": "A", "model": "a",
                 "instructions": "Help.", "threadLimit": 1}),
             201,
         )
@@ -129,7 +129,7 @@ async fn parallel_workflow_joins_once_in_branch_order_retains_failures_and_cance
     let b = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "B", "model": "b",
+            json!({"id": new_id(), "name": "B", "model": "b",
                 "instructions": "Help."}),
             201,
         )

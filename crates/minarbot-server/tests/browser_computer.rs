@@ -277,7 +277,7 @@ async fn agent_tools_drive_visible_chrome_and_keep_refs_and_profiles_fenced() ->
         .strip_prefix("Minarbot: ")
         .ok_or("server origin unavailable")?
         .to_owned();
-    f.request("/api/agents", Some(json!({"id":f.agent.to_string(),"name":"Browser test","model":"fixture","runtime":"api","instructions":"Test only."}))).await?;
+    f.request("/api/agents", Some(json!({"id":f.agent.to_string(),"name":"Browser test","model":"fixture","instructions":"Test only."}))).await?;
     let computer = f.path("/computer");
     f.request(
         &computer,

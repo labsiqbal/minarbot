@@ -42,7 +42,7 @@ async fn attachment_only_messages_validate_recover_and_retry_in_direct_chats_thr
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Files", "model": "fixture",
+            json!({"id": new_id(), "name": "Files", "model": "fixture",
                 "instructions": "Synthetic"}),
         )
         .await?)?;
@@ -204,7 +204,7 @@ async fn workspace_tools(metadata: bool) -> Result<()> {
     for (id, name) in [(&agent, "Bound"), (&other, "Unbound")] {
         app.post(
             "/api/agents",
-            json!({"runtime": "api", "id": id, "name": name, "model": "test", "instructions": "Help"}),
+            json!({"id": id, "name": name, "model": "test", "instructions": "Help"}),
         )
         .await?;
     }

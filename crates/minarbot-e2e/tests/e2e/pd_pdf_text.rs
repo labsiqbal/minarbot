@@ -145,7 +145,7 @@ async fn pdf_http_preview_and_messages_preserve_source_scope_retry_routing_tools
     let a = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "PDF agent", "model": "fixture",
+            json!({"id": new_id(), "name": "PDF agent", "model": "fixture",
                 "instructions": "Read supplied files."}),
             201,
         )
@@ -153,7 +153,7 @@ async fn pdf_http_preview_and_messages_preserve_source_scope_retry_routing_tools
     let b = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "fixture",
+            json!({"id": new_id(), "name": "Other", "model": "fixture",
                 "instructions": "Read supplied files."}),
             201,
         )

@@ -26,7 +26,7 @@ async fn history_pages_preserve_order_and_conversation_boundaries_across_restart
     model.respond(|_| Reply::text("Done."));
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new().model(&model)).await?;
-    let agent = AgentSpec::new("Reader").runtime("api").create(&app).await?;
+    let agent = AgentSpec::new("Reader").create(&app).await?;
     let agent_id = agent["id"].as_str().ok_or("missing agent id")?;
     let channel = app
         .post(
@@ -272,7 +272,7 @@ async fn find_returns_matches_with_their_pages_and_stays_in_its_conversation() -
     model.respond(|_| Reply::text("Done."));
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new().model(&model)).await?;
-    let agent = AgentSpec::new("Finder").runtime("api").create(&app).await?;
+    let agent = AgentSpec::new("Finder").create(&app).await?;
     let agent_id = agent["id"].as_str().ok_or("missing agent id")?.to_owned();
     let channel = app
         .post(

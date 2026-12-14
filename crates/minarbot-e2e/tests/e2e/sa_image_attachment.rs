@@ -114,7 +114,7 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
     };
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new().model(&model)).await?;
-    let agent = |name: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": "vision", "instructions": "Inspect images"});
+    let agent = |name: &str| json!({"id": new_id(), "name": name, "model": "vision", "instructions": "Inspect images"});
     let a = app.post("/api/agents", agent("A")).await?;
     let b = app.post("/api/agents", agent("B")).await?;
     let (a, b) = (

@@ -27,7 +27,7 @@ async fn create_retries_return_current_records_and_persist_edit_receipts() -> Re
     let root = TestRoot::new()?;
     let agent = id();
     let room = id();
-    let original = json!({"id":agent,"runtime":"api","name":"Original agent","model":"fixture","instructions":"Original instructions."});
+    let original = json!({"id":agent,"name":"Original agent","model":"fixture","instructions":"Original instructions."});
     let channel = json!({"id":room,"name":"Original room","instructions":"Original purpose.","lead":agent,"members":[agent]});
     let app = root.start(json!({})).await?;
     assert_eq!(

@@ -152,7 +152,7 @@ async fn scoped_auto_recall_history_reflection_and_standing_answer_refresh() -> 
     for id in [&agent, &other] {
         app.post(
             "/api/agents",
-            json!({"id": id, "name": "Fixture", "instructions": "Answer.", "runtime": "api", "model": "fixture"}),
+            json!({"id": id, "name": "Fixture", "instructions": "Answer.", "model": "fixture"}),
         )
         .await?;
     }

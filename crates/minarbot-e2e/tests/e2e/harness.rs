@@ -73,11 +73,8 @@ impl Harness {
             config = config.issuer(issuer);
         }
         let app = root.start(config).await?;
-        app.post(
-            "/api/agents",
-            with(json!({"id": agent, "runtime": "api"}), profile()),
-        )
-        .await?;
+        app.post("/api/agents", with(json!({"id": agent}), profile()))
+            .await?;
         let path = format!("/api/agents/{agent}");
         app.post(
             &format!("{path}/edit"),
@@ -787,7 +784,7 @@ async fn cancel_kills_descendants_and_revokes_mcp_mid_turn_runtime_switch_refuse
         .post_expect(
             &format!("{}/edit", f.path),
             with(
-                json!({"id": new_id(), "revision": 2, "runtime": "api", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 2, "confirmRuntime": true}),
                 profile(),
             ),
             409,
@@ -944,14 +941,14 @@ async fn runtime_changes_require_confirmation_and_revision_missing_workspaces_ar
         .post_expect(
             &edit,
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": "api", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "confirmRuntime": true}),
                 profile(),
             ),
             409,
         )
         .await?;
     let command = with(
-        json!({"id": new_id(), "revision": 2, "runtime": "api", "confirmRuntime": true}),
+        json!({"id": new_id(), "revision": 2, "confirmRuntime": true}),
         profile(),
     );
     f.app.post(&edit, command.clone()).await?;

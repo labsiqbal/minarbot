@@ -19,7 +19,7 @@ async fn learning_keeps_later_edits_and_shows_the_original_instructions() -> Res
     app.post_expect(
         "/api/agents",
         json!({
-            "id": agent, "name": "Editor", "runtime": "api", "model": "fixture",
+            "id": agent, "name": "Editor", "model": "fixture",
             "instructions": original
         }),
         201,

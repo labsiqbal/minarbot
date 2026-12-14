@@ -137,7 +137,7 @@ async fn requester_reads_returned_teammate_artifacts(pdf: bool) -> Result<()> {
     for (id, model_name) in [(&owner, "owner"), (&worker, "worker")] {
         app.post(
             "/api/agents",
-            json!({"runtime": "api", "id": id, "name": id, "model": model_name, "instructions": "Help"}),
+            json!({"id": id, "name": id, "model": model_name, "instructions": "Help"}),
         )
         .await?;
     }

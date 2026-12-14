@@ -257,7 +257,7 @@ async fn guide_infrastructure_requires_approval_and_keeps_credentials_out_of_rep
             &format!("/api/agents/{guide_id}/edit"),
             Some(
                 json!({"id": new_id(), "revision": guide_agent["revision"], "model": "fixture",
-                "runtime": "api", "confirmRuntime": true}),
+                "confirmRuntime": true}),
             ),
             200,
         )

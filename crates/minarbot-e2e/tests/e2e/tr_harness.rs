@@ -97,7 +97,7 @@ async fn folder_browser_and_runtime_discovery_retain_json_strings() -> Result<()
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Fixture", "model": "fixture",
+            json!({"id": new_id(), "name": "Fixture", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;

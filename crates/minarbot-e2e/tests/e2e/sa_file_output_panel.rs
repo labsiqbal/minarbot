@@ -91,7 +91,7 @@ async fn conversation_output_updates_panel_requests_and_owner_deletion_preserve_
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Panel files", "model": "fixture",
+            json!({"id": new_id(), "name": "Panel files", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?)?;

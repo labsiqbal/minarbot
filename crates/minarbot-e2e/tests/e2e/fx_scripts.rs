@@ -253,7 +253,7 @@ async fn discovery_rejects_unsafe_directories_and_symlink_destinations_without_c
     let agent = new_id();
     app.post_expect(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Fixture", "model": "test", "instructions": "Help"}),
+        json!({"id": agent, "name": "Fixture", "model": "test", "instructions": "Help"}),
         201,
     )
     .await?;

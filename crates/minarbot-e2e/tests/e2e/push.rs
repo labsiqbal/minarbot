@@ -33,7 +33,7 @@ async fn agent(app: &Server, name: &str) -> Result<String> {
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"id": new_id(), "runtime": "api", "name": name, "model": "fixture",
+            json!({"id": new_id(), "name": name, "model": "fixture",
                 "instructions": "Help."}),
             201,
         )

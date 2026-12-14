@@ -108,7 +108,7 @@ async fn incremental_compaction_keeps_source_scopes_originals_provenance_and_fai
         .gateway(model.gateway())
         .option("timeout", 5000);
     let mut app = root.start(config).await?;
-    let agent = |name: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": "fixture", "instructions": "Help"});
+    let agent = |name: &str| json!({"id": new_id(), "name": name, "model": "fixture", "instructions": "Help"});
     let a = id(&app.post("/api/agents", agent("A")).await?)?;
     let b = id(&app.post("/api/agents", agent("B")).await?)?;
     let c = id(&app
@@ -353,7 +353,7 @@ async fn rust_compaction_fences_stale_responses_changed_sources_cancelled_turns_
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"id": new_id(), "runtime": "api", "name": "Compaction", "model": "fixture", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Compaction", "model": "fixture", "instructions": "Help."}),
         )
         .await?)?;
     let path = format!("/api/agents/{agent}");

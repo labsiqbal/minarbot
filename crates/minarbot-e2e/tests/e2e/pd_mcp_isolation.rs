@@ -37,7 +37,7 @@ async fn a_hostile_mcp_output_schema_cannot_block_http_exceed_the_worker_deadlin
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture",
+            json!({"id": new_id(), "name": "A", "model": "fixture",
                 "instructions": "Help"}),
         )
         .await?;

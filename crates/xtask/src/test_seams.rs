@@ -30,9 +30,18 @@ type Counts = BTreeMap<String, usize>;
 
 #[derive(Debug, PartialEq)]
 enum Problem {
-    New { path: String, count: usize },
-    Grew { path: String, from: usize, to: usize },
-    Stale { path: String },
+    New {
+        path: String,
+        count: usize,
+    },
+    Grew {
+        path: String,
+        from: usize,
+        to: usize,
+    },
+    Stale {
+        path: String,
+    },
 }
 
 pub fn command(root: &Path, args: &[String]) -> Result<()> {
@@ -56,11 +65,13 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         // A missing baseline is written as it stands; an existing one only goes down.
         if baseline_path.exists()
             && problems
-            .iter()
-            .any(|problem| !matches!(problem, Problem::Stale { .. }))
+                .iter()
+                .any(|problem| !matches!(problem, Problem::Stale { .. }))
         {
             report(&problems, &sites);
-            return Err("The baseline only goes down; remove the new test seams above first.".into());
+            return Err(
+                "The baseline only goes down; remove the new test seams above first.".into(),
+            );
         }
         fs::write(&baseline_path, render(&current))?;
         println!("Updated {BASELINE}.");
@@ -218,7 +229,11 @@ fn raw_string_start(chars: &[char], i: usize) -> Option<(usize, usize)> {
     if chars.get(j) != Some(&'r') {
         return None;
     }
-    if i > 0 && chars.get(i - 1).is_some_and(|c| c.is_alphanumeric() || *c == '_') {
+    if i > 0
+        && chars
+            .get(i - 1)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    {
         return None;
     }
     j += 1;
@@ -329,8 +344,7 @@ fn skip_item(tokens: &[(Token, usize)], mut i: usize) -> (usize, Module) {
                         break;
                     }
                 }
-                Token::Str(value)
-                    if matches!(&tokens[i + 2].0, Token::Ident(name) if name == "path") =>
+                Token::Str(value) if matches!(&tokens[i + 2].0, Token::Ident(name) if name == "path") =>
                 {
                     path_attr = Some(value.clone());
                 }
@@ -345,14 +359,15 @@ fn skip_item(tokens: &[(Token, usize)], mut i: usize) -> (usize, Module) {
     while i < tokens.len() {
         match &tokens[i].0 {
             Token::Punct(';') if depth == 0 => {
-                let module = tokens[start..i]
-                    .windows(2)
-                    .find_map(|pair| match (&pair[0].0, &pair[1].0) {
-                        (Token::Ident(keyword), Token::Ident(name)) if keyword == "mod" => {
-                            Some((name.clone(), path_attr.clone()))
-                        }
-                        _ => None,
-                    });
+                let module =
+                    tokens[start..i]
+                        .windows(2)
+                        .find_map(|pair| match (&pair[0].0, &pair[1].0) {
+                            (Token::Ident(keyword), Token::Ident(name)) if keyword == "mod" => {
+                                Some((name.clone(), path_attr.clone()))
+                            }
+                            _ => None,
+                        });
                 return (i + 1, module);
             }
             Token::Punct('{') | Token::Punct('(') | Token::Punct('[') => depth += 1,
@@ -376,7 +391,10 @@ fn module_files(path: &str, name: &str, path_attr: Option<&str>) -> Vec<String> 
     if let Some(relative) = path_attr {
         return vec![normalize(&directory.join(relative))];
     }
-    let stem = file.file_stem().and_then(|stem| stem.to_str()).unwrap_or("");
+    let stem = file
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
     let base = if matches!(stem, "mod" | "lib" | "main") {
         directory.to_path_buf()
     } else {

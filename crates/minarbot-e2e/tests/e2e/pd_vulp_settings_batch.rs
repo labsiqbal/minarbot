@@ -157,7 +157,6 @@ async fn vulp_batch_apply_settings_auto_section_and_zero_token_report() -> Resul
             "name": "Vulp",
             "role": "Chief of Staff",
             "model": "fixture",
-            "runtime": "api",
             "confirmRuntime": true,
             "instructions": ""
         })),
@@ -167,7 +166,6 @@ async fn vulp_batch_apply_settings_auto_section_and_zero_token_report() -> Resul
     app.post_expect(
         "/api/agents",
         json!({
-            "runtime": "api",
             "id": kira_id,
             "name": "Kira",
             "role": "Frontend",

@@ -135,7 +135,7 @@ async fn the_chosen_reply_format_reaches_the_agent_with_the_message() -> Result<
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
         )
         .await?;
     let turns = format!("/api/agents/{}/turns", agent["id"].as_str().ok_or("agent")?);

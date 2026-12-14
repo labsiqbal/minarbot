@@ -144,7 +144,7 @@ async fn image_generation_preserves_scope_uncertain_receipts_and_exact_artifacts
     let a = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Artist", "model": "chat",
+            json!({"id": new_id(), "name": "Artist", "model": "chat",
                 "instructions": "Generate"}),
         )
         .await?;

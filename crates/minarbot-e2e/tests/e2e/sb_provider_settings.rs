@@ -39,7 +39,7 @@ async fn provider_settings_read_stays_private_and_excludes_endpoint_and_credenti
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Reader", "model": "fixture",
+            json!({"id": new_id(), "name": "Reader", "model": "fixture",
                 "backupModel": "backup", "instructions": "Help"}),
         )
         .await?)?;
@@ -134,14 +134,14 @@ async fn model_changes_preserve_execution_snapshot_scope_and_journal_across_rest
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Original", "instructions": "Help",
+            json!({"id": new_id(), "name": "Original", "instructions": "Help",
                 "model": "first", "backupModel": "backup"}),
         )
         .await?)?;
     let other = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "instructions": "Help", "model": "other"}),
+            json!({"id": new_id(), "name": "Other", "instructions": "Help", "model": "other"}),
         )
         .await?)?;
     let path = format!("/api/agents/{agent}");

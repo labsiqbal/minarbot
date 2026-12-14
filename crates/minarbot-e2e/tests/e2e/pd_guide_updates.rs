@@ -61,7 +61,7 @@ async fn guide(
         &format!("/api/agents/{id}/edit"),
         Some(
             json!({"id": new_id(), "revision": agents["guide"]["revision"], "model": "fixture",
-            "runtime": "api", "confirmRuntime": true}),
+            "confirmRuntime": true}),
         ),
         200,
     )

@@ -19,7 +19,7 @@ async fn a_codex_reply_lists_its_steps_by_action() -> Result<()> {
         )
         .await?;
     let profile = json!({"name": "Coder", "model": "saved-api-model", "instructions": "Help."});
-    let mut body = json!({"id": agent, "runtime": "api"});
+    let mut body = json!({"id": agent});
     body.as_object_mut()
         .ok_or("body")?
         .extend(profile.as_object().cloned().ok_or("profile")?);

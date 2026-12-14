@@ -95,7 +95,7 @@ impl Fixture {
         let a = id_of(
             &app.post(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": "A", "role": "Agent A",
+                json!({"id": new_id(), "name": "A", "role": "Agent A",
                     "model": "fixture", "instructions": "Help A."}),
             )
             .await?,
@@ -103,7 +103,7 @@ impl Fixture {
         let b = id_of(
             &app.post(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": "B", "role": "Agent B",
+                json!({"id": new_id(), "name": "B", "role": "Agent B",
                     "model": "fixture", "instructions": "PRIVATE_B_INSTRUCTIONS"}),
             )
             .await?,

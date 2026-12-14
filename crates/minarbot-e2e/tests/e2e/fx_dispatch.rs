@@ -147,7 +147,7 @@ impl Fixture {
         let agent = id(&app
             .post(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": "Dispatch agent", "model": "fake", "instructions": "Help."}),
+                json!({"id": new_id(), "name": "Dispatch agent", "model": "fake", "instructions": "Help."}),
             )
             .await?)?;
         let path = format!("/api/agents/{agent}/turns");
@@ -829,7 +829,7 @@ async fn restart_during_uncertain_mcp_effect_keeps_its_receipt_and_never_replays
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Uncertain restart", "model": "fake", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Uncertain restart", "model": "fake", "instructions": "Help."}),
         )
         .await?)?;
     let tested = app
@@ -915,7 +915,7 @@ async fn queued_dispatch_rejects_stale_revision_held_editor_cross_conversation_t
         .app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "instructions": "Help.", "model": "fake"}),
+            json!({"id": new_id(), "name": "Other", "instructions": "Help.", "model": "fake"}),
         )
         .await?)?;
     let wrong = new_id();

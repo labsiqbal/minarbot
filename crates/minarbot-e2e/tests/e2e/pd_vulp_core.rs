@@ -105,7 +105,6 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
             "name": "Chief Vulp",
             "role": "Operations",
             "model": "fixture",
-            "runtime": "api",
             "confirmRuntime": true,
             "instructions": "Always delegate UI work to Kira.",
             "swarmEnabled": true,
@@ -307,7 +306,7 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
     ] {
         app.post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": id, "name": name, "role": role, "model": "fixture", "instructions": "Work cleanly."}),
+            json!({"id": id, "name": name, "role": role, "model": "fixture", "instructions": "Work cleanly."}),
             201,
         )
         .await?;
@@ -341,7 +340,6 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
             "id": new_id(),
             "revision": vulp["revision"],
             "model": "fixture",
-            "runtime": "api",
             "confirmRuntime": true
         })),
         200,
@@ -494,7 +492,6 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
             "name": "Kira",
             "role": "Frontend",
             "model": "fixture",
-            "runtime": "api",
             "instructions": "Work cleanly.",
             "swarmEnabled": true,
             "swarmMaxParallel": 4
@@ -576,7 +573,7 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
     let kira_id = new_id();
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": kira_id, "name": "Kira", "role": "Frontend", "model": "fixture", "instructions": "Build UI."}),
+        json!({"id": kira_id, "name": "Kira", "role": "Frontend", "model": "fixture", "instructions": "Build UI."}),
         201,
     )
     .await?;
@@ -600,7 +597,6 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
             "id": new_id(),
             "revision": vulp["revision"],
             "model": "fixture",
-            "runtime": "api",
             "confirmRuntime": true
         })),
         200,

@@ -23,7 +23,7 @@ async fn workflow_sigkill_preserves_uncertain_step_without_replay_across_two_res
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Crash workflow", "model": "fixture",
+            json!({"id": new_id(), "name": "Crash workflow", "model": "fixture",
                 "instructions": "Execute."}),
         )
         .await?)?;
@@ -126,14 +126,14 @@ async fn sigkill_after_delegated_provider_acceptance_does_not_replay_parent_or_c
     let alpha = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Alpha", "model": "fixture",
+            json!({"id": new_id(), "name": "Alpha", "model": "fixture",
                 "instructions": "Delegate."}),
         )
         .await?)?;
     let beta = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Beta", "model": "fixture",
+            json!({"id": new_id(), "name": "Beta", "model": "fixture",
                 "instructions": "Execute."}),
         )
         .await?)?;

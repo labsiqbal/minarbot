@@ -78,7 +78,7 @@ async fn local_scripts_require_token_and_current_agent_grant_keep_payload_and_re
     let agent = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Script agent", "model": "fixture", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Script agent", "model": "fixture", "instructions": "Help."}),
             201,
         )
         .await?)?;
@@ -221,7 +221,7 @@ async fn local_scripts_require_token_and_current_agent_grant_keep_payload_and_re
     let other = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "No script grant", "model": "fixture", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "No script grant", "model": "fixture", "instructions": "Help."}),
             201,
         )
         .await?)?;

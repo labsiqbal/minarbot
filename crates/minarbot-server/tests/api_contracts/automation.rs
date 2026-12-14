@@ -6,7 +6,13 @@ const CLOCK: i64 = 1_790_000_000_000;
 
 async fn owner(app: &Server<'_>) -> Result<String> {
     let agent = id();
-    json(app.post("/api/agents").json(&json!({"id":agent,"runtime":"api","name":"Schedule owner","model":"fixture","instructions":"Help."})), 201).await?;
+    json(
+        app.post("/api/agents").json(
+            &json!({"id":agent,"name":"Schedule owner","model":"fixture","instructions":"Help."}),
+        ),
+        201,
+    )
+    .await?;
     Ok(agent)
 }
 

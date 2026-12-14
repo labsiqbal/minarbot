@@ -140,14 +140,14 @@ async fn channel_context_names_lead(automatic: bool) -> Result<()> {
     let assistant = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Assistant", "model": "assistant",
+            json!({"id": new_id(), "name": "Assistant", "model": "assistant",
                 "instructions": "Help."}),
         )
         .await?;
     let right_hand = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Right Hand", "model": "right-hand",
+            json!({"id": new_id(), "name": "Right Hand", "model": "right-hand",
                 "instructions": "Coordinate."}),
         )
         .await?;

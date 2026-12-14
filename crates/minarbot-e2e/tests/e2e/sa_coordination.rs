@@ -129,7 +129,7 @@ async fn coordination_durable_delegation_transfer_cancellation_rejection_and_rec
     let root = TestRoot::new()?;
     let options = ServerConfig::new().gateway(gate.gateway());
     let mut app = root.start(options).await?;
-    let agent = |name: &str, model: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": model, "instructions": "Coordinate."});
+    let agent = |name: &str, model: &str| json!({"id": new_id(), "name": name, "model": model, "instructions": "Coordinate."});
     let alpha = app.post("/api/agents", agent("Alpha", "alpha")).await?;
     let beta = app.post("/api/agents", agent("Beta", "beta")).await?;
     let (a, b) = (

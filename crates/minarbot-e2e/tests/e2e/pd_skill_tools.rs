@@ -155,14 +155,14 @@ async fn skill_tools_page_own_enabled_pins_reject_foreign_access_and_observe_rev
     let a = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture",
+            json!({"id": new_id(), "name": "A", "model": "fixture",
                 "instructions": "Help"}),
         )
         .await?;
     let b = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "B", "model": "fixture",
+            json!({"id": new_id(), "name": "B", "model": "fixture",
                 "instructions": "Help"}),
         )
         .await?;

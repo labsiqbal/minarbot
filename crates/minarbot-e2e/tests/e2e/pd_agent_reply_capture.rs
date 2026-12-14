@@ -141,7 +141,7 @@ async fn new_user_turns_capture_only_ready_same_scope_group_replies_once_across_
         let agent = app
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": name, "model": model_name,
+                json!({"id": new_id(), "name": name, "model": model_name,
                     "instructions": instructions}),
                 201,
             )

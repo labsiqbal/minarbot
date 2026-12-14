@@ -82,7 +82,7 @@ async fn connected_app_failures_leave_the_turn_running_without_them() -> Result<
         agents.push(id(&app
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": name, "model": "fixture",
+                json!({"id": new_id(), "name": name, "model": "fixture",
                     "instructions": "Help."}),
                 201,
             )

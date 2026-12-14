@@ -72,7 +72,7 @@ async fn guide_proposes_a_project_with_write_members_and_apply_creates_it() -> R
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": builder, "name": "Builder", "model": "fixture",
+        json!({"id": builder, "name": "Builder", "model": "fixture",
             "instructions": "Build sites."}),
         201,
     )
@@ -85,7 +85,7 @@ async fn guide_proposes_a_project_with_write_members_and_apply_creates_it() -> R
         &format!("/api/agents/{guide_id}/edit"),
         Some(
             json!({"id": new_id(), "revision": guide["revision"], "model": "fixture",
-            "runtime": "api", "confirmRuntime": true}),
+            "confirmRuntime": true}),
         ),
         200,
     )
@@ -194,7 +194,7 @@ async fn guide_lists_connections_and_the_server_keeps_answering() -> Result<()> 
         &format!("/api/agents/{guide_id}/edit"),
         Some(
             json!({"id": new_id(), "revision": guide["revision"], "model": "fixture",
-            "runtime": "api", "confirmRuntime": true}),
+            "confirmRuntime": true}),
         ),
         200,
     )

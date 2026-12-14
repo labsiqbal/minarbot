@@ -226,7 +226,6 @@ async fn routine_flow_fan_in_waits_for_every_input_and_settles_all_failed_branch
     for name in ["a", "b", "c", "d"] {
         agents.push(id_of(
             &AgentSpec::new(name)
-                .runtime("api")
                 .field("model", name)
                 .field("instructions", "Run a flow step.")
                 .create(&app)

@@ -66,11 +66,6 @@ impl AgentSpec {
         self.field("providerInstance", instance)
     }
 
-    /// Test-mode runtime shortcut: `api` (the gateway) or a harness runtime.
-    pub fn runtime(self, runtime: &str) -> Self {
-        self.field("runtime", runtime)
-    }
-
     pub fn field(mut self, name: &str, value: impl Into<Value>) -> Self {
         self.fields.insert(name.into(), value.into());
         self

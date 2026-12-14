@@ -37,7 +37,7 @@ fn setup(model: Option<&ScriptedModel>) -> Result<(TestRoot, Script, ServerConfi
 async fn agent(app: &Server, name: &str, model: &str) -> Result<Value> {
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": new_id(), "name": name, "model": model, "instructions": "Help"}),
+        json!({"id": new_id(), "name": name, "model": model, "instructions": "Help"}),
     )
     .await
 }
