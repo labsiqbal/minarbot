@@ -12,7 +12,8 @@ All tests are Rust; integration tests use `crates/minarbot-testkit`.
 ## Build and run
 
 The e2e tests start `target/<profile>/minarbot-server`, the kit's fake peer
-binaries and, for the GitHub update cases, `minarbot-launcher`, so build them
+binaries and, for the update cases, `minarbot-launcher`, which every fixture
+release ships as its own launcher, so build them
 first, and the [browser smokes](#browser-smokes) serve the Leptos client, so build it
 too. On shared hosts, run everything through the slot script:
 
