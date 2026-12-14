@@ -109,7 +109,7 @@ step keeps each of these true:
 | `protocol`, `image` | `digest_command`, `canonical_json` and `sha256_hex`; PNG builder and dimensions. |
 | `parked` | `ParkedModel`: an OpenAI-compatible model whose routing closure answers a request at once or parks it under a key until `finish(key, Answer)`. Use it when a step must stay open while the test changes state. |
 | `webhook`, `upload` | `hmac_sha256_hex` and `HeldPost` (last body byte held back); `chunked_post`. |
-| `backup` | `download` (`POST /api/backup`), `restore_workspace` (`minarbot-server restore workspace`), `restore_into_new_root` and `workspace_snapshot`. |
+| `backup` | `download`/`download_with` (`POST /api/backup`, then its single-use link), `restore_workspace`, `restore_with` and `restore_attempt` (`minarbot-server restore workspace`, the passphrase on standard input or `Passphrase::Without`), `restore_into_new_root`, and `workspace_snapshot` for a database-only backup from an earlier release. The server option `testDataKeyring` keeps keyring entries in the data folder's own keyring store, so Vault keys survive a restart and a restore without touching a system keyring. |
 | `images`, `mcp_server`, `pdf` | Fake image provider (raw TCP, can lose replies); external streamable-HTTP MCP server with held calls; PDF fixtures and `PdfGate` (fail once, hold a parse, see it abandoned). |
 | `desktop`, `vnc` | `DesktopFixture` for `desktop.testRuntime` (launches, commands, failures, held commands); `VncClient`, a WebSocket + RFB 3.8 client; `VncServer`, a fake desktop VNC server that records input and can hang up. |
 | `fake::stdio_mcp` | `StdioServer`: one stdio MCP request per process, for `minarbot-server --mcp-stdio` or extra harness servers. |
