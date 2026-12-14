@@ -340,6 +340,26 @@ fn release_notice_covers_every_rust_artifact_the_release_ships() -> Result<()> {
     if !notice.contains(": whisper.cpp/LICENSE\n") {
         return Err("notice lacks the speech engine's whisper.cpp/ggml license".into());
     }
+    // The MPL-2.0 asks that a binary say where its source is available.
+    let lines: Vec<_> = notice.lines().collect();
+    let mpl: Vec<_> = lines
+        .windows(2)
+        .filter(|pair| pair[0].starts_with("  ") && pair[0].contains("(MPL-2.0)"))
+        .collect();
+    for name in ["cssparser", "dtoa-short"] {
+        if !mpl
+            .iter()
+            .any(|pair| pair[0].starts_with(&format!("  {name} ")))
+        {
+            return Err(format!("notice does not list {name} under the MPL-2.0").into());
+        }
+    }
+    if let Some(pair) = mpl
+        .iter()
+        .find(|pair| !pair[1].starts_with("    source: https://crates.io/api/v1/crates/"))
+    {
+        return Err(format!("{} says nowhere where its source is", pair[0]).into());
+    }
     let staged = tempfile::tempdir()?;
     stage(&root, staged.path())?;
     assert_eq!(fs::read_to_string(staged.path().join(NOTICE))?, notice);

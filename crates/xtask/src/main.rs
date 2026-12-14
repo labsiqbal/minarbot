@@ -24,8 +24,14 @@ mod github;
 #[cfg(unix)]
 mod glibc;
 
+#[cfg(all(unix, test))]
+mod installers;
+
 #[cfg(unix)]
 mod leptos;
+
+#[cfg(test)]
+mod platform_docs;
 
 #[cfg(unix)]
 mod preview;

@@ -120,21 +120,18 @@
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/tr_harness.rs"
     },
     {
-      "sourcePath": "app/self-verification.ts",
       "symbols": [
         "verificationNudge",
         "checkCommand",
         "createSelfVerification"
       ],
-      "sourceRevision": "local-node-frozen",
-      "sourceSha256": "translated-into-crates-minarbot-server-src-turns-verification-rs",
       "localPaths": [
         "crates/minarbot-server/src/turns/verification.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Rust-native durable evidence stamps and artifact receipts preserve self-verification behavior.",
+      "adaptation": "Rust-native durable evidence stamps and artifact receipts preserve self-verification behavior. Ported from Minarbot's earlier TypeScript server, which carried this behaviour before the Rust server replaced it.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
     }
   ],
@@ -2390,19 +2387,16 @@
       "compatibilityCheck": "crates/minarbot-server/src/harness/store/tests.rs"
     },
     {
-      "sourcePath": "app/base-instructions.ts",
       "symbols": [
         "baseInstructions"
       ],
-      "sourceRevision": "local-node-frozen",
-      "sourceSha256": "translated-into-crates-minarbot-server-src-turns-instructions-json",
       "localPaths": [
         "crates/minarbot-server/src/turns/instructions.json"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "adaptation": "Rust-owned JSON instruction layer preserves runtime safety and tool guidance; no Node runtime import.",
+      "adaptation": "Rust-owned JSON instruction layer preserves runtime safety and tool guidance; no Node runtime import. Ported from Minarbot's earlier TypeScript server, which carried this behaviour before the Rust server replaced it.",
       "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/fx_tools.rs; crates/minarbot-e2e/tests/e2e/rg_self_verification.rs"
     }
   ],

@@ -325,19 +325,9 @@ pub fn handles(path: &str) -> bool {
                     | "avatar"
                     | "threads"
                     | "memory"
-                    | "panel"
                     | "scripts"
             ]
-            | ["api", "threads", _, "panel"]
             | ["api", "turns", _, "inspect"]
-            | ["api", "channels", _, "panel"]
-            | [
-                "api",
-                "agents" | "threads" | "channels",
-                _,
-                "panel",
-                "files"
-            ]
             | ["api", "agents", _, "avatar", "image"]
             | ["api", "agents", _, "folder", "reset"]
             | ["api", "threads", _, "edit" | "delete" | "fork-context"]
@@ -390,19 +380,6 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     }
     if let ["api", "turns", id, "inspect"] = parts.as_slice() {
         return crate::turns::inspect(state, id, &method, &headers, &q);
-    }
-    if parts.get(3) == Some(&"panel") {
-        if headers.contains_key("authorization")
-            || headers.contains_key("origin") && !origin(state, &headers)
-        {
-            return Err(error(
-                403,
-                "Conversation panel requires the local owner in Minarbot.",
-            ));
-        }
-        if method != Method::GET {
-            return Err(error(405, "Use GET for panel reads."));
-        }
     }
     let mut body = json!({});
     if method == Method::POST {
@@ -576,48 +553,6 @@ fn route(
                 return Err(error(403, "Memory requires the local owner in Minarbot."));
             }
             memory::knowledge::route(db, kind, id, *view == "questions", v, q, get)?
-        }
-        ["api", kind, id, "panel"] => {
-            if headers.contains_key("authorization")
-                || headers.contains_key("origin") && !origin(state, headers)
-            {
-                return Err(error(
-                    403,
-                    "Conversation panel requires the local owner in Minarbot.",
-                ));
-            }
-            if !get {
-                return Err(error(405, "Use GET for panel reads."));
-            }
-            if !q.is_empty() {
-                return Err(error(400, "Invalid panel parameters."));
-            }
-            panel::read(state, db, kind, id)?
-        }
-        ["api", kind, id, "panel", "files"] => {
-            if headers.contains_key("authorization")
-                || headers.contains_key("origin") && !origin(state, headers)
-            {
-                return Err(error(
-                    403,
-                    "Conversation panel requires the local owner in Minarbot.",
-                ));
-            }
-            if !get {
-                return Err(error(405, "Use GET for panel reads."));
-            }
-            panel::context(state, db, kind, id)?;
-            if q.iter().any(|(key, _)| key != "before") || q.len() > 1 {
-                return Err(error(400, "Invalid panel parameters."));
-            }
-            let before = param(q, "before")
-                .unwrap_or("9007199254740991")
-                .parse::<i64>()
-                .map_err(|_| error(400, "Invalid file list position."))?;
-            if !(1..=9_007_199_254_740_991).contains(&before) {
-                return Err(error(400, "Invalid file list position."));
-            }
-            panel::files(db, kind, id, before, false)?
         }
         ["api", "sidebar"] if get => sidebar::read(db, q)?,
         ["api", "sidebar"] if post => sidebar::save(db, v, q)?,

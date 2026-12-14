@@ -80,7 +80,7 @@ try {
         if ($child.HasExited) { throw 'Minarbot setup in WSL failed. Check Ubuntu network access, OpenSSL 3, and the pairing token if used.' }
         Start-Sleep -Milliseconds 500
     }
-    if (-not $ready) { throw 'Minarbot did not become healthy in WSL. Check WSL localhost forwarding and port $port.' }
+    if (-not $ready) { throw "Minarbot did not become healthy in WSL. Check WSL localhost forwarding and port $port." }
     if (-not $NoOpen) { Start-Process $origin }
 } finally {
     if (-not $ready -and $child -and -not $child.HasExited) { $child.Kill() }

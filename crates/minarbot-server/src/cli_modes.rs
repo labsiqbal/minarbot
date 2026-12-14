@@ -20,6 +20,10 @@ pub(crate) fn try_sync_subcommand() -> Option<db::Result<()>> {
         crate::process_guard::ARGUMENT => {
             crate::process_guard::run(&std::env::args_os().skip(2).collect::<Vec<_>>())
         }
+        "--version" if std::env::args().len() == 2 => {
+            println!("{}", minarbot_launcher::about::current("minarbot-server"));
+            Some(Ok(()))
+        }
         "codegraph" => Some(mcp::codegraph::codegraph_command(
             &std::env::args().skip(2).collect::<Vec<_>>(),
         )),

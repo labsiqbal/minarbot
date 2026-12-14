@@ -1,5 +1,5 @@
 use crate::connection::Result;
-use std::{future::Future, time::Duration};
+use std::{fs, future::Future, io::Write, path::Path, time::Duration};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -7,7 +7,42 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 #[derive(Default)]
 pub struct Updates {
     busy: tokio::sync::Mutex<()>,
-    ready: tokio::sync::Mutex<Option<(Update, Vec<u8>)>>,
+    ready: tokio::sync::Mutex<Option<Ready>>,
+}
+
+/// A verified update waiting for the owner's answer. Its bytes stay in a file,
+/// removed with this value, so a waiting update costs the app no memory.
+struct Ready {
+    update: Update,
+    file: tempfile::TempPath,
+}
+
+/// What a check does with the release the feed offers.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// Nothing is offered, or the offer was already put to the owner.
+    Rest,
+    /// The offered release is already downloaded: ask again.
+    Ask,
+    /// The offered release is not the downloaded one: fetch it, then ask.
+    Fetch,
+}
+
+/// `held` is the version already downloaded and `offered` the one the feed
+/// names now. A scheduled check asks once per release; "Later" stands until
+/// the owner checks by hand or a newer release appears.
+fn step(held: Option<&str>, offered: Option<&str>, manual: bool) -> Step {
+    match (held, offered) {
+        (_, None) => Step::Rest,
+        (Some(held), Some(offered)) if held == offered => {
+            if manual {
+                Step::Ask
+            } else {
+                Step::Rest
+            }
+        }
+        _ => Step::Fetch,
+    }
 }
 
 impl Updates {
@@ -85,26 +120,43 @@ async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<
         return Ok(());
     }
     let mut ready = state.ready.lock().await;
-    if ready.is_some() && !manual {
-        return Ok(());
+    let mut builder = app.updater_builder().timeout(Duration::from_secs(10));
+    if deb {
+        let endpoint = deb_endpoint.ok_or("Missing Debian update feed.")?.parse()?;
+        builder = builder.endpoints(vec![endpoint])?;
     }
-    if ready.is_none() {
-        let mut builder = app.updater_builder().timeout(Duration::from_secs(10));
-        if deb {
-            let endpoint = deb_endpoint.ok_or("Missing Debian update feed.")?.parse()?;
-            builder = builder.endpoints(vec![endpoint])?;
+    let held = ready.as_ref().map(|ready| ready.update.version.as_str());
+    let (next, offered) = match builder.build()?.check().await {
+        Ok(offered) => {
+            let version = offered.as_ref().map(|update| update.version.as_str());
+            (step(held, version, manual), offered)
         }
-        let updater = builder.build()?;
-        let Some(update) = updater.check().await? else {
-            if manual {
-                super::report(app, "Minarbot Desktop is up to date.");
+        // With the feed out of reach, the owner can still install the update
+        // already downloaded.
+        Err(_) if manual && held.is_some() => (Step::Ask, None),
+        Err(error) => return Err(error.into()),
+    };
+    match next {
+        Step::Rest => {
+            if offered.is_none() {
+                *ready = None;
+                if manual {
+                    super::report(app, "Minarbot Desktop is up to date.");
+                }
             }
             return Ok(());
-        };
-        let bytes = download(&update).await?;
-        *ready = Some((update, bytes));
+        }
+        Step::Ask => {}
+        Step::Fetch => {
+            // The earlier download goes first, so two never share the disk.
+            *ready = None;
+            let update = offered.ok_or("Missing offered update.")?;
+            let directory = app.path().app_cache_dir()?.join("update-download");
+            let file = download(&update, &directory).await?;
+            *ready = Some(Ready { update, file });
+        }
     }
-    let Some((update, bytes)) = ready.as_ref() else {
+    let Some(Ready { update, file }) = ready.as_ref() else {
         return Ok(());
     };
     let (action, message) = if cfg!(target_os = "macos") {
@@ -136,6 +188,7 @@ async fn check_update(app: &AppHandle, state: &Updates, manual: bool) -> Result<
         let _ = send.send(accepted);
     });
     install_if_accepted(receive, || {
+        let bytes = &fs::read(file)?;
         update.verify(bytes)?;
         #[cfg(target_os = "linux")]
         {
@@ -186,7 +239,9 @@ fn allowed_download(url: &url::Url) -> bool {
     (github || fixture) && url.username().is_empty() && url.password().is_none()
 }
 
-async fn download(update: &Update) -> Result<Vec<u8>> {
+/// Downloads `update` into a file in `directory`, which holds nothing else,
+/// and verifies it. The file is removed when the returned path is dropped.
+async fn download(update: &Update, directory: &Path) -> Result<tempfile::TempPath> {
     const LIMIT: usize = 1024 * 1024 * 1024;
     if !allowed_download(&update.download_url) {
         return Err("Invalid desktop update URL.".into());
@@ -212,24 +267,34 @@ async fn download(update: &Update) -> Result<Vec<u8>> {
     {
         return Err("Desktop update exceeds 1 GiB.".into());
     }
-    let mut bytes = Vec::new();
+    let mut staged = stage(directory)?;
+    let mut size = 0;
     while let Some(chunk) = response.chunk().await? {
-        if bytes.len() + chunk.len() > LIMIT {
+        size += chunk.len();
+        if size > LIMIT {
             return Err("Desktop update exceeds 1 GiB.".into());
         }
-        bytes.extend_from_slice(&chunk);
+        staged.write_all(&chunk)?;
     }
-    update.verify(&bytes)?;
-    Ok(bytes)
+    staged.flush()?;
+    let file = staged.into_temp_path();
+    update.verify(&fs::read(&file)?)?;
+    Ok(file)
+}
+
+/// A new file in `directory` for a download. What an earlier run left there
+/// (the app was closed while an update waited) is removed first.
+fn stage(directory: &Path) -> Result<tempfile::NamedTempFile> {
+    if directory.exists() {
+        fs::remove_dir_all(directory)?;
+    }
+    fs::create_dir_all(directory)?;
+    Ok(tempfile::NamedTempFile::new_in(directory)?)
 }
 
 #[cfg(target_os = "linux")]
 fn install_appimage(bytes: &[u8]) -> Result<()> {
-    use std::{
-        fs,
-        io::{self, Write},
-        path::PathBuf,
-    };
+    use std::{io, path::PathBuf};
     if !bytes.starts_with(b"\x7fELF") || bytes.get(8..11) != Some(b"AI\x02") {
         return Err("Update is not a type 2 AppImage.".into());
     }
@@ -262,7 +327,6 @@ fn install_appimage(bytes: &[u8]) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn open_dmg(app: &AppHandle, version: &str, bytes: &[u8]) -> Result<()> {
-    use std::{fs, io::Write};
     use tauri_plugin_opener::OpenerExt;
     let directory = app.path().app_cache_dir()?.join("updates");
     fs::create_dir_all(&directory)?;
@@ -349,6 +413,42 @@ mod tests {
         assert_eq!(checks.load(Ordering::SeqCst), 2);
         task.abort();
         assert!(task.await.is_err_and(|error| error.is_cancelled()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_follows_the_release_the_feed_offers() {
+        // Nothing downloaded yet: fetch what is offered, by hand or on schedule.
+        assert_eq!(step(None, Some("2.0.0"), false), Step::Fetch);
+        assert_eq!(step(None, Some("2.0.0"), true), Step::Fetch);
+        // "Later" stands on a scheduled check and the owner can ask again.
+        assert_eq!(step(Some("2.0.0"), Some("2.0.0"), false), Step::Rest);
+        assert_eq!(step(Some("2.0.0"), Some("2.0.0"), true), Step::Ask);
+        // A newer release replaces the downloaded one instead of the old one
+        // being offered for as long as the app stays open.
+        assert_eq!(step(Some("2.0.0"), Some("2.1.0"), false), Step::Fetch);
+        assert_eq!(step(Some("2.0.0"), Some("2.1.0"), true), Step::Fetch);
+        assert_eq!(step(Some("2.0.0"), None, true), Step::Rest);
+        assert_eq!(step(None, None, false), Step::Rest);
+    }
+
+    #[test]
+    fn a_waiting_download_is_one_file_that_goes_with_it() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let directory = scratch.path().join("update-download");
+        let mut first = stage(&directory)?;
+        first.write_all(b"first")?;
+        // The app closed while an update waited: its file is left behind.
+        let (_, left) = first.keep()?;
+        assert!(left.exists());
+        let mut second = stage(&directory)?;
+        second.write_all(b"second")?;
+        let held = second.into_temp_path();
+        let files = |directory: &Path| -> Result<usize> { Ok(fs::read_dir(directory)?.count()) };
+        assert_eq!(files(&directory)?, 1, "the earlier download is gone");
+        assert_eq!(fs::read(&held)?, b"second");
+        drop(held);
+        assert_eq!(files(&directory)?, 0);
         Ok(())
     }
 

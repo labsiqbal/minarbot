@@ -2,8 +2,9 @@
 //! `provenance.json` and `*.provenance.json` must name local files, notices,
 //! compatibility checks and other manifests that exist, so a reader can always
 //! find the code an upstream source was adapted into and the license that
-//! covers it. Upstream paths, and `via` and `minarbotSources` (the Minarbot
-//! files a Rust translation came from), describe other trees and are not
+//! covers it. `via` and `minarbotSources`, the Minarbot files a Rust
+//! translation came from, must exist too, and every revision must name a full
+//! commit or a release tag. Upstream paths describe other trees and are not
 //! checked.
 //!
 //! A release carries the same records under `notices/`, so the binaries and
@@ -18,14 +19,29 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// Keys whose string values name repository files.
-const PATH_KEYS: [&str; 6] = [
+const PATH_KEYS: [&str; 8] = [
     "localPath",
     "localPaths",
     "manifest",
     "manifests",
     "notice",
     "compatibilityCheck",
+    "via",
+    "minarbotSources",
 ];
+
+/// Whether `value` names a revision a reader can find: a full commit or a
+/// release tag.
+#[cfg(test)]
+fn revision(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || value.strip_prefix('v').is_some_and(|tag| {
+            tag.split('.').count() == 3 && tag.split('.').all(|n| n.parse::<u32>().is_ok())
+        })
+}
 
 /// Tracked provenance manifests, as repository paths.
 fn manifests(root: &Path) -> Result<Vec<String>> {
@@ -133,6 +149,10 @@ fn problems(root: &Path) -> Result<Vec<String>> {
                         Ok(_) => {}
                     }
                 }
+            } else if key.to_ascii_lowercase().ends_with("revision")
+                && !value.as_str().is_some_and(revision)
+            {
+                problems.push(format!("{manifest}: {key} {value} names no commit or tag"));
             } else if let Some(text) = value.as_str() {
                 for path in paths(key, text) {
                     if !exists(path) {
@@ -263,6 +283,9 @@ mod tests {
             ["crates/e2e/fx.rs"]
         );
         assert_eq!(paths("localPath", "a.rs; b/c.rs"), ["a.rs", "b/c.rs"]);
+        assert_eq!(paths("via", "app/machines.ts"), ["app/machines.ts"]);
+        assert!(revision("0af2d21647416e3092347d4be82af6cfa6fa6b2d") && revision("v1.7.0"));
+        assert!(!revision("9a78457c") && !revision("local-node-frozen"));
         assert!(paths("sourcePath", "apps/server/a.ts").is_empty());
         Ok(())
     }

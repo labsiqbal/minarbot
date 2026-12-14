@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import plistlib
+import pwd
 import re
 import shutil
 import signal
@@ -228,7 +229,7 @@ def local_install(root, config, args, system, arch, base):
     for directory in (releases, data, config.parent):
         directory.mkdir(parents=True, exist_ok=True)
     fd = os.open(releases / '.install.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    upgraded = False
+    update = None
     with os.fdopen(fd) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = releases / 'current'
@@ -243,13 +244,10 @@ def local_install(root, config, args, system, arch, base):
             require(not current.exists(), 'Existing current path must be a symlink.')
         with tempfile.TemporaryDirectory(prefix='.install-', dir=releases) as temporary:
             stage = Path(temporary)
-            target_manifest = None
-            if existing_id is not None and not args.archive_sha256 and not args.ssh_install:
-                with contextlib.suppress(Exception):
-                    target_manifest = fetch_signed_manifest(stage, base, args.tag, channel)
-            if existing_id is not None and (target_manifest is None or target_manifest['id'] == existing_id):
-                release_id = existing_id
-            else:
+            # The launcher owns the release selection of an existing install:
+            # a newer release is only staged here and the running launcher
+            # applies it, with its snapshot, trial and rollback.
+            if existing_id is None or offered_newer(stage, base, args, channel, existing_id):
                 stage_dl = stage / 'dl'
                 stage_dl.mkdir(mode=0o700)
                 if args.archive_sha256:
@@ -266,12 +264,12 @@ def local_install(root, config, args, system, arch, base):
                     require((destination / 'release.json').read_bytes() ==
                             (stage_dl / 'release/release.json').read_bytes(),
                             'Existing release metadata differs from the signed release.')
-                if existing_id is not None and existing_id != release_id:
-                    (stage / 'previous').symlink_to(existing_id)
-                    (stage / 'previous').replace(releases / 'previous')
-                    upgraded = True
-                (stage / 'current').symlink_to(release_id)
-                (stage / 'current').replace(current)
+                if existing_id is None:
+                    (stage / 'current').symlink_to(release_id)
+                    (stage / 'current').replace(current)
+                elif release_id != existing_id:
+                    update = release_id
+            release_id = existing_id or release_id
         env = config.parent / 'launcher.env'
         if not env.exists():
             require(not env.is_symlink(), 'Invalid launcher.env symlink.')
@@ -290,12 +288,52 @@ def local_install(root, config, args, system, arch, base):
                     and args.port in (None, port),
                     'Existing launcher.json uses a different port.')
             port = int(port)
+            data = Path(settings.get('dataDir') or data)
         else:
             require(not config.is_symlink(), 'Invalid launcher.json symlink.')
             port = args.port or default_port
             settings = dict(channel=channel, dataDir=str(data), releasesDir=str(releases), envFile=str(env), port=port)
             write_private(config, (json.dumps(settings) + '\n').encode())
-        return release_id, port, [str(current / 'bin/minarbot-launcher'), '--config', str(config)], upgraded
+        command = [str(current / 'bin/minarbot-launcher'), '--config', str(config)]
+        return release_id, port, command, update, data
+
+
+def semver(value):
+    core, _, pre = value.partition('-')
+    return tuple(int(part) for part in core.split('.')), pre or None
+
+
+def newer(candidate, current):
+    """Whether release version `candidate` follows `current`, ordered as the launcher orders them."""
+    (core, pre), (current_core, current_pre) = semver(candidate), semver(current)
+    if core != current_core:
+        return core > current_core
+    if pre is None or current_pre is None:
+        return pre is None and current_pre is not None
+    if not (pre.startswith('nightly.') and current_pre.startswith('nightly.')):
+        return False
+    parts, current_parts = pre[8:].split('.'), current_pre[8:].split('.')
+    for part, current_part in zip(parts, current_parts):
+        if part.isdigit() and current_part.isdigit():
+            part, current_part = int(part), int(current_part)
+        if part != current_part:
+            return part > current_part
+    return len(parts) > len(current_parts)
+
+
+def offered_newer(stage, base, args, channel, existing_id):
+    """Whether the release this run offers follows the installed one. A failed check keeps the install."""
+    installed = existing_id.rsplit('-', 1)[0]
+    if args.archive_sha256:
+        return newer(args.tag[1:], installed)
+    if args.ssh_install:
+        return False
+    check = stage / 'check'
+    check.mkdir(mode=0o700)
+    try:
+        return newer(fetch_signed_manifest(check, base, args.tag, channel)['version'], installed)
+    except (ValueError, OSError, KeyError, TypeError):
+        return False
 
 
 def unit_bytes(channel):
@@ -320,14 +358,30 @@ def unit_name(channel):
     return 'minarbot-nightly.service' if channel == 'nightly' else 'minarbot.service'
 
 
-def service(home, root, system, command, channel='stable', upgraded=False):
+def linger():
+    """Keeps the user's service manager, and so Minarbot, running after the last session closes
+    and starts it at boot. Says what to run when it cannot."""
+    user = pwd.getpwuid(os.getuid()).pw_name
+    loginctl = shutil.which('loginctl')
+    if loginctl:
+        state = subprocess.run([loginctl, 'show-user', user, '--property=Linger', '--value'],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+        if state.returncode == 0 and state.stdout.strip() == 'yes':
+            return
+        if subprocess.run([loginctl, '--no-ask-password', 'enable-linger', user], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode == 0:
+            return
+    print(f'Minarbot stops when you log out. To keep it running, run: sudo loginctl enable-linger {user}',
+          flush=True)
+
+
+def service(home, root, system, command, channel='stable'):
     if system == 'linux':
         unit = unit_name(channel)
         write_private(home / '.config/systemd/user' / unit, unit_bytes(channel))
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
         subprocess.run(['systemctl', '--user', 'enable', '--now', unit], check=True)
-        if upgraded:
-            subprocess.run(['systemctl', '--user', 'restart', unit], check=True)
+        linger()
     else:
         label = 'com.minarbot.server.nightly' if channel == 'nightly' else 'com.minarbot.server'
         agent = home / 'Library/LaunchAgents' / (label + '.plist')
@@ -346,8 +400,6 @@ def service(home, root, system, command, channel='stable', upgraded=False):
                           stderr=subprocess.DEVNULL).returncode:
             subprocess.run(['launchctl', 'enable', f'{domain}/{label}'], check=True)
             subprocess.run(['launchctl', 'bootstrap', domain, str(agent)], check=True)
-        elif upgraded:
-            subprocess.run(['launchctl', 'kickstart', '-k', f'{domain}/{label}'], check=True)
 
 
 def healthy(local, release_id):
@@ -384,6 +436,51 @@ def wait_for_ui(local, release_id, child, system='linux', root=None, channel='st
         time.sleep(.5)
     detail = service_diagnostics(system, root, channel) if root else ''
     raise ValueError('Minarbot did not become healthy. Check the user service logs.' + detail)
+
+
+def ask_launcher(data, request):
+    """One request over the running launcher's private control socket, as the server sends it."""
+    path = (data / 'launcher-socket').read_bytes().decode()
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.settimeout(15)
+        stream.connect(path)
+        stream.sendall((json.dumps(request) + '\n').encode())
+        reply = b''
+        while not reply.endswith(b'\n') and len(reply) <= 65536:
+            chunk = stream.recv(65536)
+            if not chunk:
+                break
+            reply += chunk
+    value = json.loads(reply)
+    require(isinstance(value, dict) and not value.get('error'),
+            f'The Minarbot launcher refused the update: {value.get("error") if isinstance(value, dict) else value}')
+    return value
+
+
+def update(local, data, running, target, child):
+    """Hands the staged release `target` to the launcher that serves `running`, which snapshots
+    the data, tries the release and keeps it only when it starts, and waits for the result."""
+    version = target.rsplit('-', 1)[0]
+    request = str(uuid4())
+    ask_launcher(data, {'type': 'apply', 'id': request, 'target': target, 'version': version})
+    print(f'Updating Minarbot {running.rsplit("-", 1)[0]} to {version}...', flush=True)
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        require(child is None or child.poll() is None, 'Minarbot launcher exited during the update.')
+        attempt = {}
+        with contextlib.suppress(ValueError, OSError):
+            attempt = ask_launcher(data, {'type': 'status'}).get('lastAttempt') or {}
+        if attempt.get('id') == request and attempt.get('status') in ('rolled-back', 'failed'):
+            raise ValueError(f'Minarbot {version} did not start, so {running.rsplit("-", 1)[0]} '
+                             f'keeps running: {attempt.get("reason") or "no reason given"}')
+        # The new server answers before the launcher keeps it, and serves the app
+        # only once the launcher has.
+        if attempt.get('id') == request and attempt.get('status') == 'done' and healthy(local, target):
+            with contextlib.suppress(ValueError):
+                curl(local + '/api/machines')
+                return
+        time.sleep(.5)
+    raise ValueError(f'Minarbot did not finish the update to {version}. Check the user service logs.')
 
 
 def pair(local, args):
@@ -443,8 +540,8 @@ def ssh_release(home, root, config, args, system, arch, base):
         config.parent.mkdir(parents=True, mode=0o700)
         write_private(marker, args.ssh_install.encode())
         try:
-            release_id, port, command, upgraded = local_install(root, config, args, system, arch, base)
-            service(home, root, system, command, args.channel, upgraded)
+            release_id, port, command, _, _ = local_install(root, config, args, system, arch, base)
+            service(home, root, system, command, args.channel)
             wait_for_ui(f'http://127.0.0.1:{port}', release_id, None, system, root, args.channel)
         except BaseException:
             ssh_cleanup(paths)
@@ -525,7 +622,7 @@ def main():
         signal.signal(signal.SIGTERM, interrupted)
         ssh_release(home, root, config, args, system, arch, base)
         return
-    release_id, port, command, upgraded = local_install(root, config, args, system, arch, base)
+    release_id, port, command, staged, data = local_install(root, config, args, system, arch, base)
     local = f'http://127.0.0.1:{port}'
     child = None
     try:
@@ -533,8 +630,11 @@ def main():
             if not healthy(local, release_id):
                 child = subprocess.Popen(command)
         else:
-            service(home, root, system, command, args.channel, upgraded)
+            service(home, root, system, command, args.channel)
         wait_for_ui(local, release_id, child, system, root, args.channel)
+        if staged:
+            update(local, data, release_id, staged, child)
+            release_id = staged
         if args.source:
             pair(local, args)
         print(f'Minarbot {release_id} is ready at {local}', flush=True)

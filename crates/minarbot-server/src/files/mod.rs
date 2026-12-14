@@ -184,8 +184,29 @@ fn recover(db: &Connection) -> crate::db::Result<()> {
     writes::initialize(db)?;
     git::writes::initialize(db)
 }
+/// The conversation panel's paths under `/api/{agents,threads,channels}/{id}`,
+/// which [`panel::handle`] serves for each kind of conversation.
+pub const PANEL_ROUTES: [&str; 10] = [
+    "/panel",
+    "/panel/files",
+    "/panel/files/{file}",
+    "/panel/workspace/entries",
+    "/panel/workspace/file",
+    "/panel/workspace/download",
+    "/panel/workspace/open-browser",
+    "/panel/git",
+    "/panel/git/diff",
+    "/panel/sites/{site}",
+];
+
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    let mut router = Router::new();
+    for kind in ["agents", "threads", "channels"] {
+        for path in PANEL_ROUTES {
+            router = router.route(&format!("/api/{kind}/{{id}}{path}"), any(entry));
+        }
+    }
+    router
         .route("/api/agents/{id}/files", any(entry))
         .route("/api/agents/{id}/files/{file}", any(entry))
         .route("/api/channels/{id}/files", any(entry))
@@ -226,39 +247,6 @@ pub fn routes() -> Router<AppState> {
             "/api/agents/{id}/git/checkpoints/{turn}/restore",
             any(entry),
         )
-        .route("/api/agents/{id}/panel", any(entry))
-        .route("/api/agents/{id}/panel/files", any(entry))
-        .route("/api/agents/{id}/panel/files/{file}", any(entry))
-        .route("/api/agents/{id}/panel/workspace/entries", any(entry))
-        .route("/api/agents/{id}/panel/workspace/file", any(entry))
-        .route("/api/agents/{id}/panel/workspace/download", any(entry))
-        .route("/api/agents/{id}/panel/workspace/open-browser", any(entry))
-        .route("/api/agents/{id}/panel/git", any(entry))
-        .route("/api/agents/{id}/panel/git/diff", any(entry))
-        .route("/api/agents/{id}/panel/sites/{site}", any(entry))
-        .route("/api/threads/{id}/panel", any(entry))
-        .route("/api/threads/{id}/panel/files", any(entry))
-        .route("/api/threads/{id}/panel/files/{file}", any(entry))
-        .route("/api/threads/{id}/panel/workspace/entries", any(entry))
-        .route("/api/threads/{id}/panel/workspace/file", any(entry))
-        .route("/api/threads/{id}/panel/workspace/download", any(entry))
-        .route("/api/threads/{id}/panel/workspace/open-browser", any(entry))
-        .route("/api/threads/{id}/panel/git", any(entry))
-        .route("/api/threads/{id}/panel/git/diff", any(entry))
-        .route("/api/threads/{id}/panel/sites/{site}", any(entry))
-        .route("/api/channels/{id}/panel", any(entry))
-        .route("/api/channels/{id}/panel/files", any(entry))
-        .route("/api/channels/{id}/panel/files/{file}", any(entry))
-        .route("/api/channels/{id}/panel/workspace/entries", any(entry))
-        .route("/api/channels/{id}/panel/workspace/file", any(entry))
-        .route("/api/channels/{id}/panel/workspace/download", any(entry))
-        .route(
-            "/api/channels/{id}/panel/workspace/open-browser",
-            any(entry),
-        )
-        .route("/api/channels/{id}/panel/git", any(entry))
-        .route("/api/channels/{id}/panel/git/diff", any(entry))
-        .route("/api/channels/{id}/panel/sites/{site}", any(entry))
         .route("/sites/{id}", any(entry))
 }
 pub(crate) async fn entry(State(state): State<AppState>, req: Request) -> Response {
