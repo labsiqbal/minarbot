@@ -317,7 +317,7 @@ async fn a_large_photo_reaches_the_engine_prepared() -> Result {
     let image = &received.input["message"]["content"][1];
     assert_eq!(image["source"]["media_type"], "image/jpeg");
     let sent = STANDARD.decode(text(&image["source"]["data"])?)?;
-    assert!(sent.len() <= crate::media::model_image::IMAGE_BYTES);
+    assert!(sent.len() <= crate::media::model_image::PROMPT_IMAGE_BYTES);
     let decoded = image::load_from_memory(&sent)?;
     assert!(decoded.width() <= crate::media::model_image::LONG_EDGE);
     assert!(received.input.to_string().len() < 512 * 1024);
