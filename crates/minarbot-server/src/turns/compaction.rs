@@ -1,4 +1,38 @@
 use super::*;
+
+/// The turns a conversation always carries whole.
+pub const WINDOW: usize = 40;
+/// How many turns past the window one summary takes in. Summaries wait for
+/// a whole batch, so the history a turn carries changes once per batch, not
+/// on every message.
+pub const BATCH: usize = 20;
+/// The most earlier turns a turn carries whole: the window and the turns
+/// that wait for the next summary.
+pub const HISTORY: usize = WINDOW + BATCH - 1;
+/// The most earlier turns a turn carries whole while its saved session holds
+/// them unsummarized: a session that holds them gets none of them again, and
+/// a session that replaces a lost one gets them all.
+pub const HELD_HISTORY: usize = 400;
+
+/// What a turn carries of its conversation's past.
+pub struct History {
+    /// The summary of the turns before the ones it carries whole.
+    pub summary: Option<Value>,
+    /// The most earlier turns it carries whole.
+    pub turns: usize,
+}
+
+/// Summarizes the next batch of turns past the window, when one is due, and
+/// says what the turn `id` carries.
+pub async fn run(state: &AppState, id: &str) -> Result<History> {
+    let mut held = false;
+    let summary = summarize(state, id, &mut held).await?;
+    Ok(History {
+        summary,
+        turns: if held { HELD_HISTORY } else { HISTORY },
+    })
+}
+
 pub fn read(db: &Connection, scope: &str, before: i64) -> Result<Option<Value>> {
     if exists(db,"SELECT 1 FROM compaction_sources s LEFT JOIN turns t ON t.seq=s.seq WHERE s.scope=? AND(t.seq IS NULL OR t.revision<>s.revision OR t.status<>s.status)",[scope])? {return Ok(None);}
     one(
@@ -7,7 +41,7 @@ pub fn read(db: &Connection, scope: &str, before: i64) -> Result<Option<Value>> 
         params![scope, before],
     )
 }
-pub async fn run(state: &AppState, id: &str) -> Result<Option<Value>> {
+async fn summarize(state: &AppState, id: &str, held: &mut bool) -> Result<Option<Value>> {
     let (turn, scope, position, prior, base, sources, model) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
@@ -48,7 +82,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<Option<Value>> {
         };
         let mut cutoff_params = params.clone();
         cutoff_params.push(position.into());
-        let cutoff=one(db,&format!("SELECT coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)<? AND status='done' ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) DESC LIMIT 1 OFFSET 39"),rusqlite::params_from_iter(cutoff_params))?;
+        let cutoff=one(db,&format!("SELECT coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)<? AND status='done' ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) DESC LIMIT 1 OFFSET {}", WINDOW - 1),rusqlite::params_from_iter(cutoff_params))?;
         let Some(cutoff) = cutoff else {
             return Ok(prior);
         };
@@ -61,10 +95,22 @@ pub async fn run(state: &AppState, id: &str) -> Result<Option<Value>> {
                 .into(),
         );
         params.push(cutoff["position"].as_i64().unwrap_or(0).into());
-        let rows=all(db,&format!("SELECT seq,id,agent,text,reply,error,status,revision,attachments,coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)>? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)<? ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) LIMIT 21"),rusqlite::params_from_iter(params))?;
+        let rows=all(db,&format!("SELECT seq,id,agent,text,reply,error,status,revision,attachments,coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) AS position FROM turns t WHERE {clause} AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)>? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq)<? ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) LIMIT {}", BATCH + 1),rusqlite::params_from_iter(params))?;
+        // Fewer turns than a batch still fit in the history a turn carries.
+        if rows.len() < BATCH {
+            return Ok(prior);
+        }
+        // A saved session that already holds these turns needs no summary
+        // of them. Once it is gone, the next turn summarizes them.
+        let ids = rows.iter().map(|row| string(row, "id")).collect::<Vec<_>>();
+        // A turn whose session cannot be told summarizes as before.
+        if crate::harness::store::holds(state, db, &turn, &ids).unwrap_or(false) {
+            *held = true;
+            return Ok(prior);
+        }
         let mut sources = Vec::new();
         let mut bytes = 0;
-        for mut row in rows.into_iter().take(20) {
+        for mut row in rows.into_iter().take(BATCH) {
             if !["done", "failed", "cancelled", "interrupted"].contains(&string(&row, "status")) {
                 break;
             }
@@ -90,8 +136,8 @@ pub async fn run(state: &AppState, id: &str) -> Result<Option<Value>> {
             "INSERT INTO compaction_attempts VALUES (?,'pending',?)",
             params![id, iso(db, state.config.now())?],
         )?;
-        let profile = data::agents::read(db, string(&turn, "agent"))?;
-        let model = string(&profile, "model").to_owned();
+        // Summaries run on the background default model.
+        let model = String::new();
         (turn, scope, position, prior, base, sources, model)
     };
     let messages = vec![

@@ -6,7 +6,7 @@ type TestResult = crate::db::Result<()>;
 #[tokio::test]
 async fn antigravity_routes_to_the_preassigned_owner_without_a_provider() -> TestResult {
     let fixture = Fixture::antigravity()?;
-    let (turn, profile) = {
+    let turn = {
         let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
         let db = &guard.connection;
         db.execute_batch(
@@ -15,12 +15,9 @@ async fn antigravity_routes_to_the_preassigned_owner_without_a_provider() -> Tes
              INSERT INTO channel_members VALUES('room','agent'),('room','other');
              UPDATE turns SET channel='room',routing='pending',status='queued' WHERE id='root';",
         )?;
-        (
-            checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("No turn")?,
-            checked(data::agents::read(db, "agent"))?,
-        )
+        checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("No turn")?
     };
-    checked(routing::route(&fixture.state, "root", &turn, &profile).await)?;
+    checked(routing::route(&fixture.state, "root", &turn).await)?;
     let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
     let turn = checked(one(
         &guard.connection,
@@ -42,13 +39,15 @@ async fn antigravity_keeps_previous_compaction_without_a_provider() -> TestResul
         let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
         guard.connection.execute_batch(
             "UPDATE turns SET seq=1000 WHERE id='root';
-             WITH RECURSIVE history(seq) AS (VALUES(1) UNION ALL SELECT seq+1 FROM history WHERE seq<42)
+             WITH RECURSIVE history(seq) AS (VALUES(1) UNION ALL SELECT seq+1 FROM history WHERE seq<62)
              INSERT INTO turns(seq,id,agent,text,status,reply,created)
                  SELECT seq,'history-'||seq,'agent','Earlier request','done','Earlier answer','2026-11-22' FROM history;
              INSERT INTO compactions VALUES('agents:agent','original',1,'Prior summary');",
         )?;
     }
-    let summary = checked(compaction::run(&fixture.state, "root").await)?.ok_or("No compaction")?;
+    let summary = checked(compaction::run(&fixture.state, "root").await)?
+        .summary
+        .ok_or("No compaction")?;
     assert_eq!(summary["summary"], "Prior summary");
     let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
     let attempt = checked(one(
@@ -63,6 +62,90 @@ async fn antigravity_keeps_previous_compaction_without_a_provider() -> TestResul
         "SELECT 1 FROM provider_calls",
         []
     ))?);
+    Ok(())
+}
+
+/// Gives the root turn to a new Antigravity agent `agent` with `count`
+/// earlier done turns.
+fn earlier_turns(fixture: &Fixture, agent: &str, count: i64) -> TestResult {
+    let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+    let db = &guard.connection;
+    db.execute(
+        "INSERT INTO agents(id,name,model,instructions,provider_instance) VALUES(?,'Agent','model','','agy')",
+        [agent],
+    )?;
+    db.execute("UPDATE turns SET seq=1000,agent=? WHERE id='root'", [agent])?;
+    db.execute(
+        "WITH RECURSIVE history(seq) AS (VALUES(1) UNION ALL SELECT seq+1 FROM history WHERE seq<?2)
+         INSERT INTO turns(seq,id,agent,text,status,reply,created)
+             SELECT seq,'history-'||seq,?1,'Earlier request','done','Earlier answer','2026-11-22' FROM history",
+        rusqlite::params![agent, count],
+    )?;
+    Ok(())
+}
+
+fn summary_attempted(fixture: &Fixture) -> crate::db::Result<bool> {
+    let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+    checked(exists(
+        &guard.connection,
+        "SELECT 1 FROM compaction_attempts WHERE turn='root'",
+        [],
+    ))
+}
+
+#[tokio::test]
+async fn summaries_wait_for_a_whole_batch_past_the_window() -> TestResult {
+    let fixture = Fixture::antigravity()?;
+    earlier_turns(&fixture, &uuid::Uuid::new_v4().to_string(), 59)?;
+    let history = checked(compaction::run(&fixture.state, "root").await)?;
+    assert!(!summary_attempted(&fixture)?);
+    // The turns past the window still go whole until a batch is due.
+    assert_eq!(history.turns, compaction::HISTORY);
+
+    let fixture = Fixture::antigravity()?;
+    earlier_turns(&fixture, &uuid::Uuid::new_v4().to_string(), 60)?;
+    checked(compaction::run(&fixture.state, "root").await)?;
+    assert!(summary_attempted(&fixture)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_saved_session_that_holds_the_turns_needs_no_summary() -> TestResult {
+    let fixture = Fixture::antigravity()?;
+    let agent = uuid::Uuid::new_v4().to_string();
+    earlier_turns(&fixture, &agent, 80)?;
+    {
+        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+        let db = &guard.connection;
+        let turn = checked(one(db, "SELECT * FROM turns WHERE id='root'", []))?.ok_or("No turn")?;
+        let workspace =
+            checked(super::harness::workspace(&fixture.state, db, &turn))?.ok_or("No workspace")?;
+        checked(crate::harness::initialize(db))?;
+        db.execute(
+            "INSERT INTO harness_sessions VALUES(?,'direct','antigravity',?,'saved')",
+            rusqlite::params![agent, workspace.directory.to_str()],
+        )?;
+        db.execute(
+            "INSERT INTO harness_session_context SELECT 'saved','turn:'||id FROM turns WHERE id<>'root'",
+            [],
+        )?;
+    }
+    let history = checked(compaction::run(&fixture.state, "root").await)?;
+    assert!(!summary_attempted(&fixture)?);
+    // Should the session be lost, its replacement gets every turn.
+    assert_eq!(history.turns, compaction::HELD_HISTORY);
+
+    // A session that misses one of the turns gets the summary.
+    {
+        let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
+        guard.connection.execute(
+            "DELETE FROM harness_session_context WHERE key='turn:history-1'",
+            [],
+        )?;
+    }
+    let history = checked(compaction::run(&fixture.state, "root").await)?;
+    assert!(summary_attempted(&fixture)?);
+    assert_eq!(history.turns, compaction::HISTORY);
     Ok(())
 }
 

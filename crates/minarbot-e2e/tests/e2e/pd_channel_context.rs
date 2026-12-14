@@ -95,6 +95,11 @@ impl Fixture {
                 .map(text)
                 .collect::<Vec<_>>()
                 .join("\n");
+            // A resumed session holds earlier channel context; the latest
+            // comes last.
+            let context = context
+                .rfind("You are participating in channel")
+                .map_or(context.as_str(), |start| &context[start..]);
             ensure!(context.contains("Owner team"), "{context}");
             ensure!(context.contains("Discuss channel work."), "{context}");
             for member in members {

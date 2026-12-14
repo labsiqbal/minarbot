@@ -394,6 +394,7 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         claude_assistant_text: 0,
         claude_tools: HashMap::new(),
         steering: super::steer::Steering::default(),
+        tool_calls: 0,
     };
 
     // Message 1: thinking at index 0, text at index 1, tool_use at index 2 (per-block assistant events).

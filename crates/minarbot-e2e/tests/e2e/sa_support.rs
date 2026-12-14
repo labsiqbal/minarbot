@@ -104,7 +104,8 @@ pub struct ToolLoop {
     pub held: bool,
     /// Last tool result the model saw.
     pub result: Value,
-    /// System context of the last first step.
+    /// The newest agent context of the last first step: what a resumed
+    /// session holds from an earlier message, or what came with this one.
     pub initial: String,
     /// Requests that did not offer `tool`; tests require none.
     pub missing: usize,
@@ -149,7 +150,14 @@ pub fn tool_loop(
             }
             return Reply::text(state.done.clone());
         }
-        state.initial = request.system();
+        state.initial = request
+            .messages()
+            .iter()
+            .rev()
+            .filter(|message| message["role"] == "system")
+            .filter_map(|message| message["content"].as_str())
+            .find(|text| text.contains("Current profile revision"))
+            .map_or_else(|| request.system(), str::to_owned);
         Reply::tool_call(&state.call_id, &state.tool, state.args.clone())
     });
     state

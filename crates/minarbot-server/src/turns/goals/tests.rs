@@ -67,8 +67,7 @@ async fn antigravity_stops_goal_and_routine_checks_without_a_provider() -> TestR
             }
         }
         let turn = json!({"id":"root","agent":"agent"});
-        let result =
-            checked(judge(&fixture.state, &turn, "Answer", "model").await)?.ok_or("No judgment")?;
+        let result = checked(judge(&fixture.state, &turn, "Answer").await)?.ok_or("No judgment")?;
         let guard = fixture.state.database.lock().map_err(|_| "Database lock")?;
         let db = &guard.connection;
         db.execute(

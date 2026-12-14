@@ -156,7 +156,9 @@ pub(super) fn args(
         ]);
     }
     args.extend([
-        "--append-system-prompt".into(),
+        // A background call replaces Claude Code's own system prompt, made
+        // for tool use it does not have.
+        if judging { "--system-prompt" } else { "--append-system-prompt" }.into(),
         if judging {instructions.clone()} else {format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")},
         "--mcp-config".into(),
         mcp.to_string(),

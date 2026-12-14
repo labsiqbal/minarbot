@@ -208,18 +208,27 @@ async fn incremental_compaction_keeps_source_scopes_originals_provenance_and_fai
                 scope.marker
             );
         }
+        // The next message finds no whole batch past the window: it makes
+        // no summary call and carries the turns since the summary whole.
+        let calls = model
+            .requests()
+            .iter()
+            .filter(|r| summary_request(r))
+            .count();
         run(&app, scope, &a).await?;
         let second = app.get(&format!("{}/compaction", scope.path)).await?;
-        ensure!(second["source_count"] == 26, "{}: {second}", scope.path);
-        let page = app
-            .get(&format!(
-                "{}/compaction?after={}",
-                scope.path, second["next_after"]
-            ))
-            .await?;
+        ensure!(second == first, "{}: {second}", scope.path);
+        let requests = model.requests();
         ensure!(
-            page["sources"].as_array().map(Vec::len) == Some(6),
-            "page: {page}"
+            requests.iter().filter(|r| summary_request(r)).count() == calls,
+            "{}: summarized again before a whole batch",
+            scope.path
+        );
+        let prompt = serde_json::to_string(last(&requests, false)?.messages())?;
+        ensure!(
+            prompt.contains(&format!("{}_20", scope.marker)),
+            "{}: the turns since the summary are missing",
+            scope.path
         );
         let turns = app.get(&format!("{}/turns", scope.path)).await?;
         let turns = turns.as_array().ok_or("turns")?;
@@ -239,7 +248,23 @@ async fn incremental_compaction_keeps_source_scopes_originals_provenance_and_fai
                 .count()
         })
         .unwrap_or(0);
-    ensure!(compactions == 8, "compaction calls: {compactions}");
+    ensure!(compactions == 4, "compaction calls: {compactions}");
+    // Twenty more turns make the next batch due in the first two scopes, and
+    // new sessions hold none of the turns past the window.
+    app.edit_database(|db| {
+        db.execute("DELETE FROM harness_sessions", [])?;
+        for scope in &scopes[..2] {
+            for n in 65..85 {
+                db.execute(
+                    "INSERT INTO turns(id,agent,channel,thread,text,reply,status,created) VALUES (?,?,?,?,?,?,'done',?)",
+                    (new_id(), &scope.agent, &scope.channel, &scope.thread,
+                        format!("{}_{n}", scope.marker), format!("Reply {n}"), "2026-01-01T00:00:00.000Z"),
+                )?;
+            }
+        }
+        Ok(())
+    })
+    .await?;
 
     script.lock().map_err(|_| "script")?.fail = true;
     let before = app.get(&format!("{}/compaction", scopes[0].path)).await?;
@@ -361,7 +386,7 @@ async fn rust_compaction_fences_stale_responses_changed_sources_cancelled_turns_
     let scope = format!("agents:{agent}");
     let db = Fixture::open(root.database())?;
     db.execute_batch("BEGIN IMMEDIATE")?;
-    for index in 1..=70 {
+    for index in 1..=130 {
         db.execute(
             "INSERT INTO turns(id,agent,text,status,created) VALUES (?,?,?,?,'2026-01-01')",
             (new_id(), &agent, format!("Message {index}"), "done"),

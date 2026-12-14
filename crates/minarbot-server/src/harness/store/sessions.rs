@@ -95,8 +95,38 @@ pub(super) fn save_session(
     Ok(())
 }
 
-/// The context keys a saved session has already received: earlier turns,
-/// the compaction summary and a fork transcript (see `turns::execution`).
+/// The key under which a saved session holds `message`, if it is one a
+/// session keeps: an explicit key (an earlier turn, the request, a call of
+/// the journal, the compaction summary, a fork transcript; see
+/// `turns::execution`), and for a system message its content, so the
+/// project conventions, memory, skills, the agent's own instructions and the
+/// roster go once per session and again only when they change. The base
+/// instructions that lead the first system message go natively, so they
+/// are left out of its key. A message marked `each_turn` (what belongs to
+/// one message alone) has no key and always goes.
+pub(super) fn key(message: &Value) -> Option<String> {
+    if let Some(key) = message["key"].as_str() {
+        return Some(key.to_owned());
+    }
+    if message["role"] != "system" || message["each_turn"] == true {
+        return None;
+    }
+    let content = context(message)?;
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(content.as_bytes()));
+    Some(format!("context:{}", &digest[..32]))
+}
+
+/// The text of a system message a harness gets in its prompt: without the
+/// base instructions it receives natively. `None` when nothing is left.
+pub(super) fn context(message: &Value) -> Option<&str> {
+    let content = message["content"].as_str()?;
+    let leading = message["instructions_bytes"].as_u64().unwrap_or(0) as usize;
+    let rest = content.get(leading..).unwrap_or(content).trim_start();
+    (!rest.trim().is_empty()).then_some(rest)
+}
+
+/// The context keys a saved session has already received (see [`key`]).
 pub(super) fn seen(state: &AppState, session: &str) -> Result<HashSet<String>> {
     let db = state.database.lock().map_err(|_| Failure::storage())?;
     let mut statement = db
@@ -116,17 +146,79 @@ pub(super) fn remember_context(
     session: &str,
     turn: &Value,
     messages: &[Value],
+    extra: &[String],
 ) -> Result<()> {
     let current = format!("turn:{}", string(turn, "id"));
     let db = state.database.lock().map_err(|_| Failure::storage())?;
     let keys = messages
         .iter()
-        .filter_map(|message| message["key"].as_str());
-    for key in keys.chain([current.as_str()]) {
+        .filter_map(key)
+        .chain(extra.iter().cloned())
+        .chain([current]);
+    for key in keys {
+        let key = key.as_str();
         db.connection.execute(
             "INSERT OR IGNORE INTO harness_session_context SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM harness_sessions WHERE session=?1)",
             [session, key],
         )?;
     }
     Ok(())
+}
+
+/// Whether the saved session this turn will resume already holds every
+/// earlier turn of `turns`, so a summary of them would tell it nothing new.
+/// A turn that runs elsewhere (a backup instance, a swarm worker, a restart,
+/// a sandbox) or has no saved session yet holds none of them.
+pub(crate) fn holds(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    turn: &Value,
+    turns: &[&str],
+) -> Result<bool> {
+    let id = string(turn, "id");
+    let profile = crate::data::agents::read(db, string(turn, "agent"))?;
+    if string(&profile, "isolationMode") == "sandboxed"
+        || crate::swarm::worker_harness_override(db, id)?.is_some()
+        || crate::data::agents::fallback::active_turn(db, id)?.is_some()
+        || exists(
+            db,
+            "SELECT 1 FROM dispatch_links WHERE target_turn=? AND mode='restart'",
+            [id],
+        )?
+    {
+        return Ok(false);
+    }
+    let Some(instance) = crate::data::provider_instances::instance_from_db(
+        db,
+        string(&profile, "provider_instance"),
+    )?
+    else {
+        return Ok(false);
+    };
+    let Some(workspace) = crate::turns::harness::workspace(state, db, turn)? else {
+        return Ok(false);
+    };
+    let conversation = turn["channel"]
+        .as_str()
+        .or(turn["thread"].as_str())
+        .unwrap_or("direct");
+    let Some(session) = crate::data::one(
+        db,
+        "SELECT session FROM harness_sessions WHERE agent=? AND conversation=? AND runtime=? AND workspace=?",
+        rusqlite::params![string(turn, "agent"), conversation, string(&instance, "kind"), workspace.directory.to_str()],
+    )?
+    else {
+        return Ok(false);
+    };
+    let session = string(&session, "session");
+    for turn in turns {
+        if !exists(
+            db,
+            "SELECT 1 FROM harness_session_context WHERE session=? AND key=?",
+            [session, &format!("turn:{turn}")],
+        )? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

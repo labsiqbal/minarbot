@@ -534,14 +534,7 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
     let model = ScriptedModel::start().await?;
     model.respond(move |request| {
         if let Ok(mut guard) = captured.lock() {
-            if let Some(sys) = request
-                .messages()
-                .iter()
-                .find(|m| m["role"] == "system")
-                .and_then(|m| m["content"].as_str())
-            {
-                guard.push(sys.to_owned());
-            }
+            guard.push(request.system());
         }
         Reply::text("Routed.")
     });
