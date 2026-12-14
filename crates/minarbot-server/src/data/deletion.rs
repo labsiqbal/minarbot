@@ -1,17 +1,27 @@
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 
-pub fn cleanup(db: &Connection, agent: &str) -> Result<()> {
-    if !table(db, "agent_delete_checkpoints")? {
-        return Ok(());
-    }
-    for row in all(
-        db,
-        "SELECT * FROM agent_delete_checkpoints WHERE agent=?",
-        [agent],
-    )? {
-        let reference = string(&row, "ref");
-        let hash = string(&row, "hash");
+/// Removes the checkpoint refs and desktop storage a deleted agent left.
+/// Git and the file system run off the async workers, with the database
+/// unlocked, so other requests go ahead meanwhile.
+pub(crate) async fn cleanup(state: &AppState, agent: &str) -> Result<()> {
+    let checkpoints = {
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        let db = &guard.connection;
+        if table(db, "agent_delete_checkpoints")? {
+            all(
+                db,
+                "SELECT * FROM agent_delete_checkpoints WHERE agent=?",
+                [agent],
+            )?
+        } else {
+            Vec::new()
+        }
+    };
+    for row in checkpoints {
+        let directory = string(&row, "directory").to_owned();
+        let reference = string(&row, "ref").to_owned();
+        let hash = string(&row, "hash").to_owned();
         let suffix = reference.strip_prefix("refs/minarbot/checkpoints/");
         if !suffix.is_some_and(|s| {
             s.len() == 36
@@ -24,25 +34,30 @@ pub fn cleanup(db: &Connection, agent: &str) -> Result<()> {
         {
             return Err(error(409, "Invalid checkpoint cleanup record."));
         }
-        let output = std::process::Command::new("/usr/bin/git")
-            .args([
-                "-C",
-                string(&row, "directory"),
-                "update-ref",
-                "-d",
-                reference,
-                hash,
-            ])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("LANG", "C.UTF-8")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdout(std::process::Stdio::null())
-            .output()
-            .map_err(|_| error(400, "Git operation failed or exceeded its output limit."))?;
+        let (git_directory, git_reference) = (directory.clone(), reference.clone());
+        let output = crate::supervisor::spawn_blocking("agent checkpoint cleanup", move || {
+            std::process::Command::new("/usr/bin/git")
+                .args([
+                    "-C",
+                    &git_directory,
+                    "update-ref",
+                    "-d",
+                    &git_reference,
+                    &hash,
+                ])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("LANG", "C.UTF-8")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .stdout(std::process::Stdio::null())
+                .output()
+        })
+        .await
+        .map_err(|_| Failure::storage())?
+        .map_err(|_| error(400, "Git operation failed or exceeded its output limit."))?;
         if !output.status.success() {
             let message = std::str::from_utf8(&output.stderr)
                 .ok()
@@ -57,12 +72,35 @@ pub fn cleanup(db: &Connection, agent: &str) -> Result<()> {
                 .unwrap_or_else(|| "Git operation failed or exceeded its output limit.".into());
             return Err(error(400, message));
         }
-        db.execute(
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        guard.connection.execute(
             "DELETE FROM agent_delete_checkpoints WHERE agent=? AND directory=? AND ref=?",
-            [agent, string(&row, "directory"), reference],
+            [agent, &directory, &reference],
         )?;
     }
-    Ok(())
+    let storage = state
+        .config
+        .database
+        .parent()
+        .ok_or_else(Failure::storage)?
+        .join("agent-desktops");
+    let target = storage.join(agent);
+    crate::supervisor::spawn_blocking("agent desktop cleanup", move || {
+        match std::fs::symlink_metadata(&storage) {
+            Ok(meta) if !meta.is_dir() => {
+                Err(error(409, "Desktop storage must use real directories."))
+            }
+            Ok(_) => match std::fs::remove_dir_all(&target) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err(Failure::storage()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Failure::storage()),
+        }
+    })
+    .await
+    .map_err(|_| Failure::storage())?
 }
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))

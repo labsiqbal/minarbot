@@ -62,6 +62,10 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
                 column(db, table, name, definition)?;
             }
         }
+        // Conversations that agents and paired machines open are recorded
+        // as they open; older ones are found once, when the table is new.
+        let delivery_table_new =
+            !table(db, "delivery_conversations").map_err(|_| "Cannot read conversation tables")?;
         db.execute_batch(include_str!("schema.sql"))?;
         if !canonical {
             db.execute_batch(include_str!("local.sql"))?;
@@ -120,6 +124,7 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
         if canonical {
             return Ok(());
         }
+        db.execute_batch(include_str!("turn-indexes.sql"))?;
         column(
             db,
             "agents",
@@ -152,7 +157,10 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
             db.execute_batch("UPDATE channels SET activity=(SELECT count(*) FROM turns WHERE channel=channels.id)")?;
         }
         projects::migrate(db, crate::config::now()).map_err(|_| "Project migration failed")?;
-        delivery::migrate(db, crate::config::now()).map_err(|_| "Conversation migration failed")?;
+        if delivery_table_new {
+            delivery::migrate(db, crate::config::now())
+                .map_err(|_| "Conversation migration failed")?;
+        }
         Ok(())
     })();
     match result {
@@ -164,5 +172,49 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
             db.execute_batch("ROLLBACK")?;
             Err(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delivery_rows(database: &Database) -> crate::db::Result<i64> {
+        Ok(database.connection.query_row(
+            "SELECT count(*) FROM delivery_conversations WHERE thread='from-peer'",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Finding conversations that peers opened before they were recorded
+    /// scans every conversation's first turn, so it runs once: on the start
+    /// that creates the table, not on every start.
+    #[test]
+    fn earlier_delivery_conversations_are_found_once() -> crate::db::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("minarbot-delivery-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory)?;
+        let database = crate::db::open(&directory.join("data.sqlite"), false, 0)?;
+        crate::files::init(&database.connection)?;
+        initialize(&database)?;
+        database.connection.execute_batch(
+            "INSERT INTO agents(id,name,model,instructions) VALUES('agent','Agent','model','');
+             INSERT INTO threads(id,agent,name) VALUES('from-peer','agent','Message from Studio');
+             INSERT INTO turns(id,agent,thread,text,status,created,origin)
+               VALUES('peer-turn','agent','from-peer','Hello','done','2026-12-01','peer:Minarbot: Studio');",
+        )?;
+        initialize(&database)?;
+        assert_eq!(delivery_rows(&database)?, 0, "the migration ran again");
+
+        // A database from before conversations were recorded.
+        database
+            .connection
+            .execute_batch("DROP TABLE delivery_conversations")?;
+        initialize(&database)?;
+        assert_eq!(delivery_rows(&database)?, 1);
+        drop(database);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
     }
 }

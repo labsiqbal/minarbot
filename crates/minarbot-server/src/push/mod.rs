@@ -386,7 +386,8 @@ FROM turns t LEFT JOIN threads th ON th.id=t.thread LEFT JOIN channels c ON c.id
 LEFT JOIN room_turns r ON r.turn=t.id
 LEFT JOIN agent_visibility v ON v.agent=coalesce(th.agent,t.agent)
 JOIN agents g ON g.id=coalesce(th.agent,t.agent)
-WHERE t.attention_finished_at>=unixepoch()-120 AND t.status IN('done','failed')
+WHERE t.seq IN(SELECT seq FROM turns WHERE attention_finished_at>=unixepoch()-120)
+  AND t.status IN('done','failed')
   AND t.parent IS NULL AND t.workflow_run IS NULL
   AND coalesce(th.deleted,0)=0 AND coalesce(th.archived,0)=0 AND coalesce(c.archived,0)=0
   AND (t.channel IS NOT NULL OR coalesce(v.hidden,0)=0)

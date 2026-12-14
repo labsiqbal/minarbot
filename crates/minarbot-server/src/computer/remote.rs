@@ -7,6 +7,7 @@ use crate::{
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::{collections::HashSet, time::Duration};
+use tokio::sync::broadcast;
 
 fn db<T>(state: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -256,34 +257,65 @@ async fn follow(state: &AppState, id: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Follows remote sends while any are open. Turns waiting on a reply or a
+/// delegated task resume when a change could have settled what they wait
+/// for, not on a timer, so an idle server does no work here.
 pub async fn worker(state: AppState) {
     if state.auth.is_some() {
         return;
     }
+    let mut changes = state.events.subscribe();
     let mut active = HashSet::new();
     let mut jobs = tokio::task::JoinSet::new();
     let mut timer = tokio::time::interval(Duration::from_millis(250));
+    // Both start true: changes before this worker subscribed are unseen.
+    let mut changed = true;
+    let mut open = true;
     loop {
         tokio::select! {
             result=jobs.join_next(),if !jobs.is_empty()=>{if let Some(Ok(id))=result {active.remove(&id);}},
-            _=timer.tick()=>{
-                if crate::updates::pending(&state) { continue; }
-                let _ = transaction(&state, recover_waiting_turns);
-                let pending=db(&state,|db|Ok(one(db,"SELECT 1 FROM remote_agent_calls WHERE state IN('intent','sent') OR cancel_sent=0 AND delivery IN(SELECT id FROM turns WHERE status='cancelled') LIMIT 1",[])?.is_some())).unwrap_or(false);
-                if !pending { continue; }
-                let ready=transaction(&state,|db|{
-                    db.execute("UPDATE turns SET status='interrupted',paused=0,error='Remote task exceeded its 24-hour tracking limit. Check the receiving machine.' WHERE id IN(SELECT delivery FROM remote_agent_calls WHERE state IN('intent','sent') AND created<?) AND status<>'cancelled'",[state.config.now()-86400000])?;
-                    db.execute("UPDATE remote_agent_calls SET state='uncertain',status='interrupted',error='Remote task exceeded its 24-hour tracking limit. Check the receiving machine.' WHERE state IN('intent','sent') AND created<?",[state.config.now()-86400000])?;
-                    rows(db,"SELECT r.id FROM remote_agent_calls r LEFT JOIN turns t ON t.id=r.delivery WHERE r.next_poll<=? AND(r.state IN('intent','sent') OR(t.status='cancelled' AND r.cancel_sent=0)) ORDER BY r.created LIMIT 32",[state.config.now()])
-                }).unwrap_or_default();
-                for row in ready {
-                    if active.len()>=4 {break}
-                    let id=text(&row,"id").to_owned();
-                    if !active.insert(id.clone()){continue}
-                    let state=state.clone();
-                    jobs.spawn(async move{let _=follow(&state,&id).await;id});
-                }
+            change=changes.recv()=>match change {
+                Ok(scope) if scope=="database" => changed=true,
+                Err(broadcast::error::RecvError::Lagged(_)) => changed=true,
+                Err(broadcast::error::RecvError::Closed) => return,
+                Ok(_) => continue,
+            },
+            _=timer.tick(), if open=>(),
+        }
+        if crate::updates::pending(&state) {
+            continue;
+        }
+        if std::mem::take(&mut changed) {
+            open = true;
+            if let Err(failure) = db(&state, recover_waiting_turns) {
+                eprintln!("Resuming waiting turns failed: {}", failure.message);
             }
+        }
+        if !open {
+            continue;
+        }
+        open=db(&state,|db|Ok(one(db,"SELECT 1 FROM remote_agent_calls r WHERE r.state IN('intent','sent') OR r.cancel_sent=0 AND EXISTS(SELECT 1 FROM turns WHERE id=r.delivery AND status='cancelled') LIMIT 1",[])?.is_some())).unwrap_or(true);
+        if !open {
+            continue;
+        }
+        let ready=transaction(&state,|db|{
+            db.execute("UPDATE turns SET status='interrupted',paused=0,error='Remote task exceeded its 24-hour tracking limit. Check the receiving machine.' WHERE id IN(SELECT delivery FROM remote_agent_calls WHERE state IN('intent','sent') AND created<?) AND status<>'cancelled'",[state.config.now()-86400000])?;
+            db.execute("UPDATE remote_agent_calls SET state='uncertain',status='interrupted',error='Remote task exceeded its 24-hour tracking limit. Check the receiving machine.' WHERE state IN('intent','sent') AND created<?",[state.config.now()-86400000])?;
+            rows(db,"SELECT r.id FROM remote_agent_calls r LEFT JOIN turns t ON t.id=r.delivery WHERE r.next_poll<=? AND(r.state IN('intent','sent') OR(t.status='cancelled' AND r.cancel_sent=0)) ORDER BY r.created LIMIT 32",[state.config.now()])
+        }).unwrap_or_default();
+        for row in ready {
+            if active.len() >= 4 {
+                break;
+            }
+            let id = text(&row, "id").to_owned();
+            if !active.insert(id.clone()) {
+                continue;
+            }
+            let state = state.clone();
+            jobs.spawn(async move {
+                let _ = follow(&state, &id).await;
+                id
+            });
         }
     }
 }

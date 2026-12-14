@@ -52,6 +52,31 @@ async fn a_turn_that_panics_ends_as_failed_and_frees_its_slot() -> crate::db::Re
     Ok(())
 }
 
+/// A turn whose failure cannot be saved says so in the log instead of
+/// staying "running" without a word.
+#[tokio::test]
+async fn a_failure_that_cannot_be_saved_is_logged() -> crate::db::Result<()> {
+    let fixture = super::test_support::Fixture::open()?;
+    let state = &fixture.state;
+    state.database.lock()?.connection.execute_batch(
+        "UPDATE turns SET status='running' WHERE id='root';
+         CREATE TRIGGER refuse_failure BEFORE UPDATE OF status ON turns WHEN NEW.status='failed'
+         BEGIN SELECT RAISE(ABORT,'running_rs_refused_failure'); END;",
+    )?;
+    let task = {
+        let mut active = state.turns.active.lock();
+        running::run_reserved_with(state, &mut active, "root".to_owned(), |_, _| async {
+            Err(error(500, "The engine stopped."))
+        })
+    };
+    task.await?;
+    let logged = crate::web::tests::logged("running_rs_refused_failure");
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(logged[0].contains("turns/running.rs"), "{logged:?}");
+    assert!(state.turns.active.lock().is_empty());
+    Ok(())
+}
+
 async fn panicking_turn(_: AppState, _: String) -> Result<()> {
     panic!("turn panic 6be1")
 }

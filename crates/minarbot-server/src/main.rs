@@ -494,8 +494,22 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     mcp::guide::initialize(db).map_err(|e| e.message)?;
     computer::initialize(db)?;
     updates::initialize(db)?;
-    db.execute_batch(include_str!("data/attention.sql"))?;
+    data::attention::initialize(db)?;
     push::initialize(db).map_err(|e| e.message)?;
+    Ok(())
+}
+
+fn initialize_canonical(database: &db::Database) -> db::Result<()> {
+    let db = &database.connection;
+    db::provider_tables(db)?;
+    data::initialize_canonical(database)?;
+    turns::initialize_canonical(db).map_err(|e| e.message)?;
+    computer::initialize_canonical(db)?;
+    connectors::initialize(db).map_err(|e| e.message)?;
+    harness::initialize(db).map_err(|e| e.message)?;
+    mcp::initialize(db).map_err(|e| e.message)?;
+    files::init_canonical(db)?;
+    automation::project::initialize(db).map_err(|e| e.message)?;
     Ok(())
 }
 
@@ -527,25 +541,17 @@ async fn async_main() -> db::Result<()> {
     let harness_homes = harness::config::prepare_homes(&config.database)?;
     let events = events::Hub::new();
     {
-        let mut guard = database.lock()?;
+        let guard = database.lock()?;
         if config.auth.is_none() {
             initialize_local(&guard)?;
         } else {
-            db::provider_tables(&guard.connection)?;
-            data::initialize_canonical(&guard)?;
-            turns::initialize_canonical(&guard.connection).map_err(|e| e.message)?;
-            computer::initialize_canonical(&guard.connection)?;
-            connectors::initialize(&guard.connection).map_err(|e| e.message)?;
-            harness::initialize(&guard.connection).map_err(|e| e.message)?;
-            mcp::initialize(&guard.connection).map_err(|e| e.message)?;
-            files::init_canonical(&guard.connection)?;
-            automation::project::initialize(&guard.connection).map_err(|e| e.message)?;
+            initialize_canonical(&guard)?;
         }
         connectors::remove_retired_keys(&config.database);
         data::agent_folders::warn_unknown_bindings(&config, &guard.connection)
             .map_err(|e| e.message)?;
-        events.watch(&mut guard.connection)?;
     }
+    events.watch(&database)?;
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     let origin = format!(
         "{}://{}",

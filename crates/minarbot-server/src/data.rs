@@ -2,6 +2,7 @@ pub(crate) mod access;
 pub(crate) mod agent_folders;
 pub(crate) mod agents;
 pub(crate) mod agents_board;
+pub mod attention;
 pub(crate) mod avatar;
 pub(crate) mod conversations;
 mod deletion;
@@ -24,6 +25,7 @@ pub(crate) mod providers;
 mod schema;
 pub(crate) mod sidebar;
 pub(crate) mod sync;
+pub(crate) mod tables;
 pub(crate) mod vulp_monitor;
 pub(crate) use sync::append_device;
 mod sync_projection;
@@ -155,6 +157,7 @@ pub(crate) fn closed(v: &Value, keys: &[&str]) -> bool {
     v.as_object()
         .is_some_and(|m| m.keys().all(|k| keys.contains(&k.as_str())))
 }
+#[track_caller]
 pub(crate) fn all(db: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut statement = db.prepare_cached(sql)?;
     let names: Vec<_> = statement.column_names().map(str::to_owned).collect();
@@ -182,9 +185,11 @@ pub(crate) fn all(db: &Connection, sql: &str, params: impl Params) -> Result<Vec
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
+#[track_caller]
 pub(crate) fn one(db: &Connection, sql: &str, params: impl Params) -> Result<Option<Value>> {
     Ok(all(db, sql, params)?.into_iter().next())
 }
+#[track_caller]
 pub(crate) fn exists(db: &Connection, sql: &str, params: impl Params) -> Result<bool> {
     Ok(one(db, sql, params)?.is_some())
 }
@@ -223,7 +228,11 @@ pub(crate) fn save_receipt(
     )?;
     Ok(())
 }
+#[track_caller]
 pub(crate) fn table(db: &Connection, name: &str) -> Result<bool> {
+    if let Some(known) = tables::known(db, name) {
+        return Ok(known);
+    }
     exists(
         db,
         "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
@@ -238,6 +247,7 @@ pub(crate) fn iso(db: &Connection, now: i64) -> Result<String> {
     )
     .map_err(Into::into)
 }
+#[track_caller]
 pub(crate) fn transaction<T>(db: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let transaction =
         rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
@@ -467,30 +477,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         crate::automation::scripts::sync(state)?;
     }
     if write && matches!(parts.as_slice(), ["api", "agents", _, "delete"]) {
-        let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let db = &guard.connection;
-        deletion::cleanup(db, parts[2])?;
-        let storage = state
-            .config
-            .database
-            .parent()
-            .ok_or_else(Failure::storage)?
-            .join("agent-desktops");
-        match std::fs::symlink_metadata(&storage) {
-            Ok(meta) if !meta.is_dir() => {
-                return Err(error(409, "Desktop storage must use real directories."))
-            }
-            Ok(_) => {
-                let target = storage.join(parts[2]);
-                match std::fs::remove_dir_all(&target) {
-                    Ok(()) => (),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                    Err(_) => return Err(Failure::storage()),
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err(Failure::storage()),
-        }
+        deletion::cleanup(state, parts[2]).await?;
     }
     Ok(result)
 }

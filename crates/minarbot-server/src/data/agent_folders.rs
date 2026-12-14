@@ -169,7 +169,7 @@ pub fn route(
     }
     if exists(
         db,
-        "SELECT 1 FROM turns WHERE agent=? AND (status IN('queued','running') OR paused=1) LIMIT 1",
+        "SELECT 1 FROM turns WHERE agent=?1 AND status IN('queued','running') UNION ALL SELECT 1 FROM turns WHERE agent=?1 AND paused=1 LIMIT 1",
         [agent],
     )? {
         return Err(error(

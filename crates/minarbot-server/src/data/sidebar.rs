@@ -225,7 +225,7 @@ mod tests {
         crate::turns::initialize(db).map_err(|e| e.message)?;
         crate::connectors::initialize(db).map_err(|e| e.message)?;
         crate::computer::initialize(db)?;
-        db.execute_batch(include_str!("attention.sql"))?;
+        crate::data::attention::initialize(db)?;
         db.execute_batch(
             "INSERT INTO agents(id,name,model,instructions) VALUES ('a','Agent A','model',''),('b','Agent B','model','');
              INSERT INTO threads(id,agent,name) VALUES ('thread','a','Side chat');

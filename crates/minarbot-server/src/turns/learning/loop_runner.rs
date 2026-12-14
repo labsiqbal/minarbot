@@ -268,20 +268,21 @@ pub fn run_for_agent(db: &Connection, agent: &str, now_ms: i64) -> Result<Value>
     }))
 }
 
+/// Agents due a daily learning run: none in the last day, and at least
+/// `?2` finished runs. The scheduler asks on every pass, so it counts no
+/// further than `?2`, not every turn an agent ever finished.
+pub(super) const DUE_AGENTS: &str = "SELECT a.id FROM agents a
+     LEFT JOIN learning_runs lr ON lr.agent=a.id
+     WHERE (lr.last_run_at IS NULL OR lr.last_run_at <= ?1)
+       AND (SELECT count(*) FROM (SELECT 1 FROM turns t WHERE t.agent=a.id AND t.status IN ('done','failed','cancelled','interrupted') LIMIT ?2)) >= ?2";
+
 pub fn maintain_daily(state: &AppState, db: &Connection) -> Result<()> {
     if state.auth.is_some() || state.config.harness.test_mode {
         return Ok(());
     }
     let now_ms = state.config.now();
     let cutoff = now_ms - DAILY_INTERVAL_MS;
-    let due_agents = all(
-        db,
-        "SELECT a.id FROM agents a
-         LEFT JOIN learning_runs lr ON lr.agent=a.id
-         WHERE (lr.last_run_at IS NULL OR lr.last_run_at <= ?)
-           AND (SELECT count(*) FROM turns t WHERE t.agent=a.id AND t.status IN ('done','failed','cancelled','interrupted')) >= ?",
-        params![cutoff, MIN_PATTERN_RUNS as i64],
-    )?;
+    let due_agents = all(db, DUE_AGENTS, params![cutoff, MIN_PATTERN_RUNS as i64])?;
     for row in due_agents {
         let _ = transaction(db, || run_for_agent(db, string(&row, "id"), now_ms));
     }

@@ -84,6 +84,8 @@ pub struct Runtime {
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
+    /// Scheduler passes since the start.
+    pub(crate) passes: Arc<AtomicU64>,
 }
 impl Runtime {
     pub fn new() -> std::result::Result<Self, String> {
@@ -97,6 +99,7 @@ impl Runtime {
             requested_pass: Default::default(),
             scheduled: Default::default(),
             stopping: Default::default(),
+            passes: Default::default(),
         })
     }
     pub(crate) fn cancel(&self, turn: &str) {
@@ -261,6 +264,7 @@ pub async fn schedule_loop(state: AppState, reader: Reader) {
         }
         let pass = state.turns.requested_pass.load(Ordering::Acquire);
         while changes.try_recv().is_ok() {}
+        state.turns.passes.fetch_add(1, Ordering::Relaxed);
         let scheduled = schedule(&state, &reader.lock());
         match scheduled {
             Ok(()) => {
@@ -273,7 +277,7 @@ pub async fn schedule_loop(state: AppState, reader: Reader) {
 }
 fn maintain(state: &AppState) -> Result<()> {
     if pending(state) {
-        state.turns.dev_servers.stop_all();
+        state.turns.dev_servers.stop_all_later();
         state.turns.panel_browsers.stop_all();
         return Ok(());
     }
@@ -302,7 +306,7 @@ fn capacity(state: &AppState) -> usize {
 fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
     maintain(state)?;
     if pending(state) {
-        state.turns.dev_servers.stop_all();
+        state.turns.dev_servers.stop_all_later();
         state.turns.panel_browsers.stop_all();
         return Ok(());
     }
@@ -383,10 +387,15 @@ fn data_version(db: &Connection) -> Result<i64> {
     Ok(db.query_row("PRAGMA data_version", [], |row| row.get(0))?)
 }
 
+/// Queued turns that may start, in queue order. Held edits are few, so the
+/// check for one ahead of a turn starts from them, not from the turn's
+/// conversation or its agent's history.
+pub(super) const QUEUED: &str = "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e CROSS JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)";
+
 fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<String>> {
     let mut reserved = reserved.to_vec();
     let mut selected = Vec::new();
-    let queued = all(db, "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)", [])?;
+    let queued = all(db, QUEUED, [])?;
     let mut room_heads = HashMap::new();
     for row in queued {
         if reserved.len() >= capacity {
@@ -498,7 +507,7 @@ fn handoff_possible(db: &Connection, id: &str, active: &HashMap<String, Active>)
 }
 
 pub(crate) fn refresh_routing(db: &Connection) -> Result<()> {
-    for turn in all(db, "SELECT id FROM turns WHERE agent IN(SELECT agent FROM agent_visibility WHERE hidden=1) AND coalesce(routing,'') NOT IN('released','room') AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held') AND channel IS NOT NULL AND parent IS NULL AND status='queued' AND paused=0 AND waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM provider_calls p WHERE p.turn=turns.id AND p.purpose='completion')", [])? {
+    for turn in all(db, "SELECT id FROM turns WHERE agent IN(SELECT agent FROM agent_visibility WHERE hidden=1) AND coalesce(routing,'') NOT IN('released','room') AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held') AND channel IS NOT NULL AND +parent IS NULL AND status='queued' AND paused=0 AND waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM provider_calls p WHERE p.turn=turns.id AND p.purpose='completion')", [])? {
         db.execute("UPDATE turns SET routing='released',revision=revision+1 WHERE id=?", [string(&turn,"id")])?;
     }
     for turn in all(db, "SELECT id,channel FROM turns WHERE routing='released' AND status='queued' AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held')", [])? {

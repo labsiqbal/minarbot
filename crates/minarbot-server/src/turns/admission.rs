@@ -591,7 +591,7 @@ fn control(
         if t["status"] == "done" {
             return Err(error(409, "Message is complete and cannot be cancelled."));
         }
-        let branch=all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM turns t JOIN tree ON tree.id=t.id",[id])?;
+        let branch=all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM tree CROSS JOIN turns t ON t.id=tree.id ORDER BY t.seq",[id])?;
         for t in branch {
             let id = string(&t, "id");
             db.execute(
@@ -648,7 +648,7 @@ fn control(
                 "Flow step has already settled. Start a new routine run.",
             ));
         }
-        let branch = all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM turns t JOIN tree ON tree.id=t.id",[id])?;
+        let branch = all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM tree CROSS JOIN turns t ON t.id=tree.id ORDER BY t.seq",[id])?;
         let mut unfinished = Vec::new();
         for item in &branch {
             if ["done", "cancelled"].contains(&string(item, "status")) {
@@ -775,7 +775,7 @@ fn control(
                 if db.query_row("SELECT count(*) FROM turns WHERE agent=? AND id<>? AND status IN('queued','running')",[owner,child],|r|r.get::<_,i64>(0))? >= 100 {
                     return Err(error(429,"Recipient queue is full."));
                 }
-                db.execute("UPDATE turns SET agent=?,routing=CASE WHEN ?='reassign' THEN 'assigned' ELSE routing END,paused=0,revision=revision+1,status='queued',error=NULL,tool_budget_used=0,waiting_for=CASE WHEN waiting_for IN(SELECT id FROM turns WHERE status='cancelled') THEN NULL ELSE waiting_for END WHERE id=?",[owner,action,child])?;
+                db.execute("UPDATE turns SET agent=?,routing=CASE WHEN ?='reassign' THEN 'assigned' ELSE routing END,paused=0,revision=revision+1,status='queued',error=NULL,tool_budget_used=0,waiting_for=CASE WHEN EXISTS(SELECT 1 FROM turns w WHERE w.id=turns.waiting_for AND w.status='cancelled') THEN NULL ELSE waiting_for END WHERE id=?",[owner,action,child])?;
             }
         }
         let result =
