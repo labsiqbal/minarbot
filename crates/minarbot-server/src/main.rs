@@ -591,16 +591,12 @@ async fn async_main() -> db::Result<()> {
     computer::tailscale::restore(&state).map_err(|e| e.message)?;
     let setup_task = computer::begin_setup(&state);
     let services = background::start(&state, scheduler);
-    let failure = services.failure();
     let shutdown_state = state.clone();
     let canonical_mode = state.auth.is_some();
     let router = app(routes(), state, canonical_mode);
     println!("Minarbot: {origin}");
     let stop = async move {
-        tokio::select! {
-            () = shutdown() => (),
-            name = failure => exit_deadline(name),
-        }
+        shutdown().await;
         shutdown_services(&shutdown_state).await;
     };
     let result = if let Some(tls) = tls {
@@ -636,9 +632,6 @@ async fn async_main() -> db::Result<()> {
     computer.close().await;
     result?;
     harness_homes.unlock()?;
-    if let Some(name) = services.failed() {
-        return Err(format!("{name} kept panicking.").into());
-    }
     Ok(())
 }
 
@@ -688,19 +681,6 @@ fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
         .merge(updates::health::routes())
         .with_state(state)
         .layer(supervisor::CatchPanicsLayer::new(canonical))
-}
-
-/// A service gave up: the server is stopping so the launcher starts it again.
-/// Stopping waits for open connections, so a hard limit makes sure it ends.
-fn exit_deadline(service: &'static str) {
-    let deadline = supervisor::thread("exit deadline", move || {
-        std::thread::sleep(Duration::from_secs(30));
-        eprintln!("Minarbot: stopping took too long after {service} kept panicking.");
-        std::process::exit(1);
-    });
-    if deadline.is_err() {
-        std::process::exit(1);
-    }
 }
 
 /// Gracefully stops active services before the HTTP listener exits.

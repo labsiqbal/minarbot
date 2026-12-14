@@ -70,7 +70,6 @@ async fn a_service_that_panics_is_started_again() -> Result<()> {
     });
     running.wait_for(|run| *run == 2).await?;
     assert_eq!(runs.load(Ordering::SeqCst), 2);
-    assert_eq!(services.failed(), None);
     let lines = reports("service panic 41aa");
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("while running restart probe at "));
@@ -79,34 +78,53 @@ async fn a_service_that_panics_is_started_again() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_that_keeps_panicking_stops_the_server() -> Result<()> {
+async fn a_service_that_keeps_panicking_is_started_again_ever_more_slowly() -> Result<()> {
     install_hook();
-    let mut services = Services::new(Policy::default());
+    let policy = Policy::default();
+    let mut services = Services::new(policy);
+    let (ran, mut seen) = tokio::sync::watch::channel(0);
+    let (recovered, mut running) = tokio::sync::watch::channel(false);
     let runs = Arc::new(AtomicU32::new(0));
     let counter = runs.clone();
     let started = tokio::time::Instant::now();
     services.start("failing probe", move || {
-        counter.fetch_add(1, Ordering::SeqCst);
-        async { panic!("repeated panic 5c21") }
+        let run = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        ran.send_replace(run);
+        let recovered = recovered.clone();
+        async move {
+            if run <= 9 {
+                panic!("repeated panic 5c21");
+            }
+            recovered.send_replace(true);
+            std::future::pending::<()>().await;
+        }
     });
-    let name = tokio::time::timeout(Duration::from_secs(60), services.failure()).await?;
-    assert_eq!(name, "failing probe");
-    assert_eq!(services.failed(), Some("failing probe"));
-    assert_eq!(runs.load(Ordering::SeqCst), 5);
-    // Pauses of 1, 2, 4 and 8 seconds come between the five panics.
-    assert_eq!(started.elapsed().as_secs(), 15);
-    assert_eq!(reports("repeated panic 5c21").len(), 5);
+    // Pauses of 1, 2, 4, 8, 16 and 32 seconds come before the seventh run.
+    seen.wait_for(|run| *run == 7).await?;
+    assert_eq!(started.elapsed().as_secs(), 63);
+    // From then on the service is tried once a minute, and it runs again as
+    // soon as what made it panic is gone.
+    seen.wait_for(|run| *run == 9).await?;
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_secs(63) + policy.longest * 2
+    );
+    running.wait_for(|running| *running).await?;
+    assert_eq!(runs.load(Ordering::SeqCst), 10);
+    assert_eq!(reports("repeated panic 5c21").len(), 9);
+    services.stop();
     Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_that_runs_long_between_panics_keeps_running() -> Result<()> {
+async fn a_service_that_runs_long_between_panics_is_restarted_at_once() -> Result<()> {
     install_hook();
     let policy = Policy::default();
     let mut services = Services::new(policy);
-    let runs = Arc::new(AtomicU32::new(0));
     let (ran, mut seen) = tokio::sync::watch::channel(0);
+    let runs = Arc::new(AtomicU32::new(0));
     let counter = runs.clone();
+    let started = tokio::time::Instant::now();
     services.start("healthy probe", move || {
         let run = counter.fetch_add(1, Ordering::SeqCst) + 1;
         ran.send_replace(run);
@@ -115,8 +133,10 @@ async fn a_service_that_runs_long_between_panics_keeps_running() -> Result<()> {
             panic!("occasional panic 9e02");
         }
     });
-    seen.wait_for(|run| *run > policy.limit + 1).await?;
-    assert_eq!(services.failed(), None);
+    seen.wait_for(|run| *run == 8).await?;
+    // Each of the seven panics came after a healthy run, so each cost the
+    // first pause and none of the longer ones.
+    assert_eq!(started.elapsed(), (policy.healthy + policy.pause) * 7);
     services.stop();
     Ok(())
 }

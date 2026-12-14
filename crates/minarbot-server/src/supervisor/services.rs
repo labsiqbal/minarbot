@@ -1,39 +1,37 @@
 //! The server's long-lived services: the turn scheduler, automation, push,
 //! maintenance and the rest. Each runs as a loop that should never end. One
-//! that panics is started again after a short pause; one that keeps
-//! panicking stops the server with an error, so the launcher starts a fresh
-//! process instead of the server running on without it.
+//! that panics is started again after a pause, however often it panics: the
+//! server keeps answering meanwhile.
 
 use super::{
     activity::{Activity, ACTIVITY},
     caught,
 };
 use std::{future::Future, time::Duration};
-use tokio::{sync::watch, task::JoinHandle, time::Instant};
+use tokio::{task::JoinHandle, time::Instant};
 
-/// When a panicking service is restarted, and when the server gives up.
+/// When a panicking service is restarted.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Policy {
     /// The pause before the first restart; it doubles for each further panic.
     pub(crate) pause: Duration,
-    /// Panics in a row after which the server stops.
-    pub(crate) limit: u32,
+    /// The longest pause between two restarts.
+    pub(crate) longest: Duration,
     /// A run at least this long ends the row: the next panic counts as the first.
     pub(crate) healthy: Duration,
 }
 
 impl Default for Policy {
     /// A panic that one rare input causes costs a restart one second later. A
-    /// panic that repeats on every pass panics five times in about fifteen
-    /// seconds (pauses of 1, 2, 4 and 8 s), and the server then exits. A
-    /// fresh process rereads the database and settles running work, which
-    /// clears a fault that lives in memory; one that lives in the data
-    /// repeats, and the log names the service each time. Restarts that far
-    /// apart stay below the launcher's and systemd's restart limits.
+    /// panic that repeats on every pass comes from the data the service works
+    /// through, and a fresh process would meet it again, so the server does
+    /// not stop for it: every other service and every request carry on, the
+    /// owner can still open and remove whatever causes it, and the service
+    /// tries again once a minute and logs each panic.
     fn default() -> Self {
         Self {
             pause: Duration::from_secs(1),
-            limit: 5,
+            longest: Duration::from_secs(60),
             healthy: Duration::from_secs(600),
         }
     }
@@ -43,7 +41,6 @@ impl Default for Policy {
 pub(crate) struct Services {
     policy: Policy,
     tasks: Vec<JoinHandle<()>>,
-    failed: watch::Sender<Option<&'static str>>,
 }
 
 impl Services {
@@ -51,7 +48,6 @@ impl Services {
         Self {
             policy,
             tasks: Vec::new(),
-            failed: watch::Sender::new(None),
         }
     }
 
@@ -64,9 +60,8 @@ impl Services {
         F: Future<Output = ()> + Send + 'static,
     {
         let policy = self.policy;
-        let failed = self.failed.clone();
         let task = async move {
-            let mut panics = 0;
+            let mut panics: u32 = 0;
             loop {
                 let started = Instant::now();
                 if caught(async { run().await }).await.is_some() {
@@ -75,15 +70,11 @@ impl Services {
                 if started.elapsed() >= policy.healthy {
                     panics = 0;
                 }
-                panics += 1;
-                if panics >= policy.limit {
-                    eprintln!(
-                        "Minarbot: {name} panicked {panics} times in a row. Stopping the server so it starts again."
-                    );
-                    failed.send_replace(Some(name));
-                    return;
-                }
-                let pause = policy.pause * 2u32.saturating_pow(panics - 1);
+                let pause = policy
+                    .pause
+                    .saturating_mul(2u32.saturating_pow(panics))
+                    .min(policy.longest);
+                panics = panics.saturating_add(1);
                 eprintln!("Minarbot: restarting {name} in {} s.", pause.as_secs_f32());
                 tokio::time::sleep(pause).await;
             }
@@ -92,26 +83,6 @@ impl Services {
         self.tasks.push(tokio::spawn(
             ACTIVITY.scope(Activity::Task(name, None), task),
         ));
-    }
-
-    /// Waits until a service has given up, and returns its name.
-    pub(crate) fn failure(&self) -> impl Future<Output = &'static str> + Send + 'static {
-        let mut failed = self.failed.subscribe();
-        async move {
-            loop {
-                if let Some(name) = *failed.borrow_and_update() {
-                    return name;
-                }
-                if failed.changed().await.is_err() {
-                    std::future::pending::<()>().await;
-                }
-            }
-        }
-    }
-
-    /// The service that gave up, if one did.
-    pub(crate) fn failed(&self) -> Option<&'static str> {
-        *self.failed.borrow()
     }
 
     /// Stops every service.
