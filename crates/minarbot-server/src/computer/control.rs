@@ -592,7 +592,7 @@ pub async fn action(
             let computer = s.computer.clone();
             let (agent, name, args) = (agent.to_owned(), name.to_owned(), args.clone());
             let (_in_progress, cancelled) = tokio::sync::oneshot::channel::<()>();
-            tokio::spawn(async move {
+            crate::supervisor::spawn("Computer control", async move {
                 let result = computer
                     .action_with_environment(&agent, &name, &args, now, &environment, cancelled)
                     .await?;

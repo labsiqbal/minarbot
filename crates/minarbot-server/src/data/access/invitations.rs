@@ -1,17 +1,12 @@
 use super::*;
+use crate::sync::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::hmac;
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
+use std::{collections::HashMap, sync::OnceLock};
 
 fn limited(key: String, limit: usize, spend: bool, now: i64) -> Result<()> {
     static BUCKETS: OnceLock<Mutex<HashMap<String, (i64, usize)>>> = OnceLock::new();
-    let mut buckets = BUCKETS
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| Failure::storage())?;
+    let mut buckets = BUCKETS.get_or_init(Default::default).lock();
     buckets.retain(|_, (until, _)| *until > now);
     let bucket = buckets.get(&key).copied();
     if bucket.is_some_and(|(_, count)| count >= limit) || bucket.is_none() && buckets.len() >= 8192

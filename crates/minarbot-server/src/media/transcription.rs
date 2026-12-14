@@ -261,7 +261,8 @@ pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Resul
             "UPDATE transcriptions SET status='cancelled' WHERE id=?",
             [id],
         )?;
-        if let Ok(active) = state.turns.media.lock() {
+        {
+            let active = state.turns.media.lock();
             if let Some(cancel) = active.get(id) {
                 cancel.send_replace(true);
             }
@@ -310,7 +311,7 @@ pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Resul
                 "Use a WAV, MP3, FLAC, OGG, WebM, or M4A/MP4 file up to 10 MiB.",
             ));
         }
-        let mut active = state.turns.media.lock().map_err(|_| Failure::storage())?;
+        let mut active = state.turns.media.lock();
         if active.len() >= 2 {
             return Err(error(
                 503,
@@ -377,7 +378,8 @@ pub async fn handle(state: &AppState, request: Request, parts: &[&str]) -> Resul
         "UPDATE transcriptions SET status='uncertain' WHERE id=? AND status='pending'",
         [id],
     )?;
-    if let Ok(mut active) = state.turns.media.lock() {
+    {
+        let mut active = state.turns.media.lock();
         active.remove(id);
     }
     crate::files::context(&guard.connection, kind, owner)?;

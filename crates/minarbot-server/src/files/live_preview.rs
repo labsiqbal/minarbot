@@ -3,6 +3,7 @@
 //! and ES modules without weakening the offline File Preview CSP).
 
 use super::{error, workspace, Result};
+use crate::sync::Mutex;
 use axum::{
     extract::{Path as AxumPath, State},
     http::{header, HeaderValue, StatusCode},
@@ -15,7 +16,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
 };
 use tokio::{net::TcpListener, sync::oneshot};
 
@@ -171,9 +172,7 @@ pub async fn open(workspace_root: &Path, relative_path: &str) -> Result<Value> {
         .map_err(|_| error(404, "Workspace folder is unavailable."))?;
 
     let existing_port = {
-        let mut reg = registry()
-            .lock()
-            .map_err(|_| crate::web::Failure::storage())?;
+        let mut reg = registry().lock();
         reg.seq = reg.seq.wrapping_add(1);
         let seq = reg.seq;
         reg.servers.get_mut(&canonical_root).map(|entry| {
@@ -198,7 +197,7 @@ pub async fn open(workspace_root: &Path, relative_path: &str) -> Result<Value> {
             .route("/", get(serve_root))
             .route("/{*path}", get(serve_path))
             .with_state(root_arc);
-        tokio::spawn(async move {
+        crate::supervisor::spawn("live preview", async move {
             let _ = axum::serve(listener, app)
                 .with_graceful_shutdown(async move {
                     let _ = rx.await;
@@ -206,9 +205,7 @@ pub async fn open(workspace_root: &Path, relative_path: &str) -> Result<Value> {
                 .await;
         });
 
-        let mut reg = registry()
-            .lock()
-            .map_err(|_| crate::web::Failure::storage())?;
+        let mut reg = registry().lock();
         reg.seq = reg.seq.wrapping_add(1);
         let seq = reg.seq;
         if let Some(entry) = reg.servers.get_mut(&canonical_root) {

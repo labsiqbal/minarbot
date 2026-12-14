@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::Mutex;
 use axum::{
     body::Body,
     http::{header, HeaderValue},
@@ -10,7 +11,7 @@ use std::{
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 use subtle::ConstantTimeEq;
 
@@ -43,7 +44,8 @@ impl Drop for Discovery {
 pub struct DiscoveryGuard(Arc<Mutex<Option<Discovery>>>);
 impl Drop for DiscoveryGuard {
     fn drop(&mut self) {
-        if let Ok(mut slot) = self.0.lock() {
+        {
+            let mut slot = self.0.lock();
             slot.take();
         }
     }
@@ -75,7 +77,7 @@ pub fn open(config: &crate::config::Config) -> crate::db::Result<DiscoveryGuard>
             connection: None,
         };
         writeln!(file, "{}", std::process::id())?;
-        *slot.lock().map_err(|_| "Discovery lock poisoned")? = Some(discovery);
+        *slot.lock() = Some(discovery);
     }
     Ok(DiscoveryGuard(slot))
 }
@@ -89,12 +91,7 @@ pub fn sync(state: &AppState) -> Result<()> {
         "SELECT 1 FROM script_permissions WHERE enabled=1 LIMIT 1",
         [],
     )?;
-    let mut slot = state
-        .config
-        .automation
-        .discovery
-        .lock()
-        .map_err(|_| Failure::storage())?;
+    let mut slot = state.config.automation.discovery.lock();
     let Some(discovery) = slot.as_mut() else {
         return Ok(());
     };

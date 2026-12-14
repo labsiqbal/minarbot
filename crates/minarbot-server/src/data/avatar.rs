@@ -42,7 +42,7 @@ async fn blocking(
         )
     })?;
     let deadline = std::time::Instant::now() + duration;
-    let task = tokio::task::spawn_blocking(move || {
+    let task = crate::supervisor::spawn_blocking("avatar decoding", move || {
         let _slot = slot;
         work(deadline)
     });

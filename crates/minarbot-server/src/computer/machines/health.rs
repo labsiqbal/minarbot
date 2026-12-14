@@ -103,7 +103,7 @@ pub(crate) fn roster_changed(s: &AppState, source: Option<&str>) {
     s.events.machines_changed();
     let state = s.clone();
     let source = source.map(str::to_owned);
-    tokio::spawn(async move {
+    crate::supervisor::spawn("machine health check", async move {
         let Ok(peers) = paired(&state) else {
             return;
         };

@@ -1,4 +1,5 @@
 use super::{error, Result};
+use crate::sync::RwLock;
 use crate::{web::Failure, AppState};
 use axum::{
     extract::{ConnectInfo, Request},
@@ -6,7 +7,7 @@ use axum::{
     response::Response,
 };
 use serde_json::{json, Value};
-use std::{net::SocketAddr, sync::RwLock, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 use tokio::{process::Command, sync::Mutex};
 
 #[derive(Default)]
@@ -17,19 +18,14 @@ pub(crate) struct Access {
 
 impl Access {
     pub fn origin(&self) -> Option<String> {
-        self.origin.read().ok()?.clone()
+        self.origin.read().clone()
     }
 }
 
 pub(crate) fn restore(state: &AppState) -> Result<()> {
     let db = state.database.lock().map_err(|_| Failure::storage())?;
     let origin = crate::files::one(&db.connection, "SELECT origin FROM machine_tailscale", [])?;
-    *state
-        .computer
-        .tailscale
-        .origin
-        .write()
-        .map_err(|_| Failure::storage())? =
+    *state.computer.tailscale.origin.write() =
         origin.and_then(|value| value["origin"].as_str().map(str::to_owned));
     Ok(())
 }
@@ -206,12 +202,7 @@ async fn apply(state: &AppState, enabled: bool) -> Result<()> {
                 [],
             )?;
             state.events.publish("browser-pairing".to_owned());
-            *state
-                .computer
-                .tailscale
-                .origin
-                .write()
-                .map_err(|_| Failure::storage())? = Some(origin.clone());
+            *state.computer.tailscale.origin.write() = Some(origin.clone());
             Ok::<_, Failure>(())
         })();
         if let Err(failure) = saved {
@@ -238,12 +229,7 @@ async fn apply(state: &AppState, enabled: bool) -> Result<()> {
         }
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         db.connection.execute("DELETE FROM machine_tailscale", [])?;
-        *state
-            .computer
-            .tailscale
-            .origin
-            .write()
-            .map_err(|_| Failure::storage())? = None;
+        *state.computer.tailscale.origin.write() = None;
     }
     Ok(())
 }

@@ -1,7 +1,8 @@
 use super::*;
+use crate::sync::Mutex;
 use axum::{http::HeaderValue, response::IntoResponse};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 use tokio::sync::OnceCell;
 
 pub const POLICY:&str="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -136,7 +137,8 @@ struct PdfWork<'a> {
 }
 impl Drop for PdfWork<'_> {
     fn drop(&mut self) {
-        if let Ok(mut pending) = PENDING.lock() {
+        {
+            let mut pending = PENDING.lock();
             if Arc::strong_count(&self.cell) == 2
                 && pending
                     .get(self.id)
@@ -148,7 +150,7 @@ impl Drop for PdfWork<'_> {
     }
 }
 pub fn forget(db: &Connection, id: &str) -> Result<()> {
-    PENDING.lock().map_err(|_| Failure::storage())?.remove(id);
+    PENDING.lock().remove(id);
     db.execute("DELETE FROM pdf_text WHERE file=?", [id])?;
     Ok(())
 }
@@ -169,7 +171,7 @@ async fn pdf_with(
         super::text(&cached, "text").to_owned()
     } else {
         let cell = {
-            let mut pending = PENDING.lock().map_err(|_| Failure::storage())?;
+            let mut pending = PENDING.lock();
             if let Some(prior) = pending.get(id) {
                 prior.clone()
             } else {
@@ -191,7 +193,7 @@ async fn pdf_with(
                 let result = async {
                     let text = extract.await?;
                     let db = state.database.lock().map_err(|_| Failure::storage())?;
-                    let pending = PENDING.lock().map_err(|_| Failure::storage())?;
+                    let pending = PENDING.lock();
                     if !pending
                         .get(id)
                         .is_some_and(|current| Arc::ptr_eq(current, &work.cell))

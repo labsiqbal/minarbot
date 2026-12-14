@@ -3,6 +3,7 @@ mod app_paths;
 mod appearance;
 mod auth;
 mod automation;
+mod background;
 mod cli_modes;
 mod computer;
 mod config;
@@ -25,8 +26,10 @@ mod restore_fence;
 mod script_cli;
 mod skill_directory;
 mod static_ui;
+mod supervisor;
 mod swarm;
 pub(crate) use static_ui::{accepts_gzip, public_ui_asset};
+mod sync;
 mod system_keyring;
 mod tasks;
 mod turns;
@@ -496,6 +499,7 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
 }
 
 fn main() -> db::Result<()> {
+    supervisor::install_hook();
     if let Some(outcome) = cli_modes::try_sync_subcommand() {
         return outcome;
     }
@@ -521,7 +525,7 @@ async fn async_main() -> db::Result<()> {
     let harness_homes = harness::config::prepare_homes(&config.database)?;
     let events = events::Hub::new();
     {
-        let guard = database.lock().map_err(|_| "Database lock poisoned")?;
+        let guard = database.lock()?;
         if config.auth.is_none() {
             initialize_local(&guard)?;
         } else {
@@ -559,7 +563,7 @@ async fn async_main() -> db::Result<()> {
     let trial_pending = updates::trial(&config);
     let computer = Arc::new(computer::Manager::new(&config)?);
     {
-        let guard = database.lock().map_err(|_| "Database lock poisoned")?;
+        let guard = database.lock()?;
         computer.load_browser_profiles(&guard.connection)?;
     }
     let state = AppState {
@@ -575,49 +579,72 @@ async fn async_main() -> db::Result<()> {
     if state.auth.is_none() {
         data::provider_instances::configure_test_gateway(&state).map_err(|e| e.message)?;
 
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| "Database lock poisoned")?;
+        let db = state.database.lock()?;
         mcp::guide::inherit_connection(&state, &db.connection).map_err(|e| e.message)?;
     }
     automation::scripts::sync(&state).map_err(|e| e.message)?;
-    let memory_task = if state.auth.is_none() {
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| "Database lock poisoned")?;
+    if state.auth.is_none() {
+        let db = state.database.lock()?;
         turns::memory_worker::initialize(&db.connection)?;
-        if !state.config.harness.test_mode || state.config.test_memory_extraction {
-            Some(turns::memory_worker::start(state.clone()))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let turn_task = turns::start(state.clone()).map_err(|e| e.message)?;
-    let automation_task = automation::start(state.clone());
-    let push_task = push::start(state.clone());
+    }
+    let scheduler = turns::scheduler_reader(&state).map_err(|e| e.message)?;
     computer::tailscale::restore(&state).map_err(|e| e.message)?;
-    let computer_maintenance = computer::maintenance(state.clone());
-    let conversation_maintenance = data::maintenance(state.clone());
-    let codegraph_task = mcp::codegraph::start(state.clone());
-    let trial_watch = updates::watch_trial(state.clone());
-    let maintenance_state = state.clone();
-    let maintenance = tokio::spawn(async move {
-        let mut timer = tokio::time::interval(Duration::from_secs(30));
-        loop {
-            timer.tick().await;
-            if let Some(auth) = &maintenance_state.auth {
-                let _ = auth.retry_logouts(&maintenance_state.database).await;
-            }
-            let _ = computer::devices::maintain(&maintenance_state);
-        }
-    });
+    let setup_task = computer::begin_setup(&state);
+    let services = background::start(&state, scheduler);
+    let failure = services.failure();
     let shutdown_state = state.clone();
-    let connector_maintenance = connectors::mail::start(state.clone());
-    let router = Router::new()
+    let canonical_mode = state.auth.is_some();
+    let router = app(routes(), state, canonical_mode);
+    println!("Minarbot: {origin}");
+    let stop = async move {
+        tokio::select! {
+            () = shutdown() => (),
+            name = failure => exit_deadline(name),
+        }
+        shutdown_services(&shutdown_state).await;
+    };
+    let result = if let Some(tls) = tls {
+        let configuration = axum_server::tls_rustls::RustlsConfig::from_pem(
+            tls.cert.into_bytes(),
+            tls.key.into_bytes(),
+        )
+        .await?;
+        let handle = axum_server::Handle::new();
+        let graceful = handle.clone();
+        let task = supervisor::spawn("shutdown", async move {
+            stop.await;
+            graceful.graceful_shutdown(Some(Duration::from_secs(5)));
+        });
+        let result = axum_server::from_tcp_rustls(listener.into_std()?, configuration)?
+            .handle(handle)
+            .serve(router.into_make_service_with_connect_info::<SocketAddr>())
+            .await;
+        task.abort();
+        result
+    } else {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(stop)
+        .await
+    };
+    services.stop();
+    if let Some(task) = setup_task {
+        task.abort();
+    }
+    computer.close().await;
+    result?;
+    harness_homes.unlock()?;
+    if let Some(name) = services.failed() {
+        return Err(format!("{name} kept panicking.").into());
+    }
+    Ok(())
+}
+
+/// The routes the server answers, before its layers.
+fn routes() -> Router<AppState> {
+    Router::new()
         .merge(computer::routes())
         .merge(harness::routes())
         .merge(mcp::routes())
@@ -646,6 +673,12 @@ async fn async_main() -> db::Result<()> {
         .merge(data::routes())
         .merge(push::routes())
         .fallback(dispatch)
+}
+
+/// The server's application: `routes` behind its layers. Catching panics is
+/// the outermost layer, so it covers every route and every other layer.
+fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
+    routes
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::pairing::gate,
@@ -653,61 +686,25 @@ async fn async_main() -> db::Result<()> {
         .layer(middleware::from_fn(unread_body::close_unread))
         .merge(hub::meter::routes())
         .merge(updates::health::routes())
-        .with_state(state);
-    println!("Minarbot: {origin}");
-    let result = if let Some(tls) = tls {
-        let configuration = axum_server::tls_rustls::RustlsConfig::from_pem(
-            tls.cert.into_bytes(),
-            tls.key.into_bytes(),
-        )
-        .await?;
-        let handle = axum_server::Handle::new();
-        let stop = handle.clone();
-        let task = tokio::spawn(async move {
-            shutdown_services(&shutdown_state).await;
-            stop.graceful_shutdown(Some(Duration::from_secs(5)));
-        });
-        let result = axum_server::from_tcp_rustls(listener.into_std()?, configuration)?
-            .handle(handle)
-            .serve(router.into_make_service_with_connect_info::<SocketAddr>())
-            .await;
-        task.abort();
-        result
-    } else {
-        axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            shutdown_services(&shutdown_state).await;
-        })
-        .await
-    };
-    turn_task.abort();
-    if let Some(task) = memory_task {
-        task.abort();
+        .with_state(state)
+        .layer(supervisor::CatchPanicsLayer::new(canonical))
+}
+
+/// A service gave up: the server is stopping so the launcher starts it again.
+/// Stopping waits for open connections, so a hard limit makes sure it ends.
+fn exit_deadline(service: &'static str) {
+    let deadline = supervisor::thread("exit deadline", move || {
+        std::thread::sleep(Duration::from_secs(30));
+        eprintln!("Minarbot: stopping took too long after {service} kept panicking.");
+        std::process::exit(1);
+    });
+    if deadline.is_err() {
+        std::process::exit(1);
     }
-    automation_task.abort();
-    if let Some(task) = push_task {
-        task.abort();
-    }
-    maintenance.abort();
-    conversation_maintenance.abort();
-    codegraph_task.abort();
-    connector_maintenance.abort();
-    for task in computer_maintenance {
-        task.abort();
-    }
-    computer.close().await;
-    trial_watch.abort();
-    result?;
-    harness_homes.unlock()?;
-    Ok(())
 }
 
 /// Gracefully stops active services before the HTTP listener exits.
 async fn shutdown_services(state: &AppState) {
-    shutdown().await;
     computer::ssh::close(state).await;
     let _ = computer::hub::stop(state).await;
     if let Err(error) = turns::stop(state) {

@@ -194,25 +194,23 @@ pub fn pending(state: &AppState) -> bool {
 pub fn trial(config: &crate::config::Config) -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(config.update.options().trial.is_some()))
 }
-pub fn watch_trial(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let Some(id) = state.config.update.options().trial.as_ref() else {
+pub async fn watch_trial(state: AppState) {
+    let Some(id) = state.config.update.options().trial.as_ref() else {
+        return;
+    };
+    loop {
+        if launcher(
+            state.config.update.options(),
+            json!({"type":"trial","id":id}),
+        )
+        .await
+        .is_ok_and(|v| v["committed"] == true)
+        {
+            state.trial_pending.store(false, Ordering::Release);
             return;
-        };
-        loop {
-            if launcher(
-                state.config.update.options(),
-                json!({"type":"trial","id":id}),
-            )
-            .await
-            .is_ok_and(|v| v["committed"] == true)
-            {
-                state.trial_pending.store(false, Ordering::Release);
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-    })
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 pub fn initialize(db: &rusqlite::Connection) -> crate::db::Result<()> {
     install::initialize(db)?;
@@ -525,7 +523,10 @@ pub(crate) async fn apply(state: &AppState, value: &Value) -> Result<Value> {
                     .ok_or_else(Failure::storage)?.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)});
             save(state, id, &digest, &json!({"githubAttempt":attempt}))?;
             let (state, id) = (state.clone(), id.to_owned());
-            tokio::spawn(apply_github(state, id, manifest, attempt, _receiving));
+            crate::supervisor::spawn(
+                "update",
+                apply_github(state, id, manifest, attempt, _receiving),
+            );
             Ok(json!({"accepted":true,"id":value["id"]}))
         }
     }
@@ -539,7 +540,7 @@ async fn apply_github(
     _receiving: tokio::sync::MutexGuard<'static, ()>,
 ) {
     let options = state.config.update.options();
-    let outcome = async {
+    let outcome = crate::supervisor::caught(async {
         let feed = options.github.as_ref().ok_or_else(github::unreachable)?;
         let root = options.releases_dir.as_ref().ok_or_else(Failure::storage)?;
         feed.stage(root, &manifest, || async { Ok(()) }).await?;
@@ -549,8 +550,9 @@ async fn apply_github(
         )
         .await?;
         Ok::<_, Failure>(())
-    }
-    .await;
+    })
+    .await
+    .unwrap_or_else(|| Err(error(500, crate::supervisor::INTERNAL_ERROR)));
     if let Err(failure) = outcome {
         attempt["status"] = json!("failed");
         attempt["reason"] = json!(failure.message);

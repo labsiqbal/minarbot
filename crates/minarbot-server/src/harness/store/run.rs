@@ -25,10 +25,11 @@ impl Drop for Lease {
         let external = self.external;
         if external {
             let tasks = self.state.config.harness.revocations.clone();
-            let task = tokio::spawn(async move {
+            let task = crate::supervisor::spawn("harness revoke", async move {
                 let _ = bridge(&state, "revoke", json!({"id":id})).await;
             });
-            if let Ok(mut tasks) = tasks.lock() {
+            {
+                let mut tasks = tasks.lock();
                 tasks.push(task);
             };
         }

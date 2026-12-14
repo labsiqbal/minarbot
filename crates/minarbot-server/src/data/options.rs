@@ -1,11 +1,8 @@
 use super::*;
+use crate::sync::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use serde::Deserialize;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -145,7 +142,7 @@ impl Options {
             }
         }
         if let Some(stub) = &self.test_keyring {
-            let saved = self.stored.lock().map_err(|_| unavailable(mail))?;
+            let saved = self.stored.lock();
             return Ok(saved.get(name).or_else(|| stub.get(name)).cloned());
         }
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
@@ -168,10 +165,7 @@ impl Options {
     }
     pub(crate) fn write(&self, name: &str, value: &str, mail: bool) -> Result<()> {
         if self.test_keyring.is_some() {
-            self.stored
-                .lock()
-                .map_err(|_| unavailable(mail))?
-                .insert(name.into(), value.into());
+            self.stored.lock().insert(name.into(), value.into());
             return Ok(());
         }
         if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
@@ -263,7 +257,7 @@ mod tests {
         let key = options.sync_key()?;
         assert_eq!(key.len(), 32);
         assert_eq!(options.sync_key()?, key);
-        let stored = options.stored.lock().map_err(|_| unavailable(false))?;
+        let stored = options.stored.lock();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored.get(name), Some(&B64.encode(&key)));
         drop(stored);

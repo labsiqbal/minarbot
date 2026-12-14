@@ -6,13 +6,11 @@ use super::*;
 /// wake the parked turn, or the turn is requeued under its live harness run
 /// and the run's MCP session is fenced.
 static BLOCKING_WAITS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    crate::sync::Mutex<std::collections::HashMap<String, usize>>,
 > = std::sync::LazyLock::new(Default::default);
 
 fn blocking_waits() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, usize>> {
-    BLOCKING_WAITS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    BLOCKING_WAITS.lock()
 }
 
 /// Marks `task` as awaited by an in-flight MCP call until dropped.

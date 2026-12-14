@@ -1,5 +1,6 @@
 pub mod host;
 pub mod waits;
+use crate::sync::Mutex;
 use crate::{
     auth::Actor,
     data, db,
@@ -18,10 +19,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::signature;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::{
-    collections::HashMap,
-    sync::{Mutex, OnceLock},
-};
+use std::{collections::HashMap, sync::OnceLock};
 use tokio::sync::mpsc;
 type Result<T> = std::result::Result<T, Failure>;
 #[derive(Clone)]
@@ -44,11 +42,8 @@ struct Runtime {
     buckets: HashMap<String, (f64, i64)>,
 }
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
-fn runtime() -> Result<std::sync::MutexGuard<'static, Runtime>> {
-    RUNTIME
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| Failure::storage())
+fn runtime() -> std::sync::MutexGuard<'static, Runtime> {
+    RUNTIME.get_or_init(Default::default).lock()
 }
 fn fail(status: u16, code: &'static str, message: &str) -> Failure {
     Failure::new(status, code, message)
@@ -77,7 +72,7 @@ fn limited_error(ms: i64) -> Failure {
     e
 }
 fn limited(name: String, capacity: i64, interval: i64, now: i64) -> Result<()> {
-    let mut rt = runtime()?;
+    let mut rt = runtime();
     rt.buckets.retain(|_, (_, at)| *at >= now - 600000);
     if !rt.buckets.contains_key(&name) && rt.buckets.len() >= 8192 {
         return Err(limited_error(60000));
@@ -949,7 +944,7 @@ fn envelope(result: Value) -> Response {
     )
 }
 pub(crate) fn provider_instances(device: &Value, account: &str) -> Result<Option<(Value, bool)>> {
-    Ok(runtime()?
+    Ok(runtime()
         .streams
         .get(text(device, "id"))
         .filter(|stream| {
@@ -1238,7 +1233,7 @@ pub async fn host(state: &AppState, request: Request, request_id: &str) -> Resul
         let result = super::transaction(db, |db| {
             let row = current(db, &principal, now)?;
             if row["connection_generation"] != connection
-                || runtime()?
+                || runtime()
                     .streams
                     .get(&device)
                     .is_none_or(|s| s.generation != connection)
@@ -1279,7 +1274,7 @@ pub async fn host(state: &AppState, request: Request, request_id: &str) -> Resul
             )
         })?;
         if fresh {
-            if let Some(stream) = runtime()?
+            if let Some(stream) = runtime()
                 .streams
                 .get_mut(&device)
                 .filter(|stream| stream.generation == connection)
@@ -1301,7 +1296,7 @@ async fn open_stream(state: &AppState, p: Principal) -> Result<Response> {
     let generation = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &guard.connection;
-        let mut rt = runtime()?;
+        let mut rt = runtime();
         if rt.streams.len() >= 128 && !rt.streams.contains_key(&p.device) {
             return Err(limited_error(1000));
         }
@@ -1335,7 +1330,7 @@ async fn open_stream(state: &AppState, p: Principal) -> Result<Response> {
             let Ok(guard) = self.state.database.lock() else {
                 return;
             };
-            let Ok(mut rt) = runtime() else { return };
+            let mut rt = runtime();
             if rt
                 .streams
                 .get(&self.device)
@@ -1372,7 +1367,7 @@ async fn open_stream(state: &AppState, p: Principal) -> Result<Response> {
 /// Queue a frame on a device stream; tests use it to fill the stream.
 #[cfg(test)]
 pub fn send(device: &str, generation: i64, frame: String) -> Result<bool> {
-    let rt = runtime()?;
+    let rt = runtime();
     Ok(rt
         .streams
         .get(device)
@@ -1387,7 +1382,7 @@ pub fn maintain(state: &AppState) -> Result<()> {
     let db = &guard.connection;
     let now = state.config.now();
     cleanup(db, now)?;
-    let mut rt = runtime()?;
+    let mut rt = runtime();
     let ids = rt.streams.keys().cloned().collect::<Vec<_>>();
     for device in ids {
         let row = one(
@@ -1430,7 +1425,7 @@ fn retry_offline(state: AppState, device: String, generation: i64) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    runtime.spawn(async move {
+    crate::supervisor::spawn_on(&runtime, "device offline retry", async move {
         for seconds in [1, 2, 4, 8] {
             tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
             let Ok(guard) = state.database.lock() else {
@@ -1445,7 +1440,7 @@ fn retry_offline(state: AppState, device: String, generation: i64) {
 
 pub fn close(state: &AppState) -> Result<()> {
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let mut rt = runtime()?;
+    let mut rt = runtime();
     let devices = rt.streams.keys().cloned().collect::<Vec<_>>();
     for device in &devices {
         waits::disconnect(device);
@@ -1463,7 +1458,7 @@ pub fn close(state: &AppState) -> Result<()> {
 }
 
 fn close_stream(device: &str) -> Result<()> {
-    runtime()?.streams.remove(device);
+    runtime().streams.remove(device);
     waits::disconnect(device);
     Ok(())
 }

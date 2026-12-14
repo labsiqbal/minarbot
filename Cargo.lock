@@ -2477,6 +2477,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml_edit",
+ "tower-layer",
+ "tower-service",
  "unicode-normalization",
  "url",
  "uuid",

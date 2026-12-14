@@ -14,22 +14,17 @@ impl keys::Store for Keyring {
         Ok(self
             .0
             .lock()
-            .map_err(|_| Failure::storage())?
             .get(&(service.to_owned(), name.to_owned()))
             .cloned())
     }
     fn write(&self, service: &str, name: &str, secret: &str) -> Result<()> {
         self.0
             .lock()
-            .map_err(|_| Failure::storage())?
             .insert((service.to_owned(), name.to_owned()), secret.to_owned());
         Ok(())
     }
     fn remove(&self, service: &str, name: &str) -> Result<()> {
-        self.0
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .remove(&(service.to_owned(), name.to_owned()));
+        self.0.lock().remove(&(service.to_owned(), name.to_owned()));
         Ok(())
     }
 }
@@ -152,7 +147,7 @@ impl Fixture {
         let router = Router::new()
             .fallback(any(Self::request))
             .with_state(fixture.clone());
-        let task = tokio::spawn(async move {
+        let task = crate::supervisor::spawn("test fixture", async move {
             assert!(axum::serve(listener, router).await.is_ok());
         });
         Ok((fixture, task))

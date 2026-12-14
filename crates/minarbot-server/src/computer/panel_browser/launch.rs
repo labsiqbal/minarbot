@@ -160,10 +160,7 @@ pub(super) async fn launch(state: &AppState, agent: &str) -> Result<(Chrome, Pro
             Browser::start(connection, tabs).await
         });
         let unsandboxable = async {
-            while !diagnostics
-                .lock()
-                .is_ok_and(|bytes| sandbox_failure(&bytes))
-            {
+            while !sandbox_failure(&diagnostics.lock()) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         };

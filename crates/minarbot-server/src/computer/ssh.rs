@@ -1,4 +1,5 @@
 use super::{error, machines, Result};
+use crate::sync::Mutex;
 use crate::{files::text, web::Failure, AppState};
 use axum::{extract::Request, http::Method, response::Response, Router};
 use base64::{
@@ -14,7 +15,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -473,7 +474,7 @@ impl Tunnel {
                     .unwrap_or_else(|e| crate::local_error(e.status, &e.message))
             }
         });
-        let relay = tokio::spawn(async move {
+        let relay = crate::supervisor::spawn("SSH connection", async move {
             let _ = axum::serve(relay, app).await;
         });
         Ok(Self {
@@ -559,7 +560,8 @@ pub(crate) async fn close(state: &AppState) {
 
 pub(super) async fn forget(state: &AppState, id: &str) {
     state.computer.ssh.tunnels.lock().await.remove(id);
-    if let Ok(mut active) = state.computer.ssh.active.lock() {
+    {
+        let mut active = state.computer.ssh.active.lock();
         active.remove(id);
     }
 }
@@ -570,13 +572,14 @@ pub(super) fn selected(state: &AppState, route: &Route) -> (&'static str, String
         .ssh
         .active
         .lock()
-        .ok()
-        .and_then(|routes| routes.get(&route.id).cloned())
+        .get(&route.id)
+        .cloned()
         .unwrap_or_else(|| ("SSH", route.target.clone()))
 }
 
 pub(super) fn select(state: &AppState, route: &Route, kind: &'static str, address: Option<&str>) {
-    if let Ok(mut routes) = state.computer.ssh.active.lock() {
+    {
+        let mut routes = state.computer.ssh.active.lock();
         routes.insert(
             route.id.clone(),
             (kind, address.unwrap_or(&route.target).to_owned()),
@@ -704,12 +707,7 @@ pub(super) async fn handle(state: &AppState, request: Request) -> Result<Respons
     super::tailscale::owner(state, &request)?;
     if request.method() == Method::GET {
         let id = request.uri().path().rsplit('/').next().unwrap_or_default();
-        let jobs = state
-            .computer
-            .ssh
-            .jobs
-            .lock()
-            .map_err(|_| Failure::storage())?;
+        let jobs = state.computer.ssh.jobs.lock();
         let (_, value) = jobs
             .get(id)
             .ok_or_else(|| error(404, "SSH install was not found."))?;
@@ -727,12 +725,7 @@ pub(super) async fn handle(state: &AppState, request: Request) -> Result<Respons
     let confirmed = value["fingerprint"].as_str().map(str::to_owned);
     let id = uuid::Uuid::new_v4().to_string();
     {
-        let mut jobs = state
-            .computer
-            .ssh
-            .jobs
-            .lock()
-            .map_err(|_| Failure::storage())?;
+        let mut jobs = state.computer.ssh.jobs.lock();
         jobs.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(1800));
         if jobs.len() >= 32 || jobs.values().any(|(_, value)| value["status"] == "working") {
             return Err(error(
@@ -750,11 +743,10 @@ pub(super) async fn handle(state: &AppState, request: Request) -> Result<Respons
     }
     let job = id.clone();
     let state = state.clone();
-    tokio::spawn(async move {
+    crate::supervisor::spawn("SSH connection", async move {
         let save = |value| {
-            if let Ok(mut jobs) = state.computer.ssh.jobs.lock() {
-                jobs.insert(job.clone(), (Instant::now(), value));
-            }
+            let mut jobs = state.computer.ssh.jobs.lock();
+            jobs.insert(job.clone(), (Instant::now(), value));
         };
         let port = state
             .config

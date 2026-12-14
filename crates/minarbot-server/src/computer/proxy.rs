@@ -186,7 +186,7 @@ fn accept(
     policy: Policy,
     mut stop: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::supervisor::spawn("Computer proxy", async move {
         let policy = Arc::new(policy);
         let slots = Arc::new(Semaphore::new(128));
         loop {
@@ -201,7 +201,7 @@ fn accept(
                     let Ok(slot) = slots.clone().try_acquire_owned() else { continue; };
                     let policy = policy.clone();
                     let mut stopped = stop.clone();
-                    tokio::spawn(async move {
+                    crate::supervisor::spawn("Computer proxy", async move {
                         let slot = Arc::new(slot);
                         let shutdown = stopped.clone();
                         let service = hyper::service::service_fn(move |request| {
@@ -307,7 +307,7 @@ async fn handle(
     let mut upstream = dial(&address).await?;
     if connect {
         let upgraded = hyper::upgrade::on(&mut request);
-        tokio::spawn(async move {
+        crate::supervisor::spawn("Computer proxy", async move {
             let _slot = slot;
             if let Ok(connection) = upgraded.await {
                 let mut client = hyper_util::rt::TokioIo::new(connection);
@@ -343,7 +343,7 @@ async fn handle(
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(upstream))
             .await
             .map_err(std::io::Error::other)?;
-    tokio::spawn(async move {
+    crate::supervisor::spawn("Computer proxy", async move {
         let _slot = slot;
         tokio::select! { _ = stop.changed() => {}, _ = tokio::time::timeout(Duration::from_secs(60),connection) => {} }
     });
@@ -426,7 +426,7 @@ mod tests {
             let unused = TcpListener::bind("127.0.0.1:0").await?;
             unused.local_addr()?.port()
         });
-        let upstream = tokio::spawn(async move {
+        let upstream = crate::supervisor::spawn("Computer proxy", async move {
             while let Ok((mut socket, _)) = server.accept().await {
                 let mut request = [0; 1024];
                 let _ = socket.read(&mut request).await;
@@ -496,7 +496,9 @@ mod tests {
                     .unwrap_or_default();
                 axum::body::Body::from(body)
             });
-        let upstream_task = tokio::spawn(async move { axum::serve(upstream, service).await });
+        let upstream_task = crate::supervisor::spawn("Computer proxy", async move {
+            axum::serve(upstream, service).await
+        });
         let path = directory.join("proxy.sock");
         let (stop, stopped) = watch::channel(false);
         let proxy = serve(

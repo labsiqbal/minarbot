@@ -359,15 +359,15 @@ impl Drop for Session {
             let request = self
                 .request(reqwest::Method::DELETE)
                 .timeout(Duration::from_millis(800));
-            tokio::spawn(async move {
+            crate::supervisor::spawn("MCP client", async move {
                 let _ = request.send().await;
             });
         }
     }
 }
 pub(crate) fn key(state: &AppState, create: bool, suffix: &str) -> Result<[u8; 32]> {
-    static KEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = KEYS.lock().map_err(|_| Failure::storage())?;
+    static KEYS: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+    let _guard = KEYS.lock();
     let suffix = format!(".{suffix}");
     let path = minarbot_launcher::files::sidecar(&state.config.database, &suffix);
     if create {

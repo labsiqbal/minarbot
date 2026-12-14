@@ -742,7 +742,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         || plan.get("vulpSettingsOperation").is_some()
     {
         let state = state.clone();
-        return tokio::spawn(async move {
+        return crate::supervisor::spawn("guide action", async move {
             let result = if plan.get("vulpDiagnosticsOperation").is_some() {
                 vulp_diagnostics::apply(&state, &plan).await
             } else if plan.get("vulpSettingsOperation").is_some() {

@@ -8,6 +8,7 @@ use super::{
     setup::{Backend, Setup},
     Result,
 };
+use crate::sync::Mutex;
 use crate::{config::Config, web::Failure};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
@@ -22,7 +23,7 @@ use std::{
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
     },
     time::Duration,
 };
@@ -90,7 +91,7 @@ pub struct Desktop {
     /// Held while this Computer writes the shared browser profile. `stop`
     /// releases it at once: other `Arc` holders (a reservation, a request in
     /// flight) can outlive the stop by a moment.
-    profile_lock: std::sync::Mutex<Option<fs::File>>,
+    profile_lock: crate::sync::Mutex<Option<fs::File>>,
     fixture: Option<Fixture>,
     helper: AsyncMutex<Helper>,
     gate: AsyncMutex<()>,
@@ -198,19 +199,17 @@ impl Manager {
         agent: &str,
         mounts: Vec<super::project_mounts::ProjectMount>,
     ) {
-        if let Ok(mut map) = self.project_mounts.lock() {
+        {
+            let mut map = self.project_mounts.lock();
             map.insert(agent.to_owned(), mounts);
         }
     }
     pub(crate) fn active_count(&self) -> usize {
         self.desktops
             .lock()
-            .map(|m| {
-                m.values()
-                    .filter(|d| !d.stopped.load(Ordering::SeqCst))
-                    .count()
-            })
-            .unwrap_or(0)
+            .values()
+            .filter(|d| !d.stopped.load(Ordering::SeqCst))
+            .count()
     }
     pub(crate) fn max_desktops(&self) -> usize {
         self.max
@@ -222,7 +221,7 @@ impl Manager {
         if !self.enabled() || self.closing.load(Ordering::SeqCst) {
             return Err(error(503, "Set up Computer to use Craft Anything."));
         }
-        let mut leases = self.leases.lock().map_err(|_| Failure::storage())?;
+        let mut leases = self.leases.lock();
         if leases.is_none() {
             *leases = Some(self.open_storage()?);
         }
@@ -267,13 +266,12 @@ impl Manager {
         Ok(self
             .controls
             .lock()
-            .map_err(|_| Failure::storage())?
             .entry(agent.into())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone())
     }
     pub fn admit_input(&self, agent: &str, now: i64) -> Result<tokio::sync::OwnedSemaphorePermit> {
-        let mut rates = self.input_rates.lock().map_err(|_| Failure::storage())?;
+        let mut rates = self.input_rates.lock();
         let entry = rates.entry(agent.to_owned()).or_insert((now, 0));
         if now - entry.0 >= 1000 {
             *entry = (now, 0);
@@ -284,7 +282,6 @@ impl Manager {
         }
         self.input_slots
             .lock()
-            .map_err(|_| Failure::storage())?
             .entry(agent.to_owned())
             .or_insert_with(|| Arc::new(Semaphore::new(8)))
             .clone()
@@ -292,12 +289,7 @@ impl Manager {
             .map_err(|_| error(429, "Computer input queue is full."))
     }
     pub fn get(&self, agent: &str) -> Result<Option<Arc<Desktop>>> {
-        Ok(self
-            .desktops
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .get(agent)
-            .cloned())
+        Ok(self.desktops.lock().get(agent).cloned())
     }
     pub fn status(&self, agent: &str, now: i64) -> Result<Value> {
         let d = self.get(agent)?;
@@ -330,7 +322,7 @@ impl Manager {
         if pinned >= self.max {
             return Ok(true);
         }
-        let leases = self.leases.lock().map_err(|_| Failure::storage())?;
+        let leases = self.leases.lock();
         let Some(db) = leases.as_ref() else {
             return Ok(false);
         };
@@ -347,7 +339,7 @@ impl Manager {
         Ok(active.count() >= self.max)
     }
     fn reserve(&self, agent: &str) -> Result<i64> {
-        let mut guard = self.leases.lock().map_err(|_| Failure::storage())?;
+        let mut guard = self.leases.lock();
         if guard.is_none() {
             *guard = Some(self.open_storage()?);
         }
@@ -412,7 +404,7 @@ impl Manager {
         Ok(display)
     }
     fn release(&self, agent: &str) -> Result<()> {
-        if let Some(db) = self.leases.lock().map_err(|_| Failure::storage())?.as_ref() {
+        if let Some(db) = self.leases.lock().as_ref() {
             db.execute(
                 "DELETE FROM leases WHERE scope=? AND agent=? AND owner=?",
                 params![self.root.to_string_lossy(), agent, self.owner],
@@ -429,10 +421,7 @@ impl Manager {
         Ok(())
     }
     pub fn set_shared_profile(&self, agent: &str, shared: bool) -> Result<()> {
-        let mut agents = self
-            .shared_profiles
-            .lock()
-            .map_err(|_| Failure::storage())?;
+        let mut agents = self.shared_profiles.lock();
         if shared {
             agents.insert(agent.to_owned());
         } else {
@@ -441,12 +430,7 @@ impl Manager {
         Ok(())
     }
     fn browser_profile(&self, agent: &str) -> Result<(PathBuf, Option<fs::File>)> {
-        if !self
-            .shared_profiles
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .contains(agent)
-        {
+        if !self.shared_profiles.lock().contains(agent) {
             return Ok((self.root.join(agent).join("chrome"), None));
         }
         directory(&self.root)?;
@@ -548,15 +532,14 @@ impl Manager {
         let gate = self
             .starts
             .lock()
-            .map_err(|_| Failure::storage())?
             .entry(agent.to_owned())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
         let mounts = self
             .project_mounts
             .lock()
-            .ok()
-            .and_then(|m| m.get(agent).cloned())
+            .get(agent)
+            .cloned()
             .unwrap_or_default();
         let want = super::project_mounts::fingerprint(environment, &mounts);
         let _starting = gate.lock().await;
@@ -693,7 +676,7 @@ impl Manager {
             id: uuid::Uuid::new_v4().to_string(),
             env_hash: want,
             sensitive: AtomicBool::new(false),
-            profile_lock: std::sync::Mutex::new(profile_lock),
+            profile_lock: crate::sync::Mutex::new(profile_lock),
             fixture,
             helper: AsyncMutex::new(helper),
             gate: AsyncMutex::new(()),
@@ -707,10 +690,7 @@ impl Manager {
             jpeg: Mutex::new(None),
             disconnected,
         });
-        self.desktops
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .insert(agent.into(), d.clone());
+        self.desktops.lock().insert(agent.into(), d.clone());
         reservation.desktop = Some(d.clone());
         let ready = tokio::time::timeout(Duration::from_secs(65), async {
             if d.fixture.is_some() {
@@ -809,15 +789,9 @@ impl Manager {
         for file in ["vnc.sock".into(), format!("X{}", d.display)] {
             let _ = fs::remove_file(self.root.join(agent).join("x11").join(file));
         }
-        d.profile_lock
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .take();
+        d.profile_lock.lock().take();
         self.release(agent)?;
-        self.desktops
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .remove(agent);
+        self.desktops.lock().remove(agent);
         Ok(())
     }
     async fn request(d: &Desktop, operation: &str, args: &[String]) -> Result<Vec<u8>> {
@@ -978,7 +952,7 @@ impl Manager {
         }
         let bytes = Self::request(&d, "capture", &[]).await?;
         if jpeg {
-            if let Some((old, encoded)) = d.jpeg.lock().map_err(|_| Failure::storage())?.as_ref() {
+            if let Some((old, encoded)) = d.jpeg.lock().as_ref() {
                 if old == &bytes {
                     return Ok(encoded.clone());
                 }
@@ -986,38 +960,39 @@ impl Manager {
         }
         let width = self.width;
         let height = self.height;
-        let (bytes, encoded) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-                .with_guessed_format()
-                .map_err(|_| Failure::storage())?;
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(width);
-            limits.max_image_height = Some(height);
-            reader.limits(limits);
-            let image = reader.decode().map_err(|_| Failure::storage())?.resize(
-                960,
-                600,
-                image::imageops::FilterType::Lanczos3,
-            );
-            let mut encoded = Vec::new();
-            if jpeg {
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 72)
-                    .encode_image(&image)
+        let (bytes, encoded) =
+            crate::supervisor::spawn_blocking("screenshot encoding", move || -> Result<_> {
+                let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+                    .with_guessed_format()
                     .map_err(|_| Failure::storage())?;
-            } else {
-                image
-                    .write_to(
-                        &mut std::io::Cursor::new(&mut encoded),
-                        image::ImageFormat::Png,
-                    )
-                    .map_err(|_| Failure::storage())?;
-            }
-            Ok((bytes, encoded))
-        })
-        .await
-        .map_err(|_| Failure::storage())??;
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(width);
+                limits.max_image_height = Some(height);
+                reader.limits(limits);
+                let image = reader.decode().map_err(|_| Failure::storage())?.resize(
+                    960,
+                    600,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                let mut encoded = Vec::new();
+                if jpeg {
+                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 72)
+                        .encode_image(&image)
+                        .map_err(|_| Failure::storage())?;
+                } else {
+                    image
+                        .write_to(
+                            &mut std::io::Cursor::new(&mut encoded),
+                            image::ImageFormat::Png,
+                        )
+                        .map_err(|_| Failure::storage())?;
+                }
+                Ok((bytes, encoded))
+            })
+            .await
+            .map_err(|_| Failure::storage())??;
         if jpeg {
-            *d.jpeg.lock().map_err(|_| Failure::storage())? = Some((bytes, encoded.clone()));
+            *d.jpeg.lock() = Some((bytes, encoded.clone()));
         }
         Ok(encoded)
     }
@@ -1161,7 +1136,6 @@ impl Manager {
         let rows = self
             .desktops
             .lock()
-            .map_err(|_| Failure::storage())?
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<Vec<_>>();
@@ -1204,10 +1178,7 @@ impl Manager {
     pub async fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
         let _ = self.craft.clear();
-        let agents = self
-            .desktops
-            .lock()
-            .map_or_else(|_| vec![], |m| m.keys().cloned().collect());
+        let agents = self.desktops.lock().keys().cloned().collect::<Vec<_>>();
         for agent in agents {
             let _ = self.stop(&agent).await;
         }

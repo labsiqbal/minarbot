@@ -5,6 +5,7 @@
 //! stored beside the encrypted store file inside `<data_dir>`. Both files are
 //! written atomically with owner-only (`0600`) permissions on Unix.
 
+use crate::sync::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
 };
 
 const KEY_FILE: &str = ".local-keyring.key";
@@ -27,12 +27,9 @@ struct StoreFile {
     entries: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-fn lock() -> io::Result<std::sync::MutexGuard<'static, ()>> {
-    static GUARD: OnceLock<Mutex<()>> = OnceLock::new();
-    GUARD
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| io::Error::other("local keyring lock poisoned"))
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    static GUARD: Mutex<()> = Mutex::new(());
+    GUARD.lock()
 }
 
 fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
@@ -217,7 +214,7 @@ fn open_value(key: &LessSafeKey, service: &str, name: &str, encoded: &str) -> io
 }
 
 pub(crate) fn read(data_dir: &Path, service: &str, name: &str) -> io::Result<Option<String>> {
-    let _guard = lock()?;
+    let _guard = lock();
     let Some(store) = load_store(data_dir)? else {
         return Ok(None);
     };
@@ -238,7 +235,7 @@ pub(crate) fn read(data_dir: &Path, service: &str, name: &str) -> io::Result<Opt
 }
 
 pub(crate) fn write(data_dir: &Path, service: &str, name: &str, value: &str) -> io::Result<()> {
-    let _guard = lock()?;
+    let _guard = lock();
     ensure_dir(data_dir)?;
     let key = load_master_key(data_dir, true)?
         .ok_or_else(|| io::Error::other("local keyring master key could not be initialized"))?;
@@ -258,7 +255,7 @@ pub(crate) fn write(data_dir: &Path, service: &str, name: &str, value: &str) -> 
 }
 
 pub(crate) fn remove(data_dir: &Path, service: &str, name: &str) -> io::Result<()> {
-    let _guard = lock()?;
+    let _guard = lock();
     let Some(mut store) = load_store(data_dir)? else {
         return Ok(());
     };

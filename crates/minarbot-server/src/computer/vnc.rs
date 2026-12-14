@@ -1,4 +1,5 @@
 use super::{control, error, Result};
+use crate::sync::Mutex;
 use crate::{web::Failure, AppState};
 use axum::{
     extract::{
@@ -9,11 +10,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    fs::File,
-    os::fd::AsRawFd,
-    sync::{atomic::Ordering, Mutex},
-    time::Duration,
+    collections::HashMap, fs::File, os::fd::AsRawFd, sync::atomic::Ordering, time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const PROTOCOL: &str = "minarbot-vnc-v1";
@@ -43,10 +40,7 @@ pub struct Viewers {
 }
 impl Viewers {
     pub fn revoke(&self, agent: &str) -> Result<()> {
-        self.tickets
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .retain(|_, v| v.agent != agent);
+        self.tickets.lock().retain(|_, v| v.agent != agent);
         Ok(())
     }
     pub(super) fn consume(
@@ -57,12 +51,7 @@ impl Viewers {
         now: i64,
     ) -> Result<Ticket> {
         let denied = || error(401, "Computer viewer ticket is invalid or expired.");
-        let ticket = self
-            .tickets
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .remove(token)
-            .ok_or_else(denied)?;
+        let ticket = self.tickets.lock().remove(token).ok_or_else(denied)?;
         if ticket.agent != agent || ticket.origin != origin || ticket.expires <= now {
             return Err(denied());
         }
@@ -86,20 +75,12 @@ impl Viewers {
         if !matches!(current["state"].as_str(), Some("running" | "idle")) {
             return Err(desktop_stopped());
         }
-        let mut tickets = self.tickets.lock().map_err(|_| Failure::storage())?;
+        let mut tickets = self.tickets.lock();
         tickets.retain(|_, t| t.expires > s.config.now());
         if tickets.len() >= 1024 || tickets.values().filter(|t| t.agent == agent).count() >= 12 {
             return Err(error(429, "Too many pending viewer tickets."));
         }
-        if self
-            .active
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .get(agent)
-            .copied()
-            .unwrap_or(0)
-            >= 3
-        {
+        if self.active.lock().get(agent).copied().unwrap_or(0) >= 3 {
             return Err(viewer_limit());
         }
         let token = format!(
@@ -193,12 +174,7 @@ pub async fn upgrade(s: AppState, request: Request, agent: String) -> Result<Res
             tokio::net::UnixStream::connect(format!("/proc/self/fd/{}", file.as_raw_fd()))
                 .await
                 .map_err(|_| unavailable())?;
-        let mut active = s
-            .computer
-            .viewers
-            .active
-            .lock()
-            .map_err(|_| Failure::storage())?;
+        let mut active = s.computer.viewers.active.lock();
         let count = active.entry(agent.clone()).or_default();
         if *count >= 3 {
             return Err(viewer_limit());
@@ -289,7 +265,7 @@ pub async fn upgrade(s: AppState, request: Request, agent: String) -> Result<Res
             let _ = writer.shutdown().await;
             let close = Message::Close(Some(CloseFrame { code, reason: "".into() }));
             let _ = tokio::time::timeout(Duration::from_secs(1), ws.send(close)).await;
-            if let Ok(mut active) = s.computer.viewers.active.lock() {
+            { let mut active = s.computer.viewers.active.lock();
                 if let Some(count) = active.get_mut(&agent) {
                     *count = count.saturating_sub(1);
                     if *count == 0 { active.remove(&agent); }

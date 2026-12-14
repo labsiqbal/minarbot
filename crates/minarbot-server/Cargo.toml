@@ -24,6 +24,9 @@ async-stream = "0.3"
 http-body = "1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# Router layers without boxing each request; axum already builds both.
+tower-layer = "0.3"
+tower-service = "0.3"
 base64 = "0.22"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }

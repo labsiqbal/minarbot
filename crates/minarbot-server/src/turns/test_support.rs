@@ -6,8 +6,8 @@ pub(super) fn checked<T>(value: Result<T>) -> crate::db::Result<T> {
     value.map_err(|failure| failure.message.into())
 }
 
-pub(super) struct Fixture {
-    pub(super) state: AppState,
+pub(crate) struct Fixture {
+    pub(crate) state: AppState,
     _scratch: Scratch,
 }
 
@@ -19,7 +19,7 @@ impl Drop for Scratch {
 }
 
 impl Fixture {
-    pub(super) fn open() -> crate::db::Result<Self> {
+    pub(crate) fn open() -> crate::db::Result<Self> {
         let scratch =
             Scratch(std::env::temp_dir().join(format!("minarbot-turns-{}", uuid::Uuid::new_v4())));
         let config: crate::Config = serde_json::from_value(

@@ -135,7 +135,7 @@ async fn container_desktop_proxy_profile_and_idle() -> TestResult<()> {
             axum::http::StatusCode::NO_CONTENT.into_response()
         }
     });
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let server = crate::computer::test_tasks::serve(listener, router);
     let launcher = scratch.supervisor()?;
     let mut manager = scratch.manager(&launcher, 1)?;
     manager.proxy_target = Some(proxy::TestTarget {
@@ -819,7 +819,7 @@ esac
         computer: Arc::new(manager),
         ..state
     };
-    let tasks = crate::computer::maintenance(state.clone());
+    let tasks = crate::computer::test_tasks::maintenance(&state);
     let result = async {
         assert_eq!(check(control::read(&state, FIRST))?["available"], false);
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -987,7 +987,7 @@ async fn websocket_relay_checks_frames_and_revokes_viewers_on_idle_or_death() ->
             ),
         )
         .with_state(state.clone());
-    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    let server = crate::computer::test_tasks::serve(listener, router);
     let mint = || -> TestResult<String> {
         let value = check(computer.viewers.mint(
             &state,

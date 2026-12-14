@@ -43,7 +43,7 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
     let semaphore = state.turns.swarm.semaphore(&swarm_id, depth, max_parallel);
     let mut cancel_rx = state.turns.swarm.register_worker(&worker_turn);
 
-    tokio::spawn(async move {
+    crate::supervisor::spawn("subagent", async move {
         let _permit = tokio::select! {
             permit = semaphore.acquire_owned() => match permit {
                 Ok(permit) => permit,
@@ -91,7 +91,7 @@ pub(crate) fn spawn_worker(state: AppState, launch: WorkerLaunch) {
         }
 
         let exec_result = tokio::select! {
-            result = crate::turns::execution::run(&state, &worker_turn) => result,
+            result = crate::turns::guarded(crate::turns::execution::run(&state, &worker_turn)) => result,
             _ = cancel_rx.changed() => Err(error(409, "Subagent stopped.")),
         };
         crate::harness::settle_process(&state, &worker_turn).await;
@@ -278,7 +278,7 @@ fn cleanup_worktree_async(workspace_root: String, worktree_path: String, force: 
     if worktree_path.is_empty() || workspace_root.is_empty() {
         return;
     }
-    drop(tokio::task::spawn_blocking(move || {
+    drop(crate::supervisor::spawn_blocking("subagent", move || {
         worktree::cleanup_if_safe(
             &PathBuf::from(workspace_root),
             &PathBuf::from(worktree_path),

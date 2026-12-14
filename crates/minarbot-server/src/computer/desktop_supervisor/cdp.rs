@@ -1,8 +1,9 @@
+use crate::sync::Mutex;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -122,7 +123,7 @@ impl Connection {
         let (deliver, responses) = mpsc::channel(4);
         let events = Arc::new(Mutex::new(HashMap::<String, Events>::new()));
         let state = events.clone();
-        let reader = tokio::spawn(async move {
+        let reader = crate::supervisor::spawn("browser connection", async move {
             let mut input = BufReader::new(receive);
             let mut packet = Vec::new();
             loop {
@@ -145,7 +146,8 @@ impl Connection {
                         break;
                     }
                 } else if let Some(session) = value["sessionId"].as_str() {
-                    if let Ok(mut events) = state.lock() {
+                    {
+                        let mut events = state.lock();
                         if let Some(frame) = events.get_mut(session) {
                             frame.update(&value);
                         }
@@ -230,16 +232,13 @@ impl Connection {
     }
 
     pub fn watch(&self, session: &str) -> Result<()> {
-        self.events
-            .lock()
-            .map_err(|_| Error::Transport)?
-            .entry(session.into())
-            .or_default();
+        self.events.lock().entry(session.into()).or_default();
         Ok(())
     }
 
     pub fn forget(&self, session: &str) {
-        if let Ok(mut events) = self.events.lock() {
+        {
+            let mut events = self.events.lock();
             events.remove(session);
         }
     }
@@ -249,7 +248,7 @@ impl Connection {
         session: &str,
         inspect: impl FnOnce(&mut Events) -> T,
     ) -> Result<T> {
-        let mut events = self.events.lock().map_err(|_| Error::Transport)?;
+        let mut events = self.events.lock();
         events.get_mut(session).map(inspect).ok_or(Error::Command)
     }
 }

@@ -1,0 +1,13 @@
+# Locks that ignore poisoning and tasks that log what panicked: see
+# `src/sync.rs` and `src/supervisor/mod.rs`.
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "a panic poisons it for every later caller; use crate::sync::Mutex" },
+    { path = "std::sync::RwLock", reason = "a panic poisons it for every later caller; use crate::sync::RwLock" },
+]
+disallowed-methods = [
+    { path = "tokio::task::spawn", reason = "use crate::supervisor::spawn, or Services for a long-lived loop" },
+    { path = "tokio::runtime::Handle::spawn", reason = "use crate::supervisor::spawn_on" },
+    { path = "tokio::task::spawn_blocking", reason = "use crate::supervisor::spawn_blocking" },
+    { path = "std::thread::spawn", reason = "use crate::supervisor::thread" },
+    { path = "std::thread::Builder::spawn", reason = "use crate::supervisor::thread" },
+]

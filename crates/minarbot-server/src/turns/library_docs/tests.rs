@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::Mutex;
 use crate::{db, harness::process::ProbeHome};
 use axum::{
     body::Body,
@@ -6,10 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use std::{
-    fs,
-    sync::{Arc, Mutex},
-};
+use std::{fs, sync::Arc};
 
 const AGENT: &str = "00112233-4455-4677-8899-aabbccddeeff";
 const SOURCE_MARKER: &str = "synthetic proprietary implementation";
@@ -186,20 +184,21 @@ impl Fixture {
                         .any(|name| parts.headers.contains_key(*name)),
                     body_empty,
                 };
-                if let Ok(mut log) = logs.lock() {
+                {
+                    let mut log = logs.lock();
                     log.push(fixture_request);
                 }
                 response
             }
         });
-        let task = tokio::spawn(async move {
+        let task = crate::supervisor::spawn("test fixture", async move {
             let _ = axum::serve(listener, router).await;
         });
         Ok(Self { log, task, sources })
     }
 
-    fn logs(&self) -> db::Result<std::sync::MutexGuard<'_, Vec<RequestLog>>> {
-        self.log.lock().map_err(|_| "fixture log poisoned".into())
+    fn logs(&self) -> std::sync::MutexGuard<'_, Vec<RequestLog>> {
+        self.log.lock()
     }
 }
 
@@ -262,7 +261,7 @@ async fn versioned_lookup_caches_without_sending_workspace_or_secret_content() -
     assert_eq!(first["version"], "19.1.2");
     assert_eq!(first["cached"], false);
     assert_eq!(fetch(args.clone()).await?["cached"], true);
-    assert!(!fixture.logs()?.iter().any(|entry| entry.authenticated));
+    assert!(!fixture.logs().iter().any(|entry| entry.authenticated));
 
     let (status, list) = local(&state, "/api/vault", None, Some(json!({"name":crate::computer::vault::CONTEXT7_KEY, "kind":"secret", "url":"https://context7.com", "value":SECRET, "revision":0, "agents":[]}))).await?;
     assert_eq!(status, StatusCode::OK);
@@ -287,7 +286,7 @@ async fn versioned_lookup_caches_without_sending_workspace_or_secret_content() -
     assert!(fetch(code).await.is_err());
     let extra = json!({"library":"react", "topic":"hooks", "source":SOURCE_MARKER});
     assert!(fetch(extra).await.is_err());
-    let logs = fixture.logs()?;
+    let logs = fixture.logs();
     assert_eq!(logs.len(), 4);
     assert!(logs
         .iter()
@@ -405,7 +404,7 @@ async fn context7_failure_and_retry_after_fall_through_to_official_sources() -> 
         .context7(&lookup("tool", "", Npm), None, 2_120_000)
         .await
         .is_none());
-    let logs = fixture.logs()?;
+    let logs = fixture.logs();
     assert_eq!(
         logs.iter()
             .filter(|request| request.path.starts_with("/context7.com/"))

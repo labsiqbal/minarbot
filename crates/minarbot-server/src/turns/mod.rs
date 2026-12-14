@@ -2,6 +2,8 @@ pub(crate) use admission::account as hub_account;
 pub(crate) use admission::prepare as prepare_script;
 pub(crate) use admission::route as script_route;
 pub(crate) use history::{inspect, readable_file, requested_files};
+pub(crate) use running::guarded;
+use running::run_reserved;
 pub(crate) mod admission;
 #[cfg(test)]
 mod background_tests;
@@ -23,22 +25,26 @@ pub(crate) mod memory;
 pub(crate) mod memory_worker;
 pub(crate) mod messaging;
 pub mod options;
+#[cfg(test)]
+mod panic_tests;
 mod profile;
 pub(crate) mod provider;
 mod questions;
 mod queue;
 pub(crate) mod room;
 mod routing;
+mod running;
 mod shell;
 pub(crate) mod step_summary;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub(crate) mod tools;
 pub(crate) use crate::media::transcription;
 mod verification;
 pub(crate) mod waits;
 pub(crate) mod web;
 
+use crate::sync::Mutex;
 use crate::{data, web::Failure, AppState};
 use axum::{extract::Request, http::Method, response::Response, routing::any, Router};
 use rusqlite::{params, Connection};
@@ -47,7 +53,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc,
     },
 };
 use tokio::sync::{watch, Notify};
@@ -92,7 +98,8 @@ impl Runtime {
     }
     pub(crate) fn cancel(&self, turn: &str) {
         self.swarm.cancel_worker(turn);
-        if let Ok(active) = self.active.lock() {
+        {
+            let active = self.active.lock();
             if let Some(cancel) = active.get(turn) {
                 cancel.cancel.send_replace(true);
             }
@@ -101,18 +108,18 @@ impl Runtime {
     pub(crate) fn private_inputs(&self, turn: &str) -> Result<Inputs> {
         self.active
             .lock()
-            .map_err(|_| Failure::storage())?
             .get(turn)
             .filter(|active| !*active.cancel.borrow())
             .map(|active| active.inputs.clone())
             .ok_or_else(|| error(409, "The task has stopped."))
     }
     fn running(&self, turn: &str) -> Result<Option<watch::Receiver<bool>>> {
-        let active = self.active.lock().map_err(|_| Failure::storage())?;
+        let active = self.active.lock();
         Ok(active.get(turn).map(|turn| turn.cancel.subscribe()))
     }
     pub(crate) fn mark_started(&self, turn: &str) {
-        if let Ok(active) = self.active.lock() {
+        {
+            let active = self.active.lock();
             if let Some(active) = active.get(turn) {
                 active.started.send_replace(true);
             }
@@ -178,7 +185,8 @@ pub fn stop(state: &AppState) -> Result<()> {
             Ok(())
         })?;
     }
-    if let Ok(active) = state.turns.media.lock() {
+    {
+        let active = state.turns.media.lock();
         for cancel in active.values() {
             cancel.send_replace(true);
         }
@@ -186,7 +194,8 @@ pub fn stop(state: &AppState) -> Result<()> {
     state.turns.swarm.stop_all();
     state.turns.dev_servers.stop_all();
     state.turns.panel_browsers.stop_all();
-    if let Ok(active) = state.turns.active.lock() {
+    {
+        let active = state.turns.active.lock();
         for cancel in active.values() {
             cancel.cancel.send_replace(true);
         }
@@ -194,43 +203,47 @@ pub fn stop(state: &AppState) -> Result<()> {
     Ok(())
 }
 
-pub fn start(state: AppState) -> Result<tokio::task::JoinHandle<()>> {
-    let reader = if state.auth.is_none() {
-        Some(Connection::open_with_flags(
-            &state.config.database,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?)
-    } else {
-        None
-    };
-    Ok(tokio::spawn(async move {
-        let Some(reader) = reader else {
-            return;
-        };
-        let mut changes = state.events.subscribe();
-        let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
-        loop {
-            if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
-                if let Ok(parent) = std::env::var("MINARBOT_TEST_PARENT") {
-                    if parent
-                        .parse()
-                        .is_ok_and(|pid| !crate::platform::process_alive(pid))
-                    {
-                        std::process::exit(0);
-                    }
+pub type Reader = Arc<Mutex<Connection>>;
+
+/// The read-only connection the turn scheduler walks the queue with, so
+/// requests can write meanwhile. Canonical servers schedule no local turns.
+pub fn scheduler_reader(state: &AppState) -> Result<Option<Reader>> {
+    if state.auth.is_some() {
+        return Ok(None);
+    }
+    let reader = Connection::open_with_flags(
+        &state.config.database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    Ok(Some(Arc::new(Mutex::new(reader))))
+}
+
+/// Starts queued turns as capacity frees up.
+pub async fn schedule_loop(state: AppState, reader: Reader) {
+    let mut changes = state.events.subscribe();
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        if std::env::var("MINARBOT_TEST_SERVER").as_deref() == Ok("rust") {
+            if let Ok(parent) = std::env::var("MINARBOT_TEST_PARENT") {
+                if parent
+                    .parse()
+                    .is_ok_and(|pid| !crate::platform::process_alive(pid))
+                {
+                    std::process::exit(0);
                 }
             }
-            let pass = state.turns.requested_pass.load(Ordering::Acquire);
-            while changes.try_recv().is_ok() {}
-            match schedule(&state, &reader) {
-                Ok(()) => {
-                    state.turns.scheduled.send_replace(pass);
-                }
-                Err(error) => eprintln!("Turn scheduling failed: {}", error.message),
-            }
-            tokio::select! { _ = changes.recv() => (), _ = state.turns.wake.notified() => (), _ = timer.tick() => () }
         }
-    }))
+        let pass = state.turns.requested_pass.load(Ordering::Acquire);
+        while changes.try_recv().is_ok() {}
+        let scheduled = schedule(&state, &reader.lock());
+        match scheduled {
+            Ok(()) => {
+                state.turns.scheduled.send_replace(pass);
+            }
+            Err(error) => eprintln!("Turn scheduling failed: {}", error.message),
+        }
+        tokio::select! { _ = changes.recv() => (), _ = state.turns.wake.notified() => (), _ = timer.tick() => () }
+    }
 }
 fn maintain(state: &AppState) -> Result<()> {
     if pending(state) {
@@ -288,7 +301,7 @@ fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
         for approval in all(db,"SELECT id FROM harness_approvals WHERE state='approval' AND EXISTS(SELECT 1 FROM turns WHERE id=harness_approvals.turn AND status<>'running')",[])? {
             db.execute("UPDATE harness_approvals SET state='expired',revision=revision+1 WHERE id=?",[string(&approval,"id")])?;
         }
-        let active = state.turns.active.lock().map_err(|_| Failure::storage())?;
+        let active = state.turns.active.lock();
         for (id, cancel) in active.iter() {
             if !exists(
                 db,
@@ -313,7 +326,7 @@ fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
         return Ok(());
     }
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    let mut active = state.turns.active.lock().map_err(|_| Failure::storage())?;
+    let mut active = state.turns.active.lock();
     let selection = transaction(&guard.connection, || {
         if pending(state) {
             return Ok(Vec::new());
@@ -381,68 +394,13 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
     Ok(selected)
 }
 
-fn run_reserved(state: &AppState, active: &mut HashMap<String, Active>, id: String) {
-    let (cancel, mut receiver) = watch::channel(false);
-    let (started, _) = watch::channel(false);
-    active.insert(
-        id.clone(),
-        Active {
-            cancel,
-            started,
-            inputs: Inputs::default(),
-        },
-    );
-    let task_state = state.clone();
-    tokio::spawn(async move {
-        let result = tokio::select! { result=execution::run(&task_state,&id) => result, _=receiver.changed()=>Err(error(409,"Turn stopped.")) };
-        crate::harness::settle_process(&task_state, &id).await;
-        let cancelled = result.is_err();
-        if let Err(failure) = result {
-            if let Ok(db) = task_state.database.lock() {
-                if failure.message == "Turn stopped."
-                    && exists(
-                        &db.connection,
-                        // A tool parked the turn (question, transfer,
-                        // event or delegation wait, Computer hand-off) and
-                        // stopped its run; it stays queued for its resume.
-                        "SELECT 1 FROM computer_waits WHERE turn=?1
-                         UNION ALL SELECT 1 FROM turns WHERE id=?1 AND status='queued'",
-                        [&id],
-                    )
-                    .unwrap_or(false)
-                {
-                    if let Ok(mut active) = task_state.turns.active.lock() {
-                        active.remove(&id);
-                    }
-                    task_state.turns.wake.notify_one();
-                    return;
-                }
-                let status = if task_state.turns.stopping.load(Ordering::Acquire) {
-                    "interrupted"
-                } else {
-                    "failed"
-                };
-                let _=db.connection.execute("UPDATE turns SET status=?,error=?,stopped_at=? WHERE id=? AND status IN('queued','running') AND paused=0 AND(status='running' OR ?='failed')",params![status,failure.message,iso(&db.connection,task_state.config.now()).ok(),id,status]);
-                let _=db.connection.execute("UPDATE provider_calls SET status=?,finished=? WHERE turn=? AND status='pending'",params![status,iso(&db.connection,task_state.config.now()).ok(),id]);
-            }
-        }
-        crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);
-        crate::mcp::vulp_report::notify_outcome(&task_state, &id);
-        learning::scoring::score_turn_best_effort(&task_state, &id);
-        if let Ok(mut active) = task_state.turns.active.lock() {
-            active.remove(&id);
-        }
-        task_state.turns.wake.notify_one();
-    });
-}
-
 pub(crate) async fn start_queued(state: &AppState, id: &str) -> Result<()> {
     let mut scheduled = state.turns.scheduled.subscribe();
     let pass = state.turns.requested_pass.fetch_add(1, Ordering::AcqRel) + 1;
     state.turns.wake.notify_one();
     let initial = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        let active = state.turns.active.lock().map_err(|_| Failure::storage())?;
+        let active = state.turns.active.lock();
         let started = active.get(id).map(|turn| turn.started.subscribe());
         if started.is_none()
             && (pending(state)
@@ -464,7 +422,6 @@ pub(crate) async fn start_queued(state: &AppState, id: &str) -> Result<()> {
                 .turns
                 .active
                 .lock()
-                .map_err(|_| Failure::storage())?
                 .get(id)
                 .map(|turn| turn.started.subscribe())
         };

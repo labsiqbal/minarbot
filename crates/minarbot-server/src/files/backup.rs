@@ -63,7 +63,7 @@ pub async fn handle(state: &AppState, req: Request) -> Result<Response> {
     let database = state.database.clone();
     let now = state.config.now();
     let destination = file.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    crate::supervisor::spawn_blocking("backup", move || -> Result<()> {
         let db = database.lock().map_err(|_| Failure::storage())?;
         db.connection
             .backup(rusqlite::DatabaseName::Main, &destination, None)?;

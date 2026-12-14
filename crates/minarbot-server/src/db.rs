@@ -98,91 +98,8 @@ pub struct Database {
     _guard: Option<Connection>,
 }
 
-thread_local! {
-    /// Addresses of the `Shared` databases this thread holds.
-    static HELD: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// The server's database behind a mutex that refuses a second lock from the
-/// thread already holding it. A plain `std::sync::Mutex` deadlocks there, and
-/// with two runtime workers one stuck lock stops every request.
-pub struct Shared(std::sync::Mutex<Database>);
-
-#[derive(Debug)]
-pub enum LockError {
-    Poisoned,
-    Reentered(&'static std::panic::Location<'static>),
-}
-
-impl std::fmt::Display for LockError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Poisoned => f.write_str("database lock poisoned"),
-            Self::Reentered(at) => write!(f, "database lock re-entered at {at}"),
-        }
-    }
-}
-
-impl std::error::Error for LockError {}
-
-impl Shared {
-    pub fn new(database: Database) -> Self {
-        Self(std::sync::Mutex::new(database))
-    }
-
-    pub fn into_inner(self) -> std::result::Result<Database, LockError> {
-        self.0.into_inner().map_err(|_| LockError::Poisoned)
-    }
-
-    #[track_caller]
-    pub fn lock(&self) -> std::result::Result<Guard<'_>, LockError> {
-        let address = self as *const Self as usize;
-        if HELD
-            .try_with(|held| held.borrow().contains(&address))
-            .unwrap_or(false)
-        {
-            let error = LockError::Reentered(std::panic::Location::caller());
-            // Tests fail on the spot; a release server fails one request.
-            if cfg!(debug_assertions) {
-                panic!("{error}");
-            }
-            eprintln!("Minarbot: {error}");
-            return Err(error);
-        }
-        let guard = self.0.lock().map_err(|_| LockError::Poisoned)?;
-        let _ = HELD.try_with(|held| held.borrow_mut().push(address));
-        Ok(Guard { guard, address })
-    }
-}
-
-pub struct Guard<'a> {
-    guard: std::sync::MutexGuard<'a, Database>,
-    address: usize,
-}
-
-impl Drop for Guard<'_> {
-    fn drop(&mut self) {
-        let _ = HELD.try_with(|held| {
-            let mut held = held.borrow_mut();
-            if let Some(index) = held.iter().rposition(|address| *address == self.address) {
-                held.swap_remove(index);
-            }
-        });
-    }
-}
-
-impl std::ops::Deref for Guard<'_> {
-    type Target = Database;
-    fn deref(&self) -> &Database {
-        &self.guard
-    }
-}
-
-impl std::ops::DerefMut for Guard<'_> {
-    fn deref_mut(&mut self) -> &mut Database {
-        &mut self.guard
-    }
-}
+mod shared;
+pub use shared::{Guard, Shared};
 
 pub fn open(path: &Path, canonical_mode: bool, now: i64) -> Result<Database> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -469,6 +386,7 @@ pub fn provider_tables(db: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn no_pending_canonical_migrations_preserve_ledger_and_schema() -> Result<()> {
         let db = Connection::open_in_memory()?;

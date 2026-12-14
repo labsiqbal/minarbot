@@ -420,13 +420,7 @@ pub(crate) async fn run_with_override(
     }
 }
 pub(crate) async fn settle_process(state: &AppState, turn: &str) {
-    let cleanup = state
-        .config
-        .harness
-        .stopping_processes
-        .lock()
-        .ok()
-        .and_then(|mut processes| processes.remove(turn));
+    let cleanup = state.config.harness.stopping_processes.lock().remove(turn);
     if let Some(cleanup) = cleanup {
         let _ = cleanup.await;
     }
@@ -436,13 +430,7 @@ pub async fn stop(state: &AppState) {
         eprintln!("Harness shutdown failed: {}", error.message);
     }
     state.config.harness.homes.lock().await.clear();
-    let tasks = state
-        .config
-        .harness
-        .revocations
-        .lock()
-        .map(|mut v| std::mem::take(&mut *v))
-        .unwrap_or_default();
+    let tasks = std::mem::take(&mut *state.config.harness.revocations.lock());
     for task in tasks {
         let _ = task.await;
     }

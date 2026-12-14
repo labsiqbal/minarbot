@@ -434,7 +434,7 @@ pub(super) async fn route(hub: Arc<Hub>, peer: IpAddr, request: Request) -> Resu
         }
         hub.limit(format!("node-http:{peer}"), 60, 60_000)?;
         let input = body(request, false).await?;
-        let mut db = hub.lock()?;
+        let mut db = hub.lock();
         match path.as_str() {
             "/api/nodes/enrollment/start" => {
                 transaction(&mut db, |db| start(&hub, db, peer, &input))
@@ -497,7 +497,7 @@ fn connect(hub: &Hub, headers: &HeaderMap) -> Result<Link> {
         .filter(|v| v.len() <= 8192)
         .ok_or_else(deny)?;
     let clock = now();
-    let mut db = hub.lock()?;
+    let mut db = hub.lock();
     let row = one(&db,"SELECT s.*,n.signing_public_key,n.generation,n.connection_generation FROM node_link_sessions s JOIN nodes n ON n.id=s.node_id AND n.owner_account_id=s.account_id
         WHERE s.digest=? AND s.expires_at>? AND n.status!='revoked'",params![digest(token),clock])?.ok_or_else(deny)?;
     let node = text(&row, "node_id");
@@ -569,7 +569,7 @@ fn fence_turns(db: &Connection, node: &str) -> Result<()> {
     Ok(())
 }
 fn gone(hub: &Hub, principal: &Value) -> Result<()> {
-    let mut db = hub.lock()?;
+    let mut db = hub.lock();
     transaction(&mut db, |db| {
         let node = text(principal, "nodeId");
         if db.execute("UPDATE nodes SET status='offline' WHERE id=? AND generation=? AND connection_generation=? AND status='ready'",
@@ -581,7 +581,7 @@ fn gone(hub: &Hub, principal: &Value) -> Result<()> {
 }
 fn ready(hub: &Hub, link: &Link) -> Result<Value> {
     Ok(
-        json!({"kind":"connection.ready","principal":link.principal,"authorityGeneration":generation(&*hub.lock()?)?,"expiresAt":link.expires}),
+        json!({"kind":"connection.ready","principal":link.principal,"authorityGeneration":generation(&hub.lock())?,"expiresAt":link.expires}),
     )
 }
 async fn send(hub: &Hub, socket: &mut WebSocket, body: Value) -> Result<()> {
@@ -664,7 +664,7 @@ fn receive(hub: &Hub, link: &mut Link, packet: &str) -> Result<Value> {
     if link.requests.len() >= 4096 && !link.requests.contains_key(&request) {
         return Err(rate_limited());
     }
-    let mut db = hub.lock()?;
+    let mut db = hub.lock();
     check_link(&db, link)?;
     link.seen = now();
     if text(&input, "kind") == "turn.result" && input["frame"]["kind"] == "turn.partial" {
@@ -809,7 +809,7 @@ fn proposals(db: &Connection, principal: &Value) -> Result<Vec<Value>> {
     Ok(requests)
 }
 fn pump(hub: &Hub, link: &mut Link) -> Result<Vec<Value>> {
-    let db = hub.lock()?;
+    let db = hub.lock();
     check_link(&db, link)?;
     if !link.reconciled {
         return Ok(Vec::new());

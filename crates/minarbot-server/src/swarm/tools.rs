@@ -299,11 +299,12 @@ async fn exec_spawn(state: &AppState, turn: &Value, args: &Value) -> Result<Valu
             let sid = ctx.swarm_id.clone();
             let wname = worker.name.clone();
             let ws = PathBuf::from(&ctx.workspace_root);
-            let created =
-                tokio::task::spawn_blocking(move || worktree::create(&dd, &sid, &wname, &ws))
-                    .await
-                    .ok()
-                    .flatten();
+            let created = crate::supervisor::spawn_blocking("subagent worktree", move || {
+                worktree::create(&dd, &sid, &wname, &ws)
+            })
+            .await
+            .ok()
+            .flatten();
             match created {
                 Some((path, branch)) => (
                     "worktree".to_owned(),

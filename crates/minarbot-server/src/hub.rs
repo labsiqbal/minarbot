@@ -11,6 +11,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
+use crate::sync::Mutex;
 use crate::{
     db::{canonical, digest},
     files::{keys, one, rows, text, transaction},
@@ -30,7 +31,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -185,7 +186,7 @@ async fn dispatch(
 
 async fn route(hub: Arc<Hub>, peer: IpAddr, request: Request) -> Result<Response> {
     let host = {
-        let db = hub.lock()?;
+        let db = hub.lock();
         hub.host(&db, request.headers(), peer)?
     };
     let path = request.uri().path();
@@ -220,8 +221,8 @@ async fn route(hub: Arc<Hub>, peer: IpAddr, request: Request) -> Result<Response
 }
 
 impl Hub {
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
-        self.db.lock().map_err(|_| Failure::storage())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.db.lock()
     }
     fn host(&self, db: &Connection, headers: &HeaderMap, peer: IpAddr) -> Result<String> {
         let raw = single(headers, "host")?
@@ -259,7 +260,7 @@ impl Hub {
     }
     fn limit(&self, key: String, ceiling: u32, window: i64) -> Result<()> {
         let now = now();
-        let mut limits = self.limits.lock().map_err(|_| Failure::storage())?;
+        let mut limits = self.limits.lock();
         limits.retain(|_, (until, _)| *until > now);
         if limits.len() >= 10_000 && !limits.contains_key(&key) {
             return Err(rate_limited());

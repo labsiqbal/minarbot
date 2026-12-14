@@ -1,3 +1,6 @@
+// Test drivers run outside the server process, which the lock and task
+// rules in clippy.toml protect.
+#![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 #[path = "support/server.rs"]
 mod server;
 

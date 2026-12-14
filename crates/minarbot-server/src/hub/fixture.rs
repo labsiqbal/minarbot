@@ -29,7 +29,7 @@ pub(super) fn validate(config: &Config) -> crate::db::Result<()> {
 pub(super) fn start(hub: &Arc<Hub>) -> oneshot::Receiver<crate::db::Result<()>> {
     let hub = Arc::downgrade(hub);
     let (stop, receiver) = oneshot::channel();
-    std::thread::spawn(move || {
+    let _ = crate::supervisor::thread("hub fixture control", move || {
         let result = (|| {
             for line in io::stdin().lock().lines() {
                 let line = line?;
@@ -77,7 +77,7 @@ struct Withdrawal {
 fn control(hub: &Hub, line: &str) -> Result<Value> {
     let command: Command =
         serde_json::from_value(parse_json(line.as_bytes())?).map_err(|_| denied())?;
-    let mut db = hub.lock()?;
+    let mut db = hub.lock();
     if !(1..=9_007_199_254_740_991).contains(&command.now)
         || clock().is_some_and(|previous| command.now < previous)
     {

@@ -9,10 +9,8 @@ struct Job {
 }
 static JOBS: OnceLock<Mutex<HashMap<String, Job>>> = OnceLock::new();
 static PROVISIONS: OnceLock<Mutex<HashMap<String, (String, i64)>>> = OnceLock::new();
-fn jobs() -> Result<std::sync::MutexGuard<'static, HashMap<String, Job>>> {
-    JOBS.get_or_init(Default::default)
-        .lock()
-        .map_err(|_| Failure::storage())
+fn jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
+    JOBS.get_or_init(Default::default).lock()
 }
 fn invalid(message: &str) -> Failure {
     fail(409, "wait_invalid", message)
@@ -160,18 +158,17 @@ fn connected<'a>(
     Ok(stream)
 }
 pub(super) fn disconnect(device: &str) {
-    if let Ok(mut jobs) = jobs() {
-        jobs.retain(|_, j| j.request["sourceDeviceId"] != device);
-    }
-    if let Ok(mut sent) = PROVISIONS.get_or_init(Default::default).lock() {
+    jobs().retain(|_, j| j.request["sourceDeviceId"] != device);
+    {
+        let mut sent = PROVISIONS.get_or_init(Default::default).lock();
         sent.remove(device);
     }
 }
 pub fn connection(db: &Connection, device: &str, generation: i64, now: i64) -> bool {
-    runtime().is_ok_and(|rt| connected(db, &rt, device, generation, now).is_ok())
+    connected(db, &runtime(), device, generation, now).is_ok()
 }
 pub fn provision(db: &Connection, value: &Value, now: i64) -> Result<bool> {
-    let rt = runtime()?;
+    let rt = runtime();
     let Ok(stream) = connected(
         db,
         &rt,
@@ -184,10 +181,7 @@ pub fn provision(db: &Connection, value: &Value, now: i64) -> Result<bool> {
     if value["authorityGeneration"] != stream.principal.authority {
         return Ok(false);
     }
-    let mut sent = PROVISIONS
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| Failure::storage())?;
+    let mut sent = PROVISIONS.get_or_init(Default::default).lock();
     let device = &stream.principal.device;
     let provision_id = text(value, "provisionId");
     if sent
@@ -231,7 +225,7 @@ fn enqueue(
     ]));
     let (tx, rx) = oneshot::channel();
     {
-        let rt = runtime()?;
+        let rt = runtime();
         let stream = connected(
             db,
             &rt,
@@ -244,7 +238,7 @@ fn enqueue(
         {
             return Err(offline());
         }
-        let mut jobs = jobs()?;
+        let mut jobs = jobs();
         if jobs.values().filter(|j| j.event == event).count() >= 4
             || jobs
                 .values()
@@ -303,9 +297,7 @@ pub async fn request(state: &AppState, value: &Value, body: Option<&[u8]>) -> Re
     struct Remove(String);
     impl Drop for Remove {
         fn drop(&mut self) {
-            if let Ok(mut jobs) = jobs() {
-                jobs.remove(&self.0);
-            }
+            jobs().remove(&self.0);
         }
     }
     let _remove = Remove(job_id);
@@ -324,8 +316,8 @@ pub(super) fn resolve(
     current(db, p, now)?;
     fields(v, &["requestId", "payloadDigest", "result", "errorCode"])?;
     let job_id = id(&v["requestId"])?;
-    let rt = runtime()?;
-    let mut jobs = jobs()?;
+    let rt = runtime();
+    let mut jobs = jobs();
     let message = if event {
         "Event result does not match."
     } else {
@@ -481,7 +473,7 @@ mod tests {
             ],
         )?;
         let (tx, mut frames) = mpsc::channel(4);
-        runtime()?.streams.insert(
+        runtime().streams.insert(
             p.device.clone(),
             Stream {
                 principal: p.clone(),

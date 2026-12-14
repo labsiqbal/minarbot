@@ -1,7 +1,8 @@
 use super::*;
+use crate::sync::Mutex;
 use crate::{db, harness::process::ProbeHome};
 use axum::{extract::Request, response::IntoResponse};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const AGENT: &str = "00112233-4455-4677-8899-aabbccddeeff";
 const KEY: &str = "sk-or-fixture-decision-key";
@@ -29,23 +30,25 @@ impl Fake {
                     .await
                     .unwrap_or_default();
                 let auth = crate::text_header(&parts.headers, "authorization").map(str::to_owned);
-                if let Ok(mut seen) = fake.seen.lock() {
+                {
+                    let mut seen = fake.seen.lock();
                     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
                     seen.push((parts.uri.path().to_owned(), auth, body));
                 }
-                let (status, reply) = fake.reply.lock().map(|r| r.clone()).unwrap_or_default();
+                let (status, reply) = fake.reply.lock().clone();
                 let status = axum::http::StatusCode::from_u16(status).unwrap_or_default();
                 (status, axum::Json(reply)).into_response()
             }
         });
-        tokio::spawn(async move {
+        crate::supervisor::spawn("test fixture", async move {
             let _ = axum::serve(listener, router).await;
         });
         Ok(format!("http://{address}"))
     }
 
     fn answer(&self, answers: Value) {
-        if let Ok(mut reply) = self.reply.lock() {
+        {
+            let mut reply = self.reply.lock();
             *reply = (
                 200,
                 json!({"answers": answers, "usage": {"input_tokens": 40, "output_tokens": 0}}),
@@ -54,10 +57,7 @@ impl Fake {
     }
 
     fn seen(&self) -> Vec<Seen> {
-        self.seen
-            .lock()
-            .map(|seen| seen.clone())
-            .unwrap_or_default()
+        self.seen.lock().clone()
     }
 }
 
@@ -160,7 +160,8 @@ async fn memory_learning_is_skipped_only_when_the_model_is_sure() -> db::Result<
     assert!(worth_learning(&state, &source, "user", "I moved to Bandung.").await);
     fake.answer(json!({"remember": {"type": "refusal"}}));
     assert!(worth_learning(&state, &source, "user", "refused").await);
-    if let Ok(mut reply) = fake.reply.lock() {
+    {
+        let mut reply = fake.reply.lock();
         *reply = (500, json!({}));
     }
     assert!(worth_learning(&state, &source, "user", "down").await);

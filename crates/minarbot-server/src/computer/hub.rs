@@ -1,4 +1,5 @@
 use super::{hub_config::Options, machines};
+use crate::sync::Mutex;
 use crate::{
     files::{self, one, rows, text},
     web::Failure,
@@ -18,10 +19,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -101,8 +99,8 @@ fn random() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(b))
 }
 impl Hub {
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Current>> {
-        self.current.lock().map_err(|_| Failure::storage())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Current> {
+        self.current.lock()
     }
     pub fn initialize(db: &Connection) -> crate::db::Result<()> {
         db.execute_batch(include_str!("hub.sql"))?;
@@ -276,7 +274,7 @@ pub async fn handle(state: &AppState, request: Request) -> Result<Response> {
                         db.execute("UPDATE hub_link_identity SET disabled=1 WHERE id=1", [])?;
                         Ok(())
                     })?;
-                    if hub.lock()?.principal.is_some() {
+                    if hub.lock().principal.is_some() {
                         let _ = rpc(state, "node.revoke", json!({})).await;
                     }
                     disconnect(state)?;
@@ -307,16 +305,9 @@ pub fn policy_digest(state: &AppState, agent: &str) -> Result<String> {
 }
 fn status(state: &AppState) -> Result<Value> {
     let i = identity(state)?.unwrap_or(Value::Null);
-    let hub = state.computer.hub.lock()?;
+    let hub = state.computer.hub.lock();
     let mut v = json!({"enrolled":i["account_id"].is_string(),"connected":hub.principal.is_some()&&hub.reconciled,"supportedRuntimes":["api"],"unsupportedRuntimes":{"codex":"native_effect_fencing_unavailable","claude":"native_effect_fencing_unavailable","antigravity":"native_effect_fencing_unavailable","pi":"native_effect_fencing_unavailable","opencode":"native_effect_fencing_unavailable","qwen":"native_effect_fencing_unavailable"},"pendingWithdrawals":db(state,|db|Ok(db.query_row("SELECT count(*) FROM hub_link_withdrawals",[],|r|r.get::<_,i64>(0))?))?,"accountName":db(state,|db|Ok(one(db,"SELECT name FROM hub_link_profile WHERE id=1",[])?.map(|v|v["name"].clone())))?,"nodeId":i["node_id"],"accountId":i["account_id"],"disabled":i["disabled"]==1});
-    if let Some(keys) = state
-        .computer
-        .hub
-        .keys
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .get("node-signing")
-    {
+    if let Some(keys) = state.computer.hub.keys.lock().get("node-signing") {
         v["fingerprint"] = json!(hash(public(keys)?));
     }
     if let Some(p) = &hub.pending {
@@ -338,12 +329,7 @@ fn approvals(state: &AppState) -> Result<Value> {
     })
 }
 fn snapshot(state: &AppState) -> Result<()> {
-    let _snapshot = state
-        .computer
-        .hub
-        .snapshots
-        .lock()
-        .map_err(|_| Failure::storage())?;
+    let _snapshot = state.computer.hub.snapshots.lock();
     let status = status(state)?;
     let approvals = approvals(state)?;
     let agents = db(state, |db| rows(db, "SELECT id FROM agents", []))?;
@@ -371,7 +357,7 @@ async fn clock(state: &AppState) -> Result<i64> {
     } else {
         state.config.now()
     };
-    state.computer.hub.lock()?.now = now;
+    state.computer.hub.lock().now = now;
     Ok(now)
 }
 fn public(key: &[u8]) -> Result<String> {
@@ -383,15 +369,7 @@ fn public(key: &[u8]) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 async fn key(state: &AppState, name: &str, create: bool) -> Result<Vec<u8>> {
-    if let Some(k) = state
-        .computer
-        .hub
-        .keys
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .get(name)
-        .cloned()
-    {
+    if let Some(k) = state.computer.hub.keys.lock().get(name).cloned() {
         return Ok(k);
     }
     let identity = identity(state)?.ok_or_else(unavailable)?;
@@ -466,17 +444,11 @@ async fn key(state: &AppState, name: &str, create: bool) -> Result<Vec<u8>> {
         .hub
         .keys
         .lock()
-        .map_err(|_| Failure::storage())?
         .insert(name.into(), raw.clone());
     Ok(raw)
 }
 fn sign(state: &AppState, body: Value, name: &str) -> Result<Value> {
-    let keys = state
-        .computer
-        .hub
-        .keys
-        .lock()
-        .map_err(|_| Failure::storage())?;
+    let keys = state.computer.hub.keys.lock();
     let raw = keys.get(name).ok_or_else(denied)?;
     let pair = Ed25519KeyPair::from_pkcs8(raw).map_err(|_| denied())?;
     let encoded = URL_SAFE_NO_PAD.decode(public(raw)?).map_err(|_| denied())?;
@@ -630,7 +602,7 @@ async fn start_enrollment(state: &AppState) -> Result<Value> {
         )?;
         Ok(())
     })?;
-    state.computer.hub.lock()?.pending = Some(result);
+    state.computer.hub.lock().pending = Some(result);
     status(state)
 }
 async fn remember(state: &AppState, value: Value) -> Result<()> {
@@ -654,7 +626,7 @@ async fn remember(state: &AppState, value: Value) -> Result<()> {
         db.execute("UPDATE hub_link_identity SET account_id=?,node_generation=?,authority_generation=? WHERE id=1",params![text(&value,"accountId"),value["nodeGeneration"].as_i64(),text(&value,"authorityGeneration")])?;
         Ok(())
     })?;
-    state.computer.hub.lock()?.session = Some(value);
+    state.computer.hub.lock().session = Some(value);
     Ok(())
 }
 async fn renew(state: &AppState) -> Result<()> {
@@ -670,11 +642,11 @@ async fn renew(state: &AppState) -> Result<()> {
         .await?,
     )
     .await?;
-    state.computer.hub.lock()?.pending = None;
+    state.computer.hub.lock().pending = None;
     Ok(())
 }
 async fn poll_enrollment(state: &AppState) -> Result<Value> {
-    let pending = state.computer.hub.lock()?.pending.clone();
+    let pending = state.computer.hub.lock().pending.clone();
     let now = clock(state).await?;
     if let Some(p) = pending.filter(|p| p["expiresAt"].as_i64().is_some_and(|t| t > now)) {
         let proof=proof(state,json!({"kind":"enrollment.poll","deviceCodeDigest":hash(text(&p,"deviceCode")),"candidateDigest":p["candidateDigest"]})).await?;
@@ -688,7 +660,7 @@ async fn poll_enrollment(state: &AppState) -> Result<Value> {
             Ok(result) => {
                 if result["kind"] == "enrollment.complete" {
                     remember(state, result).await?;
-                    state.computer.hub.lock()?.pending = None;
+                    state.computer.hub.lock().pending = None;
                 }
             }
             Err(e) => {
@@ -713,7 +685,6 @@ async fn send(state: &AppState, body: Value) -> Result<()> {
         .hub
         .sender
         .lock()
-        .map_err(|_| Failure::storage())?
         .clone()
         .ok_or_else(unavailable)?;
     tx.try_send(Outgoing::Frame(envelope))
@@ -723,19 +694,13 @@ async fn rpc(state: &AppState, kind: &str, body: Value) -> Result<Value> {
     let principal = state
         .computer
         .hub
-        .lock()?
+        .lock()
         .principal
         .clone()
         .ok_or_else(unavailable)?;
     let request = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = oneshot::channel();
-    state
-        .computer
-        .hub
-        .calls
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .insert(request.clone(), tx);
+    state.computer.hub.calls.lock().insert(request.clone(), tx);
     let mut frame = json!({"kind":kind,"requestId":request,"principal":principal});
     if let Some(m) = body.as_object() {
         for (k, v) in m {
@@ -750,13 +715,7 @@ async fn rpc(state: &AppState, kind: &str, body: Value) -> Result<Value> {
             .map_err(|_| unavailable())?
     }
     .await;
-    state
-        .computer
-        .hub
-        .calls
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .remove(&request);
+    state.computer.hub.calls.lock().remove(&request);
     result
 }
 fn local_grant(state: &AppState, frame: &Value) -> Result<Value> {
@@ -769,7 +728,7 @@ fn authorize(state: &AppState, frame: &Value, invoke: bool) -> Result<Value> {
     let i = identity(state)?.ok_or_else(denied)?;
     let local = local_grant(state, frame)?;
     let digest = policy_digest(state, text(&local, "localAgentId"))?;
-    let h = state.computer.hub.lock()?;
+    let h = state.computer.hub.lock();
     let principal = h.principal.as_ref().ok_or_else(denied)?;
     if !h.reconciled
         || frame["nodeId"] != i["node_id"]
@@ -870,7 +829,7 @@ fn disconnect(state: &AppState) -> Result<()> {
 }
 fn disconnect_principal(state: &AppState, expected: Option<&Value>) -> Result<()> {
     {
-        let mut h = state.computer.hub.lock()?;
+        let mut h = state.computer.hub.lock();
         if expected.is_some_and(|p| h.principal.as_ref() != Some(p)) {
             return Ok(());
         }
@@ -878,20 +837,8 @@ fn disconnect_principal(state: &AppState, expected: Option<&Value>) -> Result<()
         h.reconciled = false;
         h.grants.clear();
     }
-    state
-        .computer
-        .hub
-        .sender
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .take();
-    state
-        .computer
-        .hub
-        .calls
-        .lock()
-        .map_err(|_| Failure::storage())?
-        .clear();
+    state.computer.hub.sender.lock().take();
+    state.computer.hub.calls.lock().clear();
     let turns = db(state, |db| {
         rows(
             db,
@@ -906,14 +853,8 @@ fn disconnect_principal(state: &AppState, expected: Option<&Value>) -> Result<()
 }
 pub async fn stop(state: &AppState) -> Result<()> {
     state.computer.hub.stopped.store(true, Ordering::Release);
-    let active = state.computer.hub.lock()?.principal.is_some()
-        || state
-            .computer
-            .hub
-            .sender
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .is_some();
+    let active =
+        state.computer.hub.lock().principal.is_some() || state.computer.hub.sender.lock().is_some();
     if !active {
         return Ok(());
     }
@@ -1261,7 +1202,7 @@ async fn approve_grant(state: &AppState, value: &Value) -> Result<Value> {
     let grant = parse_grant(value)?;
     let project = text(&grant, "projectId");
     let part = text(&grant, "participationId");
-    if !state.computer.hub.lock()?.reconciled
+    if !state.computer.hub.lock().reconciled
         || db(state, |db| {
             Ok(one(
                 db,
@@ -1296,7 +1237,7 @@ async fn approve_grant(state: &AppState, value: &Value) -> Result<Value> {
     let result=rpc(state,"participation.consent",json!({"projectId":project,"participationId":part,"revision":grant["revision"],"policyDigest":hash(canonical(&grant["policy"]))})).await;
     match result {
         Ok(result) => {
-            let mut h = state.computer.hub.lock()?;
+            let mut h = state.computer.hub.lock();
             for snapshot in result["grants"].as_array().into_iter().flatten() {
                 if snapshot["projectId"] != grant["projectId"]
                     || snapshot["participationId"] != grant["participationId"]
@@ -1375,7 +1316,7 @@ async fn withdraw(state: &AppState, project: &str, participation: &str) -> Resul
         cancel(state, text(&t, "turn_id"))?;
     }
     let principal = {
-        let h = state.computer.hub.lock()?;
+        let h = state.computer.hub.lock();
         h.principal.clone().filter(|_| h.reconciled)
     };
     if principal.is_some() {
@@ -1606,7 +1547,7 @@ async fn reconcile(state: &AppState) -> Result<()> {
     let principal = state
         .computer
         .hub
-        .lock()?
+        .lock()
         .principal
         .clone()
         .ok_or_else(unavailable)?;
@@ -1640,7 +1581,7 @@ async fn reconcile(state: &AppState) -> Result<()> {
                 Ok(one(db, "SELECT 1 FROM hub_link_withdrawals LIMIT 1", [])?.is_none())
             })?
         {
-            let mut current = state.computer.hub.lock()?;
+            let mut current = state.computer.hub.lock();
             if current.principal.as_ref() != Some(&principal) {
                 return Err(unavailable());
             }
@@ -1661,7 +1602,7 @@ async fn incoming(
     let kind = text(&b, "kind");
     let i = identity(state)?.ok_or_else(denied)?;
     if kind == "response" {
-        if state.computer.hub.lock()?.principal.as_ref() != Some(&b["principal"]) {
+        if state.computer.hub.lock().principal.as_ref() != Some(&b["principal"]) {
             return Err(denied());
         }
         let call = state
@@ -1669,7 +1610,6 @@ async fn incoming(
             .hub
             .calls
             .lock()
-            .map_err(|_| Failure::storage())?
             .remove(text(&b, "requestId"));
         if let Some(call) = call {
             let result = if let Some(e) = b.get("error").filter(|e| !e.is_null()) {
@@ -1695,11 +1635,11 @@ async fn incoming(
         {
             return Err(denied());
         }
-        state.computer.hub.lock()?.principal = Some(p.clone());
+        state.computer.hub.lock().principal = Some(p.clone());
         return Ok(Some(json!({"kind":"reconcile"})));
     }
     if kind == "grants" || kind == "participation.requests" {
-        if state.computer.hub.lock()?.principal.as_ref() != Some(&b["principal"])
+        if state.computer.hub.lock().principal.as_ref() != Some(&b["principal"])
             || b["authorityGeneration"] != i["authority_generation"]
         {
             return Err(denied());
@@ -1712,7 +1652,7 @@ async fn incoming(
             let principal = state
                 .computer
                 .hub
-                .lock()?
+                .lock()
                 .principal
                 .clone()
                 .ok_or_else(denied)?;
@@ -1726,7 +1666,7 @@ async fn incoming(
                     return Err(denied());
                 }
             }
-            state.computer.hub.lock()?.grants = grants.clone();
+            state.computer.hub.lock().grants = grants.clone();
             return Ok(None);
         }
         let rs = b["requests"]
@@ -1954,7 +1894,7 @@ async fn connection(state: &AppState) -> Result<()> {
     let renew_needed = state
         .computer
         .hub
-        .lock()?
+        .lock()
         .session
         .as_ref()
         .is_none_or(|s| s["expiresAt"].as_i64().is_none_or(|t| t <= now + 10000));
@@ -1965,19 +1905,14 @@ async fn connection(state: &AppState) -> Result<()> {
     let session = state
         .computer
         .hub
-        .lock()?
+        .lock()
         .session
         .clone()
         .ok_or_else(denied)?;
     let proof=proof(state,json!({"kind":"connection.proof","nodeId":i["node_id"],"nodeGeneration":i["node_generation"],"authorityGeneration":i["authority_generation"],"sessionDigest":hash(text(&session,"token")),"method":"GET","path":"/node"})).await?;
     let headers = json!({"Authorization":format!("Device {}",text(&session,"token")),"X-Minarbot-Proof":canonical(&proof)});
     let (tx, mut rx) = mpsc::channel::<Outgoing>(128);
-    *state
-        .computer
-        .hub
-        .sender
-        .lock()
-        .map_err(|_| Failure::storage())? = Some(tx);
+    *state.computer.hub.sender.lock() = Some(tx);
     let fixture = state.config.computer.test_computer_bridge.is_some();
     let socket_id = uuid::Uuid::new_v4().to_string();
     let mut socket = if fixture {
@@ -2019,7 +1954,7 @@ async fn connection(state: &AppState) -> Result<()> {
         let event = text(&body, "eventId").to_owned();
         if !event.is_empty() {
             let digest = hash(canonical(&body));
-            let mut pending = pending.lock().map_err(|_| Failure::storage())?;
+            let mut pending = pending.lock();
             if let Some(old) = pending.get(&event) {
                 return if old == &digest {
                     Ok(())
@@ -2032,7 +1967,7 @@ async fn connection(state: &AppState) -> Result<()> {
         incoming_tx.try_send(body).map_err(|_| denied())
     };
     let s = state.clone();
-    let delivery_task = tokio::spawn(async move {
+    let delivery_task = crate::supervisor::spawn("hub connection", async move {
         while let Some(frame) = incoming_rx.recv().await {
             let result = match text(&frame, "kind") {
                 "reconcile" => reconcile(&s).await,
@@ -2047,7 +1982,8 @@ async fn connection(state: &AppState) -> Result<()> {
                 }
                 _ => delivery(&s, frame.clone()).await,
             };
-            if let Ok(mut pending) = queued.lock() {
+            {
+                let mut pending = queued.lock();
                 pending.remove(text(&frame, "eventId"));
             }
             if result.is_err() {
@@ -2072,8 +2008,7 @@ async fn connection(state: &AppState) -> Result<()> {
                     .hub
                     .sender
                     .lock()
-                    .ok()
-                    .and_then(|tx| tx.clone())
+                    .clone()
                     .is_some_and(|tx| tx.try_send(Outgoing::Close).is_ok());
                 if !queued {
                     let _ = disconnect(&s);
@@ -2083,16 +2018,15 @@ async fn connection(state: &AppState) -> Result<()> {
         }
     });
     let s = state.clone();
-    let tick_task = tokio::spawn(async move {
+    let tick_task = crate::supervisor::spawn("hub connection", async move {
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         let mut heartbeat = crate::config::now();
         loop {
             interval.tick().await;
-            let ready = s
-                .computer
-                .hub
-                .lock()
-                .is_ok_and(|h| h.principal.is_some() && h.reconciled);
+            let ready = {
+                let hub = s.computer.hub.lock();
+                hub.principal.is_some() && hub.reconciled
+            };
             if !ready {
                 continue;
             }
@@ -2100,7 +2034,7 @@ async fn connection(state: &AppState) -> Result<()> {
                 let _ = disconnect(&s);
                 break;
             }
-            let now = s.computer.hub.lock().map(|h| h.now).unwrap_or(0);
+            let now = s.computer.hub.lock().now;
             if now - heartbeat >= 15000 {
                 if rpc(&s, "heartbeat", json!({})).await.is_err() {
                     let _ = disconnect(&s);
@@ -2108,11 +2042,14 @@ async fn connection(state: &AppState) -> Result<()> {
                 }
                 heartbeat = now;
             }
-            if s.computer.hub.lock().is_ok_and(|h| {
-                h.session
-                    .as_ref()
-                    .is_some_and(|v| v["expiresAt"].as_i64().is_none_or(|t| t <= now + 5000))
-            }) {
+            let expiring = s
+                .computer
+                .hub
+                .lock()
+                .session
+                .as_ref()
+                .is_some_and(|v| v["expiresAt"].as_i64().is_none_or(|t| t <= now + 5000));
+            if expiring {
                 let _ = disconnect(&s);
                 break;
             }
@@ -2126,7 +2063,7 @@ async fn connection(state: &AppState) -> Result<()> {
             tokio::select!{
                 Some(out)=rx.recv()=>{let Outgoing::Frame(out)=out else{return Err(unavailable());};if fixture{machines::bridge(state,"hub-send",json!({"id":socket_id,"frame":out})).await?;}else if let Some(socket)=socket.as_mut(){socket.send(Message::Text(out.into())).await.map_err(|_|unavailable())?;}},
                 _=interval.tick()=>{
-                    if state.computer.hub.stopped.load(Ordering::Acquire)||state.computer.hub.sender.lock().map_err(|_|Failure::storage())?.is_none(){return Ok(());}
+                    if state.computer.hub.stopped.load(Ordering::Acquire)||state.computer.hub.sender.lock().is_none(){return Ok(());}
                     if fixture{let polled=machines::bridge(state,"hub-poll",json!({"id":socket_id})).await?;for frame in polled["frames"].as_array().into_iter().flatten(){if let Some(body)=incoming(state,frame.as_str().ok_or_else(denied)?,&mut requests,&mut request_snapshot).await?{enqueue(body)?;}}if polled["closed"]==true{return Err(unavailable());}}
                 },
                 frame=async{match socket.as_mut(){Some(s)=>s.next().await,None=>std::future::pending().await}}=>{
@@ -2147,37 +2084,35 @@ async fn connection(state: &AppState) -> Result<()> {
     disconnect(state)?;
     operation
 }
-pub fn maintenance(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        if options(&state).is_err() {
-            return;
+pub async fn maintenance(state: AppState) {
+    if options(&state).is_err() {
+        return;
+    }
+    let _ = snapshot(&state);
+    let mut attempt = 0;
+    loop {
+        if state.computer.hub.stopped.load(Ordering::Acquire) {
+            break;
         }
-        let _ = snapshot(&state);
-        let mut attempt = 0;
-        loop {
-            if state.computer.hub.stopped.load(Ordering::Acquire) {
-                break;
-            }
-            let enrolled = identity(&state)
-                .ok()
-                .flatten()
-                .is_some_and(|i| i["account_id"].is_string() && i["disabled"] != 1);
-            if enrolled && !crate::updates::pending(&state) {
-                let _ = connection(&state).await;
-                attempt = (attempt + 1).min(6);
-            }
-            let delay = if enrolled {
-                options(&state)
-                    .map(|o| o.reconnect_ms.unwrap_or(500))
-                    .unwrap_or(500)
-                    .saturating_mul(1 << attempt)
-                    .min(30000)
-            } else {
-                20
-            };
-            tokio::time::sleep(Duration::from_millis(delay)).await;
+        let enrolled = identity(&state)
+            .ok()
+            .flatten()
+            .is_some_and(|i| i["account_id"].is_string() && i["disabled"] != 1);
+        if enrolled && !crate::updates::pending(&state) {
+            let _ = connection(&state).await;
+            attempt = (attempt + 1).min(6);
         }
-    })
+        let delay = if enrolled {
+            options(&state)
+                .map(|o| o.reconnect_ms.unwrap_or(500))
+                .unwrap_or(500)
+                .saturating_mul(1 << attempt)
+                .min(30000)
+        } else {
+            20
+        };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
 }
 
 #[cfg(test)]

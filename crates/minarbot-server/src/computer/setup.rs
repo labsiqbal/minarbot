@@ -3,9 +3,10 @@ use super::{
     runtime::{program, Runtime, REPOSITORY},
     Result,
 };
+use crate::sync::Mutex;
 use crate::{web::Failure, AppState};
 use serde_json::{json, Value};
-use std::{process::Stdio, sync::Mutex};
+use std::process::Stdio;
 use tokio::process::Command;
 
 #[derive(Clone)]
@@ -174,19 +175,16 @@ impl Setup {
         }
     }
     pub fn backend(&self) -> Option<Backend> {
-        self.status.lock().ok()?.backend.clone()
+        self.status.lock().backend.clone()
     }
     pub fn status(&self) -> Result<Value> {
         let fixture_ready = self.fixture && self.override_enabled == Some(true);
-        Ok(self
-            .status
-            .lock()
-            .map_err(|_| Failure::storage())?
-            .value(fixture_ready))
+        Ok(self.status.lock().value(fixture_ready))
     }
     #[cfg(test)]
     pub fn set_backend(&self, backend: Backend) {
-        if let Ok(mut status) = self.status.lock() {
+        {
+            let mut status = self.status.lock();
             status.backend = Some(backend);
             status.phase = Phase::Ready;
         }
@@ -285,7 +283,7 @@ pub(super) fn begin(
         };
     }
     let setup = &state.computer.setup;
-    let mut status = setup.status.lock().map_err(|_| Failure::storage())?;
+    let mut status = setup.status.lock();
     if setup.override_enabled == Some(false)
         || status.phase == Phase::Downloading
         || status.backend.is_some()
@@ -297,18 +295,24 @@ pub(super) fn begin(
     status.message = None;
     drop(status);
     let state = state.clone();
-    Ok(Some(tokio::spawn(async move {
-        let result = prepare(&state, explicit).await;
-        if let Ok(mut status) = state.computer.setup.status.lock() {
-            match result {
-                Ok(phase) => status.phase = phase,
-                Err(failure) => {
-                    status.phase = Phase::Failed;
-                    status.message = Some(failure.message);
+    Ok(Some(crate::supervisor::spawn(
+        "Computer setup",
+        async move {
+            let result = crate::supervisor::caught(prepare(&state, explicit))
+                .await
+                .unwrap_or_else(|| Err(error(500, crate::supervisor::INTERNAL_ERROR)));
+            {
+                let mut status = state.computer.setup.status.lock();
+                match result {
+                    Ok(phase) => status.phase = phase,
+                    Err(failure) => {
+                        status.phase = Phase::Failed;
+                        status.message = Some(failure.message);
+                    }
                 }
             }
-        }
-    })))
+        },
+    )))
 }
 
 async fn prepare(state: &AppState, explicit: bool) -> Result<Phase> {
@@ -329,7 +333,7 @@ async fn prepare(state: &AppState, explicit: bool) -> Result<Phase> {
     };
     let install = installer(&requirements);
     {
-        let mut status = setup.status.lock().map_err(|_| Failure::storage())?;
+        let mut status = setup.status.lock();
         status.runtime = runtime.as_ref().map(Runtime::label);
         status.missing = requirements.iter().map(|item| item.programs[0]).collect();
     }
@@ -340,7 +344,7 @@ async fn prepare(state: &AppState, explicit: bool) -> Result<Phase> {
                 missing().is_empty(),
             )?;
             if chosen.is_none() {
-                setup.status.lock().map_err(|_| Failure::storage())?.runtime = None;
+                setup.status.lock().runtime = None;
             }
             chosen
         }
@@ -359,7 +363,7 @@ async fn prepare(state: &AppState, explicit: bool) -> Result<Phase> {
             })?;
             let result = install.status().await;
             requirements = missing();
-            let mut status = setup.status.lock().map_err(|_| Failure::storage())?;
+            let mut status = setup.status.lock();
             status.missing = requirements.iter().map(|item| item.programs[0]).collect();
             if !result.is_ok_and(|result| result.success()) || !requirements.is_empty() {
                 return Err(error(503, "Desktop programs could not be installed. Check the system password prompt and try again."));
@@ -375,7 +379,7 @@ async fn prepare(state: &AppState, explicit: bool) -> Result<Phase> {
         db.connection
             .execute("INSERT OR REPLACE INTO computer_settings VALUES(1,1)", [])?;
     }
-    let mut status = setup.status.lock().map_err(|_| Failure::storage())?;
+    let mut status = setup.status.lock();
     status.backend = Some(backend);
     status.phase = Phase::Ready;
     status.can_setup = false;
@@ -448,13 +452,7 @@ mod tests {
             (Phase::Ready, "ready"),
             (Phase::Failed, "failed"),
         ] {
-            state
-                .computer
-                .setup
-                .status
-                .lock()
-                .map_err(|_| "setup lock")?
-                .phase = phase;
+            state.computer.setup.status.lock().phase = phase;
             let request = Request::builder()
                 .uri("/api/settings/computer")
                 .header("Host", "127.0.0.1:43177")

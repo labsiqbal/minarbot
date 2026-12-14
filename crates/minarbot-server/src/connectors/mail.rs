@@ -332,33 +332,31 @@ pub async fn deliver(state: &AppState, id: &str) -> Result<()> {
         Ok(())
     })
 }
-pub fn start(state: AppState) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        if state.auth.is_none()
-            || state
-                .config
-                .connectors
-                .mail_api_key
-                .as_ref()
-                .is_none_or(String::is_empty)
-        {
-            return;
+pub async fn run(state: AppState) {
+    if state.auth.is_none()
+        || state
+            .config
+            .connectors
+            .mail_api_key
+            .as_ref()
+            .is_none_or(String::is_empty)
+    {
+        return;
+    }
+    let mut timer = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        timer.tick().await;
+        if crate::turns::pending(&state) {
+            continue;
         }
-        let mut timer = tokio::time::interval(Duration::from_secs(1));
-        loop {
-            timer.tick().await;
-            if crate::turns::pending(&state) {
-                continue;
-            }
-            let rows=state.database.lock().map_err(|_| Failure::storage()).and_then(|guard| all(&guard.connection,"SELECT id FROM mail_outbox WHERE state IN('queued','sending','unknown') AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 4",[state.config.now()]));
-            if let Ok(rows) = rows {
-                futures_util::future::join_all(
-                    rows.iter().map(|row| deliver(&state, string(row, "id"))),
-                )
-                .await;
-            }
+        let rows=state.database.lock().map_err(|_| Failure::storage()).and_then(|guard| all(&guard.connection,"SELECT id FROM mail_outbox WHERE state IN('queued','sending','unknown') AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 4",[state.config.now()]));
+        if let Ok(rows) = rows {
+            futures_util::future::join_all(
+                rows.iter().map(|row| deliver(&state, string(row, "id"))),
+            )
+            .await;
         }
-    })
+    }
 }
 
 const ACTIVE_KEY: &str = "mail-aead/active";

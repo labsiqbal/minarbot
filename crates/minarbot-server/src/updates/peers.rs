@@ -76,12 +76,15 @@ pub async fn fan_out(state: &AppState, value: &Value) -> Result<Value> {
         return prior(state, id, &digest)?.ok_or_else(Failure::storage);
     }
     // Keep the attempt and archive alive if the owner closes the HTTP request.
-    tokio::spawn(run_fan_out(
-        state.clone(),
-        id.to_owned(),
-        release,
-        ids.into_iter().map(str::to_owned).collect(),
-    ))
+    crate::supervisor::spawn(
+        "peer update",
+        run_fan_out(
+            state.clone(),
+            id.to_owned(),
+            release,
+            ids.into_iter().map(str::to_owned).collect(),
+        ),
+    )
     .await
     .map_err(|_| Failure::storage())?
 }
@@ -181,18 +184,18 @@ async fn update_peer_release(
 /// Update-permission revocations per machine since this server started. A
 /// peer apply that saw one while it transferred never publishes or applies
 /// its release, even when the owner allows updates again before it ends.
-static REVOCATIONS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
-    std::sync::LazyLock::new(Default::default);
+static REVOCATIONS: std::sync::LazyLock<
+    crate::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::LazyLock::new(Default::default);
 
 fn revocations(machine: &str) -> u64 {
-    REVOCATIONS
-        .lock()
-        .map_or(u64::MAX, |map| map.get(machine).copied().unwrap_or(0))
+    REVOCATIONS.lock().get(machine).copied().unwrap_or(0)
 }
 
 /// Record that the owner turned off updates from `machine`.
 pub(crate) fn updates_revoked(machine: &str) {
-    if let Ok(mut map) = REVOCATIONS.lock() {
+    {
+        let mut map = REVOCATIONS.lock();
         *map.entry(machine.to_owned()).or_default() += 1;
     }
 }
@@ -405,7 +408,7 @@ async fn peer_apply(
                 rusqlite::params![key, fingerprint, pending.to_string()],
             )?;
             let (state, value, id) = (state.clone(), value.clone(), id.clone());
-            tokio::spawn(async move {
+            crate::supervisor::spawn("peer update", async move {
                 let _receiving = receiving;
                 let result = apply_release(&state, &value, &machine, bearer.as_deref(), &id).await;
                 let (status, body) = apply_response(&value, &machine, result);
