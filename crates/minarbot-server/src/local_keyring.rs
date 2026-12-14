@@ -14,6 +14,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 const KEY_FILE: &str = ".local-keyring.key";
@@ -274,6 +275,19 @@ pub(crate) fn remove(data_dir: &Path, service: &str, name: &str) -> io::Result<(
     write_atomic_owner_only(&store_path(data_dir), &bytes)
 }
 
+/// Says once per process that the system keyring could not be reached and
+/// where secrets are kept instead, so a headless install shows why its
+/// secrets live in the data directory.
+fn system_unavailable(error: &keyring::Error, data_dir: &Path) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "System keyring unavailable ({error}); secrets are kept encrypted in {}.",
+            store_path(data_dir).display()
+        );
+    }
+}
+
 pub(crate) fn read_with<F>(
     data_dir: Option<&Path>,
     service: &str,
@@ -290,7 +304,10 @@ where
             None => Ok(None),
         },
         Err(err) => match data_dir {
-            Some(dir) => read(dir, service, name),
+            Some(dir) => {
+                system_unavailable(&err, dir);
+                read(dir, service, name)
+            }
             None => Err(io::Error::other(err.to_string())),
         },
     }
@@ -314,7 +331,10 @@ where
             Ok(())
         }
         Err(err) => match data_dir {
-            Some(dir) => write(dir, service, name, value),
+            Some(dir) => {
+                system_unavailable(&err, dir);
+                write(dir, service, name, value)
+            }
             None => Err(io::Error::other(err.to_string())),
         },
     }

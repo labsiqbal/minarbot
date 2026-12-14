@@ -234,11 +234,17 @@ jobs:
       group: release-${{ github.ref }}-${{ matrix.platform }}
       cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # A Stable build of the Mac runtime took 24 minutes from an empty cache.
+    timeout-minutes: 60
     env:
       MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
+      # A Stable release is optimized as one whole program: its server is a
+      # third smaller to download (22 MB against 34 MB) and its build about
+      # three times as long. Nightly keeps Cargo's quick release settings.
+      CARGO_PROFILE_RELEASE_LTO: ${{ needs.prepare.outputs.channel == 'stable' && 'fat' || 'false' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ needs.prepare.outputs.channel == 'stable' && '1' || '16' }}
       # Cargo builds into a folder named after the target when one is set.
       BINARIES: ${{ matrix.platform == 'macos-x86_64' && 'target/x86_64-apple-darwin/release' || 'target/release' }}
     steps:

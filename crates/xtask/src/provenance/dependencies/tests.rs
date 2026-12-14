@@ -97,6 +97,7 @@ fn package(dir: &Path, name: &str, license: Option<&str>) -> Package {
         source: "registry+https://github.com/rust-lang/crates.io-index".to_owned(),
         license: license.map(str::to_owned),
         license_file: None,
+        links: None,
         authors: Vec::new(),
         directory: dir.join(name),
     }
@@ -252,6 +253,66 @@ fn crate_whose_license_text_cannot_be_found_stops_the_release() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn native_code_carries_its_notice_or_stops_the_release() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path();
+    package_files(
+        dir,
+        "whisper-rs-sys",
+        &[(
+            "whisper.cpp/LICENSE",
+            "MIT License\n\nCopyright (c) The ggml authors\n",
+        )],
+    )?;
+    package_files(dir, "new-sys", &[("LICENSE", MIT)])?;
+    let mut bundling = package(dir, "whisper-rs-sys", Some("Unlicense"));
+    bundling.links = Some("whisper".to_owned());
+    let text = render(&[artifact("minarbot-server", vec![bundling.clone()])])?;
+    for expected in [
+        "whisper-rs-sys 1.0.0: canonical SPDX text of Unlicense",
+        "whisper-rs-sys 1.0.0: whisper.cpp/LICENSE",
+        "Copyright (c) The ggml authors",
+    ] {
+        if !text.contains(expected) {
+            return Err(format!("notice lacks {expected:?}").into());
+        }
+    }
+    let mut unknown = package(dir, "new-sys", Some("MIT"));
+    unknown.links = Some("new".to_owned());
+    let error = match render(&[artifact("minarbot-server", vec![bundling, unknown])]) {
+        Ok(_) => return Err("native code without a recorded notice passed".into()),
+        Err(error) => error.to_string(),
+    };
+    if !error.contains("new-sys 1.0.0: it builds or links native code (links = \"new\")") {
+        return Err(format!("error does not name new-sys: {error}").into());
+    }
+    Ok(())
+}
+
+/// Every crate the release links that builds or links native code has an
+/// entry in `native.rs`, and every entry is still linked.
+#[test]
+fn native_entries_match_what_the_release_links() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let linking: BTreeSet<String> = linked_by(&root)?
+        .iter()
+        .flat_map(|linked| &linked.packages)
+        .filter(|package| package.links.is_some())
+        .map(|package| package.name.clone())
+        .collect();
+    let recorded: BTreeSet<String> = native::NATIVE
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    let stale: Vec<_> = recorded.difference(&linking).collect();
+    let missing: Vec<_> = linking.difference(&recorded).collect();
+    if stale.is_empty() && missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!("native.rs records crates no release links: {stale:?}; misses: {missing:?}").into())
+}
+
 /// The real release: every Rust artifact it ships is in the notice, and every
 /// crate they link has its license text.
 #[test]
@@ -275,6 +336,9 @@ fn release_notice_covers_every_rust_artifact_the_release_ships() -> Result<()> {
         if !listed {
             return Err(format!("notice does not list {name} in {artifact}").into());
         }
+    }
+    if !notice.contains(": whisper.cpp/LICENSE\n") {
+        return Err("notice lacks the speech engine's whisper.cpp/ggml license".into());
     }
     let staged = tempfile::tempdir()?;
     stage(&root, staged.path())?;

@@ -9,6 +9,8 @@ Minarbot ships two side-by-side release channels from a trunk-based `main` branc
 
 Stable builds the runtime for Linux x86_64, Linux aarch64, Apple silicon and Intel Macs. Nightly builds the same set without the Intel Mac, whose build never finds a compiled cache. The Intel Mac release is compiled on the Apple Silicon runner for `x86_64-apple-darwin` and installed and exercised there through Rosetta (`.github/intel-mac-target.sh`). On an Intel Mac, `install.sh --channel nightly` stops and points to Stable, a Nightly server's update check reports that the release is unavailable on this platform, and a Minarbot Nightly desktop app stays on its last Intel build. Use Stable there.
 
+A Stable release is optimized as one whole program (`lto = "fat"` in one codegen unit, set by the release workflow), which makes the server a third smaller to download and its build about three times as long. Nightly and local `--release` builds keep Cargo's quick settings.
+
 The same run builds the desktop apps (AppImage and `.deb` for Linux x86_64, AppImage for Linux aarch64, a disk image for each Mac, the Windows installer) once the repository has the Actions variable `MINARBOT_TAURI_UPDATER_PUBKEY`, the Tauri updater's public key. CI builds them unsigned; the signing step on the maintainer's machine signs each bundle and writes its update feed, so no signing key is stored in GitHub. Without the variable a release carries the runtimes only, and installed desktop apps keep their version while the server inside them still updates.
 
 ## Who builds and signs each file
