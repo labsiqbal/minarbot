@@ -436,6 +436,12 @@ jobs:
             job="${pair%%:*}"
             res="${pair#*:}"
             echo "${job}: ${res}"
+            # GitHub cancels a Mac job that no runner picked up. That says
+            # nothing about the change, and `main` compiles the Mac runtime.
+            if [[ "${job}" == "macos" && "${res}" == "cancelled" ]]; then
+              echo "::warning::The macOS lints did not run: no Mac runner was free."
+              continue
+            fi
             if [[ "${res}" != "success" && "${res}" != "skipped" ]]; then
               failed=1
             fi
