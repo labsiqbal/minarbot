@@ -730,5 +730,44 @@ fn pull_requests_build_stable_and_desktops_need_only_the_public_key() -> Result<
         }),
         "{nightly}"
     );
+    assert_eq!(
+        desktop_builds(&outputs)?,
+        [
+            ("linux-x86_64", "linux-x86_64"),
+            ("linux-aarch64", "linux-aarch64"),
+            ("macos-aarch64", "macos-aarch64"),
+            ("macos-x86_64", "macos-x86_64"),
+            ("windows-x86_64", "linux-x86_64"),
+        ]
+        .map(|(platform, runtime)| (platform.to_owned(), runtime.to_owned()))
+    );
+    assert_eq!(
+        desktop_builds(&nightly)?,
+        [
+            ("linux-x86_64", "linux-x86_64"),
+            ("linux-aarch64", "linux-aarch64"),
+            ("macos-aarch64", "macos-aarch64"),
+            ("windows-x86_64", "linux-x86_64"),
+        ]
+        .map(|(platform, runtime)| (platform.to_owned(), runtime.to_owned()))
+    );
     Ok(())
+}
+
+/// Each desktop build the `prepare` step plans, with the runtime it wraps.
+fn desktop_builds(outputs: &str) -> Result<Vec<(String, String)>> {
+    let list = outputs
+        .lines()
+        .find_map(|line| line.strip_prefix("desktop_builds="))
+        .ok_or("Missing desktop_builds output")?;
+    let builds: Vec<serde_json::Value> = serde_json::from_str(list)?;
+    builds
+        .iter()
+        .map(|build| {
+            let platform = build["platform"].as_str().ok_or("Missing platform")?;
+            build["runner"].as_str().ok_or("Missing runner")?;
+            let runtime = build["runtime"].as_str().unwrap_or(platform);
+            Ok((platform.to_owned(), runtime.to_owned()))
+        })
+        .collect()
 }
