@@ -342,6 +342,32 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
 
+  # The shipped binaries also run on macOS, which the other jobs never compile.
+  # `main` needs no such job: its release build compiles the Mac runtime.
+  macos:
+    name: macOS lints
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.run_clippy == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      # The same build settings as the Nightly Mac runtime in release.yml, so
+      # this job starts from that job's cache and saves none of its own.
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos-aarch64
+          workspaces: . -> target
+          save-if: false
+      - name: Lint the runtime as a release builds it
+        run: cargo clippy --release --locked -p minarbot-server -p minarbot-launcher --features minarbot-server/codegraph-all-languages -- -D warnings
+      # A release packs its archives with xtask on the Mac runner.
+      - name: Lint the release tooling
+        run: cargo clippy --locked -p xtask -- -D warnings
+
   # The e2e binary is most of the test time, so it runs in parallel shards.
   e2e:
     needs: changes
@@ -380,7 +406,7 @@ jobs:
   # Single required check for GitHub Auto-Merge across path-filtered PR jobs.
   ci-gate:
     name: CI Gate
-    needs: [changes, linux, web-native, tauri-desktop, tauri-mobile, e2e, dependencies]
+    needs: [changes, linux, web-native, macos, tauri-desktop, tauri-mobile, e2e, dependencies]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -390,6 +416,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
           WEB_RESULT: ${{ needs.web-native.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
           DESKTOP_RESULT: ${{ needs.tauri-desktop.result }}
           MOBILE_RESULT: ${{ needs.tauri-mobile.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
@@ -401,6 +428,7 @@ jobs:
             "changes:${CHANGES_RESULT}" \
             "linux:${LINUX_RESULT}" \
             "web-native:${WEB_RESULT}" \
+            "macos:${MACOS_RESULT}" \
             "tauri-desktop:${DESKTOP_RESULT}" \
             "tauri-mobile:${MOBILE_RESULT}" \
             "e2e:${E2E_RESULT}" \
