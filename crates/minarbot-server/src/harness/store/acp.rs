@@ -139,9 +139,9 @@ pub(super) async fn start(
         {
             Err(failure) if failure.code == super::SESSION_MISSING => {
                 return Err(match saved {
-                    Some(id) => super::sessions::lost_session(
-                        state, ctx.turn, runtime, workspace, id,
-                    )?,
+                    Some(id) => {
+                        super::sessions::lost_session(state, ctx.turn, runtime, workspace, id)?
+                    }
                     None => failure,
                 });
             }

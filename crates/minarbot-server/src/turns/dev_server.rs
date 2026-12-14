@@ -26,9 +26,7 @@ struct ManagedServer {
 impl Drop for ManagedServer {
     fn drop(&mut self) {
         self.readers.iter().for_each(tokio::task::JoinHandle::abort);
-        #[cfg(unix)]
-        signal_group(self.pid, rustix::process::Signal::KILL);
-        let _ = self.child.start_kill();
+        kill(&mut self.child, self.pid);
         let _ = self.child.try_wait();
     }
 }
@@ -92,6 +90,18 @@ fn signal_group(pid: u32, sig: rustix::process::Signal) {
     }
 }
 
+/// Kills a dev server and its process group. A guard is asked to end its
+/// tree instead, since killing the guard would leave the tree running.
+fn kill(child: &mut Child, pid: u32) {
+    if crate::process_guard::guarded() {
+        crate::process_guard::stop(child);
+        return;
+    }
+    #[cfg(unix)]
+    signal_group(pid, rustix::process::Signal::KILL);
+    let _ = child.start_kill();
+}
+
 fn stop_entries_sync(entries: &mut Vec<ManagedServer>) {
     let mut alive = false;
     for e in entries.iter_mut() {
@@ -125,9 +135,7 @@ async fn terminate_entries(mut list: Vec<ManagedServer>) {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     for mut e in list {
-        #[cfg(unix)]
-        signal_group(e.pid, rustix::process::Signal::KILL);
-        let _ = e.child.start_kill();
+        kill(&mut e.child, e.pid);
         let _ = tokio::time::timeout(Duration::from_millis(200), e.child.wait()).await;
     }
 }

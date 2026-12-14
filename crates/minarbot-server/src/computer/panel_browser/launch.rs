@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{net::TcpListener, process::Command, sync::watch};
+use tokio::{net::TcpListener, sync::watch};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -38,7 +38,7 @@ impl Chrome {
 
 impl Drop for Chrome {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        crate::process_guard::stop(&mut self.child);
         let _ = fs::remove_dir_all(&self.profile);
     }
 }
@@ -67,7 +67,7 @@ fn spawn(
     proxy: u16,
     no_sandbox: bool,
 ) -> std::io::Result<(Chrome, Connection, Diagnostics)> {
-    let mut command = Command::new("/bin/sh");
+    let mut command = crate::process_guard::command("/bin/sh");
     let connection = Connection::configure(&mut command, binary)?;
     command
         .args([
@@ -93,7 +93,7 @@ fn spawn(
         .args(no_sandbox.then_some("--no-sandbox"))
         .arg("about:blank")
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(!crate::process_guard::guarded());
     let mut child = command.spawn()?;
     let diagnostics = capture_diagnostics(child.stderr.take().ok_or(std::io::ErrorKind::Other)?);
     Ok((

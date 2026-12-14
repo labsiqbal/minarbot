@@ -4,7 +4,10 @@
 
 use super::*;
 
-per_runtime!(engine_exit_during_approval_fails_the_turn_and_expires_the_card);
+per_runtime!(
+    crash_fails_once_preserves_unfinished_text_and_never_replays,
+    engine_exit_during_approval_fails_the_turn_and_expires_the_card,
+);
 
 /// How long a turn may take to notice its engine is gone. The turn's own
 /// limits are minutes long, so finishing inside this proves the wait ended.
@@ -41,6 +44,37 @@ async fn engine_exit_during_approval_fails_the_turn_and_expires_the_card(
     let next = f.send("hello").await?;
     let done = f.settled(&next).await?;
     ensure!(status(&done) == "done", "next turn: {done}");
+    Ok(())
+}
+
+async fn crash_fails_once_preserves_unfinished_text_and_never_replays(
+    runtime: &'static str,
+) -> Result<()> {
+    let mut f = Harness::new(runtime, Options::default()).await?;
+    let id = f.send("CRASH").await?;
+    let row = f.until(&id, |row| status(row) == "failed").await?;
+    ensure!(
+        row["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("stopped before completion")
+                || error.contains("could not start")),
+        "crash error: {}",
+        row["error"]
+    );
+    ensure!(
+        row["partial"]["text"] == "Harness ",
+        "partial: {}",
+        row["partial"]
+    );
+    f.app.restart().await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    f.wait_revoked(1).await?;
+    ensure!(
+        f.minted() == 1 && f.revoked() == 1,
+        "sessions: {} minted, {} revoked",
+        f.minted(),
+        f.revoked()
+    );
     Ok(())
 }
 
@@ -175,9 +209,13 @@ async fn stalling(names: &[&str]) -> Result<(TestRoot, Server, Vec<String>)> {
     }
     let app = root.start(config).await?;
     for (name, agent) in names.iter().zip(&agents) {
-        let profile = json!({"name": name, "model": PROFILE_MODEL, "instructions": PROFILE_INSTRUCTIONS});
-        app.post("/api/agents", with(json!({"id": agent, "runtime": "api"}), profile.clone()))
-            .await?;
+        let profile =
+            json!({"name": name, "model": PROFILE_MODEL, "instructions": PROFILE_INSTRUCTIONS});
+        app.post(
+            "/api/agents",
+            with(json!({"id": agent, "runtime": "api"}), profile.clone()),
+        )
+        .await?;
         app.post(
             &format!("/api/agents/{agent}/edit"),
             with(
@@ -220,7 +258,10 @@ async fn stuck_turns_leave_a_place_for_another_agent_and_say_they_are_stuck() ->
     let (_root, app, agents) = stalling(&["first", "second", "third"]).await?;
     let mut turns = Vec::new();
     for agent in &agents[..2] {
-        for path in [format!("/api/agents/{agent}/turns"), side(&app, agent).await?] {
+        for path in [
+            format!("/api/agents/{agent}/turns"),
+            side(&app, agent).await?,
+        ] {
             turns.push((path, new_id()));
         }
     }
@@ -228,7 +269,9 @@ async fn stuck_turns_leave_a_place_for_another_agent_and_say_they_are_stuck() ->
     // agent's turn then queue together, the fourth ahead.
     for (path, id) in &turns[..3] {
         app.post(path, json!({"id": id, "text": "CHATTER"})).await?;
-        let row = app.wait_row(path, id, |row| status(row) != "queued").await?;
+        let row = app
+            .wait_row(path, id, |row| status(row) != "queued")
+            .await?;
         ensure!(status(&row) == "running", "turn: {row}");
     }
     let (fourth_path, fourth) = &turns[3];
@@ -260,7 +303,27 @@ async fn stuck_turns_leave_a_place_for_another_agent_and_say_they_are_stuck() ->
     for (path, id) in &turns {
         app.post(&format!("{path}/{id}/cancel"), json!({"id": new_id()}))
             .await?;
-        app.wait_row(path, id, |row| status(row) == "cancelled").await?;
+        app.wait_row(path, id, |row| status(row) == "cancelled")
+            .await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn a_killed_server_leaves_no_engine_or_descendant_running() -> Result<()> {
+    let mut f = Harness::new("codex", Options::default()).await?;
+    let id = f.send("HOLD_DETACHED").await?;
+    let descendants = until_value(
+        "the engine's descendants",
+        || async { fakes::descendants(&f.workspace) },
+        |pids| pids.len() == 2,
+    )
+    .await?;
+    ensure!(
+        descendants.iter().all(|pid| *pid > 0),
+        "descendants: {descendants:?}"
+    );
+    ensure!(status(&f.row(&id).await?) == "running", "turn ended early");
+    f.app.crash().await?;
+    minarbot_testkit::reap::none_left_under(f.root.path(), Duration::from_secs(5)).await
 }
