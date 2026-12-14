@@ -6,7 +6,36 @@ use axum::{
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
-use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
+
+pub mod live;
+
+/// A reply as `data::partial` reads it from the database.
+#[derive(serde::Deserialize)]
+struct Saved {
+    seq: i64,
+    text: String,
+    model: String,
+    status: String,
+    segment: String,
+    revision: i64,
+    #[serde(rename = "final")]
+    last: bool,
+}
+
+impl From<Saved> for live::Partial {
+    fn from(saved: Saved) -> Self {
+        Self {
+            seq: saved.seq,
+            text: saved.text,
+            model: saved.model,
+            status: saved.status,
+            segment: saved.segment,
+            revision: saved.revision,
+            last: saved.last,
+        }
+    }
+}
 use tokio::sync::{broadcast, watch};
 
 pub struct Scope {
@@ -54,7 +83,9 @@ fn exists(db: &Database, scope: &Scope) -> Result<bool, Failure> {
         .optional()?
         .is_some())
 }
-fn snapshots(db: &Database, scope: &Scope) -> Result<Vec<(String, String)>, Failure> {
+/// Whole-text frames of the replies streaming in the conversation: from
+/// memory while they stream, else as last saved.
+fn snapshots(db: &Database, scope: &Scope, live: &live::Live) -> Result<Vec<String>, Failure> {
     let sql = format!(
         "SELECT id FROM turns WHERE {} AND status='running' ORDER BY seq LIMIT 100",
         scope.clause
@@ -65,12 +96,12 @@ fn snapshots(db: &Database, scope: &Scope) -> Result<Vec<(String, String)>, Fail
         .collect::<Result<Vec<_>, _>>()?;
     let mut frames = Vec::new();
     for turn in turns {
-        let partial = crate::data::partial(&db.connection, &turn)?;
+        let partial = match live.of(&turn) {
+            Some(partial) => partial.json(),
+            None => crate::data::partial(&db.connection, &turn)?,
+        };
         if !partial.is_null() {
-            frames.push((
-                turn.clone(),
-                format!("data: {}\n\n", json!({"id":turn,"partial":partial})),
-            ));
+            frames.push(live::snapshot(&turn, &partial));
         }
     }
     Ok(frames)
@@ -80,17 +111,35 @@ pub struct Hub {
     shutdown: watch::Sender<bool>,
     changes: broadcast::Sender<String>,
     machines: watch::Sender<()>,
+    /// Streaming reply text, only for open conversations: background work
+    /// listens to `changes` and need not wake for every piece of text.
+    text: broadcast::Sender<Arc<live::Frame>>,
+    live: Arc<live::Live>,
 }
 impl Hub {
     pub fn new() -> Self {
         let (shutdown, _) = watch::channel(false);
         let (changes, _) = broadcast::channel(256);
         let (machines, _) = watch::channel(());
+        let (text, _) = broadcast::channel(256);
         Self {
             shutdown,
             changes,
             machines,
+            text,
+            live: Arc::default(),
         }
+    }
+    /// Sends the new state of a streaming reply to the open pages of its
+    /// conversation, as new text when it only grew.
+    pub fn partial(&self, conversation: &str, turn: &str, partial: live::Partial) {
+        if let Some(frame) = self.live.update(conversation, turn, partial) {
+            let _ = self.text.send(Arc::new(frame));
+        }
+    }
+    /// The reply of `turn` stopped streaming; the database holds it.
+    pub fn ended(&self, turn: &str) {
+        self.live.end(turn);
     }
     pub fn machines_changed(&self) {
         self.machines.send_replace(());
@@ -104,8 +153,10 @@ impl Hub {
     pub fn publish(&self, scope: String) {
         let _ = self.changes.send(scope);
     }
+    /// Sends a running turn's reply as last saved, such as when a new
+    /// provider call starts it over.
     pub fn turn(&self, db: &rusqlite::Connection, id: &str) -> Result<(), Failure> {
-        let Some(mut turn) = crate::data::one(
+        let Some(turn) = crate::data::one(
             db,
             "SELECT id,agent,thread,channel FROM turns WHERE id=? AND status='running'",
             [id],
@@ -114,14 +165,26 @@ impl Hub {
             return Ok(());
         };
         let partial = crate::data::partial(db, id)?;
-        if !partial.is_null() {
-            turn["partial"] = partial;
-            self.publish(turn.to_string());
-        }
+        let partial = match serde_json::from_value::<Saved>(partial) {
+            Ok(saved) => saved.into(),
+            Err(_) => return Ok(()),
+        };
+        let conversation = if let Some(channel) = turn["channel"].as_str() {
+            crate::data::changes::conversation("channels", channel)
+        } else if let Some(thread) = turn["thread"].as_str() {
+            crate::data::changes::conversation("threads", thread)
+        } else {
+            crate::data::changes::conversation("agents", turn["agent"].as_str().unwrap_or(""))
+        };
+        self.partial(&conversation, id, partial);
         Ok(())
     }
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
         self.changes.subscribe()
+    }
+    #[cfg(test)]
+    pub fn subscribe_text(&self) -> broadcast::Receiver<Arc<live::Frame>> {
+        self.text.subscribe()
     }
     pub fn close(&self) {
         self.shutdown.send_replace(true);
@@ -211,46 +274,74 @@ impl Hub {
                 ));
             }
         }
+        // Subscribed before the first read, so no change falls between.
         let mut changes = self.changes.subscribe();
+        let mut text = self.text.subscribe();
+        let live = self.live.clone();
         let db = db.clone();
         let mut shutdown = self.shutdown.subscribe();
+        let conversation = crate::data::changes::conversation(scope.table, &scope.id);
+        let build = crate::client_build::current(&config.dist);
         let stream = async_stream::stream! {
-            let mut previous = HashMap::new();
-            let mut initial = true;
+            let mut announced = None;
             let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(15), Duration::from_secs(15));
+            let mut changed = true;
+            let mut first = true;
             loop {
-                tokio::select! {
-                    _ = shutdown.changed() => break,
-                    _ = heartbeat.tick() => yield Ok::<_, Infallible>(": keepalive\n\n".to_owned()),
-                    event = async { if initial { initial = false; None } else { changes.recv().await.ok() } } => {
-                        let mut events=event.into_iter().collect::<Vec<_>>();
-                        while let Ok(event)=changes.try_recv() {events.push(event);}
-                        let result = db.lock().map_err(|_| Failure::storage()).and_then(|db| {
-                            if let Some(grant) = &forwarded {
-                                if !grant.active(&db.connection, config.now())? {
-                                    return Ok(None);
-                                }
-                            }
-                            if exists(&db, &scope)? { snapshots(&db, &scope).map(Some) } else { Ok(None) }
-                        });
-                        let current = match result { Ok(Some(frames)) => frames, _ => break };
-                        let mut frames=Vec::new();
-                        for event in events {
-                            if let Ok(turn)=serde_json::from_str::<serde_json::Value>(&event) {
-                                let visible=match scope.table {
-                                    "channels"=>turn["channel"]==scope.id,
-                                    "threads"=>turn["thread"]==scope.id && turn["channel"].is_null(),
-                                    _=>turn["agent"]==scope.id && turn["thread"].is_null() && turn["channel"].is_null(),
-                                };
-                                if visible {
-                                    if let Some(id)=turn["id"].as_str() {frames.push((id.to_owned(),format!("data: {}\n\n",json!({"id":id,"partial":turn["partial"]}))));}
-                                }
+                if changed {
+                    changed = false;
+                    // The conversation's revision, and on the first pass the
+                    // replies streaming in it.
+                    let result = db.lock().map_err(|_| Failure::storage()).and_then(|db| {
+                        if let Some(grant) = &forwarded {
+                            if !grant.active(&db.connection, config.now())? {
+                                return Ok(None);
                             }
                         }
-                        frames.extend(current);
-                        for (turn, frame) in frames { if previous.get(&turn) != Some(&frame) { previous.insert(turn, frame.clone()); yield Ok(frame); } }
-                        if previous.len()>100 {previous.clear();}
+                        if !exists(&db, &scope)? {
+                            return Ok(None);
+                        }
+                        let cursor = crate::data::changes::conversation_cursor(&db.connection, &conversation)?;
+                        let frames = if first { snapshots(&db, &scope, &live)? } else { Vec::new() };
+                        Ok(Some((cursor, frames)))
+                    });
+                    let Ok(Some((cursor, frames))) = result else { break };
+                    if first {
+                        first = false;
+                        // Names the cursor the page is current at and the
+                        // client build this server serves.
+                        yield Ok::<_, Infallible>(format!("event: hello\ndata: {}\n\n", json!({"cursor":cursor,"client":build.as_ref().and_then(|build| build.to_str().ok())})));
+                        for frame in frames {
+                            yield Ok(frame);
+                        }
+                    } else if announced.as_ref() != Some(&cursor) {
+                        yield Ok(format!("event: changed\ndata: {cursor}\n\n"));
                     }
+                    announced = Some(cursor);
+                }
+                tokio::select! {
+                    _ = shutdown.changed() => break,
+                    _ = heartbeat.tick() => yield Ok(": keepalive\n\n".to_owned()),
+                    change = changes.recv() => match change {
+                        Ok(scope) if scope == "database" => {
+                            while changes.try_recv().is_ok() {}
+                            changed = true;
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => changed = true,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                        Ok(_) => (),
+                    },
+                    frame = text.recv() => match frame {
+                        Ok(frame) if frame.conversation == conversation => yield Ok(frame.event()),
+                        Ok(_) => (),
+                        // Frames were lost: the whole replies make up for them.
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            for frame in live.snapshots(&conversation) {
+                                yield Ok(frame);
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
                 }
             }
         };
