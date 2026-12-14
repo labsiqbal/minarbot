@@ -7,11 +7,20 @@ on:
       - 'v*'
   # A change to the release path builds a Stable release and checks its draft
   # without publishing, so a broken path fails here and not on the next tag.
+  # Only the files that pack, check, draft and sign a release are listed: the
+  # build takes four runtimes, so other xtask and desktop changes stay out.
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - crates/xtask/**
-      - desktop/tauri/**
+      - crates/xtask/src/release.rs
+      - crates/xtask/src/release/**
+      - crates/xtask/src/release_port.rs
+      - crates/xtask/src/github.rs
+      - crates/xtask/src/github/**
+      - crates/xtask/src/glibc.rs
+      - crates/xtask/src/glibc/**
+      - crates/xtask/src/desktop.rs
+      - crates/xtask/src/desktop/**
       - scripts/install.sh
   workflow_dispatch:
     inputs:
