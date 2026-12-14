@@ -43,14 +43,17 @@ impl Memory {
 
 impl Batch {
     pub(super) fn read(db: &Connection, source: &Source, now: i64, attempts: i64) -> Result<Self> {
+        // The bank's waiting facts of this agent, oldest first, from any message.
         let facts = db
             .prepare(&format!(
                 "SELECT {COLUMNS} FROM memory_facts f JOIN memory_units u ON u.id=f.unit
-             WHERE f.raw=? AND f.offset=? AND u.removed=0 AND f.consolidated=0 AND f.ready_at<=? AND f.attempts=?
+             JOIN memory_units w ON w.id=f.raw AND w.removed=0
+             WHERE w.bank=?1 AND json_extract(w.source,'$.agent') IS ?2 AND u.removed=0
+               AND f.consolidated=0 AND f.attempts=?4 AND (?4=0 OR f.ready_at<=?3)
              ORDER BY f.unit LIMIT {MAX_FACTS}"
             ))?
             .query_map(
-                params![source.raw, source.offset, now, attempts],
+                params![source.bank, source.info["agent"].as_str(), now, attempts],
                 Memory::read,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;

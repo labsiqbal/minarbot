@@ -756,12 +756,11 @@ async fn remote_role_reaches_local_discovery_and_team_prompt_through_paired_peer
         move |body| {
             let seen = seen.clone();
             async move {
-                *locked(&seen) = body["messages"][0]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
                 let results = tools(&body)?;
                 Ok(if results.is_empty() {
+                    // The team prompt comes with the request itself.
+                    let messages = body["messages"].as_array().map_or(&[][..], Vec::as_slice);
+                    *locked(&seen) = minarbot_testkit::model::system_context(messages);
                     Step::tool("list_agents", json!({}))
                 } else {
                     last_json(&results)

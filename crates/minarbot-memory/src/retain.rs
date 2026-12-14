@@ -10,8 +10,14 @@ use std::collections::BTreeSet;
 
 mod consolidate;
 
-const CHUNK_BYTES: i64 = 4096;
+/// The most message text one extraction call reads: a whole exchange (the
+/// owner's message and the reply) in one call when both fit, well within
+/// what the engines take in one prompt.
+const CHUNK_BYTES: i64 = 32 * 1024;
 const MAX_FACTS: usize = 12;
+/// How long extracted facts wait for others before one consolidation call
+/// takes them, unless a full batch of [`MAX_FACTS`] is ready sooner.
+pub const CONSOLIDATE_AFTER_MS: i64 = 10 * 60 * 1000;
 
 #[derive(Clone)]
 struct Source {
@@ -27,11 +33,25 @@ pub struct Work {
     source: Source,
     attempts: i64,
     input: Input,
+    /// When the work was taken; facts it extracts wait from then.
+    now: i64,
 }
 
 enum Input {
-    Extract { text: String, end: i64, done: bool },
+    Extract {
+        text: String,
+        end: i64,
+        done: bool,
+        /// The reply to this owner message, read in the same call.
+        reply: Option<Reply>,
+    },
     Consolidate(consolidate::Batch),
+}
+
+struct Reply {
+    raw: i64,
+    generation: i64,
+    text: String,
 }
 
 impl Work {
@@ -43,8 +63,36 @@ impl Work {
         matches!(self.input, Input::Extract { .. })
     }
 
+    /// Whether this call reads a whole exchange: the owner's message and its
+    /// reply.
+    pub fn exchange(&self) -> bool {
+        matches!(&self.input, Input::Extract { reply: Some(_), .. })
+    }
+
+    /// The text of the message this call reads, the owner's in an exchange.
+    pub fn text(&self) -> &str {
+        match &self.input {
+            Input::Extract { text, .. } => text,
+            Input::Consolidate(_) => "",
+        }
+    }
+
     pub fn prompt(&self) -> (&'static str, Value) {
         match &self.input {
+            Input::Extract {
+                text,
+                reply: Some(reply),
+                ..
+            } => (
+                include_str!("prompts/extraction.txt"),
+                json!({
+                    "Event Date": timestamp(self.source.mentioned),
+                    "messages": [
+                        {"role": "user", "content": text},
+                        {"role": "assistant", "content": reply.text},
+                    ]
+                }),
+            ),
             Input::Extract { text, .. } => (
                 include_str!("prompts/extraction.txt"),
                 json!({
@@ -83,13 +131,20 @@ impl Store<'_> {
         disabled_agents: &[&str],
     ) -> Result<Option<Work>> {
         let disabled = json!(disabled_agents).to_string();
+        // Facts are consolidated in batches: once a bank has a full batch of
+        // new facts waiting, or its oldest waiting fact has waited long
+        // enough (a new fact's `ready_at`, see `store_facts`).
         let fact = self.db.query_row(
             "SELECT f.raw,f.offset,f.attempts FROM memory_facts f JOIN memory_units u ON u.id=f.raw
              JOIN memory_units fact ON fact.id=f.unit AND fact.removed=0
-             WHERE f.consolidated=0 AND f.attempts<3 AND f.ready_at<=? AND u.removed=0
+             WHERE f.consolidated=0 AND f.attempts<3 AND u.removed=0
                AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=json_extract(u.source,'$.agent'))
+               AND (f.ready_at<=?1 OR f.attempts=0 AND ?3<=(SELECT count(*) FROM memory_facts g
+                 JOIN memory_units w ON w.id=g.raw AND w.bank=u.bank AND w.removed=0
+                 WHERE g.consolidated=0 AND g.attempts=0
+                   AND json_extract(w.source,'$.agent') IS json_extract(u.source,'$.agent')))
              ORDER BY f.ready_at,f.unit LIMIT 1",
-            params![now,disabled],
+            params![now, disabled, MAX_FACTS as i64],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?;
         if let Some((raw, offset, attempts)) = fact {
@@ -99,6 +154,7 @@ impl Store<'_> {
                 source,
                 attempts,
                 input: Input::Consolidate(batch),
+                now,
             }));
         }
         let pending = self
@@ -128,6 +184,30 @@ impl Store<'_> {
         let source = read_source(self.db, raw, offset)?;
         let text = chunk(&bytes, offset + bytes.len() as i64 == len)?;
         let end = offset + text.len() as i64;
+        // A whole owner message goes with its reply when both fit in one call.
+        let reply = if offset == 0 && end == len {
+            self.db
+                .query_row(
+                    "SELECT q.raw,q.generation,r.text FROM memory_units p
+                     JOIN memory_units r ON r.origin='reply' AND r.source_id=p.source_id
+                       AND r.bank=p.bank AND r.removed=0
+                     JOIN memory_extraction q ON q.raw=r.id
+                     WHERE p.id=?1 AND p.origin='prompt' AND q.done=0 AND q.offset=0 AND q.attempts<3
+                       AND length(CAST(r.text AS BLOB))+?2<=?3
+                     LIMIT 1",
+                    params![raw, len, CHUNK_BYTES],
+                    |r| {
+                        Ok(Reply {
+                            raw: r.get(0)?,
+                            generation: r.get(1)?,
+                            text: r.get(2)?,
+                        })
+                    },
+                )
+                .optional()?
+        } else {
+            None
+        };
         Ok(Some(Work {
             source,
             attempts,
@@ -135,7 +215,9 @@ impl Store<'_> {
                 text: text.to_owned(),
                 end,
                 done: end == len,
+                reply,
             },
+            now,
         }))
     }
 
@@ -145,12 +227,17 @@ impl Store<'_> {
         let tx = self.db.unchecked_transaction()?;
         if current(&tx, work)? {
             match &work.input {
-                Input::Extract { end, done, .. } => {
-                    store_facts(&tx, &work.source, answer)?;
+                Input::Extract {
+                    end, done, reply, ..
+                } => {
+                    store_facts(&tx, &work.source, answer, work.now + CONSOLIDATE_AFTER_MS)?;
                     tx.execute(
                         "UPDATE memory_extraction SET offset=?,done=?,attempts=0,ready_at=0 WHERE raw=?",
                         params![end, done, work.source.raw],
                     )?;
+                    if let Some(reply) = reply {
+                        end_reply(&tx, reply)?;
+                    }
                 }
                 Input::Consolidate(batch) => batch.apply(&tx, &work.source, answer)?,
             }
@@ -164,11 +251,14 @@ impl Store<'_> {
         let tx = self.db.unchecked_transaction()?;
         if current(&tx, work)? {
             match &work.input {
-                Input::Extract { .. } => {
+                Input::Extract { reply, .. } => {
                     tx.execute(
                         "UPDATE memory_extraction SET done=1 WHERE raw=?",
                         [work.source.raw],
                     )?;
+                    if let Some(reply) = reply {
+                        end_reply(&tx, reply)?;
+                    }
                 }
                 Input::Consolidate(batch) => batch.skip(&tx)?,
             }
@@ -196,6 +286,19 @@ impl Store<'_> {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// The reply read with its owner message needs no call of its own, unless it
+/// changed meanwhile.
+fn end_reply(db: &Connection, reply: &Reply) -> Result<()> {
+    db.execute(
+        "UPDATE memory_extraction SET offset=(SELECT length(CAST(text AS BLOB)) FROM memory_units WHERE id=?1),
+           done=1,attempts=0,ready_at=0
+         WHERE raw=?1 AND generation=?2 AND done=0 AND offset=0
+           AND (SELECT text FROM memory_units WHERE id=?1 AND removed=0)=?3",
+        params![reply.raw, reply.generation, reply.text],
+    )?;
+    Ok(())
 }
 
 fn read_source(db: &Connection, raw: i64, offset: i64) -> Result<Source> {
@@ -303,7 +406,9 @@ struct Cause {
     relation_type: String,
 }
 
-fn store_facts(db: &Connection, source: &Source, answer: &str) -> Result<()> {
+/// Stores the facts of one extraction; they wait for consolidation until
+/// `ready_at`.
+fn store_facts(db: &Connection, source: &Source, answer: &str, ready_at: i64) -> Result<()> {
     let parsed: Extraction = parse(answer)?;
     if parsed.facts.len() > MAX_FACTS {
         return Err("Too many extracted facts".into());
@@ -360,8 +465,8 @@ fn store_facts(db: &Connection, source: &Source, answer: &str) -> Result<()> {
         )?;
         ids.push(id);
         db.execute(
-            "INSERT INTO memory_facts(unit,raw,offset) VALUES(?,?,?)",
-            params![id, source.raw, source.offset],
+            "INSERT INTO memory_facts(unit,raw,offset,ready_at) VALUES(?,?,?,?)",
+            params![id, source.raw, source.offset, ready_at],
         )?;
         for entity in fact.entities.iter().take(16).map(|e| normalize(e)) {
             if !entity.is_empty() && entity.len() <= 200 {

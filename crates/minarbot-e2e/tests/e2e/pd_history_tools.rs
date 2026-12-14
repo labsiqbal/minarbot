@@ -253,7 +253,8 @@ async fn agent_history_tools_retrieve_old_originals_and_reject_foreign_conversat
     .await?;
     ensure!(status == 200, "unsent upload: {status}");
 
-    // Seed one old original (with an attachment) and 42 newer turns per scope.
+    // Seed one old original (with an attachment) and 62 newer turns per
+    // scope: past the window and the batch that waits for a summary.
     let originals = app
         .edit_database(|db: &Fixture| {
             let mut originals = Vec::new();
@@ -277,7 +278,7 @@ async fn agent_history_tools_retrieve_old_originals_and_reject_foreign_conversat
                     (json!([files[index]]).to_string(), &id),
                 )?;
                 originals.push((id, seq));
-                for n in 0..42 {
+                for n in 0..62 {
                     db.execute(
                         insert,
                         (

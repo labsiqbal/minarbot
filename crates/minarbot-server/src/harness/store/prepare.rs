@@ -8,6 +8,7 @@ use crate::harness::Result;
 use crate::mcp::{codegraph, secrets::redact};
 use crate::{turns, web::Failure};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 pub(super) struct Prepared {
     /// The model passed to the harness; empty leaves the harness default.
@@ -117,37 +118,13 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
         ..
     } = *ctx;
     let (saved, secrets) = (&ctx.saved, &ctx.secrets);
-    // A resumed session already holds the earlier turns it took part in, so
-    // only the keyed messages it has not seen go again.
-    let seen = match saved {
-        Some(session) => super::sessions::seen(state, session)?,
-        None => Default::default(),
-    };
+    // A resumed session already holds what it took part in, so only the
+    // messages it has not seen go again (see `sessions::key`).
     let mut images = Vec::new();
-    let prompt_messages: Vec<Value> = messages
-        .iter()
-        .filter(|message| {
-            message["key"]
-                .as_str()
-                .is_none_or(|key| !seen.contains(key))
-        })
-        .map(|message| {
-            let mut message = message.clone();
-            if let Some(fields) = message.as_object_mut() {
-                fields.remove("key");
-                fields.remove("tools");
-                // The harness receives the base (or Guide) instructions natively.
-                let leading = fields.remove("instructions_bytes").and_then(|n| n.as_u64());
-                if let (Some(n), Some(content)) = (leading, fields["content"].as_str()) {
-                    if let Some(rest) = content.get(n as usize..) {
-                        fields["content"] = json!(rest.trim_start());
-                    }
-                }
-            }
-            super::images::take(&mut message, native, &mut images);
-            message
-        })
-        .collect();
+    let mut prompt_messages = unseen(messages, &seen(ctx)?);
+    for message in &mut prompt_messages {
+        super::images::take(message, native, &mut images);
+    }
     let mut prompt = if state.config.harness.test_mode {
         prompt_messages
             .iter()
@@ -157,16 +134,7 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
     } else {
         prompt_messages
             .iter()
-            .map(|v| {
-                format!(
-                    "{}: {}",
-                    string(v, "role"),
-                    v["content"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| v["content"].to_string())
-                )
-            })
+            .map(render)
             .collect::<Vec<_>>()
             .join("\n\n")
     };
@@ -198,3 +166,69 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
         images: if native { images } else { Vec::new() },
     })
 }
+
+/// The messages a session holding the keys `seen` has not received, as the
+/// engine gets them. The harness receives the base (or Guide) instructions
+/// natively, and a system message with nothing else is left out.
+pub(super) fn unseen(messages: &[Value], seen: &HashSet<String>) -> Vec<Value> {
+    messages
+        .iter()
+        .filter(|message| super::sessions::key(message).is_none_or(|key| !seen.contains(&key)))
+        .filter_map(|original| {
+            let mut message = original.clone();
+            if original["role"] == "system" {
+                message["content"] = json!(super::sessions::context(original)?);
+            }
+            if let Some(fields) = message.as_object_mut() {
+                for field in ["key", "tools", "each_turn", "instructions_bytes"] {
+                    fields.remove(field);
+                }
+            }
+            Some(message)
+        })
+        .collect()
+}
+
+/// The keys the saved session of this call already holds.
+pub(super) fn seen(ctx: &TurnContext<'_>) -> Result<HashSet<String>> {
+    match &ctx.saved {
+        Some(session) => super::sessions::seen(ctx.state, session),
+        None => Ok(Default::default()),
+    }
+}
+
+/// One message as prompt text. A tool call of the journal shows its name and
+/// arguments, and its answer names the tool it came from.
+pub(super) fn render(message: &Value) -> String {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string())
+    };
+    if let Some(calls) = message["tool_calls"].as_array() {
+        return calls
+            .iter()
+            .map(|call| {
+                format!(
+                    "assistant called tool {} with arguments: {}",
+                    string(&call["function"], "name"),
+                    text(&call["function"]["arguments"])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    if message["role"] == "tool" {
+        return format!(
+            "tool {} answered: {}",
+            string(message, "name"),
+            text(&message["content"])
+        );
+    }
+    format!("{}: {}", string(message, "role"), text(&message["content"]))
+}
+
+#[cfg(test)]
+#[path = "prepare_tests.rs"]
+mod tests;
