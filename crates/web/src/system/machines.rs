@@ -255,7 +255,7 @@ pub fn panel() -> impl IntoView {
                         active.try_set(None);
                         new_peer.try_set(None);
                         notice.try_set(format!("{name} was unpaired."));
-                        if let Some(refresh) = refresh_machines { refresh.0.run(()); }
+                        if let Some(refresh) = refresh_machines { refresh.0.try_run(()); }
                     },
                     Err(error) => { message.try_set(error); },
                 }
@@ -281,7 +281,7 @@ pub fn panel() -> impl IntoView {
             {
                 Ok(_) => {
                     if let Some(refresh) = refresh_machines {
-                        refresh.0.run(());
+                        refresh.0.try_run(());
                     }
                 }
                 Err(error) => {

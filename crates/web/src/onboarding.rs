@@ -198,7 +198,9 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
             // Refresh guide metadata so revision & instructions are always current.
             if let Ok(dir) = api::read::<Directory>("/api/agents").await {
                 if let Some(g) = dir.guide {
-                    if !g.name.trim().is_empty() && cos_name.get_untracked() == "Vulp" {
+                    if !g.name.trim().is_empty()
+                        && cos_name.try_get_untracked().as_deref() == Some("Vulp")
+                    {
                         cos_name.try_set(g.name);
                     }
                     if !g.role.trim().is_empty() {
@@ -285,7 +287,7 @@ pub fn page(_error_icon: String) -> impl leptos::IntoView {
             match api::command::<Value>(&format!("/api/agents/{VULP_AGENT_ID}/edit"), body).await {
                 Ok(_) => {
                     if let Some(refresh) = refresh_directory {
-                        refresh.0.run(());
+                        refresh.0.try_run(());
                     }
                     let href =
                         crate::workspace_route::agent_path(VULP_AGENT_ID, Some(&chosen_name));
