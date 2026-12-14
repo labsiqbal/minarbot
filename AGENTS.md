@@ -51,9 +51,9 @@ Run the tests for the area you changed; the full workspace suite belongs to CI a
 
 ## Release tooling
 
-Run `cargo xtask release` from the repository root. For `--desktop`, follow the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release). Pass `--issues <numbers>`; the ancestry gate checks that the release commit holds each claimed branch, or the commit its pull request merged as.
+The release workflow compiles every shipped file from a `v*` tag and drafts the release; publish the draft from the repository root with `cargo xtask release --sign-ci <version> --issues <numbers>`, as [docs/releasing.md](docs/releasing.md) describes. The ancestry gate checks that the release commit holds each claimed branch, or the commit its pull request merged as.
 
-For artifact verification, run `cargo xtask leptos` and build the release binaries first. Run `cargo xtask release --dry-run --releases <temporary-directory> --notes <notes>`. Pass `--desktop` to include the fixture-signed Tauri AppImage and updater metadata. See the README for retry, CI and smoke commands.
+For artifact verification, run `cargo xtask leptos` and build the release binaries first. Run `cargo xtask release --dry-run --releases <temporary-directory> --notes <notes>`. Pass `--desktop`, after the [Tauri build prerequisites](desktop/tauri/README.md#build-and-release), to include the fixture-signed Tauri AppImage and updater metadata. See [docs/releasing.md](docs/releasing.md) for retry, CI and smoke commands.
 
 ## Issues
 

@@ -9,7 +9,7 @@
 Organize agents with scoped permissions into multi-agent projects, split big tasks across a **Swarm Studio** of up to 20 helpers, follow live interleaved streaming timelines with step summaries, browse and control multi-tab Chromium sessions beside a Computer popup, preview the dev servers your agents start, render interactive [A2UI v1.0](https://a2ui.org) cards, author visual DAG workflows, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, **Pi**, **OpenCode**, **Qwen Code**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models. Every agent gets a deterministic 64-bit `FNV-1a` animal crest & mineral pigment derived from its name (visual identity only—no hidden prompt templates).
 
 <p>
-  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Release v0.31.0" height="22" /></a>
+  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Stable and Nightly releases" height="22" /></a>
   <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="Apache 2.0 License" height="22" /></a>
   <img src="docs/assets/badge-backend.svg" alt="Rust Axum SQLite" height="22" />
   <img src="docs/assets/badge-client.svg" alt="Leptos WASM and Tauri v2" height="22" />
@@ -132,11 +132,13 @@ irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps
 
 | Platform | Prebuilt Signed Release | Build from Source | Notes |
 | --- | --- | --- | --- |
-| **Linux `x86_64`** | Server tarball, desktop `.deb` and `.AppImage` on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) | Supported | Targets Ubuntu 22.04+ (`GLIBC 2.35+`), Debian 12+, Arch/Omarchy, Fedora |
+| **Linux `x86_64`** | Server via `install.sh`; desktop `.deb` and `.AppImage` on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) when the release carries desktop builds | Supported | Built on Ubuntu 22.04 (`GLIBC 2.35`): runs on Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Arch/Omarchy, Fedora |
 | **Windows 11 `x64`** | Automated WSL 2 installer (`install.ps1`) | Supported | Runs the Linux server inside WSL 2 Ubuntu |
-| **Linux `aarch64`** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Full server & launcher support |
-| **macOS `arm64`** | Nightly / CI pipeline (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
-| **macOS `x86_64`** | Stable CI pipeline only; Nightly skips Intel Macs (use [Run from Source](#run-from-source) until attached to `latest`) | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **Linux `aarch64`** | Server via `install.sh` | Supported | Same Linux support as `x86_64` |
+| **macOS `arm64`** | Server via `install.sh` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **macOS `x86_64`** | Server via `install.sh`, Stable only; Nightly skips Intel Macs | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+
+Stable releases after 0.34.0 are built by the release workflow for every platform above. Minarbot 0.34.0 ships Linux `x86_64` only and needs `GLIBC 2.39` (Ubuntu 24.04 or newer); on an older system or another platform, install Nightly until the next Stable.
 
 On Debian, Ubuntu or Linux Mint, download the `Minarbot-Tauri-*-linux-x86_64.deb` for your channel and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
 
