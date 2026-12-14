@@ -55,6 +55,11 @@ pub(crate) async fn try_async_subcommand() -> Option<db::Result<()>> {
         } else {
             computer::desktop_supervisor::run().await
         }),
+        crate::harness::sandbox::supervisor::ARGUMENT => Some(if !platform::LINUX_SANDBOX {
+            Err("Sandboxed agents run only on Linux.".into())
+        } else {
+            crate::harness::sandbox::supervisor::run().await
+        }),
         "--craft-mcp" => Some(computer::craft::supervise().await),
         "--device-host" => Some(if !platform::LINUX_SANDBOX {
             Err(platform::COMPUTER_UNAVAILABLE.into())

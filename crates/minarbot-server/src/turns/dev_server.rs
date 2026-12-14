@@ -265,6 +265,14 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
 
     let (binding, ro_worker) = {
         let g = state.database.lock().map_err(|_| Failure::storage())?;
+        if crate::data::agents::isolation::get(&g.connection, string(turn, "agent"))?
+            == crate::data::agents::isolation::SANDBOXED
+        {
+            return Err(error(
+                403,
+                "Sandboxed agents run servers inside their sandbox, where only they reach them; dev_server is for Personal agents.",
+            ));
+        }
         let b = tools::workspace(state, &g.connection, turn)?
             .ok_or_else(|| error(403, "Workspace access is not granted."))?;
         let ro = crate::swarm::is_worker_read_only(&g.connection, string(turn, "id"))?;
@@ -571,6 +579,29 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let _ = std::fs::remove_dir_all(&tmp);
+        Ok(())
+    }
+
+    /// A dev server listens on this machine's network: a Sandboxed agent's
+    /// call starts nothing.
+    #[tokio::test]
+    async fn a_sandboxed_agent_starts_no_dev_server() -> crate::db::Result<()> {
+        let tmp = std::env::temp_dir().join(format!("minarbot-devsbx-{}", uuid::Uuid::new_v4()));
+        let (state, _scratch) = super::super::shell::dev_test_state(tmp.clone())?;
+        {
+            let db = state.database.lock().map_err(|_| "database")?;
+            crate::data::agents::isolation::save(&db.connection, "kira", "sandboxed")
+                .map_err(|e| e.message)?;
+        }
+        let start = json!({"action": "start", "command": "touch started.txt"});
+        assert_eq!(
+            call(&state, "c0", start).await.err().map(|e| e.status),
+            Some(403)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!tmp.join("started.txt").exists());
+        assert!(state.turns.dev_servers.ports("kira").is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
         Ok(())
     }

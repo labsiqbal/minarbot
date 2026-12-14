@@ -9,6 +9,7 @@ pub mod antigravity;
 pub mod gateway;
 pub mod native;
 pub mod pi;
+pub mod sandbox_probe;
 pub mod stdio_mcp;
 pub mod steer;
 pub mod usage;

@@ -332,7 +332,7 @@ impl Drop for Receipt {
     }
 }
 
-async fn forward(state: &AppState, request: Request) -> Result<Response> {
+pub(crate) async fn forward(state: &AppState, request: Request) -> Result<Response> {
     if !request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

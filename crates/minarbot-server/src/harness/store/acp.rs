@@ -102,7 +102,7 @@ pub(super) async fn start(
         ..
     } = *ctx;
     let workspace = &binding.directory;
-    let mcp_url = crate::mcp::url(state);
+    let mcp_url = ctx.mcp_url();
     let Prepared {
         native_model,
         codegraph,

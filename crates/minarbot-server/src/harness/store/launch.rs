@@ -105,19 +105,44 @@ pub(super) fn spawn<'a>(
     } = *ctx;
     let workspace = &binding.directory;
     let turn_id = string(turn, "id");
-    // A Sandboxed agent runs inside its sandbox or not at all.
-    let wrapped = sandbox_home
+    // A Sandboxed agent runs inside its sandbox, on its own network, or not
+    // at all.
+    let (wrapped, network) = sandbox_home
         .map(|home| {
-            use crate::harness::sandbox::{missing, sandboxed_launch, wrap_command};
-            sandboxed_launch(
-                wrap_command(executable, args, workspace, binding.write, home, env),
+            use crate::harness::sandbox::{
+                missing, network::Network, sandboxed_launch, wrap_command,
+            };
+            // A host that cannot build the sandbox refuses before anything starts.
+            if let Some(missing) = missing() {
+                sandboxed_launch(None, Some(missing))?;
+            }
+            let root =
+                config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
+            let network = Network::start(state, &root, turn_id, ctx.token)?;
+            let wrapped = sandboxed_launch(
+                wrap_command(
+                    executable,
+                    args,
+                    workspace,
+                    binding.write,
+                    home,
+                    env,
+                    &network,
+                ),
                 missing(),
-            )
+            )?;
+            Ok::<_, Failure>((wrapped, network))
         })
-        .transpose()?;
+        .transpose()?
+        .unzip();
     let (launch_bin, launch_args): (&Path, &[String]) = match &wrapped {
         Some((bin, wrapped_args)) => (bin.as_path(), wrapped_args.as_slice()),
         None => (executable, args),
+    };
+    let launch = || {
+        let mut process = Process::launch(launch_bin, launch_args, workspace, env)?;
+        process.network = network;
+        Ok(process)
     };
     Ok(TurnProcess {
         process: Some({
@@ -125,11 +150,9 @@ pub(super) fn spawn<'a>(
             let db = state.database.lock().map_err(|_| Failure::storage())?;
             if memory {
                 turns::memory::completion_agent(&db.connection, turn_id, phase)?;
-                Process::launch(launch_bin, launch_args, workspace, env)?
+                launch()?
             } else {
-                launch_turn(&db.connection, turn_id, || {
-                    Process::launch(launch_bin, launch_args, workspace, env)
-                })?
+                launch_turn(&db.connection, turn_id, launch)?
             }
         }),
         notification: None,

@@ -36,7 +36,7 @@ Linux runtime and desktop builds run on **Ubuntu 22.04 (`GLIBC 2.35`)**, so they
    cargo build --release -p minarbot-server
    cargo xtask engine-smoke
    ```
-   The smoke starts the built server with its own temporary data folder and a free port, finds the engines as an owner's server does, and has each signed-in one call a shell command and answer. A failed turn stops the release; an engine that is not installed or not signed in is skipped and named in the output. With all three engines signed in it takes under a minute (40 to 50 seconds measured), after the build. The fakes cover each engine's protocol in CI; this step is the only one that runs the real engines, which CI cannot sign in to.
+   The smoke starts the built server with its own temporary data folder and a free port, finds the engines as an owner's server does, and has each signed-in one call a shell command and answer, then do the same in a Sandboxed agent, where it also calls one of Minarbot's tools and reaches its model and Minarbot only through the sandbox's own network. A failed turn stops the release; an engine that is not installed or not signed in is skipped and named in the output. With all three engines signed in it takes about a minute and a half (83 seconds measured), after the build. The fakes cover each engine's protocol in CI; this step is the only one that runs the real engines, which CI cannot sign in to.
 3. Tag that commit `v<version>` and push the tag:
    ```sh
    git tag v<version> <commit>
