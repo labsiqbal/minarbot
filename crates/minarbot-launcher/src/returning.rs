@@ -1,10 +1,11 @@
 //! Going back to the release that ran before the last update.
 //!
 //! One rule for every return: start the previous release on the database as it is.
-//! Only when that release refuses the data as coming from a newer version is the
-//! snapshot taken before the update restored, and the newer database is copied beside
-//! it first. If the previous release still cannot start, the copy is put back and the
-//! release that ran before the return starts again on its own data.
+//! Only when that release does not start, and the data is newer than it can open (its
+//! schema version is past the snapshot's, or the release says so), is the snapshot
+//! taken before the update restored, and the newer database is copied beside it first.
+//! If the previous release still cannot start, the copy is put back and the release
+//! that ran before the return starts again on its own data.
 //!
 //! Each step done to the data is saved before the next one starts (see `Step`), so a
 //! launcher killed at any point resumes the return after its last saved step, and the
@@ -15,10 +16,15 @@ use crate::{
     state::{parse_time, set_aside_path, timestamp, valid_request_id, Return, Step},
     Result,
 };
-use minarbot_launcher::{data_format::refuses_newer_data, files::*};
+use minarbot_launcher::{
+    data_format::{refuses_newer_data, schema_version},
+    files::*,
+    DATABASE_NAME,
+};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, SystemTime},
 };
@@ -243,10 +249,13 @@ impl Launcher {
                         Ok(()) => return Ok(Ok(())),
                         Err(error) => error,
                     };
-                    if self.stopping.get() || !refuses_newer_data(&error) {
+                    let snapshot = self.snapshot(&back.commit);
+                    if self.stopping.get()
+                        || !(refuses_newer_data(&error) || self.migrated_past(&snapshot))
+                    {
                         return Ok(Err(error));
                     }
-                    if !self.snapshot(&back.commit).is_file() {
+                    if !snapshot.is_file() {
                         return Ok(Err(format!(
                             "Minarbot {} cannot open data from the newer version, and the snapshot taken before the update is gone.",
                             back.version
@@ -301,6 +310,24 @@ impl Launcher {
                 }
                 Some(Step::Reinstated) => return Ok(Err(record.failure.unwrap_or_default())),
             }
+        }
+    }
+    /// Whether the live data's schema is past the one in `snapshot`, the data the
+    /// previous release ran on until the update. Only the newer release can have moved
+    /// it there, so the previous release does not know that schema. A database that
+    /// cannot be read answers no, and the server's refusal message decides alone.
+    fn migrated_past(&self, snapshot: &Path) -> bool {
+        let version = |path: &Path| -> rusqlite::Result<(i64, i64)> {
+            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            db.busy_timeout(Duration::from_secs(5))?;
+            schema_version(&db)
+        };
+        match (
+            version(&self.config.data.join(DATABASE_NAME)),
+            version(snapshot),
+        ) {
+            (Ok(live), Ok(before)) => live.0 > before.0 || live.1 > before.1,
+            _ => false,
         }
     }
     /// Starts `id` on the data as it is and waits until it is healthy.

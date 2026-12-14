@@ -324,3 +324,37 @@ async fn a_return_resumes_after_each_saved_step() -> Result<()> {
     }
     Ok(())
 }
+
+/// The launcher decides that data is newer than the previous release can open by the
+/// schema version, so a release that fails on it with a plain SQLite error still gets
+/// its snapshot back; a failure on data of the same version restores nothing.
+#[tokio::test]
+async fn newer_data_is_recognised_by_its_schema_version() -> Result<()> {
+    let (f, first, running) = install(60_000, "healthy+schema1+opaque").await?;
+    update(&f, "1.0.1", "healthy+schema2+mark").await?;
+    go_back(&f).await?;
+    let status = returned(&f, "done").await?;
+    assert_eq!(status["lastReturn"]["data"], "restored");
+    assert_truthful(&f, &status, "plain SQLite error")?;
+    f.ready(&first.version).await?;
+    assert!(terminate(running, Signal::SIGTERM).await?.success());
+
+    let (f, _first, running) = install(60_000, "healthy+schema1+refuse-marks").await?;
+    let next = update(&f, "1.0.1", "healthy+schema1+mark").await?;
+    go_back(&f).await?;
+    let status = returned(&f, "failed").await?;
+    assert_eq!(
+        status["lastReturn"]["failure"],
+        "Minarbot 1.0.0 did not start: Fixture cannot open marked data"
+    );
+    let live = f.data.join(DATABASE_NAME);
+    assert_eq!(
+        (user_version(&live)?, set_aside_files(&f)?.len()),
+        (1, 0),
+        "data of the same version is not replaced"
+    );
+    assert!(marks(&live, "1.0.1")? >= 1);
+    f.ready(&next.version).await?;
+    assert!(terminate(running, Signal::SIGTERM).await?.success());
+    Ok(())
+}

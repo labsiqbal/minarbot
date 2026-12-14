@@ -45,8 +45,9 @@ fn write_response(connection: &mut TcpStream, response: fmt::Arguments<'_>) -> i
 /// `MINARBOT_FIXTURE_MODE` is a mode with `+` flags: `legacy` (no launcher health
 /// endpoint), `no-write` (the endpoint reports a database failure), `crashN` (exit N ms
 /// after listening), `waitN` (start listening N ms after opening the data), `schemaN`
-/// (refuse data with a newer `user_version`, else migrate it to N) and `mark` (write a row
-/// naming this version).
+/// (refuse data with a newer `user_version`, else migrate it to N; `opaque` refuses it
+/// with a plain SQLite error), `refuse-marks` (fail on data a `mark` release wrote) and
+/// `mark` (write a row naming this version).
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let version = env!("MINARBOT_FIXTURE_VERSION");
     let mut flags = env!("MINARBOT_FIXTURE_MODE").split('+');
@@ -69,9 +70,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut found: i64 = 0;
             let query = CString::new("PRAGMA user_version")?;
             sqlite3_exec(db, query.as_ptr(), first_integer as *const std::ffi::c_void, &mut found as *mut i64 as *mut std::ffi::c_void, std::ptr::null_mut());
-            // Refuses newer data with the real server's message.
-            if found > schema as i64 { sqlite3_close(db); return Err("Unsupported local database version".into()); }
+            // Refuses newer data with the real server's message, or with a plain SQLite
+            // error, as releases did that changed the schema before checking its version.
+            if found > schema as i64 {
+                sqlite3_close(db);
+                return Err(if flags.contains(&"opaque") { "no such column: added_later" } else { "Unsupported local database version" }.into());
+            }
             sql.push_str(&format!("PRAGMA user_version={schema};"));
+        }
+        if flags.contains(&"refuse-marks") {
+            let mut found: i64 = 0;
+            let query = CString::new("SELECT count(*) FROM data WHERE value LIKE 'written by %'")?;
+            sqlite3_exec(db, query.as_ptr(), first_integer as *const std::ffi::c_void, &mut found as *mut i64 as *mut std::ffi::c_void, std::ptr::null_mut());
+            if found > 0 { sqlite3_close(db); return Err("Fixture cannot open marked data".into()); }
         }
         let sql = CString::new(sql)?;
         let result = sqlite3_exec(db, sql.as_ptr(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut());
