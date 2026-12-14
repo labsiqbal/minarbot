@@ -14,6 +14,7 @@ pub(crate) mod secrets;
 pub(crate) mod server;
 pub(crate) use server::{offers, rpc as peer_rpc};
 mod stdio;
+mod task_wait;
 pub use stdio::run as stdio;
 pub(crate) mod stdio_client;
 mod template;
