@@ -194,6 +194,48 @@ async fn editing_an_instance_launch_starts_its_agents_on_new_sessions() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn an_engine_that_cannot_be_run_says_it_could_not_start() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Harness::new("codex", Options::default()).await?;
+    let agents = f.app.get("/api/agents").await?;
+    let agent = agents["agents"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == f.agent))
+        .ok_or_else(|| format!("agent missing: {agents}"))?;
+    let list = f.app.get("/api/provider-instances").await?;
+    let codex = list["providers"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["id"] == agent["providerInstance"])
+        })
+        .ok_or_else(|| format!("agent {agent} has no instance in {list}"))?
+        .clone();
+    // The file is there and executable, but the program it names is not.
+    let binary = f.root.dir("unrunnable")?.join("codex");
+    std::fs::write(&binary, "#!/nonexistent/interpreter\n")?;
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))?;
+    let instance = codex["id"].as_str().ok_or("instance id")?;
+    f.app
+        .post(
+            &format!("/api/provider-instances/{instance}/edit"),
+            json!({"id": new_id(), "instanceId": instance, "revision": codex["revision"],
+                "binaryPath": binary}),
+        )
+        .await?;
+    let id = f.send("hello").await?;
+    let row = f.until(&id, |row| status(row) == "failed").await?;
+    ensure!(
+        row["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("could not start")),
+        "error: {}",
+        row["error"]
+    );
+    Ok(())
+}
+
 /// A server whose turns may idle for 2 s, so they show the stalled note
 /// after 1 s, with one Codex agent per name.
 async fn stalling(names: &[&str]) -> Result<(TestRoot, Server, Vec<String>)> {

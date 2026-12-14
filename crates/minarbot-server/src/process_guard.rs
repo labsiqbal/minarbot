@@ -34,6 +34,9 @@ use std::{
 /// The argument that runs this binary as a guard.
 pub(crate) const ARGUMENT: &str = "--process-guard";
 
+/// The guard's exit status when it could not start the program.
+pub(crate) const NOT_STARTED: i32 = 127;
+
 /// How long the tree has to exit after SIGTERM before it is killed.
 const GRACE: Duration = Duration::from_millis(500);
 
@@ -125,7 +128,7 @@ async fn guard(parent: Pid, program: &OsStr, arguments: &[OsString]) -> i32 {
         Ok(child) => child.id(),
         Err(error) => {
             eprintln!("Could not start {}: {error}", program.to_string_lossy());
-            return 127;
+            return NOT_STARTED;
         }
     };
     // The program holds the streams now; the guard keeps none open, so the

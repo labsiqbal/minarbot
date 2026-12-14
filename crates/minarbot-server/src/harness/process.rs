@@ -221,12 +221,7 @@ impl Process {
             }
         }
         command.envs(env);
-        let mut child = command.spawn().map_err(|_| {
-            error(
-                502,
-                "Agent engine could not start. Check its executable on PATH.",
-            )
-        })?;
+        let mut child = command.spawn().map_err(|_| not_started())?;
         let root = child.id().ok_or_else(Failure::storage)?;
         let birth = process_identity(root).map(|v| v.1).unwrap_or_default();
         let stdin = child.stdin.take().ok_or_else(Failure::storage)?;
@@ -294,10 +289,25 @@ impl Process {
 
     pub(crate) async fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         let stdin = self.stdin.as_mut().ok_or_else(stopped)?;
-        tokio::time::timeout(Duration::from_secs(15), stdin.write_all(bytes))
+        let written = tokio::time::timeout(Duration::from_secs(15), stdin.write_all(bytes))
             .await
-            .map_err(|_| error(502, "Agent engine input timed out."))?
-            .map_err(|_| stopped())
+            .map_err(|_| error(502, "Agent engine input timed out."))?;
+        match written {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.ended().await),
+        }
+    }
+
+    /// Why the engine's streams closed: its guard could not start it, or it
+    /// stopped.
+    async fn ended(&mut self) -> Failure {
+        let status = tokio::time::timeout(Duration::from_millis(500), self.child.wait()).await;
+        match status {
+            Ok(Ok(status)) if status.code() == Some(crate::process_guard::NOT_STARTED) => {
+                not_started()
+            }
+            _ => stopped(),
+        }
     }
     pub fn close_stdin(&mut self) {
         self.stdin = None;
@@ -339,10 +349,15 @@ impl Process {
     }
     pub async fn next(&mut self) -> Result<Value> {
         loop {
-            let buf = self.stdout.fill_buf().await.map_err(|_| stopped())?;
-            if buf.is_empty() {
-                return Err(stopped());
+            if !self
+                .stdout
+                .fill_buf()
+                .await
+                .is_ok_and(|buf| !buf.is_empty())
+            {
+                return Err(self.ended().await);
             }
+            let buf = self.stdout.buffer();
             // No await between the scan and `consume`, so a cancelled read
             // keeps its partial line in `self.line`.
             let (used, done) = self.line.feed(buf)?;
@@ -419,6 +434,12 @@ impl Drop for Process {
         }
         let _ = self.child.start_kill();
     }
+}
+fn not_started() -> Failure {
+    error(
+        502,
+        "Agent engine could not start. Check its executable on PATH.",
+    )
 }
 fn gone() -> Failure {
     error(
