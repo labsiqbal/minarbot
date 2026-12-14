@@ -223,7 +223,11 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
             }
         }
         ".project-env-key" => {
-            let sql = "SELECT coalesce((SELECT name FROM projects p WHERE p.id=e.project),e.project)||': '||e.name FROM project_environment e";
+            let sql = if table(db, "projects")? {
+                "SELECT coalesce((SELECT name FROM projects p WHERE p.id=e.project),e.project)||': '||e.name FROM project_environment e"
+            } else {
+                "SELECT e.project||': '||e.name FROM project_environment e"
+            };
             for name in names(db, "project_environment", sql)? {
                 note(db, format!("Project environment secret {name}"))?;
             }

@@ -276,3 +276,7 @@ pub fn clear_unreadable(state: &AppState) -> Result<(), Failure> {
     tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "keys_tests.rs"]
+mod tests;
