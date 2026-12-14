@@ -6,7 +6,6 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
     io::{ErrorKind, Read, Write},
-    path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
 };
 
@@ -14,13 +13,8 @@ pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Sen
 
 /// The worker under test, started as the server starts it.
 pub fn command() -> Command {
-    let mut command = Command::new("python3");
-    command
-        .arg("-I")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../app/shared-data-worker.py"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("LANG", "C.UTF-8");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_minarbot-server"));
+    command.arg("--shared-data-worker").env_clear();
     command
 }
 
@@ -59,16 +53,20 @@ impl Reply {
 pub fn exchange(mut child: Child, input: &[u8]) -> Result<Reply> {
     let mut stdin = child.stdin.take().ok_or("stdin")?;
     let mut stdout = child.stdout.take().ok_or("stdout")?;
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || match stdin.write_all(&input) {
-        // The worker may stop reading before the end of an oversized request.
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        other => other,
-    });
     let mut out = Vec::new();
-    stdout.read_to_end(&mut out)?;
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || match stdin.write_all(input) {
+            // The worker may stop reading before the end of an oversized request.
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+            other => other,
+        });
+        let read = stdout.read_to_end(&mut out);
+        let written = writer.join().map_err(|_| "writer panicked");
+        read?;
+        written??;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })?;
     let status = child.wait()?;
-    writer.join().map_err(|_| "writer panicked")??;
     if !status.success() {
         return Ok(Reply::Stopped(status));
     }

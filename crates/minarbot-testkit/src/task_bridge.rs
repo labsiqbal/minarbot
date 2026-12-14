@@ -163,17 +163,26 @@ impl TaskFixture {
     /// Canonical server with one linked home device and a project agent whose
     /// capabilities offer `tools`.
     pub async fn new(tools: &[&str], path_prefix: Option<&str>) -> Result<Self> {
+        Self::with(tools, |config| match path_prefix {
+            Some(prefix) => config.option("testPathPrefix", prefix),
+            None => config,
+        })
+        .await
+    }
+
+    /// [`Self::new`] with the server configuration adjusted by `configure`.
+    pub async fn with(
+        tools: &[&str],
+        configure: impl FnOnce(ServerConfig) -> ServerConfig,
+    ) -> Result<Self> {
         let mut canonical = Canonical::new()?;
         let owner = canonical.owner.clone();
         let member = canonical.add_account("member")?;
         let foreign = canonical.add_account("foreign")?;
-        let mut config = ServerConfig::new()
+        let config = ServerConfig::new()
             .real_clock()
             .option("testKeyring", json!({}));
-        if let Some(prefix) = path_prefix {
-            config = config.option("testPathPrefix", prefix);
-        }
-        canonical.start(config).await?;
+        canonical.start(configure(config)).await?;
         let signing = SigningKey::generate()?;
         let installation = SigningKey::generate()?;
         let mut fixture = Self {

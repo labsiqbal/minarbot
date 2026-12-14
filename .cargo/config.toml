@@ -12,3 +12,5 @@ GGML_AVX2 = "OFF"
 GGML_BMI2 = "OFF"
 GGML_FMA = "OFF"
 GGML_F16C = "OFF"
+# Shared data queries offer SQLite's math functions (sqrt, pow, ln, ...).
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_MATH_FUNCTIONS"

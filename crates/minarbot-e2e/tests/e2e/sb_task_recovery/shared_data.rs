@@ -3,6 +3,7 @@
 use super::support::agent_body;
 use crate::sb_task_support::{field, stage, start, task_revision, Task};
 use minarbot_testkit::prelude::*;
+use minarbot_testkit::read_gate::ReadGate;
 use minarbot_testkit::task_bridge::{Envelope, TaskFixture};
 
 async fn query(
@@ -196,72 +197,15 @@ async fn canonical_shared_data_keeps_schema_ownership_collaborator_scope_validat
     Ok(())
 }
 
-/// `sharedWorkerGate`: a `python3` on the server PATH that holds the shared
-/// data worker while `hold` exists and records each start.
-struct Gate {
-    directory: TempWorkspace,
-}
-
-impl Gate {
-    fn new() -> Result<Self> {
-        let python = std::process::Command::new("python3")
-            .args(["-I", "-c", "import sys; print(sys.executable)"])
-            .output()?;
-        let python = String::from_utf8(python.stdout)?.trim().to_owned();
-        let directory = TempWorkspace::new()?;
-        let script = format!(
-            "#!{python}\nimport os, pathlib, sys, time\n\nroot = pathlib.Path(__file__).parent\nhold = root / 'hold'\nif len(sys.argv) > 2 and sys.argv[2].endswith('/shared-data-worker.py') and hold.exists():\n    (root / ('started-' + str(os.getpid()))).touch()\n    while hold.exists():\n        time.sleep(0.005)\n\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n"
-        );
-        let path = directory.write("python3", script)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-        Ok(Self { directory })
-    }
-
-    fn path(&self) -> String {
-        self.directory.path().display().to_string()
-    }
-
-    fn started_files(&self) -> Result<Vec<std::path::PathBuf>> {
-        Ok(std::fs::read_dir(self.directory.path())?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("started-"))
-            })
-            .collect())
-    }
-
-    fn arm(&self) -> Result<()> {
-        for path in self.started_files()? {
-            std::fs::remove_file(path)?;
-        }
-        std::fs::write(self.directory.join("hold"), "")?;
-        Ok(())
-    }
-
-    async fn started(&self, count: usize) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-        while self.started_files()?.len() < count {
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "Rust did not start {count} shared query workers"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        Ok(())
-    }
-
-    fn release(&self) {
-        let _ = std::fs::remove_file(self.directory.join("hold"));
-    }
-}
-
 #[tokio::test]
 async fn canonical_shared_data_rechecks_cancellation_and_authority_across_worker_io_and_preserves_concurrent_conflicts(
 ) -> Result<()> {
-    let gate = Gate::new()?;
-    let f = TaskFixture::new(&["query_data", "list_data_tables"], Some(&gate.path())).await?;
+    // Holds each shared data worker the server starts while armed.
+    let gate = ReadGate::new("--shared-data-worker");
+    let f = TaskFixture::with(&["query_data", "list_data_tables"], |config| {
+        config.read_gate(&gate)
+    })
+    .await?;
     let result = async {
         let mut first = start(&f, &f.owner, None).await?;
         let mut second = start(&f, &f.owner, None).await?;

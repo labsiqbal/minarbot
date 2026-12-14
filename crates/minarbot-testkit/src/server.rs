@@ -8,20 +8,18 @@
 use crate::{
     bridge::Bridge, fakes, http::Reply, issuer::SessionIssuer, model::ScriptedModel, Error, Result,
 };
-use reqwest::{header, redirect::Policy, Client, Method, RequestBuilder};
+use reqwest::{header, Client, Method, RequestBuilder};
 use rustix::process::{kill_process, Pid, Signal};
 use serde_json::{json, Map, Value};
 use std::{
-    fs::{self, File},
-    io::{Read, Seek, SeekFrom},
-    net::{Ipv4Addr, SocketAddrV4},
+    fs,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::ExitStatus,
     sync::Arc,
     time::Duration,
 };
-use tokio::time::{sleep, timeout, Instant};
-use uuid::Uuid;
+use tokio::time::{sleep, timeout};
 
 /// Default timeout for kit waits and HTTP calls.
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -38,8 +36,10 @@ pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 
 mod engines;
 mod options;
+mod spawn;
 pub use engines::GATEWAY_INSTANCE;
 pub use options::{HUB_LINK_OPTIONS, SUPPORTED_OPTIONS};
+use spawn::{spawn, tail, Process};
 
 /// OpenAI-compatible endpoint that the Codex gateway peer (`fake-gateway`)
 /// calls for every model step. `ServerConfig::gateway` saves the
@@ -76,6 +76,8 @@ pub struct ServerConfig {
     providers_unopened: bool,
     /// Test bridges by server option name; kept alive with the config.
     bridges: Vec<(&'static str, Value, Bridge)>,
+    #[cfg(target_os = "linux")]
+    read_gate: Option<crate::read_gate::ReadGate>,
 }
 
 impl Default for ServerConfig {
@@ -90,6 +92,8 @@ impl Default for ServerConfig {
             sync_key: None,
             providers_unopened: false,
             bridges: Vec::new(),
+            #[cfg(target_os = "linux")]
+            read_gate: None,
         }
     }
 }
@@ -222,6 +226,14 @@ impl ServerConfig {
 
     pub fn concurrency(self, value: impl Into<Value>) -> Self {
         self.option("concurrency", value)
+    }
+
+    /// Start the server under `gate`, which can hold the processes it
+    /// starts at their first read of standard input.
+    #[cfg(target_os = "linux")]
+    pub fn read_gate(mut self, gate: &crate::read_gate::ReadGate) -> Self {
+        self.read_gate = Some(gate.clone());
+        self
     }
 
     /// Prepend a directory to the server's hermetic `PATH`.
@@ -420,21 +432,6 @@ impl Drop for TestRoot {
     }
 }
 
-struct Process {
-    child: Child,
-    origin: String,
-    client: Client,
-    stdout: PathBuf,
-    stderr: PathBuf,
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// Locate `minarbot-server`: explicit config, `MINARBOT_SERVER_BINARY`, then
 /// the binary next to the running test executable's target directory.
 pub fn server_binary(explicit: Option<&Path>) -> Result<PathBuf> {
@@ -476,122 +473,6 @@ fn slot_count() -> usize {
                 .map_or(2, |cpus| cpus.get() / 2)
                 .clamp(2, 8)
         })
-}
-
-async fn spawn(root: &TestRoot, config: &ServerConfig) -> Result<Process> {
-    let database = root.database();
-    let input = config.to_json(&database)?;
-    if let Some(parent) = database.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tls = input.get("tls").is_some_and(|value| !value.is_null());
-    let scheme = if tls { "https://" } else { "http://" };
-    let mut client = Client::builder()
-        .no_proxy()
-        .redirect(Policy::none())
-        .timeout(WAIT);
-    if tls {
-        let cert = input["tls"]["cert"]
-            .as_str()
-            .ok_or("missing TLS certificate")?;
-        client = client.add_root_certificate(reqwest::Certificate::from_pem(cert.as_bytes())?);
-    }
-    let client = client.build()?;
-    let run = Uuid::new_v4();
-    let logs = root.dir("logs")?;
-    let config_path = logs.join(format!("{run}.json"));
-    fs::write(&config_path, serde_json::to_vec(&input)?)?;
-    let stdin = File::open(&config_path)?;
-    fs::remove_file(&config_path)?;
-    let stdout = logs.join(format!("{run}.stdout"));
-    let stderr = logs.join(format!("{run}.stderr"));
-    let home = root.dir("home")?;
-    let mut command = Command::new(server_binary(config.binary.as_deref())?);
-    command
-        .arg("--test-config")
-        .env_clear()
-        .env("MINARBOT_TEST_SERVER", "rust")
-        .env("MINARBOT_TEST_PARENT", std::process::id().to_string())
-        .env("MINARBOT_HARNESS_CANARY", HARNESS_CANARY)
-        .env("PATH", config.path(root.path())?)
-        .env("HOME", &home)
-        .env("TMPDIR", root.dir("tmp")?)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_CACHE_HOME", home.join(".cache"))
-        .env("XDG_DATA_HOME", home.join(".local/share"))
-        .env("LANG", "C.UTF-8");
-    for (name, value) in &config.environment {
-        command.env(name, value);
-    }
-    let child = command
-        .current_dir(root.path())
-        .stdin(Stdio::from(stdin))
-        .stdout(Stdio::from(File::create(&stdout)?))
-        .stderr(Stdio::from(File::create(&stderr)?))
-        .spawn()?;
-    let mut process = Process {
-        child,
-        origin: String::new(),
-        client,
-        stdout,
-        stderr,
-    };
-    let deadline = Instant::now() + STARTUP_WAIT;
-    loop {
-        if let Some(status) = process.child.try_wait()? {
-            return Err(startup_error(
-                format!("Minarbot exited during startup ({status})"),
-                &process,
-            ));
-        }
-        let output = tail(&process.stdout, 64 * 1024)?;
-        if let Some(origin) = output.lines().find_map(|line| {
-            line.strip_prefix("Minarbot: ")
-                .map(str::trim)
-                .filter(|value| value.starts_with(scheme))
-        }) {
-            let address: SocketAddrV4 = origin
-                .strip_prefix(scheme)
-                .ok_or("unexpected origin scheme")?
-                .parse()?;
-            if *address.ip() != Ipv4Addr::LOCALHOST || address.port() == 0 {
-                return Err(startup_error(
-                    "server did not bind an IPv4 loopback port".into(),
-                    &process,
-                ));
-            }
-            process.origin = origin.to_owned();
-            engines::open_providers(&process, root.path(), config).await?;
-            return Ok(process);
-        }
-        if Instant::now() > deadline {
-            return Err(startup_error(
-                format!("readiness timed out after {}s", STARTUP_WAIT.as_secs()),
-                &process,
-            ));
-        }
-        sleep(Duration::from_millis(20)).await;
-    }
-}
-
-fn tail(path: &Path, limit: u64) -> std::io::Result<String> {
-    let mut file = File::open(path)?;
-    let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(limit)))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-fn startup_error(reason: String, process: &Process) -> Error {
-    let out = tail(&process.stdout, 8192).unwrap_or_default();
-    let err = tail(&process.stderr, 8192).unwrap_or_default();
-    format!(
-        "Minarbot startup failed: {reason}\nstdout tail:\n{}\nstderr tail:\n{}",
-        out.trim_end(),
-        err.trim_end()
-    )
-    .into()
 }
 
 /// Slots reserved at once for a test that runs several servers together.

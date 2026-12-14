@@ -374,6 +374,7 @@ struct Schemas {
     canonical: Database,
     hub: Connection,
     host: Connection,
+    shared: Connection,
 }
 
 struct Scratch(PathBuf);
@@ -396,12 +397,15 @@ fn schemas() -> Result<Schemas> {
     hub.execute_batch(include_str!("../hub/extensions.sql"))?;
     let host = Connection::open_in_memory()?;
     host.execute_batch(include_str!("../computer/devices/host/current.sql"))?;
+    let shared = Connection::open_in_memory()?;
+    shared.execute_batch(crate::shared_data_worker::OWNERS)?;
     Ok(Schemas {
         _directory: directory,
         local,
         canonical,
         hub,
         host,
+        shared,
     })
 }
 
@@ -423,6 +427,8 @@ fn prepares(db: &Connection, sql: &str) -> std::result::Result<(), String> {
 fn modes<'a>(schemas: &'a Schemas, file: &str) -> Vec<&'a Connection> {
     if file.starts_with("src/hub/") {
         vec![&schemas.hub]
+    } else if file.starts_with("src/shared_data_worker/") {
+        vec![&schemas.shared]
     } else if file.starts_with("src/computer/devices/host/") {
         vec![&schemas.host, &schemas.local.connection]
     } else {

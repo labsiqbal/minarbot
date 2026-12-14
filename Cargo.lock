@@ -2622,6 +2622,7 @@ dependencies = [
  "futures-util",
  "image",
  "jsonwebtoken",
+ "libc",
  "minarbot-launcher",
  "reqwest",
  "ring",

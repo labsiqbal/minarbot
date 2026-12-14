@@ -163,16 +163,10 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
         "dist/pair.css",
         "package.json",
         "LICENSE",
-        "shared-data-worker.py",
     ] {
         let from = source.join(name);
         if from.symlink_metadata().is_ok() {
-            let to = if name == "shared-data-worker.py" {
-                stage.join("app").join(name)
-            } else {
-                stage.join(name)
-            };
-            copy(&from, &to)?;
+            copy(&from, &stage.join(name))?;
         }
     }
     if let Ok(override_ver) = env::var("MINARBOT_RELEASE_VERSION") {

@@ -162,7 +162,7 @@ fn a_result_is_at_most_128_kib_of_json() -> Result {
     // Text outside ASCII counts as its JSON escape: six bytes per character.
     db.query("a", &text(21834, "é"))?;
     assert_eq!(db.refused("a", &text(21835, "é"))?, TOO_LARGE);
-    // Numbers count as Python writes them: 1e16 is "1e+16".
+    // Numbers count in their shortest form with an exponent sign: 1e16 is "1e+16".
     let numbers = |rows: usize| {
         let columns: Vec<String> = (0..100).map(|i| format!("1e16 AS c{i}")).collect();
         count(rows, &format!("SELECT {} FROM c", columns.join(", ")))
@@ -174,7 +174,7 @@ fn a_result_is_at_most_128_kib_of_json() -> Result {
     assert_eq!(
         db.refused(
             "a",
-            &format!("INSERT INTO t VALUES (1) RETURNING printf('%.131005c', 'x')")
+            "INSERT INTO t VALUES (1) RETURNING printf('%.131005c', 'x')"
         )?,
         TOO_LARGE
     );

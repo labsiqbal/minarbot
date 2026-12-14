@@ -141,7 +141,8 @@ step keeps each of these true:
 | `http_stub` | `HttpStub`: a request-recording HTTP fake with `StubResponse` (JSON, status, text) for third-party APIs in project-integration and MCP-context tests. Overlaps `stub`; to be merged into it. |
 | `control` | `ControlModel`: an OpenAI-compatible model with deferred answers the test releases. Overlaps `gated` and `parked`; to be merged. |
 | `gate`, `restore`, `hmac` | `ModelGate` holds a scripted reply between "the model chose a tool" and "the server runs it"; `restore` runs `minarbot-server restore ...` operator commands with a Clerk `Identity` and Ed25519 `FenceKey`; `hmac::sha256_hex`. Overlaps `gated`/`parked`/`control`, `backup`, and `signing`/`webhook`; to be merged. |
-| `task_bridge` | The canonical task protocol for task-recovery tests, with request signing (`ring`). |
+| `task_bridge` | The canonical task protocol for task-recovery tests, with request signing (`ring`). `TaskFixture::with` adjusts the server configuration. |
+| `read_gate` | `ReadGate` (Linux): `ServerConfig::read_gate` starts the server under a seccomp filter, and while the gate is armed (`arm`) each new process whose arguments include the gate's marker, such as `--shared-data-worker`, waits at its first read of standard input until `release`; `started` waits for that many. |
 | `peer` | `PeerBridge`: a computer bridge with a recording peer token issuer and loopback `peer-http`; pair two servers with `server::start_pair` on a multi-thread test runtime. |
 | `signing`, `noise` | `hmac_sha256_hex` for signed event deliveries; `noise_png` for large generated images. |
 
