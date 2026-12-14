@@ -13,7 +13,11 @@
 //! appends to `fake-log.jsonl` in its working directory, which tests read
 //! with [`crate::fakes::native_log`].
 
+mod lifecycle;
+mod sign_in;
+
 use super::{check, cwd, env, log, spawn_idle_child, Args, Out, Result};
+use sign_in::{claude_sign_in, device_sign_in, status};
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -175,61 +179,6 @@ pub async fn main(mode: Mode, args: Args) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// `codex login --device-auth`: prints the link and one-time code the way
-/// Codex does (with colour codes), then signs the `CODEX_HOME` in as if the
-/// user had entered the code.
-fn device_sign_in() -> ExitCode {
-    let Some(home) = std::env::var_os("CODEX_HOME") else {
-        eprintln!("CODEX_HOME is not set");
-        return ExitCode::from(1);
-    };
-    println!("Follow these steps to sign in with ChatGPT using device code authorization:\n");
-    println!("1. Open this link in your browser and sign in to your account");
-    println!("   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n");
-    println!("2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m");
-    println!("   \x1b[94m{DEVICE_CODE}\x1b[0m");
-    let home = Path::new(&home);
-    status(
-        std::fs::create_dir_all(home)
-            .and_then(|()| std::fs::write(home.join("auth.json"), "{}"))
-            .is_ok(),
-    )
-}
-
-/// `claude auth login`: prints the link, reads the pasted code and signs the
-/// `CLAUDE_CONFIG_DIR` in when it is [`SIGN_IN_CODE`].
-fn claude_sign_in() -> ExitCode {
-    use std::io::Write;
-    let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR") else {
-        eprintln!("CLAUDE_CONFIG_DIR is not set");
-        return ExitCode::from(1);
-    };
-    println!("Opening browser to sign in…");
-    println!("If the browser didn't open, visit:");
-    println!("https://claude.ai/oauth/authorize?code=true&state=fixture");
-    print!("Paste code here if prompted > ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    if std::io::stdin().read_line(&mut line).is_err() || line.trim() != SIGN_IN_CODE {
-        println!("Couldn't log in: That code wasn't accepted.");
-        return ExitCode::from(1);
-    }
-    let home = Path::new(&home);
-    status(
-        std::fs::create_dir_all(home)
-            .and_then(|()| std::fs::write(home.join(".credentials.json"), "{}"))
-            .is_ok(),
-    )
-}
-
-fn status(ok: bool) -> ExitCode {
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
 }
 
 impl Peer {
@@ -484,6 +433,7 @@ async fn released() {
 /// | `OVERSIZE` | 8 MiB + 1 byte without newline | same |
 /// | `LARGE_ITEM` | 3.2 MB base64 `imageGeneration` item, then the default turn | default turn |
 /// | `HOLD` (without `RESTART_FINISH`) | spawn a descendant and wait | same |
+/// | `EXIT_DURING_APPROVAL`, `CHATTER`, `HOLD_DETACHED` | see [`lifecycle`] | same |
 /// | `NETWORK`, `OUTSIDE_FILE`, `READ_ONLY_WRITE` | permission / file approval | `PreToolUse` hook |
 /// | `WORKSPACE_WRITE` | finishes | `PreToolUse` hook for `Write` |
 /// | `APPROVE`, `APPROVE_SECRET` | command approval | `PreToolUse` hook for `Bash` |
@@ -519,6 +469,9 @@ fn run(peer: &Shared, text: String) {
 }
 
 fn run_rest(peer: &Shared, text: &str) {
+    if lifecycle::run(peer, text) {
+        return;
+    }
     let session = peer.session();
     if peer.mode == Mode::Claude && text.contains("Create a deliverable.") {
         let callback = peer.with(|state| state.stop_callback.clone());
@@ -842,12 +795,17 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
                     "provider key leaked into the shell environment",
                 )?;
             }
+            if let Some(refusal) = lifecycle::resume_refused(method, params) {
+                peer.send(json!({"id": id, "error": refusal}));
+                return Ok(());
+            }
             peer.with(|state| {
                 state.mcp_url = url.to_owned();
                 if let Some(thread) = params["threadId"].as_str() {
                     state.session = thread.to_owned();
                 }
             });
+            lifecycle::remember(&peer.session());
             let mut thread = json!({"id": peer.session()});
             if method == Some("thread/resume")
                 && params["excludeTurns"] != true

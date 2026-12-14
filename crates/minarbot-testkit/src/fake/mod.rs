@@ -124,6 +124,22 @@ impl Args {
 
 const IDLE_CHILD: &str = "--fake-idle-child";
 const STUBBORN_CHILD: &str = "--fake-stubborn-child";
+const ORPHAN_PARENT: &str = "--fake-orphan-parent";
+
+/// Spawn a stubborn copy of this executable in its own process group whose
+/// parent exits at once, so it is orphaned the way a daemon detaches.
+/// Returns its process ID.
+pub fn spawn_orphan() -> std::io::Result<u32> {
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .arg(ORPHAN_PARENT)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()?;
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .map_err(|_| std::io::Error::other("the orphan's parent printed no process ID"))
+}
 
 /// Spawn a copy of this executable that idles until killed.
 pub fn spawn_idle_child(stubborn: bool, detached: bool) -> std::io::Result<u32> {
@@ -179,6 +195,13 @@ where
     Fut: std::future::Future<Output = Result<ExitCode>>,
 {
     let args = Args::current();
+    if args.nth(1) == Some(ORPHAN_PARENT) {
+        let Ok(pid) = spawn_idle_child(true, true) else {
+            return ExitCode::FAILURE;
+        };
+        println!("{pid}");
+        return ExitCode::SUCCESS;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
