@@ -144,9 +144,15 @@ pub(super) fn goal_chip(chat: Chat) -> impl IntoView {
             reading.try_set(false);
         });
     };
-    refresh();
+    // A goal moves with the turns it starts; a slow read catches the rest.
+    Effect::new(move |_| {
+        chat.changed.track();
+        if !reading.get_untracked() && !busy.get_untracked() {
+            refresh();
+        }
+    });
     crate::connection_ui::poll_with_backoff(
-        1800,
+        15_000,
         move || (!reading.get_untracked() && !busy.get_untracked()).then(|| failed.get_untracked()),
         refresh,
     );

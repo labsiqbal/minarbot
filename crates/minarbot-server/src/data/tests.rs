@@ -24,6 +24,7 @@ pub(super) fn setup_seeded_board() -> crate::db::Result<TestEnv> {
         crate::computer::initialize(db)?;
         crate::harness::initialize(db).map_err(|e| e.message)?;
         super::attention::initialize(db)?;
+        super::changes::initialize(db)?;
         db.execute_batch(
             "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES ('pi-claude','claude','Claude Code',1);
              INSERT INTO agents(id,name,role,model,instructions,provider_instance) VALUES

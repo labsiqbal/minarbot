@@ -2,6 +2,13 @@ use super::*;
 use crate::sync::Mutex;
 use conversations::{clause, owner};
 
+#[path = "history_delta.rs"]
+mod delta;
+#[path = "history_transcript.rs"]
+mod transcript_snapshot;
+pub use transcript_snapshot::transcript;
+#[cfg(test)]
+use transcript_snapshot::{bounded, fit};
 #[path = "history_find.rs"]
 pub(crate) mod find;
 #[path = "history_swarm.rs"]
@@ -87,7 +94,7 @@ pub async fn search_sessions(
     .map_err(|_| Failure::storage())?
 }
 
-fn silence(text: &str) -> Result<bool> {
+pub(crate) fn silence(text: &str) -> Result<bool> {
     let value =
         text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c));
     if value.chars().count() > 64 || value.is_empty() {
@@ -128,6 +135,9 @@ fn row(db: &Connection, table_name: &str, sql: &str, p: impl Params) -> Result<V
         .next()
         .unwrap_or(Value::Null))
 }
+/// A page of a conversation's turns: the latest, one `before` a position,
+/// the task `focus`ed on, a search (`q`), or the turns changed `after` a
+/// cursor (`history_delta`).
 pub fn read(
     state: &AppState,
     db: &Connection,
@@ -137,6 +147,21 @@ pub fn read(
 ) -> Result<Value> {
     let _tables = super::tables::remember(db)?;
     owner(db, kind, id)?;
+    if let Some(after) = param(q, "after") {
+        if q.len() > 1 {
+            return Err(error(400, "Invalid history position."));
+        }
+        return delta::read(state, db, kind, id, after);
+    }
+    Ok(json!(page(state, db, kind, id, q)?))
+}
+fn page(
+    state: &AppState,
+    db: &Connection,
+    kind: &str,
+    id: &str,
+    q: &[(String, String)],
+) -> Result<Vec<Value>> {
     let before = match param(q, "before") {
         None => 9_007_199_254_740_991,
         Some(s) => {
@@ -197,11 +222,22 @@ pub fn read(
     } else {
         all(db,&format!("SELECT * FROM(SELECT * FROM turns WHERE {} AND seq<? AND(? IS NULL OR id=?) AND(?='' OR instr(lower(text),lower(?))>0 OR instr(lower(coalesce(reply,'')),lower(?))>0) ORDER BY seq DESC LIMIT 100) ORDER BY seq",clause(kind)),rusqlite::params![id,before,focus,focus,query,query,query])?
     };
+    decorate_page(state, db, kind, id, &mut turns)?;
+    Ok(turns)
+}
+/// Adds to each turn of a page what its row shows besides the turn itself.
+fn decorate_page(
+    state: &AppState,
+    db: &Connection,
+    kind: &str,
+    id: &str,
+    turns: &mut [Value],
+) -> Result<()> {
     let workspace_root = panel::context(state, db, kind, id)
         .ok()
         .and_then(|ctx| ctx.workspace)
         .map(|(dir, _)| dir);
-    for turn in &mut turns {
+    for turn in turns.iter_mut() {
         if let Some(object) = turn.as_object_mut() {
             object.remove("profile_setup");
         }
@@ -223,7 +259,7 @@ pub fn read(
             workspace_root.as_deref(),
         )?;
     }
-    Ok(json!(turns))
+    Ok(())
 }
 fn tool_string(v: &Value, key: &str) -> Option<Value> {
     serde_json::from_str(v[key].as_str().unwrap_or("{}")).ok()
@@ -678,100 +714,6 @@ fn room(db: &Connection, id: &str) -> Result<Value> {
     r["messages"]=json!(all(db,"SELECT m.*,coalesce(a.name,'Deleted agent') AS name,a.role,target.name AS target_name FROM room_messages m LEFT JOIN agents a ON a.id=m.agent LEFT JOIN agents target ON target.id=m.target WHERE root=? ORDER BY m.seq",[&root])?);
     r["quiet"]=json!(all(db,"SELECT t.agent,coalesce(a.name,'Deleted agent') AS name,rt.silent FROM room_turns rt JOIN turns t ON t.id=rt.turn LEFT JOIN agents a ON a.id=t.agent WHERE root=? AND silent IS NOT NULL",[&root])?);
     Ok(r)
-}
-fn bounded(v: &str, max: usize, truncated: &mut bool) -> usize {
-    let mut length = v.encode_utf16().count();
-    while super::wire::slice(v, 0..length).len() > max {
-        length /= 2;
-        *truncated = true;
-    }
-    length
-}
-pub fn transcript(db: &Connection, kind: &str, id: &str, cutoff: i64) -> Result<String> {
-    let rows=all(db,&format!("SELECT id,agent,text,coalesce(reply,(SELECT s.text FROM provider_streams s JOIN provider_calls c ON c.seq=s.call WHERE c.turn=turns.id AND s.text<>'' ORDER BY c.seq DESC LIMIT 1)) AS reply,status,created FROM turns WHERE {} AND seq<=? AND status IN('done','failed','cancelled','interrupted') ORDER BY seq DESC LIMIT 41",clause(kind)),rusqlite::params![id,cutoff])?;
-    let truncated = rows.len() > 40;
-    let mut turns = rows.into_iter().take(40).collect::<Vec<_>>();
-    turns.reverse();
-    for t in &mut turns {
-        let guidance=all(db,"SELECT id,text,attachments FROM turns WHERE dispatch_target=? AND dispatch_mode='steer' AND status='done' ORDER BY seq",[string(t,"id")])?;
-        t["guidance"] = json!(guidance).to_string().into();
-    }
-    let scope = format!("{kind}:{id}");
-    let summary = if table(db, "compaction_sources")?
-        && exists(
-            db,
-            "SELECT 1 FROM compaction_sources s LEFT JOIN turns t ON t.seq=s.seq WHERE s.scope=? AND(s.seq>? OR t.seq IS NULL OR t.revision<>s.revision OR t.status<>s.status) LIMIT 1",
-            rusqlite::params![scope, cutoff],
-        )? {
-        Value::Null
-    } else {
-        row(
-            db,
-            "compactions",
-            "SELECT summary FROM compactions WHERE scope=? AND through<?",
-            rusqlite::params![scope, cutoff + 1],
-        )?["summary"]
-            .clone()
-    };
-    let inherited = if kind == "threads" {
-        one(
-            db,
-            "SELECT transcript FROM context_transfers WHERE target_thread=?",
-            [id],
-        )?
-    } else {
-        None
-    };
-    let inherited = inherited
-        .map(|v| v["transcript"].clone())
-        .unwrap_or(Value::Null);
-    Ok(fit(&turns, &summary, &inherited, truncated))
-}
-/// Encodes the transcript snapshot of `turns` (oldest first, the cutoff turn
-/// last): each text is bounded, then the oldest turns are left out until the
-/// snapshot fits in 128 KiB. The cutoff turn always stays.
-fn fit(turns: &[Value], summary: &Value, inherited: &Value, mut truncated: bool) -> String {
-    // Bound each text once: leaving out older turns never changes a bound.
-    const LIMITS: [(&str, usize); 3] = [("text", 16000), ("reply", 24000), ("guidance", 16000)];
-    let mut bounds = Vec::new();
-    for turn in turns {
-        let mut lengths = [None; 3];
-        for (length, (key, max)) in lengths.iter_mut().zip(LIMITS) {
-            *length = turn[key]
-                .as_str()
-                .map(|text| bounded(text, max, &mut truncated));
-        }
-        bounds.push(lengths);
-    }
-    let inherited_length = inherited
-        .as_str()
-        .map(|text| bounded(text, 24000, &mut truncated));
-    // The snapshot without the turns before `start`.
-    let encode = |start: usize| {
-        let snapshot = json!({"summary":summary,"inherited":inherited,"turns":turns[start..],"truncated":truncated || start > 0});
-        let mut rules = Vec::new();
-        for (turn, lengths) in snapshot["turns"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .zip(&bounds[start..])
-        {
-            for ((key, _), length) in LIMITS.iter().zip(lengths) {
-                if let Some(length) = length {
-                    rules.push((&turn[*key], 0..*length));
-                }
-            }
-        }
-        if let Some(length) = inherited_length {
-            rules.push((&snapshot["inherited"], 0..length));
-        }
-        super::wire::json(&snapshot, &rules)
-    };
-    // Each left-out turn shortens the snapshot, so a binary search finds the
-    // first start that fits instead of encoding every shorter snapshot.
-    let starts = (0..turns.len().saturating_sub(1)).collect::<Vec<_>>();
-    let start = starts.partition_point(|&start| encode(start).len() > 128 * 1024);
-    encode(start)
 }
 pub fn requested(db: &Connection, turn: &str) -> Result<Value> {
     let turns=all(db,"WITH RECURSIVE results(id) AS(SELECT turns.id FROM turns JOIN threads ON threads.id=turns.thread AND threads.deleted=0 WHERE turns.id=? UNION SELECT child.id FROM results JOIN agent_requests request ON request.turn=results.id AND request.expects_reply=1 JOIN agent_deliveries delivery ON delivery.request=request.id JOIN turns child ON child.id=delivery.turn JOIN threads ON threads.id=child.thread AND threads.deleted=0) SELECT id FROM results",[turn])?;

@@ -79,7 +79,7 @@ pub(super) fn workflow_url(agent: &str) -> String {
 pub(super) fn upcoming(agent: String) -> impl IntoView {
     let href = StoredValue::new(manage(&agent));
     let list = ui::query::<Vec<Value>>(move || format!("/api/agents/{agent}/routines"));
-    list.poll(1200, || true);
+    list.poll(15_000, || true);
     let upcoming = Memo::new(move |_| {
         list.data.with(|rows| {
             let mut rows = rows
@@ -186,7 +186,7 @@ pub(super) fn section(channel: String, machine: Option<String>) -> impl IntoView
     });
     reload.run(());
     crate::connection_ui::poll_with_backoff(
-        5000,
+        15_000,
         move || Some(!error.with_untracked(String::is_empty)),
         move || reload.run(()),
     );

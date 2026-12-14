@@ -35,7 +35,7 @@ static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
 /// The start script of the app document under `dist`, or `None` when no
 /// client is installed there.
-fn current(dist: &Path) -> Option<HeaderValue> {
+pub(crate) fn current(dist: &Path) -> Option<HeaderValue> {
     let document = dist.join(appearance::APP_DOCUMENT);
     let file = std::fs::metadata(&document)
         .ok()
