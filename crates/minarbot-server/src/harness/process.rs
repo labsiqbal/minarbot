@@ -55,7 +55,7 @@ const _: () = assert!(
     2 * 2 * 1024 * 1024
         + 1024 * 1024
         + crate::media::model_image::PROMPT_IMAGES
-            * crate::media::model_image::base64_len(crate::media::model_image::PROMPT_IMAGE_BYTES)
+            * crate::media::model_image::base64_len(crate::media::model_image::IMAGE_BYTES)
         <= INPUT_BYTES
 );
 /// Bytes one message may keep after its long strings are trimmed.

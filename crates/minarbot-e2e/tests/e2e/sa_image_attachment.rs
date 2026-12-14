@@ -10,8 +10,7 @@ use minarbot_testkit::{
     Server,
 };
 
-/// The most bytes of one image as the model receives it beside a prompt. An
-/// image in a tool reply is held to less.
+/// The most bytes of one image as the model receives it.
 const MODEL_IMAGE_BYTES: usize = 300 * 1024;
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ84AAAAASUVORK5CYII=";
