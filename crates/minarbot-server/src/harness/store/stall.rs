@@ -64,7 +64,7 @@ pub(super) async fn watch(
                 shown = false;
             }
         } else if !shown && since.elapsed() >= limit {
-            shown = notice::show(db, turn, notice::STALLED, &text, "completed").is_ok();
+            shown = notice::show(db, turn, notice::STALLED, &text, "waiting").is_ok();
         }
     }
 }
