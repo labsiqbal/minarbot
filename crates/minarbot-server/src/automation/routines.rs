@@ -1,3 +1,4 @@
+use super::isolate;
 use super::*;
 use crate::data::exists;
 
@@ -377,32 +378,150 @@ pub fn route(
     }
     Err(error(404, "Route not found."))
 }
+/// Starts the runs of due scheduled routines. Each routine is handled on
+/// its own: one that cannot start gets a failed run that says why, and its
+/// next run is scheduled as usual, so the others still start.
 pub fn tick(state: &AppState, db: &Connection) -> Result<()> {
-    let configured = data::exists(db, "SELECT 1 FROM provider_instances WHERE enabled=1", [])?;
-    let now = state.config.now();
-    let mut admitted = 0;
-    for r in all(db,"SELECT r.*,l.routine IS NOT NULL AS is_loop FROM routines r LEFT JOIN routine_loops l ON l.routine=r.id WHERE enabled=1 AND trigger='schedule' AND next_at<=? AND r.id NOT IN(SELECT routine FROM local_routine_deletions) AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=r.agent AND v.hidden=1) ORDER BY next_at",[now])? {
-        if admitted==10 {break;}
-        if r["is_loop"]==1 {
-            if loop_limit(db,string(&r,"id"))? || crate::turns::admission::ready(state,db,string(&r,"agent")).is_err() {continue;}
-        } else if !configured {continue;}
-        if busy(db,string(&r,"id"))? || db.query_row("SELECT count(*) FROM turns WHERE agent=? AND status IN('queued','running')",[string(&r,"agent")],|r|r.get::<_,i64>(0))? >=100 {continue;}
-        if binding(db,string(&r,"agent"),&r["project"],string(&r,"report_to")).is_err(){continue;}
-        let at=r["next_at"].as_i64().ok_or_else(Failure::storage)?;
-        let spec=r["schedule_json"].as_str().map(serde_json::from_str::<Value>).transpose().map_err(|_|Failure::storage())?;
-        let (missed, next) = if let Some(spec)=spec.filter(|s|s["kind"]=="cron") {
-            schedule::advance_cron(string(&spec,"expression"),string(&r,"schedule_zone"),at,now,true)?
-        } else {
-            schedule::elapsed(at, r["interval_ms"].as_i64(), now)
-        };
+    tick_with(state, db, fire)
+}
 
-        let (turn,thread)=enqueue(state,db,string(&r,"agent"),&schedule::run_name(db,string(&r,"name"),string(&r,"schedule_zone"),now)?,string(&r,"prompt"))?;
-        db.execute("INSERT INTO routine_runs(routine,scheduled_at,turn,missed) VALUES(?,?,?,?)",params![string(&r,"id"),at,turn,missed])?;snapshot(db,&r,&turn,&thread)?;
-        db.execute("UPDATE routines SET next_at=?,enabled=?,revision=revision+1 WHERE id=?",params![next.unwrap_or(at),i64::from(next.is_some()),string(&r,"id")])?;
-        settle_limit(db,string(&r,"id"),&turn)?;
-        admitted+=1;
+/// [`tick`] with `fire` starting each due routine's run.
+pub(super) fn tick_with(
+    state: &AppState,
+    db: &Connection,
+    fire: impl Fn(&AppState, &Connection, &Value) -> Result<()>,
+) -> Result<()> {
+    // With no provider instance enabled at all, due routines wait and catch
+    // up once one is.
+    if !data::exists(db, "SELECT 1 FROM provider_instances WHERE enabled=1", [])? {
+        return Ok(());
+    }
+    let now = state.config.now();
+    let mut started = 0;
+    for r in all(db,"SELECT r.* FROM routines r WHERE enabled=1 AND trigger='schedule' AND next_at<=? AND r.id NOT IN(SELECT routine FROM local_routine_deletions) AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=r.agent AND v.hidden=1) ORDER BY next_at",[now])? {
+        if started == 10 {
+            break;
+        }
+        let run = || {
+            if waits(db, &r)? {
+                return Ok(false);
+            }
+            fire(state, db, &r)?;
+            Ok(true)
+        };
+        if isolate::item(db, run, |reason| fail(state, db, &r, reason))? == Some(true) {
+            started += 1;
+        }
     }
     Ok(())
+}
+
+/// Whether the due routine `r` waits for a later pass: its loop has ended,
+/// its last run is still active, its agent's queue is full, or its project
+/// cannot be used.
+fn waits(db: &Connection, r: &Value) -> Result<bool> {
+    let id = string(r, "id");
+    let agent = string(r, "agent");
+    Ok(loop_limit(db, id)?
+        || busy(db, id)?
+        || db.query_row(
+            "SELECT count(*) FROM turns WHERE agent=? AND status IN('queued','running')",
+            [agent],
+            |r| r.get::<_, i64>(0),
+        )? >= 100
+        || binding(db, agent, &r["project"], string(r, "report_to")).is_err())
+}
+
+/// When a routine due at `r.next_at` runs next, and how many scheduled
+/// times its run stands for beyond the first.
+fn occurrence(r: &Value, now: i64) -> Result<(i64, Option<i64>)> {
+    let at = r["next_at"].as_i64().ok_or_else(Failure::storage)?;
+    let spec = r["schedule_json"]
+        .as_str()
+        .map(serde_json::from_str::<Value>)
+        .transpose()
+        .map_err(|_| Failure::storage())?;
+    Ok(match spec.filter(|s| s["kind"] == "cron") {
+        Some(spec) => schedule::advance_cron(
+            string(&spec, "expression"),
+            string(r, "schedule_zone"),
+            at,
+            now,
+            true,
+        )?,
+        None => schedule::elapsed(at, r["interval_ms"].as_i64(), now),
+    })
+}
+
+/// Starts the scheduled run of the due routine `r`.
+pub(super) fn fire(state: &AppState, db: &Connection, r: &Value) -> Result<()> {
+    let now = state.config.now();
+    let (missed, next) = occurrence(r, now)?;
+    let name = schedule::run_name(db, string(r, "name"), string(r, "schedule_zone"), now)?;
+    let (turn, thread) = enqueue(state, db, string(r, "agent"), &name, string(r, "prompt"))?;
+    snapshot(db, r, &turn, &thread)?;
+    record(db, r, missed, next, &turn)
+}
+
+/// Adds `turn` to the routine's runs as its run due at `r.next_at`, and
+/// schedules the routine's next run.
+fn record(db: &Connection, r: &Value, missed: i64, next: Option<i64>, turn: &str) -> Result<()> {
+    let id = string(r, "id");
+    let at = r["next_at"].as_i64().ok_or_else(Failure::storage)?;
+    db.execute(
+        "INSERT INTO routine_runs(routine,scheduled_at,turn,missed) VALUES(?,?,?,?)",
+        params![id, at, turn, missed],
+    )?;
+    db.execute(
+        "UPDATE routines SET next_at=?,enabled=?,revision=revision+1 WHERE id=?",
+        params![next.unwrap_or(at), i64::from(next.is_some()), id],
+    )?;
+    settle_limit(db, id, turn)
+}
+
+/// Records the run of the due routine `r` that could not start, with
+/// `reason` on it as on any failed run, reports it where the routine
+/// reports, and schedules the next run as after a run that started.
+fn fail(state: &AppState, db: &Connection, r: &Value, reason: &str) -> Result<()> {
+    let now = state.config.now();
+    // A schedule that cannot give its next time ends with this run.
+    let (missed, next) = occurrence(r, now).unwrap_or((0, None));
+    let agent = string(r, "agent");
+    let name = schedule::run_name(db, string(r, "name"), string(r, "schedule_zone"), now)?;
+    let thread = uuid::Uuid::new_v4().to_string();
+    let turn = uuid::Uuid::new_v4().to_string();
+    db.execute(
+        "INSERT INTO threads(id,agent,name) VALUES(?,?,?)",
+        params![thread, agent, name],
+    )?;
+    db.execute(
+        "INSERT INTO turns(id,agent,thread,text,status,error,created) VALUES(?,?,?,?,'failed',?,?)",
+        params![
+            turn,
+            agent,
+            thread,
+            string(r, "prompt"),
+            reason,
+            iso(db, now)?
+        ],
+    )?;
+    if let Some(project) = r["project"].as_str() {
+        db.execute(
+            "INSERT INTO local_project_threads SELECT ?1,?2,coalesce((SELECT directory FROM local_project_folders WHERE project=?2 ORDER BY rowid LIMIT 1),'')",
+            params![thread, project],
+        )?;
+    }
+    db.execute(
+        "INSERT INTO local_routine_reports(run,name,agent,thread,destination) VALUES(?,?,?,?,?)",
+        params![
+            turn,
+            string(r, "name"),
+            agent,
+            thread,
+            string(r, "report_to")
+        ],
+    )?;
+    record(db, r, missed, next, &turn)
 }
 
 /// Characters of a run's result a routine report shows; the run keeps
@@ -432,21 +551,57 @@ fn excerpt(text: &str, limit: usize) -> String {
     )
 }
 
+/// Posts the reports of finished routine runs, each on its own: a report
+/// that cannot be posted is set aside so the others still go out.
 pub fn post_reports(state: &AppState, db: &Connection) -> Result<()> {
     for r in all(db,"SELECT r.*,t.status AS run_status,t.no_update,t.reply,t.error FROM local_routine_reports r JOIN turns t ON t.id=r.run WHERE r.posted=0 AND t.status IN('done','failed','interrupted','cancelled') AND t.paused=0 AND NOT EXISTS(SELECT 1 FROM flow_steps WHERE root_turn=r.run AND status IN('waiting','queued')) LIMIT 100",[])? {
-        let failure=one(db,"SELECT result FROM flow_steps WHERE root_turn=? AND status='failed' ORDER BY agent LIMIT 1",[string(&r,"run")])?;
-        let status=if failure.is_some() || r["run_status"]!="done" {"failed"} else if r["no_update"]==1 {"no_update"} else {"done"};
-        let mut message=None;
-        if r["destination"]!="run" {
-            let id=uuid::Uuid::new_v4().to_string();
-            let summary=failure.as_ref().and_then(|r|r["result"].as_str()).or(r["reply"].as_str()).or(r["error"].as_str()).unwrap_or("Run finished without a text result.").trim();
-            let summary = excerpt(summary, REPORT_LIMIT);
-            let reply=format!("{} · {}\n\n{}",string(&r,"name"),match status {"failed"=>"Failed","no_update"=>"No update",_=>"Done"},summary);
-            db.execute("INSERT INTO turns(id,agent,channel,text,reply,routing,status,created) VALUES(?,?,?,'',?,'report','done',?)",params![id,string(&r,"agent"),if r["destination"]=="direct"{None}else{r["destination"].as_str()},reply,iso(db,state.config.now())?])?;
-            message=Some(id);
-        }
-        db.execute("UPDATE local_routine_reports SET posted=1,message=?,status=? WHERE run=?",params![message,status,string(&r,"run")])?;
+        let run = string(&r, "run");
+        isolate::item(db, || post_report(state, db, &r), |reason| {
+            eprintln!("Routine report could not be posted: {reason}");
+            db.execute("UPDATE local_routine_reports SET posted=1 WHERE run=?", [run])?;
+            Ok(())
+        })?;
     }
+    Ok(())
+}
+
+fn post_report(state: &AppState, db: &Connection, r: &Value) -> Result<()> {
+    let failure=one(db,"SELECT result FROM flow_steps WHERE root_turn=? AND status='failed' ORDER BY agent LIMIT 1",[string(r,"run")])?;
+    let status = if failure.is_some() || r["run_status"] != "done" {
+        "failed"
+    } else if r["no_update"] == 1 {
+        "no_update"
+    } else {
+        "done"
+    };
+    let mut message = None;
+    if r["destination"] != "run" {
+        let id = uuid::Uuid::new_v4().to_string();
+        let summary = failure
+            .as_ref()
+            .and_then(|r| r["result"].as_str())
+            .or(r["reply"].as_str())
+            .or(r["error"].as_str())
+            .unwrap_or("Run finished without a text result.")
+            .trim();
+        let summary = excerpt(summary, REPORT_LIMIT);
+        let reply = format!(
+            "{} · {}\n\n{}",
+            string(r, "name"),
+            match status {
+                "failed" => "Failed",
+                "no_update" => "No update",
+                _ => "Done",
+            },
+            summary
+        );
+        db.execute("INSERT INTO turns(id,agent,channel,text,reply,routing,status,created) VALUES(?,?,?,'',?,'report','done',?)",params![id,string(r,"agent"),if r["destination"]=="direct"{None}else{r["destination"].as_str()},reply,iso(db,state.config.now())?])?;
+        message = Some(id);
+    }
+    db.execute(
+        "UPDATE local_routine_reports SET posted=1,message=?,status=? WHERE run=?",
+        params![message, status, string(r, "run")],
+    )?;
     Ok(())
 }
 

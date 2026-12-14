@@ -122,3 +122,10 @@ pub(crate) fn caught<F: Future>(future: F) -> impl Future<Output = Option<F::Out
         .catch_unwind()
         .map(Result::ok)
 }
+
+/// Runs `work` here and now and returns `None` if it panicked, as [`caught`]
+/// does for a future. For synchronous work about one item, such as one due
+/// routine, that must fail alone instead of ending the loop around it.
+pub(crate) fn caught_sync<R>(work: impl FnOnce() -> R) -> Option<R> {
+    std::panic::catch_unwind(AssertUnwindSafe(work)).ok()
+}
