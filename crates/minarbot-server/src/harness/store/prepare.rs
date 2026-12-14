@@ -1,5 +1,6 @@
-//! What a harness call settles before launch: the model it names, its
-//! instructions, the CodeGraph server and the prompt.
+//! What a harness call settles: before launch the model it names, its
+//! instructions and the CodeGraph server; once the engine has said whether
+//! it takes images, the prompt.
 
 use super::execute::TurnContext;
 use crate::data::{error, string};
@@ -13,19 +14,23 @@ pub(super) struct Prepared {
     pub(super) native_model: String,
     pub(super) instructions: String,
     pub(super) codegraph: Option<codegraph::Server>,
-    pub(super) prompt: String,
+}
+
+/// The prompt of a harness call: its text, and the images that go beside it
+/// as the engine's own image blocks.
+pub(super) struct Prompt {
+    pub(super) text: String,
+    pub(super) images: Vec<super::images::Image>,
 }
 
 pub(super) async fn prepare(ctx: &TurnContext<'_>) -> Result<Prepared> {
     let native_model = ctx.model.to_owned();
     let instructions = instructions(ctx, &native_model)?;
     let codegraph = codegraph_server(ctx).await?;
-    let prompt = prompt(ctx)?;
     Ok(Prepared {
         native_model,
         instructions,
         codegraph,
-        prompt,
     })
 }
 
@@ -101,11 +106,12 @@ async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Ser
     Ok(codegraph)
 }
 
-/// The transcript as one prompt, with its framing and the 2 MiB limit.
-fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
+/// The transcript as one prompt, with its framing and the 2 MiB limit. Its
+/// images leave the text: they go beside it when the engine takes images
+/// (`native`), and otherwise the text says plainly that they cannot be shown.
+pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
     let TurnContext {
         state,
-        runtime,
         messages,
         judging,
         ..
@@ -117,6 +123,7 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
         Some(session) => super::sessions::seen(state, session)?,
         None => Default::default(),
     };
+    let mut images = Vec::new();
     let prompt_messages: Vec<Value> = messages
         .iter()
         .filter(|message| {
@@ -137,14 +144,8 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
                     }
                 }
             }
-            // Codex receives attached images as `image` input items; keeping
-            // their data URLs in the text prompt as well sent each image twice
-            // and pushed turns with valid images over the 2 MiB context limit.
-            if runtime == "codex" {
-                without_image_data(&message)
-            } else {
-                message
-            }
+            super::images::take(&mut message, native, &mut images);
+            message
         })
         .collect();
     let mut prompt = if state.config.harness.test_mode {
@@ -192,18 +193,8 @@ fn prompt(ctx: &TurnContext<'_>) -> Result<String> {
             "Agent engine context exceeds 2 MiB. Start a new conversation.",
         ));
     }
-    Ok(prompt)
-}
-
-/// `message` with each `image_url` content part replaced by a short note.
-fn without_image_data(message: &Value) -> Value {
-    let mut message = message.clone();
-    if let Some(parts) = message["content"].as_array_mut() {
-        for part in parts.iter_mut() {
-            if part["image_url"]["url"].is_string() {
-                *part = json!({"type":"text","text":"[Image attached separately]"});
-            }
-        }
-    }
-    message
+    Ok(Prompt {
+        text: prompt,
+        images: if native { images } else { Vec::new() },
+    })
 }

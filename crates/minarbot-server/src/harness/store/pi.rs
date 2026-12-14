@@ -139,12 +139,15 @@ async fn rpc_reply(process: &mut Process, id: i64, command: &str) -> Result<Valu
     })?
 }
 
-/// Checks that Pi answers and selects the requested model.
-pub(super) async fn start(process: &mut Process, native_model: &str) -> Result<()> {
+/// Checks that Pi answers and selects the requested model. Returns whether
+/// that model reads images.
+pub(super) async fn start(process: &mut Process, native_model: &str) -> Result<bool> {
     process.send(json!({"id": 1, "type": "get_state"})).await?;
-    if rpc_reply(process, 1, "get_state").await?["success"] != true {
+    let state = rpc_reply(process, 1, "get_state").await?;
+    if state["success"] != true {
         return Err(process::stopped());
     }
+    let mut images = super::images::pi_accepts(&state["data"]["model"]);
     process
         .send(json!({"id": 2, "type": "get_commands"}))
         .await?;
@@ -178,8 +181,9 @@ pub(super) async fn start(process: &mut Process, native_model: &str) -> Result<(
         if rpc_reply(process, 4, "set_model").await?["success"] != true {
             return Err(process::stopped());
         }
+        images = super::images::pi_accepts(matched);
     }
-    Ok(())
+    Ok(images)
 }
 
 /// Handles one Pi RPC event.

@@ -47,6 +47,17 @@ const STDERR_BYTES: usize = 16 * 1024;
 /// rest of a longer string instead of failing the turn. 2 MiB keeps every
 /// answer whole, since an answer is capped at 2 MiB.
 const STRING_BYTES: usize = 2 * 1024 * 1024;
+/// The largest line Minarbot writes to an engine: a 2 MiB prompt, which JSON
+/// escaping can double, up to 1 MiB of instructions, and the most prepared
+/// images a prompt carries, as base64.
+const INPUT_BYTES: usize = 8 * 1024 * 1024;
+const _: () = assert!(
+    2 * 2 * 1024 * 1024
+        + 1024 * 1024
+        + crate::media::model_image::PROMPT_IMAGES
+            * crate::media::model_image::base64_len(crate::media::model_image::IMAGE_BYTES)
+        <= INPUT_BYTES
+);
 /// Bytes one message may keep after its long strings are trimmed.
 const LINE_BYTES: usize = 8 * 1024 * 1024;
 /// Bytes one output line may stream through the reader before the turn stops.
@@ -279,8 +290,7 @@ impl Process {
 
     pub async fn send(&mut self, value: Value) -> Result<()> {
         let mut bytes = value.to_string().into_bytes();
-        // Room for the 4 MiB image budget as base64 plus the 2 MiB prompt.
-        if bytes.len() > 8 * 1024 * 1024 {
+        if bytes.len() > INPUT_BYTES {
             return Err(error(502, "Agent engine input exceeded its buffer limit."));
         }
         bytes.push(b'\n');

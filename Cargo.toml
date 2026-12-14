@@ -29,7 +29,15 @@ opt-level = 1
 incremental = true
 codegen-units = 256
 
+# Debug builds decode pictures for the model too; unoptimized, a phone photo
+# takes seconds.
 [profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+
+[profile.dev.package.png]
 opt-level = 2
 
 [profile.dev.package.sha2]

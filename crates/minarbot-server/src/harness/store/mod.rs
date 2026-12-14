@@ -7,6 +7,7 @@ mod claude;
 mod codex;
 mod execute;
 mod home;
+mod images;
 mod launch;
 mod openai;
 mod pi;
@@ -18,6 +19,8 @@ mod stall;
 mod steer;
 mod usage;
 
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod tests;
 

@@ -94,6 +94,10 @@ pub async fn run_with_override(
     override_target: Option<FallbackOverride>,
 ) -> Result<Option<String>> {
     let memory = judging && phase.starts_with("memory_");
+    // Every engine reads the same prepared pictures: upright, scaled down
+    // and within the byte budget, decoded off the async runtime.
+    let prepared_messages = crate::media::model_image::messages(messages).await;
+    let messages = prepared_messages.as_deref().unwrap_or(messages);
     let mut judge_home = judging
         .then(process::ProbeHome::new)
         .transpose()
