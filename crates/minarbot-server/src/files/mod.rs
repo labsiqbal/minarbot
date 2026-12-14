@@ -45,11 +45,7 @@ pub fn keys(value: &Value, allowed: &[&str]) -> bool {
 }
 pub fn rows(db: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut statement = db.prepare(sql)?;
-    let names: Vec<_> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let names: Vec<_> = statement.column_names().map(str::to_owned).collect();
     let values = statement
         .query_map(params, |row| {
             let mut value = Map::new();

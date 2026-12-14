@@ -192,11 +192,11 @@ pub(super) fn spawn_dev_command(
     cwd: &std::path::Path,
     port: Option<u16>,
 ) -> Result<tokio::process::Child> {
-    let mut cmd = Command::new("/bin/sh");
+    let mut cmd = crate::process_guard::command("/bin/sh");
     cmd.args(["-c", command])
         .current_dir(cwd)
         .env_clear()
-        .kill_on_drop(true)
+        .kill_on_drop(!crate::process_guard::guarded())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

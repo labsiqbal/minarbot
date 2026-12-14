@@ -17,6 +17,9 @@ mod gstreamer;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CLI_VERSION: &str = "2.12.6";
+/// Cargo's own setting for the platform a build is for, when it is not the
+/// build machine's: the Intel Mac release builds on Apple Silicon.
+const BUILD_TARGET: &str = "CARGO_BUILD_TARGET";
 const SIGNING_ENV: [&str; 3] = [
     "TAURI_SIGNING_PRIVATE_KEY",
     "TAURI_SIGNING_PRIVATE_KEY_PATH",
@@ -133,8 +136,10 @@ pub(crate) fn install_cli(root: &Path) -> Result<PathBuf> {
                     == Some(CLI_VERSION)
         })
     {
+        // The CLI runs on the build machine, whatever target the build has.
         run(without_signing_env(&mut cargo())
             .current_dir(root)
+            .env_remove(BUILD_TARGET)
             .args([
                 "install",
                 "--locked",
@@ -401,7 +406,12 @@ fn build_tauri(
     let tauri = root.join("desktop/tauri");
     build_binary(&tauri, &target, &overrides, &runtime_sha256, fixture, debug)?;
 
-    let profile = target.join(if debug { "debug" } else { "release" });
+    // Cargo and the Tauri CLI both put a build for a set target in a folder
+    // named after it.
+    let profile = env::var_os(BUILD_TARGET)
+        .filter(|triple| !triple.is_empty())
+        .map_or_else(|| target.clone(), |triple| target.join(triple))
+        .join(if debug { "debug" } else { "release" });
     let bundle_dir = profile.join("bundle");
     let stage = tempfile::tempdir_in(output)?;
     for platform in bundle_platforms(platform) {

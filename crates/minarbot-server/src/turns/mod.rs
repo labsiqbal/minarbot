@@ -8,6 +8,7 @@ pub(crate) mod admission;
 #[cfg(test)]
 mod background_tests;
 mod compaction;
+mod conventions;
 mod coordination;
 pub(crate) mod decisions;
 pub(crate) mod dev_server;
@@ -24,6 +25,7 @@ pub(crate) mod library_docs;
 pub(crate) mod memory;
 pub(crate) mod memory_worker;
 pub(crate) mod messaging;
+pub(crate) mod notices;
 pub mod options;
 #[cfg(test)]
 mod panic_tests;
@@ -113,6 +115,14 @@ impl Runtime {
             .map(|active| active.inputs.clone())
             .ok_or_else(|| error(409, "The task has stopped."))
     }
+    /// Whether a run of `turn` is in progress here and is not being
+    /// stopped.
+    pub(crate) fn live(&self, turn: &str) -> bool {
+        self.active
+            .lock()
+            .get(turn)
+            .is_some_and(|active| !*active.cancel.borrow())
+    }
     fn running(&self, turn: &str) -> Result<Option<watch::Receiver<bool>>> {
         let active = self.active.lock();
         Ok(active.get(turn).map(|turn| turn.cancel.subscribe()))
@@ -129,6 +139,7 @@ impl Runtime {
 
 pub fn initialize_canonical(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
+    notices::initialize(db)?;
     verification::migrate(db)?;
     library_docs::initialize(db)?;
     decisions::initialize(db)?;
@@ -387,6 +398,17 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
             if count >= row["thread_limit"].as_i64().unwrap_or(2) {
                 continue;
             }
+        }
+        // The last free place goes only to an agent with nothing running, so
+        // one agent's turns, stuck or not, never hold every place.
+        if capacity - reserved.len() == 1
+            && exists(
+                db,
+                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?)))",
+                params![agent, unavailable],
+            )?
+        {
+            continue;
         }
         reserved.push(id.to_owned());
         selected.push(id.to_owned());

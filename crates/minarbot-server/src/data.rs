@@ -157,11 +157,7 @@ pub(crate) fn closed(v: &Value, keys: &[&str]) -> bool {
 }
 pub(crate) fn all(db: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut statement = db.prepare_cached(sql)?;
-    let names: Vec<_> = statement
-        .column_names()
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let names: Vec<_> = statement.column_names().map(str::to_owned).collect();
     let rows = statement
         .query_map(params, |row| {
             let mut out = serde_json::Map::new();

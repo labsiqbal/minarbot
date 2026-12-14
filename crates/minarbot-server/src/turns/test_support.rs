@@ -52,6 +52,20 @@ impl Fixture {
         })
     }
 
+    /// Marks `turn` as running here, as its run's task does.
+    pub(crate) fn run_here(&self, turn: &str) {
+        let (cancel, _) = watch::channel(false);
+        let (started, _) = watch::channel(true);
+        self.state.turns.active.lock().insert(
+            turn.to_owned(),
+            Active {
+                cancel,
+                started,
+                inputs: Inputs::default(),
+            },
+        );
+    }
+
     pub(super) fn antigravity() -> crate::db::Result<Self> {
         let fixture = Self::open()?;
         {

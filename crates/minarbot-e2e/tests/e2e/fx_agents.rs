@@ -120,7 +120,7 @@ async fn delete_cascades_every_agent_fk_scoped_data_workflows_desktop_and_journa
         }
         db.execute("INSERT INTO composio_policy_projects VALUES ('shared','shared-project')", [])?;
         db.execute("INSERT INTO queue_positions VALUES (?,1)", [&direct])?;
-        db.execute("INSERT INTO workspace_checkpoints VALUES (?,?,'/synthetic','refs/minarbot/checkpoints/synthetic','hash','pruned',0)", [&direct, a])?;
+        db.execute("INSERT INTO workspace_checkpoints(turn,agent,directory,ref,hash,state,created) VALUES (?,?,'/synthetic','refs/minarbot/checkpoints/synthetic','hash','pruned',0)", [&direct, a])?;
         db.execute("INSERT INTO memory_commands VALUES (?,?,?)", [&new_id(), &json!({"scope": format!("agents:{a}"), "agent": a}).to_string(), &json!({"id": file}).to_string()])?;
         Ok(())
     })
@@ -578,7 +578,7 @@ async fn owned_git_checkpoint_refs_clean_up_durably_without_removing_project_fil
             [&turn2, &a2],
         )?;
         db.execute(
-            "INSERT INTO workspace_checkpoints VALUES (?,?,?,?,?,'done',0)",
+            "INSERT INTO workspace_checkpoints(turn,agent,directory,ref,hash,state,created) VALUES (?,?,?,?,?,'done',0)",
             [&turn2, &a2, &directory2, &reference2, &hash],
         )?;
         Ok(())

@@ -1,5 +1,8 @@
 mod calendar;
 pub(crate) mod flows;
+mod isolate;
+#[cfg(test)]
+mod isolation_tests;
 pub mod options;
 pub(crate) mod project;
 mod routines;
@@ -358,29 +361,34 @@ pub async fn run(state: AppState) {
         if crate::turns::pending(&state) {
             continue;
         }
-        let result = (|| {
-            let guard = state.database.lock().map_err(|_| Failure::storage())?;
-            let db = &guard.connection;
-            let transaction =
-                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
-            let before: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
-            routines::tick(&state, db)?;
-            flows::settle(&state, db)?;
-            workflows::settle(&state, db)?;
-            routines::post_reports(&state, db)?;
-            let after: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
-            if after == before {
-                transaction.rollback()?;
-            } else {
-                transaction.commit()?;
-            }
-            Ok::<_, Failure>(())
-        })();
+        let result = pass(&state);
         if let Err(e) = result {
             eprintln!("Automation scheduling failed: {}", e.message);
         }
         tokio::task::yield_now().await;
     }
+}
+/// One automation pass: start due routines, advance flows and workflows,
+/// post routine reports. Each item is handled on its own (see
+/// [`isolate::item`]), so one that cannot go ahead is recorded as failed
+/// and the rest still run. A pass that changed nothing writes nothing.
+fn pass(state: &AppState) -> Result<()> {
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    let transaction =
+        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred)?;
+    let before: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
+    routines::tick(state, db)?;
+    flows::settle(state, db)?;
+    workflows::settle(state, db)?;
+    routines::post_reports(state, db)?;
+    let after: i64 = db.query_row("SELECT total_changes()", [], |r| r.get(0))?;
+    if after == before {
+        transaction.rollback()?;
+    } else {
+        transaction.commit()?;
+    }
+    Ok(())
 }
 fn cursor(q: &[(String, String)], key: &str, message: &str) -> Result<i64> {
     if q.iter().any(|(k, _)| k != key) || q.iter().filter(|(k, _)| k == key).count() > 1 {
@@ -472,6 +480,9 @@ pub(crate) fn enqueue(
     name: &str,
     text: &str,
 ) -> Result<(String, String)> {
+    // Refused before anything is written: the reason ("This provider
+    // instance is disabled.") becomes the failed run's error.
+    crate::turns::admission::ready(state, db, agent)?;
     let thread = uuid::Uuid::new_v4().to_string();
     let turn = uuid::Uuid::new_v4().to_string();
     db.execute(

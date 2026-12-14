@@ -547,6 +547,16 @@ pub(super) fn build(turn: &Turn) -> Vec<TimelineBlock> {
             &prev_text_finished,
         );
     }
+    for (index, notice) in turn.activity.notices.iter().enumerate() {
+        append_note_step(
+            &mut blocks,
+            &mut current_work,
+            &format!("notice-{index}"),
+            notice.clone(),
+            turn,
+            &prev_text_finished,
+        );
+    }
     for (idx, action) in turn.coordination.iter().enumerate() {
         let owner = action["owner_name"].as_str().unwrap_or("Agent");
         let target = action["target_name"].as_str().unwrap_or("Agent");

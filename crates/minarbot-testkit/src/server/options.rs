@@ -36,6 +36,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "defaultModel",
     "provider",
     "timeout",
+    "turnIdleTimeoutMs",
     "concurrency",
     "workspaces",
     "projectRoot",

@@ -33,6 +33,7 @@ jobs:
       run_e2e: ${{ steps.filter.outputs.run_e2e }}
       run_desktop: ${{ steps.filter.outputs.run_desktop }}
       run_mobile: ${{ steps.filter.outputs.run_mobile }}
+      run_dependencies: ${{ steps.filter.outputs.run_dependencies }}
     steps:
       - uses: actions/checkout@v5
         if: github.event_name == 'pull_request'
@@ -58,6 +59,7 @@ jobs:
             run_e2e="$v"
             run_desktop="$v"
             run_mobile="$v"
+            run_dependencies="$v"
           }
 
           if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
@@ -84,7 +86,18 @@ jobs:
               while IFS= read -r path; do
                 [[ -z "${path}" ]] && continue
                 case "${path}" in
-                  docs/*|notes/*|*.md|LICENSE|NOTICE|.gitignore|.gitattributes)
+                  Cargo.toml|Cargo.lock|*/Cargo.toml|*/Cargo.lock|deny.toml|.github/workflows/dependencies.yml)
+                    run_dependencies="true"
+                    ;;
+                esac
+                # `cargo test -p xtask ci_scope` fails for a tracked path
+                # that only the catch-all below would match.
+                case "${path}" in
+                  # Only the dependency check above reads these.
+                  deny.toml|.github/workflows/dependencies.yml)
+                    ;;
+                  # No check reads these.
+                  docs/*|notes/*|deploy/*|*.md|LICENSE|NOTICE|.gitignore|.gitattributes)
                     ;;
                   crates/web/*|app/*)
                     run_file_size="true"
@@ -163,6 +176,7 @@ jobs:
             echo "run_e2e=${run_e2e}"
             echo "run_desktop=${run_desktop}"
             echo "run_mobile=${run_mobile}"
+            echo "run_dependencies=${run_dependencies}"
           } | tee -a "${GITHUB_OUTPUT}"
 
   web-native:
@@ -220,29 +234,13 @@ jobs:
         run: cargo xtask string-slices
       # The e2e browser smokes serve the built client in the runner's Chrome.
       # A run whose client inputs match an earlier build reuses that build's
-      # app/dist. The key hashes every tracked file the build reads:
-      # - crates/web: the crate, its Cargo.lock and rust-toolchain.toml, styles,
-      #   HTML, start.js, assets, public/ and vendor/;
-      # - crates/shared: sources the web crate includes by path;
-      # - crates/xtask: the build driver, its pinned wasm-bindgen and Binaryen
-      #   versions and checksums, the CSS, theme and bundle steps, and the size
-      #   budgets;
-      # - the root Cargo.toml, Cargo.lock and rust-toolchain.toml, which build
-      #   xtask, and .cargo/config.toml, which Cargo also reads inside crates/web;
-      # - .gitattributes, which shapes the checked-out files.
-      # The key also names the runner, its image and the wasm-release profile:
-      # change it if this job ever builds with --dev. The build reads neither
-      # app/package.json nor a channel or version variable.
+      # app/dist; .github/web-client-key.sh lists the inputs.
       - name: Hash web client inputs
         id: client-key
         if: needs.changes.outputs.run_leptos == 'true'
         run: |
-          set -euo pipefail
-          inputs=(crates/web crates/shared crates/xtask Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml .gitattributes)
-          # Stop rather than cache under a key that lost an input.
-          git ls-files --error-unmatch -- "${inputs[@]}" > /dev/null
-          hash=$(git ls-files --stage -- "${inputs[@]}" | sha256sum | cut -d' ' -f1)
-          echo "key=leptos-client-v2-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-image}-wasm-release-${hash}" >> "$GITHUB_OUTPUT"
+          key=$(.github/web-client-key.sh)
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
       # Exact key only, without restore-keys: a near match would be a stale
       # client that lets the smokes pass against old code.
       - name: Restore web client
@@ -374,10 +372,15 @@ jobs:
           --partition count:${{ matrix.shard }}/4
           -E 'binary(e2e) and not test(/^browser_smokes::/)'
 
+  dependencies:
+    needs: changes
+    if: needs.changes.outputs.run_dependencies == 'true'
+    uses: ./.github/workflows/dependencies.yml
+
   # Single required check for GitHub Auto-Merge across path-filtered PR jobs.
   ci-gate:
     name: CI Gate
-    needs: [changes, linux, web-native, tauri-desktop, tauri-mobile, e2e]
+    needs: [changes, linux, web-native, tauri-desktop, tauri-mobile, e2e, dependencies]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -390,6 +393,7 @@ jobs:
           DESKTOP_RESULT: ${{ needs.tauri-desktop.result }}
           MOBILE_RESULT: ${{ needs.tauri-mobile.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
         run: |
           set -euo pipefail
           failed=0
@@ -399,7 +403,8 @@ jobs:
             "web-native:${WEB_RESULT}" \
             "tauri-desktop:${DESKTOP_RESULT}" \
             "tauri-mobile:${MOBILE_RESULT}" \
-            "e2e:${E2E_RESULT}"; do
+            "e2e:${E2E_RESULT}" \
+            "dependencies:${DEPENDENCIES_RESULT}"; do
             job="${pair%%:*}"
             res="${pair#*:}"
             echo "${job}: ${res}"

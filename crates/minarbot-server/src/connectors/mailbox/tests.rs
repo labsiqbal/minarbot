@@ -17,13 +17,13 @@ fn state() -> crate::db::Result<(Scratch, AppState)> {
         Scratch(std::env::temp_dir().join(format!("minarbot-mailbox-{}", uuid::Uuid::new_v4())));
     let config: crate::config::Config =
         serde_json::from_value(json!({"database":scratch.0.join("mail.sqlite"),"fixedClock":NOW}))?;
-    let database = crate::db::open(&config.database, false, NOW)?;
+    let mut database = crate::db::open(&config.database, false, NOW)?;
     crate::files::init(&database.connection)?;
     crate::data::initialize(&database)?;
     crate::turns::initialize(&database.connection).map_err(|e| e.message)?;
     crate::computer::initialize(&database.connection)?;
     let events = crate::events::Hub::new();
-    events.watch(&database.connection);
+    events.watch(&mut database.connection)?;
     let state = AppState {
         database: Arc::new(crate::db::Shared::new(database)),
         computer: Arc::new(crate::computer::Manager::new(&config)?),

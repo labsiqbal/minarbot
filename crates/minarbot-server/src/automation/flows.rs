@@ -1,3 +1,4 @@
+use super::isolate;
 use super::*;
 use std::collections::{BTreeSet, HashSet};
 pub(super) fn validate(db: &Connection, root: &str, links: &Value) -> Result<Value> {
@@ -204,52 +205,130 @@ pub fn snapshot(db: &Connection, routine: &str, turn: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Advances every routine flow that has steps left. Each flow run is
+/// handled on its own, and so is each step it starts: a step whose agent
+/// cannot run fails with the reason, as a step whose turn failed does, and
+/// the flow goes on with its other steps.
 pub fn settle(state: &AppState, db: &Connection) -> Result<()> {
     for run in all(db,"SELECT * FROM flow_runs WHERE EXISTS(SELECT 1 FROM flow_steps WHERE root_turn=flow_runs.root_turn AND status IN('waiting','queued'))",[])? {
-        let root=string(&run,"root_turn");let graph=data::json(&run["graph"])?;
-        for s in all(db,"SELECT f.agent,t.status,t.paused,t.no_update,t.reply,t.error FROM flow_steps f JOIN turns t ON t.id=f.turn WHERE root_turn=? AND f.status='queued'",[root])?{if s["paused"]==1||!["done","failed","cancelled"].contains(&string(&s,"status")){continue;}let status=if s["status"]=="done"{if s["no_update"]==1{"skipped"}else{"done"}}else{"failed"};db.execute("UPDATE flow_steps SET status=?,result=? WHERE root_turn=? AND agent=?",params![status,s["reply"].as_str().or(s["error"].as_str()).unwrap_or(""),root,string(&s,"agent")])?;}
-        for _ in 0..32 {let rows=all(db,"SELECT agent,status,result FROM flow_steps WHERE root_turn=?",[root])?;let mut changed=false;
-            for s in rows.iter().filter(|r|r["status"]=="waiting") {let agent=string(s,"agent");let parents:Vec<_>=graph["links"].as_array().ok_or_else(Failure::storage)?.iter().filter(|l|l["to"]==agent).map(|l|string(l,"from")).collect();let inputs:Vec<_>=parents.iter().filter_map(|a|rows.iter().find(|r|r["agent"]==*a)).collect();
-                if inputs.len()!=parents.len()||inputs.iter().any(|r|!["done","failed","skipped"].contains(&string(r,"status"))){continue;}
-                let failure=if inputs.iter().all(|r|r["status"]!="done"){Some(("skipped","No successful input. Step skipped."))}else if data::agents::hidden(db,agent)?{Some(("failed","Flow agent is hidden. Restore the agent before starting a new flow."))}else{None};
-                if let Some((status,result))=failure{db.execute("UPDATE flow_steps SET status=?,result=? WHERE root_turn=? AND agent=?",params![status,result,root,agent])?;changed=true;continue;}
-                let mut data=Vec::new();for r in inputs {let name=data::agents::read(db,string(r,"agent"))?["name"].clone();data.push(json!({"agent":r["agent"],"status":r["status"],"text":r["result"],"name":name}));}
-                let text=format!("Continue this routine flow using the completed upstream results. Failed inputs are context, not successful work. Follow your own instructions and permissions.\n\n{}",json!(data));
-                if text.len()>256*1024{db.execute("UPDATE flow_steps SET status='failed',result='Combined flow input exceeds 256 KiB. Summarize source results before starting a new flow.' WHERE root_turn=? AND agent=?",[root,agent])?;continue;}
-                let routine_name = one(
-                    db,
-                    "SELECT name FROM routines WHERE id=?",
-                    [string(&run, "routine")],
-                )
-                .ok()
-                .flatten()
-                .and_then(|row| {
-                    row["name"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                });
-                let raw_title = match routine_name {
-                    Some(name) => format!("Flow · {name}"),
-                    None => "Routine flow".to_owned(),
-                };
-                let mut count = 0;
-                let title: String = raw_title
-                    .chars()
-                    .take_while(|c| {
-                        count += c.len_utf16();
-                        count <= 80
-                    })
-                    .collect();
+        let root = string(&run, "root_turn");
+        isolate::item(db, || advance(state, db, &run), |reason| {
+            db.execute(
+                "UPDATE flow_steps SET status='failed',result=? WHERE root_turn=? AND status IN('waiting','queued')",
+                params![reason, root],
+            )?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+fn advance(state: &AppState, db: &Connection, run: &Value) -> Result<()> {
+    let root = string(run, "root_turn");
+    let graph = data::json(&run["graph"])?;
+    for s in all(db,"SELECT f.agent,t.status,t.paused,t.no_update,t.reply,t.error FROM flow_steps f JOIN turns t ON t.id=f.turn WHERE root_turn=? AND f.status='queued'",[root])?{if s["paused"]==1||!["done","failed","cancelled"].contains(&string(&s,"status")){continue;}let status=if s["status"]=="done"{if s["no_update"]==1{"skipped"}else{"done"}}else{"failed"};db.execute("UPDATE flow_steps SET status=?,result=? WHERE root_turn=? AND agent=?",params![status,s["reply"].as_str().or(s["error"].as_str()).unwrap_or(""),root,string(&s,"agent")])?;}
+    for _ in 0..32 {
+        let rows = all(
+            db,
+            "SELECT agent,status,result FROM flow_steps WHERE root_turn=?",
+            [root],
+        )?;
+        let mut changed = false;
+        for s in rows.iter().filter(|r| r["status"] == "waiting") {
+            let agent = string(s, "agent");
+            let parents: Vec<_> = graph["links"]
+                .as_array()
+                .ok_or_else(Failure::storage)?
+                .iter()
+                .filter(|l| l["to"] == agent)
+                .map(|l| string(l, "from"))
+                .collect();
+            let inputs: Vec<_> = parents
+                .iter()
+                .filter_map(|a| rows.iter().find(|r| r["agent"] == *a))
+                .collect();
+            if inputs.len() != parents.len()
+                || inputs
+                    .iter()
+                    .any(|r| !["done", "failed", "skipped"].contains(&string(r, "status")))
+            {
+                continue;
+            }
+            let failure = if inputs.iter().all(|r| r["status"] != "done") {
+                Some(("skipped", "No successful input. Step skipped."))
+            } else if data::agents::hidden(db, agent)? {
+                Some((
+                    "failed",
+                    "Flow agent is hidden. Restore the agent before starting a new flow.",
+                ))
+            } else {
+                None
+            };
+            if let Some((status, result)) = failure {
+                db.execute(
+                    "UPDATE flow_steps SET status=?,result=? WHERE root_turn=? AND agent=?",
+                    params![status, result, root, agent],
+                )?;
+                changed = true;
+                continue;
+            }
+            let mut data = Vec::new();
+            for r in inputs {
+                let name = data::agents::read(db, string(r, "agent"))?["name"].clone();
+                data.push(
+                    json!({"agent":r["agent"],"status":r["status"],"text":r["result"],"name":name}),
+                );
+            }
+            let text=format!("Continue this routine flow using the completed upstream results. Failed inputs are context, not successful work. Follow your own instructions and permissions.\n\n{}",json!(data));
+            if text.len() > 256 * 1024 {
+                db.execute("UPDATE flow_steps SET status='failed',result='Combined flow input exceeds 256 KiB. Summarize source results before starting a new flow.' WHERE root_turn=? AND agent=?",[root,agent])?;
+                continue;
+            }
+            let routine_name = one(
+                db,
+                "SELECT name FROM routines WHERE id=?",
+                [string(run, "routine")],
+            )
+            .ok()
+            .flatten()
+            .and_then(|row| {
+                row["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+            let raw_title = match routine_name {
+                Some(name) => format!("Flow · {name}"),
+                None => "Routine flow".to_owned(),
+            };
+            let mut count = 0;
+            let title: String = raw_title
+                .chars()
+                .take_while(|c| {
+                    count += c.len_utf16();
+                    count <= 80
+                })
+                .collect();
+            let start = || {
                 let (turn, _) = enqueue(state, db, agent, &title, &text)?;
                 db.execute(
                     "UPDATE flow_steps SET turn=?,status='queued' WHERE root_turn=? AND agent=?",
                     params![turn, root, agent],
                 )?;
-                changed = true;
-            }
-if !changed{break;}
+                Ok(())
+            };
+            isolate::item(db, start, |reason| {
+                db.execute(
+                    "UPDATE flow_steps SET status='failed',result=? WHERE root_turn=? AND agent=?",
+                    params![reason, root, agent],
+                )?;
+                Ok(())
+            })?;
+            changed = true;
+        }
+        if !changed {
+            break;
         }
     }
     Ok(())
