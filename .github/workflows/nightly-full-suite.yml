@@ -27,8 +27,7 @@ jobs:
           save-if: false
       - name: Install test tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils libwebkit2gtk-4.1-dev
+          .github/apt-install.sh bubblewrap libdbus-1-dev poppler-utils libwebkit2gtk-4.1-dev
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       - run: cargo fmt --check
@@ -70,8 +69,7 @@ jobs:
           save-if: false
       - name: Install test tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
+          .github/apt-install.sh bubblewrap libdbus-1-dev poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       - run: cargo build --locked --workspace

@@ -203,8 +203,7 @@ jobs:
       - name: Install test tools
         if: needs.changes.outputs.run_linux_build == 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
+          .github/apt-install.sh bubblewrap libdbus-1-dev poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       - if: needs.changes.outputs.run_fmt == 'true'
@@ -308,8 +307,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Tauri desktop dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev
+          .github/apt-install.sh libwebkit2gtk-4.1-dev
       - name: Check Tauri desktop
         working-directory: desktop/tauri
         run: |
@@ -332,8 +330,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Tauri mobile host dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev
+          .github/apt-install.sh libwebkit2gtk-4.1-dev
       - name: Check Tauri mobile
         working-directory: mobile/tauri
         run: |
@@ -359,8 +356,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - name: Install test tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap libdbus-1-dev poppler-utils
+          .github/apt-install.sh bubblewrap libdbus-1-dev poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           curl -LsSf "https://get.nexte.st/$NEXTEST_VERSION/linux" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       # Workspace-wide builds keep dependency features identical to the cached ones.
