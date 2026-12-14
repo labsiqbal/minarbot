@@ -14,6 +14,7 @@
 //! with [`crate::fakes::native_log`].
 
 mod lifecycle;
+mod mcp;
 mod setup;
 mod sign_in;
 
@@ -87,6 +88,10 @@ struct State {
     stop_callback: String,
     approval_id: String,
     mcp_url: String,
+    /// The Codex message streamed so far, completed before the next item.
+    message: String,
+    /// How many Codex messages this peer completed: each has its own item id.
+    messages: usize,
 }
 
 struct Peer {
@@ -155,11 +160,13 @@ pub async fn main(mode: Mode, args: Args) -> Result<ExitCode> {
             stop_callback: String::new(),
             approval_id: String::new(),
             mcp_url: std::env::var("MINARBOT_MCP_URL").unwrap_or_default(),
+            message: String::new(),
+            messages: 0,
         }),
     });
     if matches!(mode, Mode::Claude) && peer.has_resume {
         let session = peer.session();
-        if unsaved_marker(&session).is_some_and(|path| path.exists()) {
+        if lifecycle::stored_session(&session).is_some_and(|path| !path.exists()) {
             // Claude Code cannot resume a conversation it never stored. It says
             // so at startup, before answering the initialize request, and exits.
             let mut result = result_message(&session, "", 0, 0);
@@ -208,10 +215,31 @@ impl Peer {
         self.out.send(&value);
     }
 
-    /// Codex notification with `threadId` merged into `params`.
-    fn notify(&self, method: &str, mut params: Value) {
-        params["threadId"] = json!(self.session());
+    /// Codex notification with `threadId` merged into `params`. Codex
+    /// completes a streamed message with its text before the next item starts
+    /// and before the turn ends.
+    fn notify(&self, method: &str, params: Value) {
+        let other_item = params
+            .get("item")
+            .is_some_and(|item| item["type"] != "agentMessage");
+        if method == "turn/completed" || other_item {
+            let (id, text) = self.with(|state| {
+                let text = std::mem::take(&mut state.message);
+                let id = message_id(state.messages);
+                if !text.is_empty() {
+                    state.messages += 1;
+                }
+                (id, text)
+            });
+            if !text.is_empty() {
+                let item = json!({"type": "agentMessage", "id": id, "text": text});
+                self.notify("item/completed", json!({ "item": item }));
+            }
+        }
         let mut ordered = json!({"threadId": self.session()});
+        if lifecycle::names_turn(method) {
+            ordered["turnId"] = json!("fake-turn");
+        }
         if let (Value::Object(target), Value::Object(source)) = (&mut ordered, params) {
             target.extend(source);
         }
@@ -220,7 +248,16 @@ impl Peer {
 
     fn delta(&self, text: &str) {
         match self.mode {
-            Mode::Codex => self.notify("item/agentMessage/delta", json!({"delta": text})),
+            Mode::Codex => {
+                let id = self.with(|state| {
+                    state.message.push_str(text);
+                    message_id(state.messages)
+                });
+                self.notify(
+                    "item/agentMessage/delta",
+                    json!({"itemId": id, "delta": text}),
+                );
+            }
             Mode::Claude => self.send(json!({
                 "type": "stream_event", "session_id": self.session(), "uuid": uuid(),
                 "parent_tool_use_id": null,
@@ -264,15 +301,7 @@ impl Peer {
                         json!({"item": {"id": "edit", "type": "fileChange", "status": "completed"}}),
                     );
                 }
-                let mut item = json!({
-                    "id": "shell", "type": "commandExecution",
-                    "command": if checked { "node --test fixture.test.mjs" } else { "echo hello" },
-                    "status": if allowed { "completed" } else { "declined" },
-                });
-                if checked {
-                    item["aggregatedOutput"] = json!("Native check passed.");
-                    item["exitCode"] = json!(0);
-                }
+                let item = lifecycle::shell_item(checked, allowed);
                 self.notify("item/completed", json!({"item": item}));
                 self.delta(if allowed { "finished" } else { "denied" });
                 if prompt.contains("FINAL_SECRET") {
@@ -289,23 +318,13 @@ impl Peer {
                 for usage in super::usage::codex() {
                     self.notify("thread/tokenUsage/updated", usage);
                 }
-                self.notify(
-                    "turn/completed",
-                    json!({"turn": {"id": "fake-turn", "status": "completed"}}),
-                );
+                self.notify("turn/completed", lifecycle::turn("completed"));
             }
             Mode::Claude => {
                 let session = self.session();
-                let unsaved = unsaved_marker(&session);
                 if prompt.contains("CLAUDE_SIGNED_OUT") {
                     // Claude Code reports a missing sign-in as an error result, then exits 1,
                     // without storing the conversation.
-                    if let Some(path) = &unsaved {
-                        if let Some(parent) = path.parent() {
-                            let _ = std::fs::create_dir_all(parent);
-                        }
-                        let _ = std::fs::write(path, "");
-                    }
                     let mut result =
                         result_message(&session, "Not logged in · Please run /login", 0, 0);
                     result["is_error"] = json!(true);
@@ -390,10 +409,9 @@ impl Peer {
     }
 }
 
-/// The marker of a fake Claude conversation that was never stored, so a
-/// `--resume` of it fails the way Claude Code does.
-fn unsaved_marker(session: &str) -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|home| Path::new(&home).join(".fake-claude-unsaved").join(session))
+/// The item id of a peer's `count`th Codex message.
+fn message_id(count: usize) -> String {
+    format!("message-{count}")
 }
 
 fn result_message(session: &str, text: &str, input: i64, output: i64) -> Value {
@@ -520,7 +538,7 @@ fn run_rest(peer: &Shared, text: &str) {
         Mode::Codex => {
             peer.notify(
                 "item/started",
-                json!({"item": {"id": "shell", "type": "commandExecution", "command": "echo hello"}}),
+                json!({"item": lifecycle::command_item("shell", "echo hello", "inProgress", None)}),
             );
             let network = text.contains("NETWORK");
             if network || text.contains("OUTSIDE_FILE") || text.contains("READ_ONLY_WRITE") {
@@ -634,7 +652,7 @@ fn stream_gate(peer: &Shared, text: String) {
     match peer.mode {
         Mode::Codex => peer.notify(
             "item/started",
-            json!({"item": {"id": "gate-tool", "type": "commandExecution", "command": "echo gate"}}),
+            json!({"item": lifecycle::command_item("gate-tool", "echo gate", "inProgress", None)}),
         ),
         Mode::Claude => peer.send(json!({"type": "assistant", "uuid": uuid(),
             "session_id": peer.session(), "parent_tool_use_id": null,
@@ -668,18 +686,15 @@ fn stream_gate(peer: &Shared, text: String) {
             Mode::Codex => {
                 peer.notify(
                     "item/completed",
-                    json!({"item": {"id": "gate-tool",
-                    "type": "commandExecution", "command": "echo gate", "status": "completed"}}),
+                    json!({"item": lifecycle::command_item("gate-tool", "echo gate", "completed",
+                        Some(("gate\n", 0)))}),
                 );
                 peer.notify(
                     "item/completed",
                     json!({"item": {"id": "answer",
                     "type": "agentMessage", "text": "Final answer."}}),
                 );
-                peer.notify(
-                    "turn/completed",
-                    json!({"turn": {"id": "fake-turn", "status": "completed"}}),
-                );
+                peer.notify("turn/completed", lifecycle::turn("completed"));
             }
             Mode::Claude => {
                 peer.send(
@@ -820,7 +835,7 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
             peer.send(
                 json!({"id": id, "result": {"turn": {"id": "fake-turn", "status": "inProgress"}}}),
             );
-            peer.notify("turn/started", json!({"turn": {"id": "fake-turn"}}));
+            peer.notify("turn/started", lifecycle::turn("inProgress"));
             let text = params["input"][0]["text"]
                 .as_str()
                 .unwrap_or_default()
@@ -944,6 +959,7 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
             _ => String::new(),
         };
         let replying = peer.clone();
+        lifecycle::store_session(&peer.session(), &text);
         super::steer::claude(&peer.out, LOG, value, text.clone(), move || {
             replying.send(
                 json!({"type": "system", "subtype": "init", "session_id": replying.session(),
@@ -1006,7 +1022,7 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
                 "run_shell must be allowed",
             )?;
             let raw = peer.mcp_config()?;
-            tokio::task::spawn_blocking(move || run_workspace_shell(&raw)).await??;
+            tokio::task::spawn_blocking(move || mcp::run_workspace_shell(&raw)).await??;
             peer.finish(true);
         }
         Some(other) => {
@@ -1019,67 +1035,5 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
         }
         None => {}
     }
-    Ok(())
-}
-
-/// Call `run_shell` through the stdio MCP server named in `--mcp-config`.
-fn run_workspace_shell(raw_config: &str) -> Result<()> {
-    use std::io::Write;
-    let config: Value = serde_json::from_str(raw_config)?;
-    let server = &config["mcpServers"]["minarbot"];
-    let command = server["command"]
-        .as_str()
-        .ok_or("MCP stdio command missing")?;
-    let args: Vec<String> = server["args"]
-        .as_array()
-        .map(|args| {
-            args.iter()
-                .filter_map(|arg| arg.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut child = std::process::Command::new(command)
-        .args(&args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
-    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "run_shell", "arguments": {"command": WORKSPACE_SHELL, "check": true}}});
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(format!("{request}\n").as_bytes())?;
-    }
-    // A command that needs approval holds the call while the test answers
-    // it, so wait up to 30 s.
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            return Err("run_shell MCP call timed out".into());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let mut output = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        use std::io::Read;
-        stdout.read_to_string(&mut output)?;
-    }
-    check(
-        status.success(),
-        format!("MCP stdio exited with {status}: {output}"),
-    )?;
-    let receipt: Value = serde_json::from_str(output.trim())?;
-    let receipt = &receipt["result"];
-    check(
-        receipt.get("isError").is_none(),
-        format!("run_shell failed: {receipt}"),
-    )?;
-    check(
-        crate::protocol::tool_object(receipt)["exitCode"] == 0,
-        format!("run_shell exit code: {receipt}"),
-    )?;
     Ok(())
 }

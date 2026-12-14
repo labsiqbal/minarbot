@@ -40,7 +40,7 @@ async fn mcp_create_and_update_workflow_for_sessions_and_peers() -> Result<()> {
     let a = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Alpha", "role": "", "model": "fixture", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Alpha", "role": "", "model": "fixture", "instructions": "Help."}),
         )
         .await?["id"]
         .as_str()
@@ -49,7 +49,7 @@ async fn mcp_create_and_update_workflow_for_sessions_and_peers() -> Result<()> {
     let b = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Beta", "role": "", "model": "fixture", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Beta", "role": "", "model": "fixture", "instructions": "Help."}),
         )
         .await?["id"]
         .as_str()

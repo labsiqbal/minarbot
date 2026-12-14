@@ -112,10 +112,7 @@ async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Ser
 /// (`native`), and otherwise the text says plainly that they cannot be shown.
 pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
     let TurnContext {
-        state,
-        messages,
-        judging,
-        ..
+        messages, judging, ..
     } = *ctx;
     let (saved, secrets) = (&ctx.saved, &ctx.secrets);
     // A resumed session already holds what it took part in, so only the
@@ -125,19 +122,11 @@ pub(super) fn prompt(ctx: &TurnContext<'_>, native: bool) -> Result<Prompt> {
     for message in &mut prompt_messages {
         super::images::take(message, native, &mut images);
     }
-    let mut prompt = if state.config.harness.test_mode {
-        prompt_messages
-            .iter()
-            .map(|v| format!("<minarbot-message>{}</minarbot-message>", v))
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    } else {
-        prompt_messages
-            .iter()
-            .map(render)
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
+    let mut prompt = prompt_messages
+        .iter()
+        .map(render)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     prompt = redact(&prompt, secrets, false);
     if !judging {
         prompt = format!(
@@ -198,13 +187,18 @@ pub(super) fn seen(ctx: &TurnContext<'_>) -> Result<HashSet<String>> {
 }
 
 /// One message as prompt text. A tool call of the journal shows its name and
-/// arguments, and its answer names the tool it came from.
+/// arguments, and its answer names the tool it came from. Content in parts
+/// goes as its text parts.
 pub(super) fn render(message: &Value) -> String {
-    let text = |value: &Value| {
-        value
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| value.to_string())
+    let text = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => other.to_string(),
     };
     if let Some(calls) = message["tool_calls"].as_array() {
         return calls

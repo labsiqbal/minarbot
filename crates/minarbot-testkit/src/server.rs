@@ -6,12 +6,7 @@
 //! tests read exactly what the previous process stored.
 
 use crate::{
-    bridge::Bridge,
-    fakes::{self, Fake},
-    http::Reply,
-    issuer::SessionIssuer,
-    model::ScriptedModel,
-    Error, Result,
+    bridge::Bridge, fakes, http::Reply, issuer::SessionIssuer, model::ScriptedModel, Error, Result,
 };
 use reqwest::{header, redirect::Policy, Client, Method, RequestBuilder};
 use rustix::process::{kill_process, Pid, Signal};
@@ -41,13 +36,15 @@ pub const HARNESS_CANARY: &str = "never-inherit-this-canary";
 /// installations on the host can never be discovered by a test server.
 pub const HERMETIC_PATH: &str = "/usr/bin:/bin";
 
+mod engines;
 mod options;
+pub use engines::GATEWAY_INSTANCE;
 pub use options::{HUB_LINK_OPTIONS, SUPPORTED_OPTIONS};
 
 /// OpenAI-compatible endpoint that the Codex gateway peer (`fake-gateway`)
-/// calls for every model step. `ServerConfig::gateway` sets the top-level
-/// `baseURL` family of options, seeds `harness.testGateway` and points the
-/// `codex` executable at the gateway.
+/// calls for every model step. `ServerConfig::gateway` saves the
+/// [`GATEWAY_INSTANCE`] provider instance after each start and puts the
+/// gateway on `PATH` as `codex`.
 #[derive(Clone, Debug, Default)]
 pub struct Gateway {
     pub base_url: String,
@@ -76,6 +73,7 @@ pub struct ServerConfig {
     issuer: Option<SessionIssuer>,
     environment: Vec<(String, String)>,
     sync_key: Option<[u8; 32]>,
+    providers_unopened: bool,
     /// Test bridges by server option name; kept alive with the config.
     bridges: Vec<(&'static str, Value, Bridge)>,
 }
@@ -90,6 +88,7 @@ impl Default for ServerConfig {
             issuer: None,
             environment: Vec::new(),
             sync_key: None,
+            providers_unopened: false,
             bridges: Vec::new(),
         }
     }
@@ -180,7 +179,15 @@ impl ServerConfig {
         object(harness)
     }
 
-    /// `harness.executables.<runtime> = path` (codex, claude, antigravity).
+    /// Put `path` on the server's `PATH` as `runtime`'s command (codex,
+    /// claude, antigravity), where an installed engine is found.
+    /// Starts without opening the Providers list, which adds installed
+    /// engines: the state before the app first shows its providers.
+    pub fn providers_unopened(mut self) -> Self {
+        self.providers_unopened = true;
+        self
+    }
+
     pub fn executable(mut self, runtime: &str, path: impl AsRef<Path>) -> Self {
         let path = path.as_ref().to_string_lossy().into_owned();
         let harness = self.harness_mut();
@@ -304,32 +311,7 @@ impl ServerConfig {
         options.insert("database".into(), json!(database));
         options.entry("port").or_insert(json!(0));
         options.entry("host").or_insert(json!(Ipv4Addr::LOCALHOST));
-        if options.contains_key("baseURL") {
-            let pick = |name: &str| options.get(name).cloned().unwrap_or(Value::Null);
-            let gateway_binary = fakes::path(Fake::Gateway)?;
-            let mut gateway = json!({
-                "baseURL": pick("baseURL"),
-                "apiKey": pick("apiKey"),
-                "defaultModel": pick("defaultModel"),
-                "provider": pick("provider"),
-                "binary": gateway_binary,
-                "stream": options.get("stream").cloned().unwrap_or(Value::Null),
-                "streamTermination": options.get("streamTermination").cloned().unwrap_or(Value::Null),
-                "maxTokens": options.get("maxTokens").filter(|value| value.is_number()).cloned().unwrap_or(Value::Null),
-            });
-            if let Value::Object(fields) = &mut gateway {
-                fields.retain(|_, value| !value.is_null());
-            }
-            let harness = options.entry("harness").or_insert_with(|| json!({}));
-            if !harness.is_object() {
-                *harness = json!({});
-            }
-            harness["testGateway"] = gateway;
-            if !harness["executables"].is_object() {
-                harness["executables"] = json!({});
-            }
-            harness["executables"]["codex"] = json!(gateway_binary);
-        }
+        options.remove("harness");
         if let Some(key) = self.sync_key {
             use base64::Engine;
             let keyring = options.entry("testKeyring").or_insert_with(|| json!({}));
@@ -343,13 +325,6 @@ impl ServerConfig {
             options.insert((*name).into(), config.clone());
         }
         Ok(Value::Object(options))
-    }
-
-    fn path(&self) -> String {
-        match self.options.get("testPathPrefix").and_then(Value::as_str) {
-            Some(prefix) => format!("{prefix}:{HERMETIC_PATH}"),
-            None => HERMETIC_PATH.to_owned(),
-        }
     }
 }
 
@@ -538,7 +513,7 @@ async fn spawn(root: &TestRoot, config: &ServerConfig) -> Result<Process> {
         .env("MINARBOT_TEST_SERVER", "rust")
         .env("MINARBOT_TEST_PARENT", std::process::id().to_string())
         .env("MINARBOT_HARNESS_CANARY", HARNESS_CANARY)
-        .env("PATH", config.path())
+        .env("PATH", config.path(root.path())?)
         .env("HOME", &home)
         .env("TMPDIR", root.dir("tmp")?)
         .env("XDG_CONFIG_HOME", home.join(".config"))
@@ -586,6 +561,7 @@ async fn spawn(root: &TestRoot, config: &ServerConfig) -> Result<Process> {
                 ));
             }
             process.origin = origin.to_owned();
+            engines::open_providers(&process, root.path(), config).await?;
             return Ok(process);
         }
         if Instant::now() > deadline {

@@ -124,7 +124,7 @@ async fn model_conditions_choose_one_branch_without_tools_and_reject_ambiguous_a
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Condition", "model": "owner",
+            json!({"id": new_id(), "name": "Condition", "model": "owner",
                 "instructions": "Evaluate."}),
             201,
         )
@@ -318,7 +318,7 @@ async fn workflow_http_versions_model_steps_approval_receipts_and_cancellation_s
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Owner", "model": "owner-model",
+            json!({"id": new_id(), "name": "Owner", "model": "owner-model",
                 "instructions": "Help."}),
             201,
         )
@@ -756,7 +756,7 @@ async fn provider_free_workflows_continue_beyond_one_batch_and_configuration_lis
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Local", "model": "unused",
+            json!({"id": new_id(), "name": "Local", "model": "unused",
                 "instructions": "Help."}),
         )
         .await?;
@@ -1779,14 +1779,14 @@ async fn workflow_channel_outputs_deliver_once_and_recheck_channel_availability_
     let owner = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Owner", "model": "unused", "instructions": "Test"}),
+            json!({"id": new_id(), "name": "Owner", "model": "unused", "instructions": "Test"}),
             201,
         )
         .await?;
     let other = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "unused", "instructions": "Test"}),
+            json!({"id": new_id(), "name": "Other", "model": "unused", "instructions": "Test"}),
             201,
         )
         .await?;

@@ -6,7 +6,7 @@ pub(crate) mod swarm;
 use super::*;
 use axum::response::IntoResponse;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::OptionalExtension;
 use std::path::PathBuf;
 
 pub(crate) fn initialize(db: &Connection) -> crate::db::Result<()> {
@@ -204,36 +204,6 @@ fn provider_instance_kind(db: &Connection, id: &str) -> Result<Option<(String, b
     )?
     .map(|row| (string(&row, "kind").to_owned(), row["enabled"] == 1)))
 }
-fn test_runtime_instance(state: &AppState, db: &Connection, v: &Value) -> Result<Option<String>> {
-    if !state.config.harness.test_mode {
-        return Ok(None);
-    }
-    let runtime = v.get("runtime").and_then(Value::as_str).map(|runtime| {
-        if runtime == "api" {
-            "codex"
-        } else {
-            runtime
-        }
-    });
-    let Some(runtime) = runtime.filter(|runtime| crate::harness::RUNTIMES.contains(runtime)) else {
-        return Ok(None);
-    };
-    let id = if runtime == "codex"
-        && exists(
-            db,
-            "SELECT 1 FROM provider_instances WHERE id='codex-test-gateway'",
-            [],
-        )? {
-        "codex-test-gateway"
-    } else {
-        runtime
-    };
-    db.execute(
-        "INSERT INTO provider_instances(id,kind,display_name) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
-        params![id, runtime, crate::harness::label(runtime)],
-    )?;
-    Ok(Some(id.to_owned()))
-}
 fn bounds(v: &Value) -> Result<()> {
     if v.get("threadLimit").is_some_and(|v| !integer(v, 1, 32)) {
         return Err(error(400, "Concurrent conversation count must be 1 to 32."));
@@ -402,9 +372,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         field(v, "instructions", 8000)?
     };
     let role = v.get("role").map(|v| role(Some(v))).transpose()?;
-    let provider_instance = provider_instance(v)?
-        .map(str::to_owned)
-        .or(test_runtime_instance(state, db, v)?);
+    let provider_instance = provider_instance(v)?.map(str::to_owned);
     let model_options =
         swarm::parse_model_options(v, "modelOptions", "Model options must be a JSON object.")?;
     let isolation_mode = isolation::parse(v.get("isolationMode"))?;

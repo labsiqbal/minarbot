@@ -73,16 +73,14 @@ impl Harness {
             config = config.issuer(issuer);
         }
         let app = root.start(config).await?;
-        app.post(
-            "/api/agents",
-            with(json!({"id": agent, "runtime": "api"}), profile()),
-        )
-        .await?;
+        app.post("/api/agents", with(json!({"id": agent}), profile()))
+            .await?;
         let path = format!("/api/agents/{agent}");
         app.post(
             &format!("{path}/edit"),
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": runtime, "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "providerInstance": runtime,
+                       "modelOptions": {"permissionMode": "ask"}}),
                 profile(),
             ),
         )
@@ -787,7 +785,8 @@ async fn cancel_kills_descendants_and_revokes_mcp_mid_turn_runtime_switch_refuse
         .post_expect(
             &format!("{}/edit", f.path),
             with(
-                json!({"id": new_id(), "revision": 2, "runtime": "api", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 2,
+                    "providerInstance": if runtime == "codex" { "claude" } else { "codex" }}),
                 profile(),
             ),
             409,
@@ -944,14 +943,14 @@ async fn runtime_changes_require_confirmation_and_revision_missing_workspaces_ar
         .post_expect(
             &edit,
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": "api", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "providerInstance": "claude"}),
                 profile(),
             ),
             409,
         )
         .await?;
     let command = with(
-        json!({"id": new_id(), "revision": 2, "runtime": "api", "confirmRuntime": true}),
+        json!({"id": new_id(), "revision": 2, "providerInstance": "claude"}),
         profile(),
     );
     f.app.post(&edit, command.clone()).await?;
@@ -981,7 +980,7 @@ async fn runtime_changes_require_confirmation_and_revision_missing_workspaces_ar
         .post(
             &format!("/api/agents/{other_id}/edit"),
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": "codex", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "providerInstance": "codex"}),
                 profile(),
             ),
         )

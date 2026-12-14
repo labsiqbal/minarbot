@@ -791,7 +791,7 @@ impl Hub {
         let agent = call(
             &app,
             "/api/agents",
-            Some(json!({"runtime": "api", "id": new_id(),
+            Some(json!({"id": new_id(),
             "name": name, "model": name, "instructions": "Answer section requests."})),
             201,
         )

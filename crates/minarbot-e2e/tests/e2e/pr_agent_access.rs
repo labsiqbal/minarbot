@@ -62,7 +62,7 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
     let agent = b
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Remote", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "Remote", "model": "fixture", "instructions": "Help"}),
         )
         .await?;
     let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
@@ -149,7 +149,7 @@ async fn a_granted_machine_uses_the_peers_agents_through_the_full_api() -> Resul
     let created = call(
         &a,
         &format!("{forward}/agents"),
-        Some(json!({"runtime": "api", "id": new_id(), "name": "Made here", "model": "fixture", "instructions": "Help"})),
+        Some(json!({"id": new_id(), "name": "Made here", "model": "fixture", "instructions": "Help"})),
         201,
     )
     .await?;

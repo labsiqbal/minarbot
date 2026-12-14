@@ -51,7 +51,7 @@ async fn git_log_returns_last_50_commits_and_no_more() -> Result<()> {
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Reader", "model": "fixture",
+        json!({"id": agent, "name": "Reader", "model": "fixture",
             "instructions": "Help"}),
         201,
     )
@@ -142,7 +142,7 @@ async fn http_git_reads_tools_checkpoints_use_workspace_gating_and_reject_foreig
     for id in [&agent, &readonly, &managed] {
         app.post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": id, "name": "Git fixture", "model": "fixture",
+            json!({"id": id, "name": "Git fixture", "model": "fixture",
                 "instructions": "Help"}),
             201,
         )
@@ -343,7 +343,7 @@ async fn a_large_workspace_is_checkpointed_and_restored() -> Result<()> {
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Large", "model": "fixture",
+        json!({"id": agent, "name": "Large", "model": "fixture",
             "instructions": "Help"}),
         201,
     )
@@ -432,7 +432,7 @@ async fn a_turn_whose_checkpoint_was_cut_short_runs_after_a_restart() -> Result<
     let mut app = root.start(config.clone()).await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Restart", "model": "fixture",
+        json!({"id": agent, "name": "Restart", "model": "fixture",
             "instructions": "Help"}),
         201,
     )
@@ -542,7 +542,7 @@ async fn a_large_project_shows_its_changes_and_gets_a_worktree() -> Result<()> {
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Large", "model": "fixture",
+        json!({"id": agent, "name": "Large", "model": "fixture",
             "instructions": "Help"}),
         201,
     )

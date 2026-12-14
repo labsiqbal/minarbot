@@ -95,7 +95,11 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
                 .as_str()
                 .or_else(|| last["content"].as_str())
                 .unwrap_or("{}");
-            let input: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+            // The routing input is one JSON line; image parts follow as text.
+            let input = text
+                .lines()
+                .find_map(|line| serde_json::from_str::<Value>(line).ok())
+                .unwrap_or(Value::Null);
             return Reply::text(
                 json!({"action": "assign", "recipient": input["members"][0]["id"]}).to_string(),
             );
@@ -114,7 +118,7 @@ async fn openai_compatible_image_attachments_retain_scope_bytes_retry_identity_a
     };
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new().model(&model)).await?;
-    let agent = |name: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": "vision", "instructions": "Inspect images"});
+    let agent = |name: &str| json!({"id": new_id(), "name": name, "model": "vision", "instructions": "Inspect images"});
     let a = app.post("/api/agents", agent("A")).await?;
     let b = app.post("/api/agents", agent("B")).await?;
     let (a, b) = (

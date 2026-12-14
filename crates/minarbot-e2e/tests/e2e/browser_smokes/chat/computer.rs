@@ -45,7 +45,7 @@ async fn computer_screen_goes_live_and_reconnects_after_the_desktop_hangs_up() -
     let path = format!("/api/agents/{agent}/computer");
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Screen Agent", "model": "fixture",
+        json!({"id": agent, "name": "Screen Agent", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
@@ -163,7 +163,7 @@ async fn computer_popup_opens_in_app_and_browser_panel_supports_multiple_tabs() 
     let path = format!("/api/agents/{agent}/computer");
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Popup Agent", "model": "fixture",
+        json!({"id": agent, "name": "Popup Agent", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;

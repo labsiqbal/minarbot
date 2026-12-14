@@ -3,47 +3,104 @@
 
 use serde_json::{json, Value};
 
-/// Messages embedded in a prompt: `<minarbot-message>{json}</minarbot-message>`
-/// tags, else `role: ` blocks separated by blank lines.
+/// What leads a message in a prompt.
+enum Lead<'a> {
+    /// `<role>: `.
+    Role(&'a str),
+    /// `assistant called tool <name> with arguments: `.
+    Call(&'a str),
+    /// `tool <name> answered: `.
+    Answer(&'a str),
+}
+
+const CALL: &str = "assistant called tool ";
+const ARGUMENTS: &str = " with arguments: ";
+const ANSWERED: &str = " answered: ";
+
+/// The lead `text` starts with, and its length.
+fn lead(text: &str) -> Option<(usize, Lead<'_>)> {
+    for role in ["system", "user", "assistant"] {
+        if text
+            .strip_prefix(role)
+            .is_some_and(|rest| rest.starts_with(": "))
+        {
+            return Some((role.len() + 2, Lead::Role(role)));
+        }
+    }
+    let named = |rest: &'_ str, end: &str| {
+        let name = rest.split_once(end)?.0;
+        (!name.is_empty() && !name.contains(char::is_whitespace)).then_some(name.len())
+    };
+    if let Some(rest) = text.strip_prefix(CALL) {
+        let name = named(rest, ARGUMENTS)?;
+        return Some((
+            CALL.len() + name + ARGUMENTS.len(),
+            Lead::Call(&rest[..name]),
+        ));
+    }
+    let rest = text.strip_prefix("tool ")?;
+    let name = named(rest, ANSWERED)?;
+    Some((
+        "tool ".len() + name + ANSWERED.len(),
+        Lead::Answer(&rest[..name]),
+    ))
+}
+
+/// Messages in a prompt: blocks separated by blank lines, the form in which
+/// Minarbot writes a conversation into an engine prompt. A block is led by
+/// `<role>: `, or for an earlier tool step by
+/// `assistant called tool <name> with arguments: <arguments>` (one line per
+/// call) and `tool <name> answered: <answer>`.
 pub(super) fn transcript(prompt: &str) -> Vec<Value> {
-    let mut tagged = Vec::new();
-    let mut rest = prompt;
-    while let Some(start) = rest.find("<minarbot-message>") {
-        let after = &rest[start + "<minarbot-message>".len()..];
-        let Some(end) = after.find("</minarbot-message>") else {
-            break;
-        };
-        if let Ok(message) = serde_json::from_str(&after[..end]) {
-            tagged.push(message);
-        }
-        rest = &after[end + "</minarbot-message>".len()..];
-    }
-    if !tagged.is_empty() {
-        return tagged;
-    }
-    let mut markers = Vec::new();
-    for role in ["system", "user", "assistant", "tool"] {
-        let marker = format!("{role}: ");
-        if prompt.starts_with(&marker) {
-            markers.push((0, marker.len(), role));
-        }
-        let separated = format!("\n\n{marker}");
-        let mut from = 0;
-        while let Some(at) = prompt[from..].find(&separated) {
-            let index = from + at;
-            markers.push((index, separated.len(), role));
-            from = index + separated.len();
-        }
-    }
-    markers.sort_by_key(|marker| marker.0);
-    markers
+    // Every place after a blank line, so a message that ends in a line
+    // break still ends where the next one starts.
+    let after_blank = prompt
+        .as_bytes()
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair == b"\n\n")
+        .map(|(at, _)| at + 2);
+    let starts = std::iter::once(0).chain(after_blank);
+    let blocks: Vec<(usize, usize, Lead<'_>)> = starts
+        .filter_map(|at| lead(&prompt[at..]).map(|(length, lead)| (at, length, lead)))
+        .collect();
+    // Each call's name, in order: a call's id is its place, and an answer
+    // goes to the latest call of its tool.
+    let mut called: Vec<&str> = Vec::new();
+    blocks
         .iter()
         .enumerate()
-        .map(|(position, (index, length, role))| {
-            let end = markers
+        .map(|(position, (at, length, lead))| {
+            let end = blocks
                 .get(position + 1)
-                .map_or(prompt.len(), |next| next.0);
-            json!({"role": role, "content": &prompt[index + length..end]})
+                .map_or(prompt.len(), |next| next.0 - 2);
+            let content = &prompt[at + length..end];
+            match lead {
+                Lead::Role(role) => json!({"role": role, "content": content}),
+                Lead::Call(name) => {
+                    let next = format!("\n{CALL}");
+                    let mut lines = content.split(next.as_str());
+                    let first = (*name, lines.next().unwrap_or_default());
+                    let further = lines.filter_map(|line| line.split_once(ARGUMENTS));
+                    let tool_calls: Vec<Value> = std::iter::once(first)
+                        .chain(further)
+                        .map(|(name, arguments)| {
+                            called.push(name);
+                            json!({"id": format!("call-{}", called.len()), "type": "function",
+                                "function": {"name": name, "arguments": arguments}})
+                        })
+                        .collect();
+                    json!({"role": "assistant", "content": null, "tool_calls": tool_calls})
+                }
+                Lead::Answer(name) => {
+                    let call = called
+                        .iter()
+                        .rposition(|called| called == name)
+                        .map_or(called.len(), |index| index + 1);
+                    json!({"role": "tool", "name": name, "content": content,
+                        "tool_call_id": format!("call-{call}")})
+                }
+            }
         })
         .collect()
 }
@@ -112,4 +169,34 @@ pub(super) fn last_index(messages: &[Value], before: usize, role: &str) -> Optio
     messages[..before.min(messages.len())]
         .iter()
         .rposition(|message| message["role"] == role)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transcript;
+    use serde_json::json;
+
+    #[test]
+    fn a_prompt_reads_as_its_messages_and_tool_steps() {
+        let prompt = "Continuing.\n\nsystem: Recalled memory:\n\"north\"\n\n\n\
+                      assistant called tool shell with arguments: {\"command\":\"ls\"}\n\
+                      assistant called tool read with arguments: {}\n\n\
+                      tool shell answered: a\n\nb\n\nuser: tool chest answered: no\n\nuser: Go";
+        assert_eq!(
+            json!(transcript(prompt)),
+            json!([
+                {"role": "system", "content": "Recalled memory:\n\"north\"\n"},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "call-1", "type": "function",
+                     "function": {"name": "shell", "arguments": "{\"command\":\"ls\"}"}},
+                    {"id": "call-2", "type": "function",
+                     "function": {"name": "read", "arguments": "{}"}},
+                ]},
+                {"role": "tool", "name": "shell", "content": "a\n\nb", "tool_call_id": "call-1"},
+                {"role": "user", "content": "tool chest answered: no"},
+                {"role": "user", "content": "Go"},
+            ])
+        );
+        assert!(transcript("Reflect tags").is_empty());
+    }
 }

@@ -1,4 +1,5 @@
-//! Turns that run long or end badly, and the threads fake Codex keeps.
+//! Turns that run long or end badly, the threads fake Codex keeps and the
+//! conversations fake Claude keeps.
 //!
 //! | Keyword | Codex | Claude |
 //! |---|---|---|
@@ -14,6 +15,12 @@
 //! that home the way Codex does: JSON-RPC error -32600, "no rollout found for
 //! thread id <id>". A record that holds `archived` stands for a thread the
 //! owner archived, refused with Codex's -32600 "session <id> is archived".
+//!
+//! Claude Code stores a conversation under its config folder
+//! (`CLAUDE_CONFIG_DIR`, else `~/.claude`) by the working folder, once it
+//! takes a message while signed in. Fake Claude keeps an empty file there,
+//! and a `--resume` of a conversation without one fails before `initialize`
+//! is answered, with Claude Code's `error_during_execution` result.
 
 use super::{cwd, later, log, spawn_idle_child, uuid, Mode, Shared, LOG};
 use serde_json::{json, Value};
@@ -27,9 +34,8 @@ pub(super) fn run(peer: &Shared, text: &str) -> bool {
             match peer.mode {
                 Mode::Codex => peer.notify(
                     "item/completed",
-                    json!({"item": {"id": format!("long-{step}"), "type": "commandExecution",
-                        "command": format!("echo {step}"), "status": "completed",
-                        "aggregatedOutput": format!("{step}\n"), "exitCode": 0}}),
+                    json!({"item": command_item(&format!("long-{step}"), &format!("echo {step}"),
+                        "completed", Some((&format!("{step}\n"), 0)))}),
                 ),
                 Mode::Claude => {
                     let tool = format!("long-{step}");
@@ -162,4 +168,72 @@ pub(super) fn resume_refused(method: Option<&str>, params: &Value) -> Option<Val
         )})),
         Some(_) => None,
     }
+}
+
+/// A Codex `commandExecution` item with the fields Codex always writes; `ran`
+/// is the output and exit code of a command that ran.
+pub(super) fn command_item(
+    id: &str,
+    command: &str,
+    status: &str,
+    ran: Option<(&str, i64)>,
+) -> Value {
+    json!({
+        "type": "commandExecution", "id": id, "command": command, "cwd": cwd(),
+        "status": status, "aggregatedOutput": ran.map(|(output, _)| output),
+        "exitCode": ran.map(|(_, code)| code),
+    })
+}
+
+/// The shell item a default fake Codex turn finishes with.
+pub(super) fn shell_item(checked: bool, allowed: bool) -> Value {
+    let (command, output) = if checked {
+        ("node --test fixture.test.mjs", "Native check passed.")
+    } else {
+        ("echo hello", "hello\n")
+    };
+    // A declined command never ran: Codex writes no output or exit code for it.
+    let status = if allowed { "completed" } else { "declined" };
+    command_item("shell", command, status, allowed.then_some((output, 0)))
+}
+
+/// Codex names the turn on each item and usage update.
+pub(super) fn names_turn(method: &str) -> bool {
+    method.starts_with("item/") || method == "thread/tokenUsage/updated"
+}
+
+/// The params of `turn/started` and `turn/completed`.
+pub(super) fn turn(status: &str) -> Value {
+    json!({"turn": {"id": "fake-turn", "status": status, "error": null}})
+}
+
+/// Where Claude Code stores a conversation: under its config folder, by the
+/// working folder it ran in. A `--resume` of one it never stored fails.
+pub(super) fn stored_session(session: &str) -> Option<PathBuf> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))?;
+    let project: String = cwd()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    Some(
+        config
+            .join("projects")
+            .join(project)
+            .join(format!("{session}.jsonl")),
+    )
+}
+
+/// Claude Code stores a conversation once it takes a message, unless it is
+/// signed out.
+pub(super) fn store_session(session: &str, prompt: &str) {
+    let Some(path) = stored_session(session).filter(|_| !prompt.contains("CLAUDE_SIGNED_OUT"))
+    else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, "");
 }

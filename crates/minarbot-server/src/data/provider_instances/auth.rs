@@ -210,10 +210,7 @@ pub(crate) fn default_instance(
             !string(row, "binary_path").is_empty() || harness::executable(state, kind).is_some()
         }
     };
-    let authenticated = |row: &Value| {
-        (state.config.harness.test_mode && string(row, "id") == "codex-test-gateway")
-            || local_status(row)["status"] == "authenticated"
-    };
+    let authenticated = |row: &Value| local_status(row)["status"] == "authenticated";
     Ok(rows
         .iter()
         .find(|row| installed(row) && authenticated(row))

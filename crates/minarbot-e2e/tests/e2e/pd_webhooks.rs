@@ -129,7 +129,7 @@ async fn webhook_receipts_isolate_deduplicate_rotate_and_persist_ignored_events(
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Webhook", "model": "fixture",
+            json!({"id": new_id(), "name": "Webhook", "model": "fixture",
                 "instructions": "Help."}),
             201,
         )
@@ -549,10 +549,8 @@ async fn a_signed_github_issue_starts_one_routine_turn_with_untrusted_reference_
         &app,
         &secret,
         "/api/agents",
-        Some(
-            json!({"runtime": "api", "id": new_id(), "name": "Issue owner",
-            "model": "fixture", "instructions": "Help."}),
-        ),
+        Some(json!({"id": new_id(), "name": "Issue owner",
+            "model": "fixture", "instructions": "Help."})),
         201,
         None,
     )

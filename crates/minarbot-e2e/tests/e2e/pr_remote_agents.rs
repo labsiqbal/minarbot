@@ -101,17 +101,15 @@ where
     let alpha = call(
         &a,
         "/api/agents",
-        Some(
-            json!({"runtime": "api", "id": new_id(), "name": "Alpha", "model": "Alpha",
-            "instructions": "Help."}),
-        ),
+        Some(json!({"id": new_id(), "name": "Alpha", "model": "Alpha",
+            "instructions": "Help."})),
         201,
     )
     .await?;
     let beta = call(
         &b,
         "/api/agents",
-        Some(json!({"runtime": "api", "id": new_id(), "name": "Beta",
+        Some(json!({"id": new_id(), "name": "Beta",
             "role": "Personal agent", "model": "Beta", "instructions": "Help."})),
         201,
     )

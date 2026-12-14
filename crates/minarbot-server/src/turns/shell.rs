@@ -88,7 +88,7 @@ pub(super) fn bypass_permission(state: &AppState, turn: &Value) -> Result<bool> 
     }
     let profile = crate::data::agents::read(db, string(turn, "agent"))?;
     Ok(
-        crate::harness::store::approval::effective_permission_mode(state, db, turn, &profile)?
+        crate::harness::store::approval::effective_permission_mode(db, turn, &profile)?
             == crate::harness::store::approval::PermissionMode::Bypass,
     )
 }

@@ -171,7 +171,7 @@ async fn agent_checkpoints_work_in_the_restored_folder() -> Result<()> {
     let agent = new_id();
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Keeper", "model": "fixture", "instructions": "Help."}),
+        json!({"id": agent, "name": "Keeper", "model": "fixture", "instructions": "Help."}),
         201,
     )
     .await?;

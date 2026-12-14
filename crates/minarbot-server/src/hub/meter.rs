@@ -169,7 +169,6 @@ pub(crate) fn start<'a>(
     runtime: &str,
     environment: &HashMap<String, String>,
     launch_args: &[String],
-    test_gateway: bool,
     payload: Value,
 ) -> Result<Option<Handle<'a>>> {
     if !hub::provider_ceiling(state, turn)? {
@@ -181,14 +180,6 @@ pub(crate) fn start<'a>(
         return Err(fail_closed());
     }
     let (upstream, codex_provider) = match runtime {
-        "codex" if test_gateway => (
-            upstream(
-                environment
-                    .get("MINARBOT_GATEWAY_BASE_URL")
-                    .ok_or_else(fail_closed)?,
-            )?,
-            None,
-        ),
         "codex" => {
             let (upstream, provider) = codex(environment)?;
             (upstream, Some(provider))

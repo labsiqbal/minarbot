@@ -12,7 +12,7 @@
 //! model.respond(|request| Reply::text(format!("reply:{}", request.last_text())));
 //! let root = TestRoot::new()?;
 //! let app = root.start(ServerConfig::new().model(&model)).await?;
-//! let agent = app.post_expect("/api/agents", json!({"id": new_id(), "runtime": "api",
+//! let agent = app.post_expect("/api/agents", json!({"id": new_id(),
 //!     "name": "Agent", "model": "fixture", "instructions": "Help."}), 201).await?;
 //! # Ok(()) }
 //! ```

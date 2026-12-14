@@ -21,7 +21,7 @@ async fn local_routines_require_project_membership_and_a_report_section_belongin
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Owner", "model": "test",
+            json!({"id": new_id(), "name": "Owner", "model": "test",
                 "instructions": "Help."}),
             201,
         )
@@ -170,7 +170,7 @@ async fn project_routine_runs_use_project_folders_and_post_one_system_report_per
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Owner", "model": "fixture",
+        json!({"id": agent, "name": "Owner", "model": "fixture",
             "instructions": "Help."}),
         201,
     )
@@ -178,7 +178,7 @@ async fn project_routine_runs_use_project_folders_and_post_one_system_report_per
     let other = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Teammate", "model": "fixture",
+            json!({"id": new_id(), "name": "Teammate", "model": "fixture",
                 "instructions": "Help."}),
             201,
         )
@@ -425,7 +425,7 @@ async fn scheduled_cron_catches_up_once_and_unavailable_project_folders_do_not_s
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Scheduler", "model": "fixture",
+            json!({"id": new_id(), "name": "Scheduler", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;
@@ -557,7 +557,7 @@ async fn routines_on_the_general_time_zone_follow_it() -> Result<()> {
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Clock", "model": "test",
+            json!({"id": new_id(), "name": "Clock", "model": "test",
                 "instructions": "Help."}),
             201,
         )

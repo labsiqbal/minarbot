@@ -120,7 +120,7 @@ async fn usage_records_each_provider_call_including_tool_loops_missing_counts_an
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Usage", "model": "fixture", "instructions": "Test"}),
+            json!({"id": new_id(), "name": "Usage", "model": "fixture", "instructions": "Test"}),
         )
         .await?)?;
     let path = format!("/api/agents/{agent}/turns");
@@ -169,7 +169,7 @@ async fn usage_records_each_provider_call_including_tool_loops_missing_counts_an
     let other = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "other-model", "instructions": "Test"}),
+            json!({"id": new_id(), "name": "Other", "model": "other-model", "instructions": "Test"}),
         )
         .await?)?;
     let room = id(&app

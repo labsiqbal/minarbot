@@ -18,7 +18,6 @@ async fn vulp_monitor_api_reports_kpis_topology_swarms_and_health() -> Result<()
     app.post_expect(
         "/api/agents",
         json!({
-            "runtime": "api",
             "id": kira_id,
             "name": "Kira",
             "role": "Frontend",

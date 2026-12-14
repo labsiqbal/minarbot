@@ -55,7 +55,7 @@ impl Fixture {
             .app
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": name, "model": name,
+                json!({"id": new_id(), "name": name, "model": name,
                     "instructions": format!("{name} role")}),
                 201,
             )
@@ -164,7 +164,7 @@ async fn delegation_isolates_child_context_and_durably_wakes_idle_parent_exactly
     let child = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Child", "model": "child", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Child", "model": "child", "instructions": "Help."}),
         )
         .await?)?;
     if let Ok(mut target) = target.lock() {
@@ -173,7 +173,7 @@ async fn delegation_isolates_child_context_and_durably_wakes_idle_parent_exactly
     let parent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Parent", "model": "parent", "instructions": "Coordinate."}),
+            json!({"id": new_id(), "name": "Parent", "model": "parent", "instructions": "Coordinate."}),
         )
         .await?)?;
     let path = format!("/api/agents/{parent}/turns");
@@ -743,7 +743,7 @@ async fn team_awareness_refreshes_role_and_bounded_roster_on_next_provider_reque
         .app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "New teammate", "model": "New teammate",
+            json!({"id": new_id(), "name": "New teammate", "model": "New teammate",
                 "instructions": "New teammate role"}),
             201,
         )

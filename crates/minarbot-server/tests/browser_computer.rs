@@ -257,12 +257,16 @@ async fn agent_tools_drive_visible_chrome_and_keep_refs_and_profiles_fenced() ->
     if !gateway.is_file() {
         return Err("Build the fixture provider with cargo build -p minarbot-testkit".into());
     }
+    // The fixture provider is a Codex instance whose home names the
+    // fixture model as its OpenAI-compatible provider.
+    let codex_home = f.dir.join("codex-home");
+    fs::create_dir_all(&codex_home)?;
+    fs::write(
+        codex_home.join("config.toml"),
+        format!("model_provider = \"fixture\"\n\n[model_providers.fixture]\nname = \"Fixture\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nenv_key = \"MINARBOT_PROVIDER_KEY\"\nwire_api = \"chat\"\n"),
+    )?;
     let config = json!({
         "database":f.dir.join("state.sqlite"),"port":0,
-        "harness":{
-            "testGateway":{"baseURL":format!("http://127.0.0.1:{port}/v1"),"apiKey":"browser-test-provider-key","binary":gateway},
-            "executables":{"codex":gateway}
-        },
         "desktop":{"enabled":true,"leaseDir":f.dir.join("lease"),"testOnlyProxyTarget":{"hostname":hostname,"port":port}}
     });
     write!(
@@ -277,7 +281,8 @@ async fn agent_tools_drive_visible_chrome_and_keep_refs_and_profiles_fenced() ->
         .strip_prefix("Minarbot: ")
         .ok_or("server origin unavailable")?
         .to_owned();
-    f.request("/api/agents", Some(json!({"id":f.agent.to_string(),"name":"Browser test","model":"fixture","runtime":"api","instructions":"Test only."}))).await?;
+    f.request("/api/provider-instances", Some(json!({"id":Uuid::new_v4().to_string(),"instanceId":"fixture","kind":"codex","displayName":"Fixture","enabled":true,"binaryPath":gateway,"homePath":codex_home,"environment":[{"name":"MINARBOT_PROVIDER_KEY","value":"browser-test-provider-key","secret":true}]}))).await?;
+    f.request("/api/agents", Some(json!({"id":f.agent.to_string(),"name":"Browser test","model":"fixture","providerInstance":"fixture","instructions":"Test only."}))).await?;
     let computer = f.path("/computer");
     f.request(
         &computer,

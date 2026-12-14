@@ -67,7 +67,7 @@ impl Shell {
         for id in [&writable, &readonly] {
             app.post(
                 "/api/agents",
-                json!({"id": id, "runtime": "api", "name": "Shell", "model": "fixture",
+                json!({"id": id, "modelOptions": {"permissionMode": "ask"}, "name": "Shell", "model": "fixture",
                     "instructions": "Help."}),
             )
             .await?;

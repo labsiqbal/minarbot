@@ -109,7 +109,7 @@ async fn backup_model_is_opt_in_bounded_durable_and_never_replays_after_activity
     let options = ServerConfig::new().gateway(Gateway::new(provider.base_url()));
     let mut app = root.start(options).await?;
     let create = json!({"id": new_id(), "name": "Fallback", "model": "primary", "backupModel": "backup",
-        "instructions": "Test", "runtime": "api"});
+        "instructions": "Test"});
     let agent = app.post("/api/agents", create.clone()).await?;
     ensure!(
         has_backup(&agent, "backup"),

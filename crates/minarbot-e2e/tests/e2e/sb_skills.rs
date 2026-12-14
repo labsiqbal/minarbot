@@ -188,14 +188,14 @@ async fn folder_revisions_receipts_and_pinned_file_tools_survive_reload_without_
     let a = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
             201,
         )
         .await?)?;
     let b = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "B", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "B", "model": "fixture", "instructions": "Help"}),
             201,
         )
         .await?)?;

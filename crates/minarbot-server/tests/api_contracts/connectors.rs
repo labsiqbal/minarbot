@@ -12,7 +12,12 @@ async fn calendar_preserves_folded_escaped_text_and_exact_utc_times() -> Result<
         .timestamp_millis();
     let app = root.start(json!({"fixedClock":now})).await?;
     let agent = id();
-    json(app.post("/api/agents").json(&json!({"id":agent,"runtime":"api","name":"Calendar","model":"fixture","instructions":"Help"})), 201).await?;
+    json(
+        app.post("/api/agents")
+            .json(&json!({"id":agent,"name":"Calendar","model":"fixture","instructions":"Help"})),
+        201,
+    )
+    .await?;
     let prefix = "Calendar; comma, \\ line\r\nBEGIN:VEVENT ";
     let long = format!("{prefix}{}", "é".repeat(100));
     let mut entries = Vec::new();

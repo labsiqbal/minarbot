@@ -124,7 +124,7 @@ async fn question_cards_persist_answer_once_in_scope_and_resume_without_repeatin
     question_model(&model, script.clone());
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new().model(&model)).await?;
-    let agent = |name: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": "fixture", "instructions": "Help"});
+    let agent = |name: &str| json!({"id": new_id(), "name": name, "model": "fixture", "instructions": "Help"});
     let a = app.post("/api/agents", agent("A")).await?;
     let b = app.post("/api/agents", agent("B")).await?;
     let (a_id, b_id) = (a["id"].as_str().ok_or("a")?, b["id"].as_str().ok_or("b")?);

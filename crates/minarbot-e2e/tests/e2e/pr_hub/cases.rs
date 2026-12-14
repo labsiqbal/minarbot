@@ -1544,10 +1544,8 @@ async fn local_owner_deletes_linked_agent_withdraws_hub_participation_and_remove
     call(
         &node.app,
         "/api/agents",
-        Some(
-            json!({"runtime": "api", "id": new_id(), "name": "Keep", "model": "fixture",
-            "instructions": "Help"}),
-        ),
+        Some(json!({"id": new_id(), "name": "Keep", "model": "fixture",
+            "instructions": "Help"})),
         201,
     )
     .await?;

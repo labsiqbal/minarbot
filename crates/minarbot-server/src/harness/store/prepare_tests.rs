@@ -90,3 +90,15 @@ fn changed_context_goes_again() -> TestResult {
     assert!(unseen(&bare, &HashSet::new()).is_empty());
     Ok(())
 }
+
+#[test]
+fn content_in_parts_goes_as_its_text() -> TestResult {
+    let parts = json!({"role": "user", "content": [
+        {"type": "text", "text": "Describe this"}, {"type": "text", "text": "[image]"}]});
+    assert_eq!(render(&parts), "user: Describe this\n[image]");
+    assert_eq!(
+        render(&json!({"role": "user", "content": "Hi"})),
+        "user: Hi"
+    );
+    Ok(())
+}

@@ -23,6 +23,11 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
+#[path = "fakes/conformance.rs"]
+mod conformance;
+#[path = "fakes/gateway.rs"]
+mod gateway;
+use gateway::{gateway, gateway_turn};
 #[path = "fakes/codex_contract.rs"]
 mod codex_contract;
 
@@ -601,6 +606,12 @@ fn stream_text(seen: &[Value]) -> String {
 #[tokio::test]
 async fn n19_n20_n24_n25_claude_stream_json_turns_usage_interrupt_and_resume() -> Result<()> {
     let workspace = TempWorkspace::new()?;
+    // N36: Claude resumes only a conversation it stored, so a first run
+    // stores session-7.
+    let mut first = claude(&workspace, &["--session-id", "session-7"], &stdio_config()).await?;
+    user(&mut first, "hello").await?;
+    first.expect("result", |v| v["type"] == "result").await?;
+    first.exit().await?;
     let mut peer = claude(&workspace, &["--resume", "session-7"], &stdio_config()).await?;
     user(&mut peer, "hello").await?;
     let system = peer
@@ -636,7 +647,7 @@ async fn n19_n20_n24_n25_claude_stream_json_turns_usage_interrupt_and_resume() -
     let log = fakes::native_log(workspace.path())?;
     let init = log
         .iter()
-        .find(|row| row["type"] == "init")
+        .rfind(|row| row["type"] == "init")
         .ok_or("N19 init log")?;
     ensure!(
         init["resume"] == true && init["callback"] == true && init["context"] == "fixture context",
@@ -898,51 +909,6 @@ async fn n26_native_setup_fixture_saves_the_profile_through_mcp() -> Result<()> 
         "N26 MCP calls: {calls:?}"
     );
     Ok(())
-}
-
-async fn gateway(
-    workspace: &TempWorkspace,
-    model: &ScriptedModel,
-    mcp: &str,
-    extra: &[(&str, &str)],
-) -> Result<Peer> {
-    let base = model.base_url();
-    let mut env = vec![
-        ("MINARBOT_GATEWAY_BASE_URL", base.as_str()),
-        ("MINARBOT_PROVIDER_KEY", "provider-key"),
-        ("MINARBOT_MCP_TOKEN", TOKEN),
-    ];
-    env.extend_from_slice(extra);
-    let mut peer = Peer::spawn(Fake::Gateway, &["app-server"], workspace.path(), &env).await?;
-    peer.send(json!({"id": 1, "method": "initialize"})).await?;
-    peer.expect("initialize", |v| v["id"] == 1).await?;
-    let mut params = json!({"threadId": "thread-1", "cwd": workspace.path(), "model": "work"});
-    if !mcp.is_empty() {
-        params["config"] = json!({"mcp_servers": {"minarbot": {"url": mcp, "bearer_token_env_var": "MINARBOT_MCP_TOKEN"}}});
-    }
-    peer.send(json!({"id": 2, "method": "thread/start", "params": params}))
-        .await?;
-    peer.expect("thread", |v| v["id"] == 2).await?;
-    Ok(peer)
-}
-
-async fn gateway_turn(peer: &mut Peer, id: u64, text: &str) -> Result<Value> {
-    peer.seen.clear();
-    peer.send(json!({"id": id, "method": "turn/start", "params": {"threadId": "thread-1", "input": [{"type": "text", "text": text}]}})).await?;
-    let end = peer
-        .expect("turn end", |v| {
-            v["method"] == "turn/completed" || v["method"] == "error"
-        })
-        .await?;
-    ensure!(
-        !peer
-            .seen
-            .iter()
-            .any(|v| v.to_string().contains("provider-key")),
-        "the provider key reached the gateway output: {:?}",
-        peer.seen
-    );
-    Ok(end)
 }
 
 #[tokio::test]

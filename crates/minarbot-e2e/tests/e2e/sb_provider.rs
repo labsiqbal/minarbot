@@ -103,7 +103,7 @@ async fn native_anthropic_messages_catalog_tools_resume_cancellation_and_fallbac
     let a = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Native", "model": "primary",
+            json!({"id": new_id(), "name": "Native", "model": "primary",
                 "instructions": "Use native tools"}),
         )
         .await?)?;
@@ -180,7 +180,7 @@ async fn native_anthropic_messages_catalog_tools_resume_cancellation_and_fallbac
     let b = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "other", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "Other", "model": "other", "instructions": "Help"}),
         )
         .await?)?;
     *recipient.lock().map_err(|_| "recipient")? = b.clone();

@@ -56,7 +56,7 @@ async fn side_threads_isolate_queues_history_controls_and_archive_recovery() -> 
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Same agent", "threadLimit": 4,
+            json!({"id": new_id(), "name": "Same agent", "threadLimit": 4,
                 "model": "fixture", "instructions": "Help."}),
             201,
         )
@@ -368,7 +368,7 @@ async fn configured_concurrency_limits_side_threads_and_validates_before_opening
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "One worker", "model": "fixture",
+            json!({"id": new_id(), "name": "One worker", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;
@@ -485,7 +485,7 @@ async fn conversation_commands_protect_main_chat_revisions_queued_work_and_delet
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Owner agent", "model": "fixture",
+            json!({"id": new_id(), "name": "Owner agent", "model": "fixture",
                 "instructions": "Help."}),
             201,
         )

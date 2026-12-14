@@ -24,7 +24,7 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn agent(name: &str) -> Value {
-    json!({"id": new_id(), "runtime": "api", "name": name, "role": "Personal agent",
+    json!({"id": new_id(), "name": name, "role": "Personal agent",
         "model": "fixture", "instructions": "Help."})
 }
 

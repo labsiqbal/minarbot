@@ -208,7 +208,7 @@ async fn capped_hub_turn_refuses_unsupported_provider_before_launch() -> Result<
             &format!("/api/agents/{}/edit", node.local_agent()),
             json!({"id": new_id(), "revision": node.agent["revision"], "name": node.agent["name"],
             "model": node.agent["model"], "instructions": node.agent["instructions"],
-            "providerInstance": "unmetered-codex", "confirmRuntime": true}),
+            "providerInstance": "unmetered-codex"}),
         )
         .await?;
     let turn = capped(&hub, &node, 100).await?;

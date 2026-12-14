@@ -19,7 +19,7 @@ async fn coordinator(app: &Server) -> Result<String> {
     id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Lead", "model": "lead",
+            json!({"id": new_id(), "name": "Lead", "model": "lead",
                 "instructions": "Coordinate.", "swarmEnabled": true}),
             201,
         )
@@ -314,7 +314,7 @@ async fn a_delegated_result_reaches_a_conversation_whose_turn_failed() -> Result
     let child_id = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Child", "model": "child", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Child", "model": "child", "instructions": "Help."}),
             201,
         )
         .await?)?;
@@ -324,7 +324,7 @@ async fn a_delegated_result_reaches_a_conversation_whose_turn_failed() -> Result
     let parent = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Parent", "model": "parent", "instructions": "Coordinate."}),
+            json!({"id": new_id(), "name": "Parent", "model": "parent", "instructions": "Coordinate."}),
             201,
         )
         .await?)?;

@@ -21,26 +21,6 @@ fn slugs_reject_paths() {
 }
 
 #[test]
-fn test_gateway_config_accepts_legacy_provider_shape() -> crate::db::Result<()> {
-    let gateway: crate::harness::config::TestGateway = serde_json::from_value(json!({
-        "baseURL": "http://127.0.0.1:1234/v1",
-        "apiKey": "fixture-secret",
-        "defaultModel": "fixture",
-        "provider": "openai-compatible",
-        "binary": "/tmp/fake-gateway-harness.mjs",
-        "stream": true,
-        "streamTermination": "marker",
-        "maxTokens": 1024
-    }))?;
-    assert_eq!(gateway.base_url, "http://127.0.0.1:1234/v1");
-    assert_eq!(gateway.api_key.as_deref(), Some("fixture-secret"));
-    assert_eq!(gateway.default_model.as_deref(), Some("fixture"));
-    assert_eq!(gateway.stream, Some(true));
-    assert_eq!(gateway.max_tokens, Some(1024));
-    Ok(())
-}
-
-#[test]
 fn legacy_login_migration_keeps_managed_home() -> crate::db::Result<()> {
     let directory = std::env::temp_dir().join(format!(
         "minarbot-provider-migration-{}",

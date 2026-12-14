@@ -46,7 +46,7 @@ async fn owner_watches_an_agent_tab_in_the_browser_panel() -> Result<()> {
     let agent = new_id();
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Designer", "model": "fixture",
+        json!({"id": agent, "name": "Designer", "model": "fixture",
             "instructions": "Check pages."}),
     )
     .await?;

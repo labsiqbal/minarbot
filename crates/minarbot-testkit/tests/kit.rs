@@ -3,7 +3,6 @@
 use minarbot_testkit::{
     bridge::{Bridge, BridgeError},
     ensure,
-    fakes::{self, Fake},
     issuer::SessionIssuer,
     model::{Reply, ScriptedModel},
     protocol::{canonical_json, digest_command},
@@ -44,21 +43,9 @@ fn config_serializes_like_the_node_bridge() -> Result<()> {
         config["database"] == "/tmp/state.sqlite" && config.get("testPathPrefix").is_none(),
         "paths: {config}"
     );
-    let gateway = &config["harness"]["testGateway"];
     ensure!(
-        gateway["baseURL"] == "http://127.0.0.1:9/v1"
-            && gateway["apiKey"] == "key"
-            && gateway["defaultModel"] == "work"
-            && gateway["stream"] == true,
-        "gateway: {gateway}"
-    );
-    ensure!(
-        config["harness"]["executables"]["codex"] == json!(fakes::path(Fake::Gateway)?),
-        "codex runs the gateway: {config}"
-    );
-    ensure!(
-        config["harness"]["executables"]["claude"] == "/bin/claude-fake",
-        "explicit executable kept"
+        config.get("harness").is_none(),
+        "engines reach the server on PATH and as provider instances, not as options: {config}"
     );
     ensure!(
         config["workspaces"] == json!([{"agent": "agent", "directory": "/tmp/w", "write": true}]),

@@ -168,7 +168,7 @@ async fn delete_cascades_every_agent_fk_scoped_data_workflows_desktop_and_journa
     );
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": a, "name": "Revive", "model": "fixture", "instructions": "Help"}),
+        json!({"id": a, "name": "Revive", "model": "fixture", "instructions": "Help"}),
         409,
     )
     .await?;
@@ -391,7 +391,7 @@ async fn running_provider_work_must_settle_before_delete_transactional_failure_p
     for agent in [&agent, &other] {
         app.post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": agent, "name": "Agent", "model": "fixture", "instructions": "Help"}),
+            json!({"id": agent, "name": "Agent", "model": "fixture", "instructions": "Help"}),
             201,
         )
         .await?;
@@ -461,7 +461,7 @@ async fn paired_peer_cannot_delete_owner_agents_deletion_on_owner_refreshes_peer
         owner
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": id, "name": "Owner", "model": "fixture", "instructions": "Help"}),
+                json!({"id": id, "name": "Owner", "model": "fixture", "instructions": "Help"}),
                 201,
             )
             .await?;

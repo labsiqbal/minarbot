@@ -250,7 +250,7 @@ async fn connected_apps_end_to_end_catalog_accounts_grants_tools_approvals_recei
     let agent = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Connected Apps Tester", "model": "fake",
+            json!({"id": new_id(), "name": "Connected Apps Tester", "model": "fake",
                 "instructions": "Use the offered app tool."}),
             201,
         )
@@ -258,7 +258,7 @@ async fn connected_apps_end_to_end_catalog_accounts_grants_tools_approvals_recei
     let other = id(&app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "No Apps", "model": "fake", "instructions": "No apps."}),
+            json!({"id": new_id(), "name": "No Apps", "model": "fake", "instructions": "No apps."}),
             201,
         )
         .await?)?;
@@ -1006,7 +1006,7 @@ async fn rust_key_replacement_and_removal_reset_identity_grants_policies_and_pen
     let call = json!({"id": "call", "type": "function", "function": {"name": tool_name("GMAIL_SEND_EMAIL"), "arguments": "{\"target\":\"fixture\"}"}});
     app.post_expect(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Key reset", "model": "fixture", "instructions": "Help"}),
+        json!({"id": agent, "name": "Key reset", "model": "fixture", "instructions": "Help"}),
         201,
     )
     .await?;
@@ -1311,7 +1311,7 @@ async fn rust_composio_approval_recovery_revocation_schema_checks_and_uncertain_
     let grant = format!("/api/agents/{agent}/connected-apps/gmail");
     app.post_expect(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Fixture", "model": "fixture", "instructions": "Help"}),
+        json!({"id": agent, "name": "Fixture", "model": "fixture", "instructions": "Help"}),
         201,
     )
     .await?;
