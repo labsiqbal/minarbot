@@ -1,0 +1,106 @@
+# What Minarbot may ship, checked with cargo-deny on every Cargo workspace:
+# the server (this one), the web client (crates/web), the desktop app
+# (desktop/tauri) and the mobile app (mobile/tauri). CI runs
+#
+#   cargo deny --manifest-path <workspace>/Cargo.toml check
+#
+# for each of them on every change to a manifest, a lock file or this file,
+# and daily, because an advisory can appear without any change here.
+#
+# Every exception names its advisory and says why it stands. Remove an
+# exception as soon as its reason is gone. One file serves the four
+# workspaces and most exceptions match only some of them, so cargo-deny warns
+# about an exception a workspace does not need instead of failing; an
+# exception no workspace needs any more shows that warning in all four.
+
+[graph]
+# Every platform a release builds for, so a crate that only one of them links
+# is checked too.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-linux-android",
+    "i686-linux-android",
+    "aarch64-apple-ios",
+]
+all-features = true
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+unused-ignored-advisory = "warn"
+ignore = [
+    # chrono and chrono-tz carry no known vulnerability; their maintainers
+    # stopped work on them. The scheduler, the calendar and the memory store
+    # use them for parsing, formatting and time-zone arithmetic. Moving to jiff
+    # changes how schedules treat daylight-saving gaps and folds, so it is its
+    # own change with its own tests. Until then chrono-tz's built-in time-zone
+    # rules do not get new IANA releases.
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, no vulnerability; replacement with jiff is a separate change" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz: unmaintained, no vulnerability; replacement with jiff is a separate change" },
+    # serde_yaml, which reads SKILL.md frontmatter in the server and the web
+    # client and lock files for library docs, is deprecated and builds on
+    # unsafe-libyaml. No vulnerability is known. Its replacement (serde-saphyr)
+    # parses differently: duplicate keys, quoting and the text it writes back
+    # change, so it moves with tests of the skill format.
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml: unmaintained, no vulnerability; serde_yaml replacement is a separate change" },
+    # paste and proc-macro-error are procedural macros: they run while
+    # compiling candle and leptos (paste) and the GTK bindings of the desktop
+    # app (proc-macro-error), and no code of theirs is in what Minarbot ships.
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained compile-time macro, nothing of it ships" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained compile-time macro, nothing of it ships" },
+    # zvariant, zvariant_derive and zbus_names live on inside zbus 6. The
+    # server reaches the Secret Service through keyring 3 and secret-service 4
+    # on zbus 4, and the desktop and mobile apps' Tauri plugins use zbus 5;
+    # none of them has a release on zbus 6 yet. No vulnerability is known.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6, which keyring and Tauri do not use yet" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6, which keyring and Tauri do not use yet" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6, which keyring and Tauri do not use yet" },
+    # glib 0.18's VariantStrIter is unsound (fixed in glib 0.20). Tauri's Linux
+    # webview stack (webkit2gtk 2, gtk 0.18) pins glib 0.18. Only glib's own
+    # tests call VariantStrIter: neither the desktop app nor gtk, gio, tao,
+    # wry, muda or webkit2gtk do. The mobile app's lock lists glib only for
+    # desktop hosts; Android and iOS builds do not link it.
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 VariantStrIter: pinned by Tauri's GTK stack, never called" },
+]
+
+[licenses]
+# Licenses whose terms Minarbot (Apache-2.0) meets by shipping the notices
+# that `cargo xtask notices` gathers into every release. Anything else fails.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    # File-level copyleft: Minarbot ships these crates (cssparser, selectors,
+    # lightningcss and their helpers, option-ext) unmodified, so their source
+    # stays the one published on crates.io.
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

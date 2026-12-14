@@ -10,6 +10,7 @@ mod ancestry;
 use ancestry::ancestry;
 mod changed;
 mod ci;
+mod libraries;
 pub use ci::ci_identity;
 pub(crate) use ci::ci_metadata;
 #[cfg(test)]

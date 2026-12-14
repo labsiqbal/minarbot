@@ -51,6 +51,9 @@ pub fn pack_ci(root: &Path, binaries: &Path, directory: &Path, notes: String) ->
     native_runtime(root, binaries, stage.path())?;
     machine(root, stage.path(), true)?;
     if target.starts_with("linux-") {
+        for name in ["minarbot-server", "minarbot-launcher"] {
+            super::libraries::check(&stage.path().join("bin").join(name))?;
+        }
         // Nothing that needs a newer GLIBC than the oldest supported Linux is packed.
         let count = crate::glibc::check_path(stage.path())?;
         println!(

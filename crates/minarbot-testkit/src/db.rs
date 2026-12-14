@@ -24,11 +24,7 @@ fn to_json(value: ValueRef<'_>) -> Value {
 
 fn rows(connection: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     let mut statement = connection.prepare(sql)?;
-    let names: Vec<String> = statement
-        .column_names()
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
+    let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let mut rows = statement.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
