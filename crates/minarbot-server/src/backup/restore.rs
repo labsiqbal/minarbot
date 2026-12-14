@@ -217,7 +217,6 @@ pub fn archive(
         );
         extract(&root, &mut entry, &name, kind, mode, &link)?;
     }
-    drop(walk);
     let installed = match &bundle {
         Some(bundle) => keys::install(
             bundle,

@@ -170,11 +170,9 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
                 note(db, "Voice service key".into())?;
             }
         }
-        ".composio-key" => {
-            if holds(db, suffix)? {
-                db.execute("DELETE FROM composio_settings", [])?;
-                note(db, "Connected apps key".into())?;
-            }
+        ".composio-key" if holds(db, suffix)? => {
+            db.execute("DELETE FROM composio_settings", [])?;
+            note(db, "Connected apps key".into())?;
         }
         ".peer-key" => {
             for name in names(db, "paired_machines", "SELECT name FROM paired_machines")? {
@@ -211,26 +209,29 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
                 db.execute("UPDATE webhooks SET secret='' WHERE secret<>''", [])?;
             }
         }
-        ".agent-mail-key" => {
-            if holds(db, suffix)? {
-                let messages: i64 = if table(db, "agent_email_messages")? {
-                    db.query_row("SELECT count(*) FROM agent_email_messages", [], |r| {
-                        r.get(0)
-                    })?
-                } else {
-                    0
-                };
-                for (name, sql) in [
-                    ("agent_email_messages", "DELETE FROM agent_email_messages"),
-                    ("agent_email_drafts", "DELETE FROM agent_email_drafts"),
-                    ("agent_email_settings", "UPDATE agent_email_settings SET secret=NULL,revision=revision+1 WHERE secret IS NOT NULL"),
-                ] {
-                    if table(db, name)? {
-                        db.execute(sql, [])?;
-                    }
+        ".agent-mail-key" if holds(db, suffix)? => {
+            let messages: i64 = if table(db, "agent_email_messages")? {
+                db.query_row("SELECT count(*) FROM agent_email_messages", [], |r| {
+                    r.get(0)
+                })?
+            } else {
+                0
+            };
+            for (name, sql) in [
+                ("agent_email_messages", "DELETE FROM agent_email_messages"),
+                ("agent_email_drafts", "DELETE FROM agent_email_drafts"),
+                ("agent_email_settings", "UPDATE agent_email_settings SET secret=NULL,revision=revision+1 WHERE secret IS NOT NULL"),
+            ] {
+                if table(db, name)? {
+                    db.execute(sql, [])?;
                 }
-                note(db, format!("Agent email: receiving secret ({messages} messages could not be carried over)"))?;
             }
+            note(
+                db,
+                format!(
+                    "Agent email: receiving secret ({messages} messages could not be carried over)"
+                ),
+            )?;
         }
         ".project-env-key" => {
             let sql = if table(db, "projects")? {
