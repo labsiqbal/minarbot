@@ -245,7 +245,6 @@ async fn local(state: &AppState, request: Request) -> Result<Response, Failure> 
     {
         return static_ui::serve(
             state,
-            request.method(),
             path,
             request.uri().query().unwrap_or(""),
             request.headers(),

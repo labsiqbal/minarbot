@@ -43,7 +43,9 @@ pub async fn load_document(dist: &std::path::Path, name: &str) -> Option<String>
         .then_some(html)
 }
 
-pub const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+/// Video hints play their tutorials from the site (`SITE_VIDEOS` in the
+/// web client's `video_hints.rs`); no other outside media is allowed.
+pub const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; media-src 'self' https://minarbot.pages.dev; connect-src 'self'; frame-src 'self' https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 pub fn asset(path: &str) -> bool {
     let Some((name, hash, extension)) = path
@@ -230,6 +232,22 @@ mod tests {
     use super::*;
 
     const HTML: &str = r#"<title>__SETTINGS_TITLE__ · Minarbot</title><div id="leptos-root" data-return-to="__RETURN_TO__" data-initial="__INITIAL__"></div>"#;
+
+    #[test]
+    fn the_policy_allows_media_only_from_where_video_hints_play(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let hints = include_str!("../../web/src/video_hints.rs");
+        let (_, rest) = hints
+            .split_once("const SITE_VIDEOS: &str = \"")
+            .ok_or("video_hints.rs no longer names the site's videos")?;
+        let (videos, _) = rest.split_once('"').ok_or("unterminated address")?;
+        let origin = url::Url::parse(videos)?.origin().ascii_serialization();
+        assert!(
+            POLICY.contains(&format!("; media-src 'self' {origin};")),
+            "{POLICY}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn vendored_modules_are_versioned_javascript_paths() {

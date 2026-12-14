@@ -80,6 +80,9 @@
 .video-hint-play { width: 60px; height: 60px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--color-brand); color: var(--bot-on-action, #fff); font-size: 20px; box-shadow: 0 10px 24px -4px rgba(0, 0, 0, 0.45); }
 .video-hint-placeholder__title { font-size: 14.5px; font-weight: 600; color: var(--color-text-primary); }
 .video-hint-placeholder__sub { font-size: 12.5px; color: var(--color-text-secondary); }
+/* The stage is dark in both themes. */
+.video-hint-unavailable .video-hint-placeholder__title { color: #f2f3f5; }
+.video-hint-unavailable .video-hint-placeholder__sub { color: #a9adb6; }
 .video-hint-progress { width: 240px; height: 4px; border-radius: 999px; background: var(--color-border-secondary); overflow: hidden; margin-top: 4px; }
 .video-hint-progress i { display: block; width: 35%; height: 100%; border-radius: 999px; background: var(--color-brand); }
 .video-hint-body { padding: 20px 24px 22px; display: flex; flex-direction: column; gap: 14px; }

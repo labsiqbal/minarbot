@@ -12,6 +12,12 @@ pub enum HintTopic {
     Routing,
 }
 
+/// A hint's video plays from the site, so a release does not carry it; its
+/// poster ships with the client and shows without a connection. The app's
+/// content security policy allows media from this one origin.
+#[cfg(test)]
+const SITE_VIDEOS: &str = "https://minarbot.pages.dev/assets/tutorials/";
+
 #[derive(Clone, Copy)]
 pub struct HintMeta {
     pub topic: HintTopic,
@@ -35,7 +41,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         title: "Build projects & specialist agent teams",
         summary: "Ask your Chief of Staff for a project and team, review the proposed setup card, and click Apply so the project and specialist agents appear automatically.",
         example_prompt: "\"I need a Landing Page project with a frontend agent and a QA reviewer.\"",
-        video_url: Some("/videos/teams.mp4"),
+        video_url: Some("https://minarbot.pages.dev/assets/tutorials/teams.mp4"),
         poster_url: Some("/videos/teams.jpg"),
         video_alt: "Walkthrough showing a prompt asking Vulp for a Landing Page project and team, reviewing the setup card, clicking Apply, and seeing the new project and agents appear.",
     },
@@ -47,7 +53,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         title: "Live System Monitor",
         summary: "Watch the live agent graph and activity counters in real time, click Frontend to inspect live tool runs, and follow the handoff as work moves to QA Reviewer.",
         example_prompt: "\"Show me which agents are active right now and whether any swarm is blocked.\"",
-        video_url: Some("/videos/monitor.mp4"),
+        video_url: Some("https://minarbot.pages.dev/assets/tutorials/monitor.mp4"),
         poster_url: Some("/videos/monitor.jpg"),
         video_alt: "Walkthrough of the live System Monitor graph and counters, clicking Frontend to inspect active tools, and watching the flow move to QA Reviewer.",
     },
@@ -59,7 +65,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         title: "Configure Minarbot via chat",
         summary: "Ask your Chief of Staff to check provider health and change settings like the background model, review the approval card, and click Apply to see the update in Settings.",
         example_prompt: "\"Check my provider health and Minarbot settings.\"",
-        video_url: Some("/videos/settings.mp4"),
+        video_url: Some("https://minarbot.pages.dev/assets/tutorials/settings.mp4"),
         poster_url: Some("/videos/settings.jpg"),
         video_alt: "Walkthrough asking Vulp to check provider health and switch the background model, reviewing and applying the settings card, and confirming the change in Settings.",
     },
@@ -71,7 +77,7 @@ pub const CAPABILITY_HINTS: &[HintMeta] = &[
         title: "Smart intake & visible handoffs",
         summary: "Give your Chief of Staff a task to open a project section and hand off to Frontend, watch Frontend work in the open, and receive completed handoff reports back in chat.",
         example_prompt: "\"Get a hero section done in the Landing Page project and have the QA reviewer verify it. Report back when it's verified.\"",
-        video_url: Some("/videos/routing.mp4"),
+        video_url: Some("https://minarbot.pages.dev/assets/tutorials/routing.mp4"),
         poster_url: Some("/videos/routing.jpg"),
         video_alt: "Walkthrough giving Vulp a task, opening the project section where Frontend works in the open, and seeing completed handoff reports return to Vulp.",
     },
@@ -85,7 +91,7 @@ pub const TOUR_HINT: HintMeta = HintMeta {
     title: "How Minarbot & your Chief of Staff work",
     summary: "End-to-end walkthrough from onboarding (pick a provider and meet your Chief of Staff) through building a team, delegating into project sections, live monitoring, and chat-driven settings.",
     example_prompt: "\"Help me set up my first project and create a coding agent for it.\"",
-    video_url: Some("/videos/tour.mp4"),
+    video_url: Some("https://minarbot.pages.dev/assets/tutorials/tour.mp4"),
     poster_url: Some("/videos/tour.jpg"),
     video_alt: "Two-minute tour covering onboarding, creating a project team, delegating into project sections, live monitoring, and configuring settings by chat in 21 numbered steps.",
 };
@@ -166,6 +172,8 @@ pub struct HintPopup {
     paused: RwSignal<bool>,
     muted: RwSignal<bool>,
     autoplay_muted_fallback: RwSignal<bool>,
+    /// The video could not be loaded from the site.
+    unavailable: RwSignal<bool>,
     current_time: RwSignal<f64>,
     duration: RwSignal<f64>,
 }
@@ -181,6 +189,7 @@ impl HintPopup {
             paused: RwSignal::new(true),
             muted: RwSignal::new(false),
             autoplay_muted_fallback: RwSignal::new(false),
+            unavailable: RwSignal::new(false),
             current_time: RwSignal::new(0.0),
             duration: RwSignal::new(0.0),
         }
@@ -194,6 +203,7 @@ impl HintPopup {
         let want_muted = load_session_muted();
         self.muted.set(want_muted);
         self.autoplay_muted_fallback.set(false);
+        self.unavailable.set(false);
         self.paused.set(false);
         self.current_time.set(0.0);
         self.duration.set(parse_duration_secs(info.duration));
@@ -218,6 +228,7 @@ impl HintPopup {
         self.active.set(None);
         self.paused.set(true);
         self.autoplay_muted_fallback.set(false);
+        self.unavailable.set(false);
         self.current_time.set(0.0);
         if let Some(video) = self.video_ref.get_untracked() {
             let media: &web_sys::HtmlMediaElement = video.as_ref();
@@ -404,8 +415,14 @@ impl HintPopup {
                             aria-label=move || current_meta().video_alt
                             playsinline
                             loop
-                            hidden=move || current_meta().video_url.is_none()
+                            hidden=move || current_meta().video_url.is_none() || self.unavailable.get()
                             on:click=move |_| self.toggle_play()
+                            on:error=move |_| {
+                                if self.active.get_untracked().is_some() {
+                                    self.unavailable.set(true);
+                                    self.paused.set(true);
+                                }
+                            }
                             on:play=move |_| self.paused.set(false)
                             on:pause=move |_| self.paused.set(true)
                             on:volumechange=move |_| {
@@ -446,6 +463,12 @@ impl HintPopup {
                                 }
                             }
                         ></video>
+                        <Show when=move || self.unavailable.get()>
+                            <div class="video-hint-placeholder video-hint-unavailable" role="status">
+                                <strong class="video-hint-placeholder__title">"Video unavailable"</strong>
+                                <span class="video-hint-placeholder__sub">"It plays from minarbot.pages.dev."</span>
+                            </div>
+                        </Show>
                         <Show when=move || current_meta().video_url.is_none()>
                             <div class="video-hint-placeholder">
                                 <span class="video-hint-play" aria-hidden="true">"▶"</span>
@@ -459,7 +482,7 @@ impl HintPopup {
                         class="video-hint-controls"
                         role="group"
                         aria-label="Video playback controls"
-                        hidden=move || current_meta().video_url.is_none()
+                        hidden=move || current_meta().video_url.is_none() || self.unavailable.get()
                     >
                         <button
                             type="button"
@@ -600,6 +623,22 @@ mod tests {
         check(format_time(8.9), "0:08".into())?;
         check(format_time(26.0), "0:26".into())?;
         check(format_time(128.3), "2:08".into())?;
+        Ok(())
+    }
+
+    #[test]
+    fn every_hint_plays_from_the_site_and_keeps_its_poster_in_the_client() -> Result {
+        for hint in CAPABILITY_HINTS.iter().chain([&TOUR_HINT]) {
+            let video = hint.video_url.ok_or("a hint without a video")?;
+            let name = video
+                .strip_prefix(SITE_VIDEOS)
+                .and_then(|file| file.strip_suffix(".mp4"))
+                .ok_or_else(|| format!("{video} is not one of the site's tutorials"))?;
+            check(
+                hint.poster_url,
+                Some(format!("/videos/{name}.jpg").as_str()),
+            )?;
+        }
         Ok(())
     }
 

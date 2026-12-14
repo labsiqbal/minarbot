@@ -151,6 +151,19 @@ pub fn stage_runtime(source: &Path, stage: &Path) -> Result<()> {
                 .into());
             }
         }
+        // Tutorial videos play from the site: a release carries their
+        // posters only.
+        let videos = dist.join("videos");
+        if videos.is_dir() {
+            for entry in fs::read_dir(&videos)? {
+                let path = entry?.path();
+                if path.extension().is_none_or(|extension| extension != "jpg") {
+                    return Err(
+                        format!("Release contains unsupported file: {}", path.display()).into(),
+                    );
+                }
+            }
+        }
     }
     for name in [
         "bin",
