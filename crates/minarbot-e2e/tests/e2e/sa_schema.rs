@@ -225,6 +225,12 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE project_capability_scopes(project TEXT PRIMARY KEY REFERENCES local_projects(id) ON DELETE CASCADE,mcp_scope TEXT NOT NULL DEFAULT 'project' CHECK(mcp_scope IN ('global','project','both')),skills_scope TEXT NOT NULL DEFAULT 'global' CHECK(skills_scope IN ('global','project','both')),revision INTEGER NOT NULL DEFAULT 1) STRICT;",
     )?;
+    // What a turn says about side steps it skipped, and the files a
+    // checkpoint left out (#215).
+    db.execute_batch(
+        "CREATE TABLE turn_notices(turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,kind TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(turn,kind)) STRICT;
+         ALTER TABLE workspace_checkpoints ADD COLUMN left_out TEXT;",
+    )?;
     if mode == Mode::Local {
         // Vulp visible handoff threads (#149, #151).
         db.execute_batch(
