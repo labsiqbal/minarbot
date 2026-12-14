@@ -79,12 +79,18 @@ pub(super) fn encrypt(
     .map_err(|_| Failure::storage())?;
     Ok(B64.encode([nonce.to_vec(), bytes].concat()))
 }
+/// Opens `text`. A failure other than a missing key file reads as `unavailable`.
 pub(super) fn decrypt(
     state: &AppState,
     sidecar: &str,
     context: &[u8],
     text: &str,
+    unavailable: &'static str,
 ) -> Result<String> {
+    open(state, sidecar, context, text)
+        .map_err(|failure| crate::backup::keys::keep_missing(failure, || error(409, unavailable)))
+}
+fn open(state: &AppState, sidecar: &str, context: &[u8], text: &str) -> Result<String> {
     let mut bytes = B64.decode(text).map_err(|_| Failure::storage())?;
     if bytes.len() < 28 {
         return Err(Failure::storage());

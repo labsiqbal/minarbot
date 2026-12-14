@@ -44,16 +44,9 @@ fn encrypt(state: &AppState, text: &str) -> Result<String> {
     super::secrets::encrypt(state, ".composio-key", b"composio-api-key", text)
 }
 pub(crate) fn decrypt(state: &AppState, text: &str) -> Result<String> {
-    super::secrets::decrypt(state, ".composio-key", b"composio-api-key", text).map_err(|failure| {
-        if failure.code == "key_missing" {
-            failure
-        } else {
-            error(
-                409,
-                "Stored Composio key is unavailable. Save a new key on this host.",
-            )
-        }
-    })
+    let (key, context) = (".composio-key", b"composio-api-key");
+    let unavailable = "Stored Composio key is unavailable. Save a new key on this host.";
+    super::secrets::decrypt(state, key, context, text, unavailable)
 }
 async fn environment_key(state: &AppState) -> Result<String> {
     let key = if let Some(bridge) = &state.config.connectors.test_connector_bridge {
