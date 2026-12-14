@@ -28,3 +28,7 @@ __pycache__/
 
 # CodeGraph local index
 /.codegraph/
+
+# Leftovers of a merge or a patch
+*.orig
+*.rej
