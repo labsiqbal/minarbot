@@ -246,6 +246,10 @@ async fn tailscale_toggle_adds_live_origin_and_pairing_link() -> Result<()> {
         status(&pair_url).send().await?.status().as_u16() == 403,
         "origin allowed before enabling"
     );
+    // Turning remote access on requires pairing even after the owner turned
+    // pairing off.
+    app.post_expect("/api/device-pairing", json!({"required": false}), 200)
+        .await?;
     let access = app
         .post_expect(TAILSCALE, json!({"enabled":true}), 200)
         .await?;

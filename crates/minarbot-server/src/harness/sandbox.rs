@@ -17,24 +17,84 @@ use std::{
 
 const BWRAP: &str = "/usr/bin/bwrap";
 
+/// What Sandboxed mode lacks on this host: a short reason for the agent form
+/// and a message saying how to get it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Missing {
+    pub reason: &'static str,
+    pub message: &'static str,
+}
+
+const NOT_LINUX: Missing = Missing {
+    reason: "Needs Linux",
+    message: "Sandboxed mode runs only on Linux, so this agent did not start. Switch it to Personal to run it here.",
+};
+const NO_BWRAP: Missing = Missing {
+    reason: "Needs bubblewrap",
+    message: "Sandboxed mode needs bubblewrap, so this agent did not start. Install it (sudo apt install bubblewrap, or your system's bubblewrap package) and send the message again, or switch the agent to Personal.",
+};
+const NO_NAMESPACES: Missing = Missing {
+    reason: "Host blocks bubblewrap",
+    message: "Sandboxed mode needs bubblewrap to create user namespaces, which this host does not allow, so this agent did not start. Allow unprivileged user namespaces for bubblewrap and restart Minarbot, or switch the agent to Personal.",
+};
+
+/// Why a Sandboxed agent cannot run on a host where `linux` says whether it
+/// is Linux, `installed` whether bubblewrap is there and `runs` whether it
+/// starts a sandbox.
+fn missing_on(linux: bool, installed: bool, runs: impl FnOnce() -> bool) -> Option<Missing> {
+    if !linux {
+        Some(NOT_LINUX)
+    } else if !installed {
+        Some(NO_BWRAP)
+    } else if !runs() {
+        Some(NO_NAMESPACES)
+    } else {
+        None
+    }
+}
+
+/// What Sandboxed mode lacks on this host, or `None` where it runs.
+pub fn missing() -> Option<Missing> {
+    static MISSING: OnceLock<Option<Missing>> = OnceLock::new();
+    *MISSING.get_or_init(|| {
+        missing_on(
+            crate::platform::LINUX_SANDBOX,
+            Path::new(BWRAP).is_file(),
+            || {
+                let check = if Path::new("/usr/bin/true").is_file() {
+                    "/usr/bin/true"
+                } else {
+                    "/bin/true"
+                };
+                Command::new(BWRAP)
+                    .args(["--die-with-parent", "--ro-bind", "/", "/", "--", check])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success())
+            },
+        )
+    })
+}
+
 pub fn bwrap_available() -> bool {
-    static USABLE: OnceLock<bool> = OnceLock::new();
-    *USABLE.get_or_init(|| {
-        if !crate::platform::LINUX_SANDBOX || !Path::new(BWRAP).is_file() {
-            return false;
-        }
-        let check = if Path::new("/usr/bin/true").is_file() {
-            "/usr/bin/true"
-        } else {
-            "/bin/true"
-        };
-        Command::new(BWRAP)
-            .args(["--die-with-parent", "--ro-bind", "/", "/", "--", check])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+    missing().is_none()
+}
+
+/// The launch of a Sandboxed agent: its engine wrapped in the sandbox, or
+/// the refusal that says what the host lacks. It never runs unconfined.
+pub fn sandboxed_launch(
+    wrapped: Option<(PathBuf, Vec<String>)>,
+    missing: Option<Missing>,
+) -> Result<(PathBuf, Vec<String>)> {
+    wrapped.ok_or_else(|| {
+        Failure::new(
+            503,
+            "sandbox_unavailable",
+            missing
+                .map_or("Sandboxed mode could not start its sandbox, so this agent did not start. Switch it to Personal to run it here.", |missing| missing.message),
+        )
     })
 }
 
@@ -437,6 +497,32 @@ pub fn wrap_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandboxed_agent_never_runs_without_its_sandbox() {
+        let wrapped = (PathBuf::from(BWRAP), vec!["--".to_owned()]);
+        assert_eq!(
+            sandboxed_launch(Some(wrapped.clone()), None).ok(),
+            Some(wrapped)
+        );
+        for missing in [NOT_LINUX, NO_BWRAP, NO_NAMESPACES] {
+            let refused = sandboxed_launch(None, Some(missing)).err();
+            assert_eq!(
+                refused.map(|failure| (failure.status, failure.message)),
+                Some((503, missing.message.to_owned()))
+            );
+        }
+        assert!(sandboxed_launch(None, None).is_err());
+    }
+
+    #[test]
+    fn the_refusal_names_what_the_host_lacks() {
+        assert_eq!(missing_on(false, true, || true), Some(NOT_LINUX));
+        assert_eq!(missing_on(true, false, || true), Some(NO_BWRAP));
+        assert_eq!(missing_on(true, true, || false), Some(NO_NAMESPACES));
+        assert_eq!(missing_on(true, true, || true), None);
+        assert!(NO_BWRAP.message.contains("apt install bubblewrap"));
+    }
 
     #[test]
     fn prepare_home_isolates_home_and_copies_only_auth_credentials(

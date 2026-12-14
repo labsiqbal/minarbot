@@ -40,6 +40,9 @@ pub(super) struct AuthStatus {
 #[derive(Clone, Deserialize, PartialEq, Default)]
 pub(super) struct ProviderInstances {
     pub providers: Vec<ProviderInstance>,
+    /// Why this machine cannot run Sandboxed agents, if it cannot.
+    #[serde(default, rename = "sandboxUnavailable")]
+    pub sandbox_unavailable: Option<String>,
 }
 
 pub(super) fn provider_options(data: &ProviderInstances) -> Vec<(String, String, bool, String)> {
