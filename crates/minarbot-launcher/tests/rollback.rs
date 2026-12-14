@@ -2,7 +2,7 @@
 //! returns by hand and from the command line, and what stays on disk.
 mod support;
 
-use minarbot_launcher::{files, Result, DATABASE_NAME};
+use minarbot_launcher::{config::PROBATION_ENV, files, Result, DATABASE_NAME};
 use nix::{
     sys::signal::{kill, Signal},
     unistd::Pid,
@@ -102,7 +102,11 @@ async fn server_stopping_during_probation_returns_and_keeps_accepted_data() -> R
     assert_eq!(status["current"], first.id);
     assert!(status.get("previous").is_none());
     assert_eq!(status["canReturn"], false);
-    f.ready(&first.version).await?;
+    let ready = f.ready(&first.version).await?;
+    assert!(
+        ready["env"].get(PROBATION_ENV).is_none(),
+        "the server does not see the launcher's probation"
+    );
     assert_eq!(f.selection("current")?.as_deref(), Some(first.id.as_str()));
     assert_eq!(f.selection("previous")?, None);
     // Data the new release saved stays, because the old release opened it.

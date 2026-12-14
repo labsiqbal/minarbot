@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use support::*;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use uuid::Uuid;
 
 /// Rows holding `value` in the fixture's `data` table.
@@ -120,21 +120,13 @@ impl Builds {
 /// Starts the launcher in its own process group, as a service manager does, so killing
 /// the group also stops its server and any backup worker.
 fn start_group(f: &Fixture) -> Result<Child> {
-    drop(f.reserved_port.borrow_mut().take());
-    Ok(
-        Command::new(f.releases.join("current/bin/minarbot-launcher"))
-            .arg("--config")
-            .arg(&f.config)
-            .env_clear()
-            .env("HOME", &f.home)
-            .env("TMPDIR", &f.root.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .kill_on_drop(true)
-            .spawn()?,
-    )
+    Ok(f.launcher(f.releases.join("current/bin/minarbot-launcher"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()?)
 }
 
 async fn kill_group(mut child: Child) -> Result<()> {

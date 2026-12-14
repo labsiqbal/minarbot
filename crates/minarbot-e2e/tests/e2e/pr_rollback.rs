@@ -269,7 +269,7 @@ async fn update_that_stops_after_it_was_kept_goes_back_by_itself() -> Result<()>
     private_file(
         &launcher_config,
         json!({"dataDir": data, "releasesDir": releases, "port": port,
-            "trialTimeoutMs": 15_000, "probationMs": 60_000})
+            "trialTimeoutMs": 15_000})
         .to_string()
         .as_bytes(),
     )?;

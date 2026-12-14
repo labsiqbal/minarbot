@@ -1,6 +1,6 @@
 //! The launcher test harness: scratch installs, fixture releases and the control socket.
 #![allow(dead_code)]
-use minarbot_launcher::{files, Result, DATABASE_NAME};
+use minarbot_launcher::{config::PROBATION_ENV, files, Result, DATABASE_NAME};
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
 use reqwest::{redirect::Policy, Client};
@@ -55,6 +55,8 @@ pub struct Fixture {
     pub port: u16,
     pub reserved_port: RefCell<Option<TcpListener>>,
     pub client: Client,
+    /// Probation in ms, passed to every launcher this fixture starts.
+    pub probation_ms: Option<u64>,
 }
 
 pub struct Release {
@@ -113,6 +115,7 @@ impl Fixture {
             port,
             reserved_port: RefCell::new(Some(reserved_port)),
             client,
+            probation_ms: None,
         };
         f.save()?;
         Ok(f)
@@ -154,14 +157,33 @@ impl Fixture {
         Ok(first)
     }
 
-    pub fn start(&self, binary: impl AsRef<Path>) -> Result<Child> {
+    /// The environment every launcher of this fixture runs with.
+    pub fn launcher_env(&self) -> Vec<(&'static str, String)> {
+        let mut env = vec![
+            ("HOME", self.home.to_string_lossy().into_owned()),
+            ("TMPDIR", self.root.0.to_string_lossy().into_owned()),
+        ];
+        if let Some(ms) = self.probation_ms {
+            env.push((PROBATION_ENV, ms.to_string()));
+        }
+        env
+    }
+
+    /// `launcher --config <config>` with the fixture's environment.
+    pub fn launcher(&self, binary: impl AsRef<Path>) -> Command {
         drop(self.reserved_port.borrow_mut().take());
-        Ok(Command::new(binary.as_ref())
-            .args(["--config"])
+        let mut command = Command::new(binary.as_ref());
+        command
+            .arg("--config")
             .arg(&self.config)
             .env_clear()
-            .env("HOME", &self.home)
-            .env("TMPDIR", &self.root.0)
+            .envs(self.launcher_env());
+        command
+    }
+
+    pub fn start(&self, binary: impl AsRef<Path>) -> Result<Child> {
+        Ok(self
+            .launcher(binary)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -383,7 +405,7 @@ pub async fn install(
     first: &str,
 ) -> Result<(Fixture, Release, tokio::process::Child)> {
     let mut f = Fixture::new(false)?;
-    f.settings["probationMs"] = json!(probation_ms);
+    f.probation_ms = Some(probation_ms);
     f.settings["trialTimeoutMs"] = json!(10_000);
     f.save()?;
     let release = f.publish("1.0.0", first)?;
@@ -423,7 +445,6 @@ pub fn cli(f: &Fixture, launcher: &Path, args: &[&str]) -> Result<Output> {
         .arg(&f.config)
         .args(args)
         .env_clear()
-        .env("HOME", &f.home)
-        .env("TMPDIR", &f.root.0)
+        .envs(f.launcher_env())
         .output()?)
 }

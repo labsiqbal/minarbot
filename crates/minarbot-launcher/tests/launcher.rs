@@ -34,6 +34,26 @@ async fn long_home_uses_private_control_socket_and_cleans_it_up() -> Result<()> 
     Ok(())
 }
 
+/// After a return, the previous release's launcher reads this same `launcher.json`, and
+/// launchers from before going back was added refuse any key they do not know with
+/// "Invalid launcher configuration.". A new key would leave such an install unable to
+/// start after going back, so settings that only some launchers know, such as the
+/// probation that tests shorten, come from the launcher's environment instead.
+#[test]
+fn launcher_json_keys_stay_those_older_launchers_accept() {
+    assert_eq!(
+        minarbot_launcher::config::KEYS,
+        [
+            "dataDir",
+            "envFile",
+            "releasesDir",
+            "channel",
+            "port",
+            "trialTimeoutMs"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn config_rejects_invalid_shapes_and_untrusted_files() -> Result<()> {
     let f = Fixture::new(false)?;
@@ -49,6 +69,7 @@ async fn config_rejects_invalid_shapes_and_untrusted_files() -> Result<()> {
         ("port", json!(1.5)),
         ("trialTimeoutMs", json!(499)),
         ("trialTimeoutMs", json!(1800001)),
+        ("probationMs", json!(60_000)),
     ] {
         let mut invalid = f.settings.clone();
         invalid[field] = value;
