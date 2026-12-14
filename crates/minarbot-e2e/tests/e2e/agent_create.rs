@@ -100,7 +100,7 @@ fn setup_reply(script: &Mutex<Setup>, request: &ModelRequest) -> Reply {
 }
 
 fn command() -> Value {
-    json!({"runtime": "api", "id": new_id(), "name": "Agent baru", "model": "fixture",
+    json!({"id": new_id(), "name": "Agent baru", "model": "fixture",
         "instructions": "I need an evidence-focused assistant.", "setup": true})
 }
 

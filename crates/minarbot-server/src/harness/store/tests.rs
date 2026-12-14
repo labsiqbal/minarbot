@@ -37,7 +37,6 @@ while read -r request; do :; done
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "database":scratch.0.join("state.sqlite"),
-        "harness":{"executables":{"codex":executable}},
         "workspaces":[{"agent":"agent","directory":scratch.0,"write":true}]
     }))?;
     config.data.turn_idle_timeout_ms = Some(1000);
@@ -51,9 +50,12 @@ while read -r request; do :; done
     crate::harness::initialize(&database.connection).map_err(|failure| failure.message)?;
     crate::mcp::initialize(&database.connection).map_err(|failure| failure.message)?;
     crate::computer::initialize(&database.connection)?;
+    database.connection.execute(
+        "INSERT INTO provider_instances(id,kind,display_name,binary_path) VALUES('codex','codex','Codex',?)",
+        [executable.to_string_lossy()],
+    )?;
     database.connection.execute_batch(
-        "INSERT INTO provider_instances(id,kind,display_name) VALUES('codex','codex','Codex');
-         INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES('agent','Test','','','codex','{}');
+        "INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES('agent','Test','','','codex','{}');
          INSERT INTO turns(id,agent,text,status,created) VALUES('turn','agent','Wait','queued','');",
     )?;
     let state = AppState {

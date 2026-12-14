@@ -1,0 +1,38 @@
+# Branches only tests take, per shipped file, written by
+# `cargo xtask test-seams --update` (`--list` shows each site). Each count
+# may only go down: let the test use the production path, or a seam the
+# owner can configure too.
+4 crates/minarbot-server/src/auth/pairing.rs
+2 crates/minarbot-server/src/automation/project/webhooks.rs
+2 crates/minarbot-server/src/background.rs
+2 crates/minarbot-server/src/computer/desktop.rs
+9 crates/minarbot-server/src/computer/devices/host.rs
+1 crates/minarbot-server/src/computer/devices/host/fixture_keys.rs
+8 crates/minarbot-server/src/computer/hub.rs
+5 crates/minarbot-server/src/computer/machines/credentials.rs
+1 crates/minarbot-server/src/computer/machines/discover.rs
+1 crates/minarbot-server/src/computer/machines/installations.rs
+1 crates/minarbot-server/src/computer/machines/requests.rs
+2 crates/minarbot-server/src/computer/machines/routes.rs
+1 crates/minarbot-server/src/computer/machines/updates.rs
+1 crates/minarbot-server/src/computer/mod.rs
+12 crates/minarbot-server/src/computer/options.rs
+1 crates/minarbot-server/src/computer/panel_browser/launch.rs
+1 crates/minarbot-server/src/computer/ssh.rs
+9 crates/minarbot-server/src/config.rs
+2 crates/minarbot-server/src/connectors/composio.rs
+1 crates/minarbot-server/src/connectors/composio_key.rs
+4 crates/minarbot-server/src/connectors/config.rs
+12 crates/minarbot-server/src/data/options.rs
+1 crates/minarbot-server/src/db/shared.rs
+3 crates/minarbot-server/src/harness/config.rs
+2 crates/minarbot-server/src/harness/pdf.rs
+2 crates/minarbot-server/src/harness/store/run.rs
+4 crates/minarbot-server/src/hub.rs
+1 crates/minarbot-server/src/hub/fixture.rs
+1 crates/minarbot-server/src/main.rs
+2 crates/minarbot-server/src/media/mod.rs
+2 crates/minarbot-server/src/media/voice/remote.rs
+1 crates/minarbot-server/src/turns/learning/loop_runner.rs
+2 crates/minarbot-server/src/turns/mod.rs
+9 crates/minarbot-server/src/updates/config.rs

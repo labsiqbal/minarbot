@@ -51,12 +51,7 @@ exit 2
         ("MISE_DATA_DIR", mise_data.as_os_str()),
         ("XDG_DATA_HOME", xdg_data.as_os_str()),
     ];
-    let app = root
-        .start_with_env(
-            json!({"harness":{"executables":{"claude":shim}}}),
-            &environment,
-        )
-        .await?;
+    let app = root.start_with_env(json!({}), &environment).await?;
     let runtimes = json(app.get("/api/runtimes"), 200).await?;
     let claude = runtimes["choices"]
         .as_array()

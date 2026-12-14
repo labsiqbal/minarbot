@@ -167,8 +167,11 @@ fn execute(args: &[String], public_key: &[u8]) -> Result<()> {
             "resource-gate" => return gates::resource_command(args),
             "production-env-gate" => return gates::production_command(&root, args),
             "file-size" => return file_size::command(&root, args),
+            "engine-smoke" => return engine_smoke::command(&root, args),
+            "engine-shim" => return engine_smoke::shim::command(args),
             "glibc" => return glibc::command(args),
             "string-slices" => return string_slices::command(&root, args),
+            "test-seams" => return test_seams::command(&root, args),
             "install-smoke" => return smoke::command(&root, args),
             "check-served" => return served::command(args),
             "test-port" if args.is_empty() => {
@@ -188,7 +191,7 @@ fn execute(args: &[String], public_key: &[u8]) -> Result<()> {
             _ => return Err(format!("Unknown xtask command or arguments: {command}").into()),
         }
     }
-    println!("cargo xtask <release|preview|desktop|android|leptos|check-served|install-smoke|file-size|string-slices|glibc|notices|resource-gate|production-env-gate|test-port>");
+    println!("cargo xtask <release|preview|desktop|android|leptos|check-served|install-smoke|engine-smoke|file-size|string-slices|test-seams|glibc|notices|resource-gate|production-env-gate|test-port>");
     Ok(())
 }
 

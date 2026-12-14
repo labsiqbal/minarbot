@@ -1,9 +1,8 @@
 //! Default harness binding, device sign-ins, instance homes and native
 //! setup.
 //!
-//! A new agent is unbound until it gets a provider instance (in test mode
-//! an edit with `runtime` and `confirmRuntime` binds the runtime's default
-//! instance).
+//! A new agent binds the default provider instance, the first installed and
+//! signed-in one with Codex ahead; an edit with `providerInstance` changes it.
 
 use crate::sb_support::{id, settle};
 use minarbot_testkit::{
@@ -46,7 +45,7 @@ async fn bind(
     app.post(
         &format!("/api/agents/{agent}/edit"),
         json!({"id": new_id(), "revision": revision, "name": "Coder", "model": model, "instructions": "Help.",
-            "runtime": runtime, "confirmRuntime": true}),
+            "providerInstance": runtime}),
     )
     .await
 }
@@ -82,7 +81,7 @@ async fn new_agents_default_to_codex_with_a_managed_workspace_api_agents_keep_ru
     let created = app.post("/api/agents", create).await?;
     let created_id = id(&created)?;
     ensure!(
-        created["providerInstance"] == "",
+        created["providerInstance"] == "codex",
         "implicit binding: {created}"
     );
     let mut legacy = profile.clone();
@@ -104,7 +103,7 @@ async fn new_agents_default_to_codex_with_a_managed_workspace_api_agents_keep_ru
         "codex choice: {choices}"
     );
     let edit = json!({"id": new_id(), "revision": 1, "name": "New agent", "model": "cx/gpt-6.1-sol",
-        "instructions": "Help.", "runtime": "codex", "confirmRuntime": true});
+        "instructions": "Help.", "providerInstance": "codex"});
     let bound = app
         .post(&format!("/api/agents/{created_id}/edit"), edit.clone())
         .await?;
@@ -255,9 +254,11 @@ async fn agents_on_this_machines_claude_code_sign_in_run_with_the_real_home_and_
         turn["claudeConfigDir"].is_null(),
         "CLAUDE_CONFIG_DIR set: {turn}"
     );
+    // `projects` is where Claude Code itself keeps the conversation.
     ensure!(
-        entries(&home.join(".claude"))? == [".credentials.json"],
-        "~/.claude changed"
+        entries(&home.join(".claude"))? == [".credentials.json", "projects"],
+        "~/.claude changed: {:?}",
+        entries(&home.join(".claude"))?
     );
     Ok(())
 }
@@ -309,7 +310,8 @@ async fn provider_isolation_account_home_rotation_and_mcp_shell_approval_boundar
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"id": new_id(), "name": "Coder", "model": "router/model", "providerInstance": "codex-0", "instructions": "Help."}),
+            json!({"id": new_id(), "name": "Coder", "model": "router/model", "providerInstance": "codex-0", "instructions": "Help.",
+                "modelOptions": {"permissionMode": "ask"}}),
         )
         .await?)?;
     let path = format!("/api/agents/{agent}");
@@ -554,12 +556,15 @@ async fn native_setup(runtime: &str) -> Result<()> {
     let app = root
         .start(ServerConfig::new().executable(runtime, &fake))
         .await?;
-    app.post_expect(
-        "/api/provider-instances",
-        json!({"id": new_id(), "instanceId": runtime, "kind": runtime, "displayName": runtime, "enabled": true}),
-        201,
-    )
-    .await?;
+    // Opening the Providers list added the installed engine as an instance
+    // named after its kind.
+    let listed = app.get("/api/provider-instances").await?;
+    ensure!(
+        listed["providers"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == runtime)),
+        "installed {runtime} instance: {listed}"
+    );
     let agent = new_id();
     app.post(
         "/api/agents",

@@ -93,7 +93,7 @@ async fn restored_incomplete_workspace_intent_resumes_with_uncertainty_without_r
     let mut app = root.start(config.clone()).await?;
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Restore writer", "model": "fixture", "instructions": "Help"}),
+        json!({"id": agent, "name": "Restore writer", "model": "fixture", "instructions": "Help"}),
     )
     .await?;
     let path = format!("/api/agents/{agent}/turns");
@@ -353,7 +353,7 @@ async fn write_grant(mode: Mode) -> Result<()> {
     let mut app = state.start(config.clone()).await?;
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Writer", "model": "test", "instructions": "Help"}),
+        json!({"id": agent, "name": "Writer", "model": "test", "instructions": "Help"}),
     )
     .await?;
     if mode == Mode::Skill {
@@ -551,7 +551,7 @@ async fn provider_workspace_writes_reject_malformed_unicode_without_changing_byt
         .await?;
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Unicode", "model": "fixture", "instructions": "Help."}),
+        json!({"id": agent, "name": "Unicode", "model": "fixture", "instructions": "Help."}),
     )
     .await?;
     let path = format!("/api/agents/{agent}/turns");

@@ -139,7 +139,6 @@ async fn stable_and_nightly_run_side_by_side_with_isolated_state_and_feeds() -> 
         .post_expect(
             "/api/agents",
             json!({
-                "runtime": "api",
                 "id": new_id(),
                 "name": "Nightly Self-Host Builder",
                 "model": "fixture",

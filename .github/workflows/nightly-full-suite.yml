@@ -33,6 +33,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo xtask file-size
+      - run: cargo xtask test-seams
       - name: Build Leptos web client
         run: cargo xtask leptos
       - run: cargo build --locked --workspace

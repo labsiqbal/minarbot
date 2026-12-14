@@ -30,7 +30,7 @@ async fn sidebar_validates_unique_membership_names_ids_and_bounded_settings() ->
     let agent = new_id();
     app.post(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Fixture", "model": "fixture",
+        json!({"id": agent, "name": "Fixture", "model": "fixture",
             "instructions": "Help"}),
     )
     .await?;
@@ -115,7 +115,7 @@ async fn sidebar_http_edits_retain_agents_history_through_delete_conflicts_retry
     let a = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture",
+            json!({"id": new_id(), "name": "A", "model": "fixture",
                 "instructions": "Help"}),
             201,
         )
@@ -123,7 +123,7 @@ async fn sidebar_http_edits_retain_agents_history_through_delete_conflicts_retry
     let b = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "B", "model": "fixture",
+            json!({"id": new_id(), "name": "B", "model": "fixture",
                 "instructions": "Help"}),
             201,
         )

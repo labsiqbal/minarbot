@@ -75,7 +75,7 @@ impl Projects {
         let agent = new_id();
         app.post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": agent, "name": "Coder", "model": "fixture",
+            json!({"id": agent, "name": "Coder", "model": "fixture",
                 "instructions": "Help"}),
             201,
         )
@@ -1641,10 +1641,8 @@ async fn rust_project_members_retain_added_order_through_reload_and_edit() -> Re
     for id in &ids[..2] {
         f.request(
             "/api/agents",
-            Some(
-                json!({"runtime": "api", "id": id, "name": id, "model": "fixture",
-                "instructions": "Help"}),
-            ),
+            Some(json!({"id": id, "name": id, "model": "fixture",
+                "instructions": "Help"})),
             201,
         )
         .await?;

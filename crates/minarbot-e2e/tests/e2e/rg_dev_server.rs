@@ -65,7 +65,6 @@ impl DevServerFixture {
                 "/api/agents",
                 json!({
                     "id": id,
-                    "runtime": "api",
                     "name": "Builder",
                     "model": "fixture",
                     "instructions": "Build and preview web apps.",

@@ -95,7 +95,7 @@ async fn synthetic_done_without_verification_gets_one_nudge_checks_precede_final
     lock(&script)?.agent.clone_from(&agent);
     app.post(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Verify", "model": "fixture",
+        json!({"id": agent, "name": "Verify", "model": "fixture",
             "instructions": "Work."}),
     )
     .await?;

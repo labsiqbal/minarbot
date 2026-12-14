@@ -166,7 +166,7 @@ async fn routine_flow_dispatch_joins_once_snapshots_edits_and_recovers_interrupt
         let agent = app
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": name, "model": name,
+                json!({"id": new_id(), "name": name, "model": name,
                     "instructions": format!("{name} instruction")}),
                 201,
             )

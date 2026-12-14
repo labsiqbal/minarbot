@@ -125,7 +125,7 @@ async fn files_preserve_bytes_scope_retry_identity_and_archive_boundaries() -> R
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Files", "model": "fixture",
+            json!({"id": new_id(), "name": "Files", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;
@@ -433,7 +433,7 @@ async fn text_attachments_reach_only_selected_conversation_and_retain_retry_iden
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Reader", "model": "fixture",
+            json!({"id": new_id(), "name": "Reader", "model": "fixture",
                 "instructions": "Help."}),
             201,
         )
@@ -549,7 +549,7 @@ async fn text_attachments_reach_only_selected_conversation_and_retain_retry_iden
     let worker_agent = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Worker", "model": "fixture",
+            json!({"id": new_id(), "name": "Worker", "model": "fixture",
                 "instructions": "Help."}),
             201,
         )

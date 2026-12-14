@@ -31,7 +31,7 @@ async fn capture(page: &Browser, name: &str) -> Result<()> {
 async fn setup(page: &Browser, server: &Server, name: &str, chief: &str) -> Result<()> {
     page.goto(&server.url("/")).await?;
     page.find("heading", "Set up Minarbot").await?;
-    page.click("button", "Add Claude").await?;
+    page.find("heading", "Claude").await?;
     page.wait_text("Not authenticated").await?;
     page.click("button", "Sign in").await?;
     finish_claude_sign_in(page, "Sign in to Claude").await?;

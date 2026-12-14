@@ -1619,7 +1619,7 @@ async fn synthetic_scenarios_record_panel_without_duplicate_writes_inline_links_
     };
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Scenario", "model": "fixture",
+        json!({"modelOptions": {"permissionMode": "ask"}, "id": agent, "name": "Scenario", "model": "fixture",
             "instructions": "Keep agent-specific guidance."}),
         201,
     )

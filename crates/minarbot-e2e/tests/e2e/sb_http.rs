@@ -115,7 +115,7 @@ async fn http_persistence_idempotent_fifo_turns_isolation_failure_and_interrupte
     // Held provider requests stay open until the server that sent them stops.
     let mut parked: Vec<Deferred> = Vec::new();
 
-    let profile = json!({"runtime": "api", "id": new_id(), "name": "Research", "model": "test-model",
+    let profile = json!({"id": new_id(), "name": "Research", "model": "test-model",
         "instructions": "Answer precisely."});
     let foreign = app
         .client()?

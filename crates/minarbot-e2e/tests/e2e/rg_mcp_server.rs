@@ -51,7 +51,7 @@ impl Fixture {
         let agent = app
             .post_expect(
                 "/api/agents",
-                json!({"runtime": "api", "id": new_id(), "name": "Local agent",
+                json!({"id": new_id(), "name": "Local agent",
                     "role": "Personal agent", "model": "fixture", "instructions": "Help."}),
                 201,
             )

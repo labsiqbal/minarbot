@@ -142,7 +142,7 @@ async fn unconfigured_browser_origin_rejected() -> Result<()> {
             .status(),
         403
     );
-    let agent = json!({"id":id(),"runtime":"api","name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
+    let agent = json!({"id":id(),"name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
     assert_eq!(
         app.client
             .post(format!("{}/api/agents", app.origin))
@@ -179,7 +179,7 @@ async fn configured_https_host_and_origin_are_exact() -> Result<()> {
         ("https://evil.example.test:4317", 403),
         ("http://minarbot.example.test:4317", 403),
     ] {
-        let agent = json!({"id":id(),"runtime":"api","name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
+        let agent = json!({"id":id(),"name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
         let created = app
             .client
             .post(format!("{}/api/agents", app.origin))
@@ -207,7 +207,7 @@ async fn configured_https_host_and_origin_are_exact() -> Result<()> {
             .status(),
         403
     );
-    let agent = json!({"id":id(),"runtime":"api","name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
+    let agent = json!({"id":id(),"name":"Origin check","model":"test-model","instructions":"Check origins.","threadLimit":2});
     assert_eq!(
         app.post("/api/agents").json(&agent).send().await?.status(),
         201

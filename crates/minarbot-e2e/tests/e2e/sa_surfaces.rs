@@ -71,7 +71,7 @@ async fn surfaces_render_wait_for_a_button_and_return_the_action() -> Result<()>
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "A", "model": "fixture", "instructions": "Help"}),
         )
         .await?;
     let turns = format!("/api/agents/{}/turns", agent["id"].as_str().ok_or("agent")?);

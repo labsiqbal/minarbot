@@ -136,7 +136,7 @@ async fn task_files(mode: &'static str) -> Result<()> {
         };
         app.post(
             "/api/agents",
-            json!({"runtime": "api", "id": agent, "name": agent, "model": model, "instructions": "Help"}),
+            json!({"id": agent, "name": agent, "model": model, "instructions": "Help"}),
         )
         .await?;
     }
@@ -412,7 +412,7 @@ async fn workflow_files(mode: &'static str) -> Result<()> {
         };
         app.post(
             "/api/agents",
-            json!({"runtime": "api", "id": agent, "name": agent, "model": model, "instructions": "Help"}),
+            json!({"id": agent, "name": agent, "model": model, "instructions": "Help"}),
         )
         .await?;
     }

@@ -58,7 +58,7 @@ async fn a_turn_shows_what_its_checkpoint_and_agents_md_left_out() -> Result<()>
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Notes", "model": "fixture",
+        json!({"id": agent, "name": "Notes", "model": "fixture",
             "instructions": "Help."}),
         201,
     )

@@ -25,7 +25,7 @@ pub fn id(value: &Value) -> Result<String> {
 pub async fn api_agent(app: &Server, name: &str, model: &str) -> Result<Value> {
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": new_id(), "name": name, "model": model, "instructions": "Help"}),
+        json!({"id": new_id(), "name": name, "model": model, "instructions": "Help"}),
         201,
     )
     .await

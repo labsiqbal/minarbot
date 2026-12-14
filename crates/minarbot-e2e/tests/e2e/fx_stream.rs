@@ -131,7 +131,7 @@ async fn room_polling_retains_active_members_beyond_full_history_and_orders_pros
     for (index, agent) in agents.iter().enumerate() {
         app.post(
             "/api/agents",
-            json!({"runtime": "api", "id": agent, "name": format!("Member {index}"),
+            json!({"id": agent, "name": format!("Member {index}"),
                 "model": format!("fixture-{index}"), "instructions": "Help"}),
         )
         .await?;

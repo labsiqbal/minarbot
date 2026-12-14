@@ -31,7 +31,6 @@ async fn workspace_html_open_in_browser_serves_live_site_over_loopback() -> Resu
     app.post_expect(
         "/api/agents",
         json!({
-            "runtime": "api",
             "id": agent_id,
             "name": "Arka",
             "role": "Developer",

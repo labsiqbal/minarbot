@@ -201,7 +201,6 @@ async fn signed_webhooks_deliver_when_browser_pairing_is_required() -> Result<()
         .header(header::ORIGIN, local)
         .json(&json!({
             "id": uuid::Uuid::new_v4().to_string(),
-            "runtime": "api",
             "name": "Hook Agent",
             "model": "fixture",
             "instructions": "Handle events."

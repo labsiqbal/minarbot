@@ -121,14 +121,14 @@ async fn harness_stdio_mcp_bridge_delivers_computer_images_input_scoped_access_a
     let agent = new_id();
     app.post(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Default coder", "model": "fixture",
+        json!({"id": agent, "name": "Default coder", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
     app.post(
         &format!("/api/agents/{agent}/edit"),
         json!({"id": new_id(), "revision": 1, "name": "Default coder", "model": "fixture",
-            "instructions": "Help.", "runtime": "codex", "confirmRuntime": true}),
+            "instructions": "Help.", "providerInstance": "codex"}),
     )
     .await?;
     let path = format!("/api/agents/{agent}/computer");
@@ -378,7 +378,7 @@ async fn server_advertises_gated_tools_sends_model_image_pixels_protects_viewer_
     let id = new_id();
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": id, "name": "Desktop", "model": "fixture",
+        json!({"id": id, "name": "Desktop", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
@@ -635,7 +635,7 @@ async fn server_advertises_gated_tools_sends_model_image_pixels_protects_viewer_
     let other = new_id();
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": other, "name": "Other", "model": "fixture",
+        json!({"id": other, "name": "Other", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
@@ -817,7 +817,7 @@ async fn http_control_and_user_input_enforce_origin_revision_validation_and_rate
     };
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Control HTTP", "model": "fixture",
+        json!({"id": agent, "name": "Control HTTP", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
@@ -1226,7 +1226,7 @@ async fn http_vnc_relay_enforces_owner_host_origin_tickets_viewer_cap_live_contr
     let path = format!("/api/agents/{agent}/computer");
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "VNC fixture", "model": "fixture",
+        json!({"id": agent, "name": "VNC fixture", "model": "fixture",
             "instructions": "Help."}),
     )
     .await?;
@@ -1433,7 +1433,7 @@ async fn always_on_computer_uses_a_desktop_slot_survives_idle_and_restores_on_se
             let path = format!("/api/agents/{id}/computer");
             app.post_expect(
                 "/api/agents",
-                json!({"id": id, "name": name, "runtime": "api", "model": "fixture",
+                json!({"id": id, "name": name, "model": "fixture",
                     "instructions": "Help."}),
                 201,
             )

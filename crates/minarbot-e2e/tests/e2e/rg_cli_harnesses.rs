@@ -58,6 +58,7 @@ async fn pi_opencode_and_qwen_auto_detect_scan_models_and_execute_turns() -> Res
     let app = root
         .start(
             ServerConfig::new()
+                .providers_unopened()
                 .option("timeout", 15_000)
                 .executable("pi", &fake_pi)
                 .executable("opencode", &fake_acp)

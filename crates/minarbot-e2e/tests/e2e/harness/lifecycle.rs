@@ -340,15 +340,12 @@ async fn stalling(names: &[&str]) -> Result<(TestRoot, Server, Vec<String>)> {
     for (name, agent) in names.iter().zip(&agents) {
         let profile =
             json!({"name": name, "model": PROFILE_MODEL, "instructions": PROFILE_INSTRUCTIONS});
-        app.post(
-            "/api/agents",
-            with(json!({"id": agent, "runtime": "api"}), profile.clone()),
-        )
-        .await?;
+        app.post("/api/agents", with(json!({"id": agent}), profile.clone()))
+            .await?;
         app.post(
             &format!("/api/agents/{agent}/edit"),
             with(
-                json!({"id": new_id(), "revision": 1, "runtime": "codex", "confirmRuntime": true}),
+                json!({"id": new_id(), "revision": 1, "providerInstance": "codex"}),
                 profile,
             ),
         )

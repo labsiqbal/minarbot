@@ -1,7 +1,7 @@
 //! Codex `app-server` gateway peer.
 //!
-//! The server seeds the `codex-test-gateway` provider instance with this
-//! binary when a test configures a gateway ([`crate::ServerConfig::gateway`]).
+//! A test that configures a gateway ([`crate::ServerConfig::gateway`]) saves
+//! the `codex-test-gateway` provider instance with this binary.
 //! For each turn the peer:
 //!
 //! 1. lists Minarbot's MCP tools (`tools/list`) and offers them as OpenAI
@@ -9,12 +9,12 @@
 //!    only `ask_user` and `edit_profile` for profile setup turns
 //!    whose prompt contains `Initial name:`), plus the tools of every extra
 //!    stdio server in `mcp_servers` (such as CodeGraph), as Codex mounts them;
-//! 2. rebuilds the conversation from `<minarbot-message>` tags or
-//!    `role: ` markers in the prompt, else from the saved session file
+//! 2. rebuilds the conversation from the `role: ` markers in the prompt, else from the saved session file
 //!    `.fake-gateway-<thread>.json` (resume), else from additional context;
-//! 3. posts `chat/completions` to `MINARBOT_GATEWAY_BASE_URL` (streaming
-//!    when `MINARBOT_GATEWAY_STREAM=true`), with `MINARBOT_PROVIDER_KEY` as
-//!    bearer token;
+//! 3. posts `chat/completions` to the `base_url` of the `model_provider` in
+//!    `$CODEX_HOME/config.toml` or a `-c` option, as Codex does (streaming
+//!    when `MINARBOT_GATEWAY_STREAM=true`), with the provider's `env_key`
+//!    variable as bearer token;
 //! 4. executes tool calls through MCP `tools/call`, filling a stable
 //!    `requestId` when the schema requires one, clamping `wait_task`
 //!    timeouts, waiting for legacy `delegate_task {wait:true}`, fanning out
@@ -30,6 +30,7 @@
 //! message's method, id and thread are appended to `fake-gateway-log.jsonl`.
 
 mod conversation;
+mod provider;
 
 use super::{stdio_mcp::StdioServer, Args, Out, Result};
 use conversation::{last_index, transcript, with_context};
@@ -67,8 +68,7 @@ struct State {
 struct Peer {
     out: Out,
     client: reqwest::Client,
-    provider_url: String,
-    provider_key: String,
+    provider: Arc<provider::Provider>,
     stream: bool,
     budget: usize,
     state: Arc<Mutex<State>>,
@@ -122,8 +122,8 @@ impl Peer {
         // The session file sits in the workspace, which tests scan for the
         // provider key; an answer may echo it, so the file never keeps it.
         let mut text = Value::Array(messages.to_vec()).to_string();
-        if !self.provider_key.is_empty() {
-            text = text.replace(&self.provider_key, "[provider key]");
+        if !self.provider.key.is_empty() {
+            text = text.replace(&self.provider.key, "[provider key]");
         }
         let _ = std::fs::write(path, text);
     }
@@ -217,11 +217,11 @@ impl Peer {
             .client
             .post(format!(
                 "{}/chat/completions",
-                self.provider_url.trim_end_matches('/')
+                self.provider.url.trim_end_matches('/')
             ))
             .json(body);
-        if !self.provider_key.is_empty() {
-            request = request.bearer_auth(&self.provider_key);
+        if !self.provider.key.is_empty() {
+            request = request.bearer_auth(&self.provider.key);
         }
         let response = request.send().await;
         super::log(
@@ -334,10 +334,10 @@ impl Peer {
     async fn models(&self) -> Result<Value> {
         let mut request = self.client.get(format!(
             "{}/models",
-            self.provider_url.trim_end_matches('/')
+            self.provider.url.trim_end_matches('/')
         ));
-        if !self.provider_key.is_empty() {
-            request = request.bearer_auth(&self.provider_key);
+        if !self.provider.key.is_empty() {
+            request = request.bearer_auth(&self.provider.key);
         }
         let response = request.send().await?;
         let status = response.status();
@@ -524,7 +524,7 @@ async fn run(peer: Peer, prompt: String, additional: Value, images: Vec<String>)
         super::log(
             LOG,
             &json!({"stage": "provider", "pid": std::process::id(), "messages": body["messages"].as_array().map_or(0, Vec::len),
-                "hubMeter": peer.provider_url.contains("/api/hub-meter/")}),
+                "hubMeter": peer.provider.url.contains("/api/hub-meter/")}),
         );
         let item = Uuid::new_v4().to_string();
         let (value, deltas) = peer.provider(&body, &item).await?;
@@ -758,8 +758,7 @@ pub async fn main(args: Args) -> Result<ExitCode> {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
-        provider_url: env("MINARBOT_GATEWAY_BASE_URL"),
-        provider_key: env("MINARBOT_PROVIDER_KEY"),
+        provider: Arc::new(provider::resolve(&args)),
         stream: env("MINARBOT_GATEWAY_STREAM") == "true",
         budget,
         state: Arc::new(Mutex::new(State {

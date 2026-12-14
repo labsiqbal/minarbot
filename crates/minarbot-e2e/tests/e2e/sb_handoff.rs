@@ -72,7 +72,7 @@ async fn handoff(scope: Scope) -> Result<()> {
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Stable identity", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "Stable identity", "model": "fixture", "instructions": "Help"}),
         )
         .await?)?;
     let side = id(&app

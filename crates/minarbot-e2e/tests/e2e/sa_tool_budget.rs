@@ -91,7 +91,7 @@ async fn fixture(
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Budget", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
+            json!({"id": new_id(), "name": "Budget", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
         )
         .await?;
     Ok(Budget {
@@ -198,7 +198,7 @@ async fn budget_setting_rejects_malformed_values_survives_restart_and_template_r
         f.app
             .post_expect(
                 "/api/agents",
-                with(json!({"runtime": "api", "id": new_id(), "toolBudget": budget})),
+                with(json!({"id": new_id(), "toolBudget": budget})),
                 400,
             )
             .await?;
@@ -210,7 +210,7 @@ async fn budget_setting_rejects_malformed_values_survives_restart_and_template_r
             )
             .await?;
     }
-    let create = with(json!({"id": new_id(), "toolBudget": 200, "runtime": "api"}));
+    let create = with(json!({"id": new_id(), "toolBudget": 200}));
     let agent = f.app.post("/api/agents", create.clone()).await?;
     ensure!(agent["tool_budget"] == 200, "created: {agent}");
     ensure!(
@@ -238,7 +238,7 @@ async fn budget_setting_rejects_malformed_values_survives_restart_and_template_r
         .await?;
     ensure!(exported["toolBudget"] == 15, "template: {exported}");
     // Server-side form of `templateCommand(exported, id)`.
-    let mut import = json!({"id": new_id(), "runtime": "api", "name": exported["name"], "role": exported["role"].as_str().unwrap_or(""),
+    let mut import = json!({"id": new_id(), "name": exported["name"], "role": exported["role"].as_str().unwrap_or(""),
         "model": exported["model"], "instructions": exported["instructions"], "threadLimit": exported["threadLimit"],
         "toolBudget": exported["toolBudget"]});
     if !exported["avatar"].is_null() {
@@ -399,7 +399,7 @@ async fn legacy_channel_transfers_share_attempt_budget_beyond_eight_coordination
         .app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Next", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
+            json!({"id": new_id(), "name": "Next", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
         )
         .await?;
     *lock(&next)? = other["id"].as_str().unwrap_or_default().to_owned();
@@ -637,7 +637,7 @@ async fn reassign_gets_fresh_budget_while_retaining_recorded_computer_calls() ->
         .app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Next", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
+            json!({"id": new_id(), "name": "Next", "model": "fixture", "instructions": "Help.", "toolBudget": 10}),
         )
         .await?;
     let next_id = next["id"].as_str().unwrap_or_default().to_owned();

@@ -255,10 +255,13 @@ async fn mcp_resources_and_prompts_require_exact_grants_and_remain_untrusted_jou
         .await?;
     let mut f = Fixture { app, model, script };
     let a = id(&f
-        .post("/api/agents", json!({"runtime": "api", "id": new_id(), "name": "A", "model": "fixture", "instructions": "Read context"}))
+        .post("/api/agents", json!({"id": new_id(), "name": "A", "model": "fixture", "instructions": "Read context"}))
         .await?)?;
     let b = id(&f
-        .post("/api/agents", json!({"runtime": "api", "id": new_id(), "name": "B", "model": "fixture", "instructions": "No grant"}))
+        .post(
+            "/api/agents",
+            json!({"id": new_id(), "name": "B", "model": "fixture", "instructions": "No grant"}),
+        )
         .await?)?;
     let input = json!({"id": new_id(), "name": "Contexts", "url": format!("{}/mcp", external.origin()), "token": TOKEN});
     let tested = f.post("/api/mcp/test", input.clone()).await?;

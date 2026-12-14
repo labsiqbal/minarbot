@@ -64,7 +64,7 @@ impl Fixture {
     async fn agent(&self, name: &str, id: &str) -> Result<Value> {
         self.request(
             "/api/agents",
-            Some(json!({"runtime": "api", "id": id, "name": name, "model": "fake", "instructions": "Help."})),
+            Some(json!({"id": id, "name": name, "model": "fake", "instructions": "Help."})),
             201,
         )
         .await
@@ -266,7 +266,7 @@ async fn environment_isolation(runtime: &str) -> Result<()> {
     f.post(
         &format!("/api/agents/{agent_id}/edit"),
         json!({"id": new_id(), "revision": a["revision"], "name": "Member", "model": "fake", "instructions": "Help.",
-            "runtime": runtime, "confirmRuntime": true}),
+            "providerInstance": runtime}),
     )
     .await?;
     let thread = |project: &Value, name: &str| json!({"id": new_id(), "revision": project["revision"], "agent": agent_id, "folder": project["folders"][0], "name": name});

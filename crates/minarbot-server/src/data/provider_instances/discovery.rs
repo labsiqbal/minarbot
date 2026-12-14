@@ -1,7 +1,7 @@
 //! Automatic first-time registration of installed CLI coding harnesses so newly
 //! installed engines (`pi`, `opencode`, `qwen`, `codex`, `claude`, `antigravity`)
 //! appear ready-to-pick in agent creation and Settings without manual setup,
-//! while respecting explicit user deletions and leaving `test_mode` untouched.
+//! while respecting explicit user deletions.
 
 use super::{all, kind_name, string, Result, SELECT};
 use crate::{harness, AppState};
@@ -53,7 +53,7 @@ fn write_seeded(path: &Path, seeded: &BTreeSet<String>) {
 }
 
 pub(super) fn auto_seed_installed(state: &AppState, db: &Connection) -> Result<()> {
-    if state.config.harness.test_mode || !super::super::table(db, "provider_instances")? {
+    if !super::super::table(db, "provider_instances")? {
         return Ok(());
     }
     let Some(data_dir) = state.config.remaining_data.data_dir.as_ref() else {

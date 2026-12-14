@@ -178,7 +178,7 @@ async fn caller_interruption_cancels_only_owned_deliveries_journals_notice_and_p
         db.execute_batch("CREATE TRIGGER reject_interrupt_notice BEFORE INSERT ON turns WHEN NEW.text LIKE 'The work I asked for%fixture failure check%' BEGIN SELECT RAISE(ABORT,'fixture notice failure'); END")
     })
     .await?;
-    let agent = |name: &str, model: &str, instructions: &str| json!({"runtime": "api", "id": new_id(), "name": name, "model": model, "instructions": instructions});
+    let agent = |name: &str, model: &str, instructions: &str| json!({"id": new_id(), "name": name, "model": model, "instructions": instructions});
     // M1: Alpha's waiting side threads stay running, so it needs more than
     // the default two threads.
     let mut alpha_body = agent("Alpha", "alpha", "Coordinate");

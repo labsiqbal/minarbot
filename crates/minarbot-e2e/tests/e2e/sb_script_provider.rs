@@ -72,7 +72,7 @@ async fn script_provider_settings_keep_identity_and_credentials_isolated_reject_
     let bearer = format!("Bearer {script_token}");
     let auth: &[(&str, &str)] = &[("Authorization", bearer.as_str())];
     let a = app
-        .post("/api/agents", json!({"runtime": "api", "id": new_id(), "name": "Keep name", "model": "old", "instructions": "Keep instructions"}))
+        .post("/api/agents", json!({"id": new_id(), "name": "Keep name", "model": "old", "instructions": "Keep instructions"}))
         .await?;
     let agent = id(&a)?;
     let path = format!("/api/scripts/agents/{agent}/provider");

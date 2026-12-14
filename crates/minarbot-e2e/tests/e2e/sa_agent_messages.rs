@@ -160,7 +160,8 @@ async fn teammate_messages_correlate_groups_isolate_context_persist_receipts_and
     let options = ServerConfig::new().gateway(gate.gateway()).concurrency(2);
     let mut app = root.start(options.clone()).await?;
     let agent = |name: &str, model: &str, role: Option<&str>| {
-        let mut body = json!({"runtime": "api", "id": new_id(), "name": name, "model": model, "instructions": "Help."});
+        let mut body =
+            json!({"id": new_id(), "name": name, "model": model, "instructions": "Help."});
         if let Some(role) = role {
             body["role"] = json!(role);
             // Teammates need at most one tool step; a small budget ends the

@@ -40,7 +40,7 @@ async fn goal_agent(app: &Server) -> Result<(String, i64)> {
         .post(
             "/api/agents",
             json!({"id": new_id(), "name": "Goal fixture", "model": "work",
-                "instructions": "Run synthetic tasks.", "runtime": "api"}),
+                "instructions": "Run synthetic tasks."}),
         )
         .await?;
     Ok((
@@ -358,7 +358,7 @@ async fn codex_work_and_judge_use_distinct_sessions_with_tools_disabled_for_the_
         .await?;
     app.post_expect(
         "/api/agents",
-        json!({"id": agent, "runtime": "api", "name": "Goal fixture", "model": "work",
+        json!({"id": agent, "name": "Goal fixture", "model": "work",
             "instructions": "Run synthetic tasks."}),
         201,
     )

@@ -10,6 +10,9 @@ mod desktop;
 pub const REPOSITORY: &str = "labsiqbal/minarbot";
 
 #[cfg(unix)]
+mod engine_smoke;
+
+#[cfg(unix)]
 mod file_size;
 
 #[cfg(unix)]
@@ -47,6 +50,9 @@ mod smoke;
 
 #[cfg(unix)]
 mod string_slices;
+
+#[cfg(unix)]
+mod test_seams;
 
 #[cfg(unix)]
 include!("unix.rs");

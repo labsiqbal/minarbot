@@ -115,14 +115,14 @@ async fn profile_tool_preserves_authority_revision_conflicts_execution_snapshot_
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Original", "model": "fixture",
+            json!({"id": new_id(), "name": "Original", "model": "fixture",
                 "instructions": "Original instructions."}),
         )
         .await?)?;
     let other = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "fixture",
+            json!({"id": new_id(), "name": "Other", "model": "fixture",
                 "instructions": "Other instructions."}),
         )
         .await?)?;

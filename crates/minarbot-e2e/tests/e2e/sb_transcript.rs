@@ -37,7 +37,7 @@ async fn turn_list_exposes_scoped_read_only_activity_metadata_in_direct_thread_a
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Transcript", "model": "primary",
+            json!({"id": new_id(), "name": "Transcript", "model": "primary",
                 "backupModel": "backup", "instructions": "Test"}),
         )
         .await?;
@@ -45,7 +45,7 @@ async fn turn_list_exposes_scoped_read_only_activity_metadata_in_direct_thread_a
     let foreign = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Other", "model": "backup",
+            json!({"id": new_id(), "name": "Other", "model": "backup",
                 "instructions": "Test"}),
         )
         .await?;
@@ -154,7 +154,7 @@ async fn stop_timestamps_survive_repeated_cancellation_and_server_restart() -> R
     let turn = new_id();
     app.post(
         "/api/agents",
-        json!({"runtime": "api", "id": agent, "name": "Stop check", "model": "synthetic",
+        json!({"id": agent, "name": "Stop check", "model": "synthetic",
             "instructions": "Test"}),
     )
     .await?;

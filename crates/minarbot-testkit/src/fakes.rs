@@ -107,6 +107,30 @@ pub fn install(fake: Fake, directory: impl AsRef<Path>, name: &str) -> Result<Pa
     Ok(target)
 }
 
+/// A Codex home at `home` whose `config.toml` names an OpenAI-compatible
+/// provider at `base_url` as `model_provider`, its key read from
+/// `MINARBOT_PROVIDER_KEY`: how an owner points Codex at such a provider, and
+/// where `fake-gateway` reads its model address.
+pub fn codex_provider_home(
+    home: impl AsRef<Path>,
+    base_url: &str,
+    model: Option<&str>,
+) -> Result<PathBuf> {
+    let home = home.as_ref();
+    std::fs::create_dir_all(home)?;
+    let model = model.map_or(String::new(), |model| {
+        format!("model = {}\n", serde_json::json!(model))
+    });
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "{model}model_provider = \"scripted\"\n\n[model_providers.scripted]\nname = \"Scripted model\"\nbase_url = {}\nenv_key = \"MINARBOT_PROVIDER_KEY\"\nwire_api = \"chat\"\nrequires_openai_auth = false\n",
+            serde_json::json!(base_url.trim_end_matches('/'))
+        ),
+    )?;
+    Ok(home.to_owned())
+}
+
 /// JSON-lines log a fake writes in its working directory.
 pub fn read_log(path: impl AsRef<Path>) -> Result<Vec<Value>> {
     let path = path.as_ref();

@@ -24,7 +24,7 @@ pub fn count(value: &Value, name: &str) -> usize {
 pub async fn api_agent(app: &Server, name: &str) -> Result<Value> {
     app.post_expect(
         "/api/agents",
-        json!({"runtime": "api", "id": new_id(), "name": name, "model": "fixture",
+        json!({"id": new_id(), "name": name, "model": "fixture",
             "instructions": "Help"}),
         201,
     )

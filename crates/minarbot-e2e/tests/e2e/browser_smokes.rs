@@ -50,11 +50,10 @@ async fn catalog_model() -> Result<ScriptedModel> {
     Ok(model)
 }
 
-/// A signed-in `CODEX_HOME`: the server reports a Codex instance as
-/// authenticated when `auth.json` exists there.
-fn codex_home(root: &TestRoot) -> Result<String> {
-    let home = root.dir("codex-home")?;
-    std::fs::write(home.join("auth.json"), "{}")?;
+/// A Codex home whose `config.toml` points Codex at the API-key provider
+/// `base_url`, which the server reports as signed in with that provider.
+fn codex_home(root: &TestRoot, base_url: &str) -> Result<String> {
+    let home = fakes::codex_provider_home(root.dir("codex-home")?, base_url, None)?;
     Ok(home.to_string_lossy().into_owned())
 }
 
@@ -65,9 +64,8 @@ async fn seed_instance(app: &Server, root: &TestRoot, model: &ScriptedModel) -> 
         "/api/provider-instances",
         json!({"id": new_id(), "instanceId": "smoke-codex", "kind": "codex",
         "displayName": "Smoke Codex", "enabled": true,
-        "binaryPath": fakes::path(Fake::Gateway)?, "homePath": codex_home(root)?,
+        "binaryPath": fakes::path(Fake::Gateway)?, "homePath": codex_home(root, &model.base_url())?,
         "environment": [
-            {"name": "MINARBOT_GATEWAY_BASE_URL", "value": model.base_url(), "secret": false},
             {"name": "MINARBOT_GATEWAY_STREAM", "value": "true", "secret": false},
         ]}),
         201,
@@ -117,8 +115,8 @@ async fn setup_signs_in_a_detected_provider_and_opens_the_agent_form() -> Result
         page.gone("complementary", "Workspace navigation").await?;
         page.gone("button", "Expand sidebar").await?;
         page.wait_text("Connect a provider").await?;
-        // Claude is offered as soon as it is installed, before any setup.
-        page.click("button", "Add Claude").await?;
+        // Claude is listed as soon as it is installed, before any setup.
+        page.find("heading", "Claude").await?;
         page.wait_text("Not authenticated").await?;
         page.gone("textbox", "Name").await?;
         page.click("button", "Sign in").await?;
@@ -249,9 +247,7 @@ async fn providers_add_a_detected_cli_and_offer_it_again_after_delete() -> Resul
     browser::smoke("providers-detected", async |page: &Browser| {
         page.goto(&app.url("/settings/providers")).await?;
         page.find("heading", "Providers").await?;
-        let machine = page.find("group", "On this machine").await?;
-        page.click_element(page.find_in("button", "Add Claude", Some(machine)).await?)
-            .await?;
+        // Opening the list adds the installed Claude; deleted, it is offered.
         page.find("heading", "Claude").await?;
         page.gone("group", "On this machine").await?;
         // An instance named after its kind deletes like any other.
@@ -266,7 +262,10 @@ async fn providers_add_a_detected_cli_and_offer_it_again_after_delete() -> Resul
         .await?;
         page.gone("heading", "Claude").await?;
         let machine = page.find("group", "On this machine").await?;
-        page.find_in("button", "Add Claude", Some(machine)).await?;
+        page.click_element(page.find_in("button", "Add Claude", Some(machine)).await?)
+            .await?;
+        page.find("heading", "Claude").await?;
+        page.gone("group", "On this machine").await?;
         Ok(())
     })
     .await
@@ -386,7 +385,7 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
     let model = catalog_model().await?;
     let app = start(&root).await?;
     let gateway = fakes::path(Fake::Gateway)?;
-    let home = codex_home(&root)?;
+    let home = codex_home(&root, &model.base_url())?;
     browser::smoke("providers", async |page: &Browser| {
         page.goto(&app.url("/settings/providers")).await?;
         page.find("heading", "Providers").await?;
@@ -405,12 +404,9 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
         page.fill("textbox", "Binary path", &gateway.to_string_lossy())
             .await?;
         page.fill("textbox", "CODEX_HOME path", &home).await?;
-        for (index, (name, value)) in [
-            ("MINARBOT_GATEWAY_BASE_URL", model.base_url()),
-            ("MINARBOT_GATEWAY_STREAM", "true".to_owned()),
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, (name, value)) in [("MINARBOT_GATEWAY_STREAM", "true".to_owned())]
+            .into_iter()
+            .enumerate()
         {
             page.click("button", "Add variable").await?;
             let names = page.query("textbox", Some("Variable name"), None).await?;
@@ -423,7 +419,7 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
         page.wait_text("Saved").await?;
         // The list row and the detail both show the signed-in home.
         page.wait_no_text("Not installed").await?;
-        page.wait_text("Authenticated · ChatGPT").await?;
+        page.wait_text("Authenticated · Scripted model").await?;
         let saved = app.get("/api/provider-instances").await?;
         let instance = saved["providers"]
             .as_array()
@@ -431,7 +427,8 @@ async fn providers_add_a_codex_instance_and_offer_its_models() -> Result<()> {
             .ok_or_else(|| format!("instance not saved: {saved}"))?;
         ensure!(
             instance["binaryPath"] == gateway.to_string_lossy().as_ref()
-                && instance["environment"][0]["value"] == model.base_url(),
+                && instance["homePath"] == home
+                && instance["environment"][0]["name"] == "MINARBOT_GATEWAY_STREAM",
             "saved instance: {instance}"
         );
 

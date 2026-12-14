@@ -173,7 +173,7 @@ async fn agent_history_tools_retrieve_old_originals_and_reject_foreign_conversat
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Reader", "model": "fixture",
+            json!({"id": new_id(), "name": "Reader", "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;

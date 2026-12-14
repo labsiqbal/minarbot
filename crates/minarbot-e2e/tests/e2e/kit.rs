@@ -106,7 +106,7 @@ async fn worked_example_reply_survives_restart() -> Result<()> {
     let agent = app
         .post_expect(
             "/api/agents",
-            json!({"id": new_id(), "runtime": "api", "name": "A",
+            json!({"id": new_id(), "name": "A",
             "model": "fixture", "instructions": "Help."}),
             201,
         )

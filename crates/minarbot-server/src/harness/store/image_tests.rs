@@ -136,7 +136,6 @@ async fn send(runtime: &str, script: &str, messages: &[Value]) -> Result<Receive
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))?;
     let config: crate::config::Config = serde_json::from_value(json!({
         "database":scratch.0.join("state.sqlite"),
-        "harness":{"executables":{runtime:executable}},
         "workspaces":[{"agent":"agent","directory":scratch.0,"write":true}]
     }))?;
     let database = crate::db::open(&config.database, false, 0)?;
@@ -149,8 +148,8 @@ async fn send(runtime: &str, script: &str, messages: &[Value]) -> Result<Receive
     crate::mcp::initialize(&database.connection).map_err(|failure| failure.message)?;
     crate::computer::initialize(&database.connection)?;
     database.connection.execute(
-        "INSERT INTO provider_instances(id,kind,display_name) VALUES(?1,?1,'Engine')",
-        [runtime],
+        "INSERT INTO provider_instances(id,kind,display_name,binary_path) VALUES(?1,?1,'Engine',?2)",
+        rusqlite::params![runtime, executable.to_string_lossy()],
     )?;
     database.connection.execute_batch(&format!(
         "INSERT INTO agents(id,name,model,instructions,provider_instance,model_options) VALUES('agent','Test','','','{runtime}','{{}}');

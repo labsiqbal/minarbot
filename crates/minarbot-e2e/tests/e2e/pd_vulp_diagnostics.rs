@@ -128,8 +128,7 @@ async fn vulp_diagnostics_redacts_secrets_and_files_sanitized_github_issue() -> 
             "name": "Vulp",
             "role": "Chief of Staff",
             "model": "fixture",
-            "runtime": "api",
-            "confirmRuntime": true,
+            "providerInstance": "codex-test-gateway",
             "instructions": ""
         })),
         200,

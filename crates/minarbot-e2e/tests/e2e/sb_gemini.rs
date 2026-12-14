@@ -64,7 +64,7 @@ async fn gemini_http_streaming_signed_tool_recovery_models_and_cancellation() ->
     let agent = id(&app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Gemini", "model": "fixture", "instructions": "Help"}),
+            json!({"id": new_id(), "name": "Gemini", "model": "fixture", "instructions": "Help"}),
         )
         .await?)?;
     let path = format!("/api/agents/{agent}/turns");

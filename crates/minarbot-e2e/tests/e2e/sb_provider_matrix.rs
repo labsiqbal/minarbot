@@ -125,10 +125,8 @@ impl Matrix {
             .request(
                 Method::POST,
                 "/api/agents",
-                Some(
-                    json!({"runtime": "api", "id": new_id(), "name": "Matrix", "model": "primary",
-                    "backupModel": "backup", "instructions": "Synthetic provider checks"}),
-                ),
+                Some(json!({"id": new_id(), "name": "Matrix", "model": "primary",
+                    "backupModel": "backup", "instructions": "Synthetic provider checks"})),
                 201,
             )
             .await?;
@@ -526,7 +524,7 @@ async fn rate_limit_without_fallback_stays_failed() -> Result<()> {
         .request(
             Method::POST,
             "/api/agents",
-            Some(json!({"runtime": "api", "id": new_id(), "name": "No fallback", "model": "primary", "instructions": "Test"})),
+            Some(json!({"id": new_id(), "name": "No fallback", "model": "primary", "instructions": "Test"})),
             201,
         )
         .await?;

@@ -71,7 +71,7 @@ async fn api_agent(app: &Server, name: &str) -> Result<String> {
     let agent = app
         .post(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": name, "model": "fixture",
+            json!({"id": new_id(), "name": name, "model": "fixture",
                 "instructions": "Help."}),
         )
         .await?;

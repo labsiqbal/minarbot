@@ -2,8 +2,8 @@
 //! edits and restart.
 //!
 //! Each agent's instance is a Codex instance created through
-//! `/api/provider-instances`: the kit's gateway peer as binary, its own
-//! scripted model as `MINARBOT_GATEWAY_BASE_URL` and its own key as the
+//! `/api/provider-instances`: the kit's gateway peer as binary, a Codex home
+//! whose `config.toml` names its own scripted model, and its own key as the
 //! secret `MINARBOT_PROVIDER_KEY`.
 
 use crate::sb_support::{after_tool, id, settle};
@@ -53,16 +53,21 @@ async fn instance(
     Ok(Instance { name, key, model })
 }
 
-async fn create(app: &Server, instance: &Instance) -> Result<Value> {
-    let mut environment = vec![json!({"name": "MINARBOT_GATEWAY_BASE_URL",
-        "value": instance.model.base_url(), "secret": false})];
+async fn create(app: &Server, root: &TestRoot, instance: &Instance) -> Result<Value> {
+    let home = fakes::codex_provider_home(
+        root.dir(format!("{}-home", instance.name))?,
+        &instance.model.base_url(),
+        None,
+    )?;
+    let mut environment = Vec::new();
     if let Some(key) = &instance.key {
         environment.push(json!({"name": "MINARBOT_PROVIDER_KEY", "value": key, "secret": true}));
     }
     app.post_expect(
         "/api/provider-instances",
         json!({"id": new_id(), "instanceId": instance.name, "kind": "codex", "displayName": instance.name,
-            "enabled": true, "binaryPath": fakes::path(Fake::Gateway)?, "environment": environment}),
+            "enabled": true, "binaryPath": fakes::path(Fake::Gateway)?, "homePath": home,
+            "environment": environment}),
         201,
     )
     .await
@@ -96,7 +101,7 @@ async fn agents_bind_isolated_provider_accounts_across_channels_side_threads_edi
     let root = TestRoot::new()?;
     let mut app = root.start(ServerConfig::new()).await?;
     for instance in &instances {
-        create(&app, instance).await?;
+        create(&app, &root, instance).await?;
     }
     let listed = app.get("/api/provider-instances").await?;
     let text = listed.to_string();

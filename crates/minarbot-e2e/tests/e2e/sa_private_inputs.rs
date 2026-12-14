@@ -97,7 +97,7 @@ async fn request(app: &Server, turns: &str, text: &str) -> Result<Value> {
 async fn agent(app: &Server, id: &str) -> Result<String> {
     app.post(
         "/api/agents",
-        json!({"runtime":"api","id":id,"name":"Iris","model":"fixture","instructions":"Help."}),
+        json!({"id":id,"name":"Iris","model":"fixture","instructions":"Help."}),
     )
     .await?;
     Ok(format!("/api/agents/{id}/turns"))
@@ -442,7 +442,7 @@ async fn reuse_on_a_later_task_stops_when_the_grant_changes() -> Result<()> {
     let other = new_id();
     app.post(
         "/api/agents",
-        json!({"runtime":"api","id":other,"name":"June",
+        json!({"id":other,"name":"June",
         "model":"fixture","instructions":"Help."}),
     )
     .await?;

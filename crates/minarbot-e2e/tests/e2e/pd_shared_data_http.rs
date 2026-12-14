@@ -47,7 +47,7 @@ async fn shared_data_agent_tools_journal_once_across_resume_user_reads_drop_and_
     let a = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Creator", "model": "fixture",
+            json!({"id": new_id(), "name": "Creator", "model": "fixture",
                 "instructions": "Use SQL"}),
             201,
         )
@@ -55,7 +55,7 @@ async fn shared_data_agent_tools_journal_once_across_resume_user_reads_drop_and_
     let b = app
         .post_expect(
             "/api/agents",
-            json!({"runtime": "api", "id": new_id(), "name": "Writer", "model": "fixture",
+            json!({"id": new_id(), "name": "Writer", "model": "fixture",
                 "instructions": "Use SQL"}),
             201,
         )

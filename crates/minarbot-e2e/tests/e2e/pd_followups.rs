@@ -22,7 +22,7 @@ async fn add(app: &Server, name: &str) -> Result<String> {
     let id = new_id();
     app.post_expect(
         "/api/agents",
-        json!({"id":id, "name":name, "runtime":"api","model":"fixture","instructions":"Initial."}),
+        json!({"id":id, "name":name, "model":"fixture","instructions":"Initial."}),
         201,
     )
     .await?;
@@ -71,7 +71,7 @@ async fn check_review(named: bool) -> Result<()> {
         &format!("/api/agents/{vid}/edit"),
         json!({
             "id":new_id(), "revision":g["revision"], "model":"fixture",
-            "runtime":"api", "confirmRuntime":true
+            "providerInstance": "codex-test-gateway"
         }),
     )
     .await?;
