@@ -13,6 +13,7 @@ mod links;
 mod markdown;
 mod private_inputs;
 mod remote;
+mod send_stop;
 mod steps;
 mod timeline;
 mod transcript;

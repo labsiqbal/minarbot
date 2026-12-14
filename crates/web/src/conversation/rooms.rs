@@ -325,7 +325,13 @@ pub(super) fn read(chat: Chat, follow: RwSignal<bool>) {
     );
 }
 
-pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> (Memo<bool>, impl IntoView) {
+/// `ready` false holds Stop back: it shows as unavailable and ignores activation.
+pub(super) fn stop(
+    chat: Chat,
+    rows: Memo<Vec<Turn>>,
+    icon: String,
+    ready: Signal<bool>,
+) -> (Memo<bool>, impl IntoView) {
     let active = Memo::new(move |_| {
         rows.with(|rows| {
             rows.iter()
@@ -347,8 +353,9 @@ pub(super) fn stop(chat: Chat, rows: Memo<Vec<Turn>>, icon: String) -> (Memo<boo
         <span class="composer-stop" hidden=move || chat.config.with_value(|config| config.archived)>
             <button type="button" class="composer__cta composer__cta--stop"
                 aria-label=move || if busy.get() { "Stopping…" } else if error.with(String::is_empty) { "Stop" } else { "Retry Stop" }
-                title="Stop" disabled=busy on:click=move |_| {
-                    if busy.get_untracked() { return; }
+                title="Stop" disabled=busy aria-disabled=move || (!ready.get()).then_some("true")
+                on:click=move |_| {
+                    if busy.get_untracked() || !ready.get_untracked() { return; }
                     let Some((root, generation)) = active.get_untracked() else { return; };
                     let key = format!("minarbot:room-stop:{}/turns:{root}", chat.base());
                     let raw = if let Some(raw) = saved(&key) {
