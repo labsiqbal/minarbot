@@ -96,3 +96,18 @@ fn commit_failure_rolls_back_and_releases_transaction() -> Result<()> {
     })?;
     Ok(())
 }
+
+/// The files module serves the conversation panel, so a panel path never
+/// reaches the data module's handlers.
+#[test]
+fn the_data_module_claims_no_conversation_panel_path() {
+    let id = "00000000-0000-4000-8000-000000000000";
+    for kind in ["agents", "threads", "channels"] {
+        for path in crate::files::PANEL_ROUTES {
+            let path = format!("/api/{kind}/{id}{path}")
+                .replace("{file}", id)
+                .replace("{site}", id);
+            assert!(!handles(&path), "data claims {path}");
+        }
+    }
+}

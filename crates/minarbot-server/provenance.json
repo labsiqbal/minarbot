@@ -45,8 +45,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
-      "via": "app/workspace-git.ts"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs"
     },
     {
       "sourcePath": "apps/server/src/vcs/GitVcsDriverCore.ts",
@@ -62,8 +61,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
-      "via": "app/workspace-git.ts"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs"
     },
     {
       "sourcePath": "apps/server/src/checkpointing/CheckpointStore.ts",
@@ -79,8 +77,7 @@
       "license": "MIT",
       "notice": "app/third-party/NOTICE",
       "dependencies": [],
-      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs",
-      "via": "app/workspace-git.ts"
+      "compatibilityCheck": "crates/minarbot-e2e/tests/e2e/sa_workspace_git.rs"
     }
   ],
   "launcherIntegration": {
@@ -89,10 +86,6 @@
     "localPaths": [
       "crates/minarbot-server/src/updates/mod.rs",
       "crates/minarbot-server/src/updates/release.rs"
-    ],
-    "via": [
-      "app/updates.ts",
-      "scripts/minarbot-launcher.mjs"
     ],
     "compatibilityCheck": "cargo test -p minarbot-server --test api_contracts && cargo test -p minarbot-e2e -- pr_updates::"
   }

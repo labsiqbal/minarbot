@@ -99,6 +99,11 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "allow"
+# Crates whose second version would ship twice in the server for nothing:
+# the memory store uses the tokenizers version candle brings.
+deny = [
+    { crate = "tokenizers", deny-multiple-versions = true },
+]
 
 [sources]
 unknown-registry = "deny"

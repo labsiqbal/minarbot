@@ -570,3 +570,17 @@ async fn check_binds_a_private_socket_and_leaves_the_install_alone() -> Result<(
     );
     Ok(())
 }
+
+/// `--version` names the version the update check compares, and exits 0.
+#[test]
+fn version_flag_prints_the_version_the_update_check_reads() -> Result<()> {
+    let output = std::process::Command::new(BIN).arg("--version").output()?;
+    let package: Value = serde_json::from_str(include_str!("../../../app/package.json"))?;
+    let expected = format!(
+        "minarbot-launcher {}\n",
+        package["version"].as_str().unwrap_or_default()
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    Ok(())
+}

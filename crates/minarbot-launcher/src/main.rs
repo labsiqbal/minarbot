@@ -32,7 +32,8 @@ use tokio::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const USAGE: &str = "Usage: minarbot-launcher --config CONFIG.json [--return | --check RELEASE]";
+const USAGE: &str =
+    "Usage: minarbot-launcher --config CONFIG.json [--return | --check RELEASE] | --version";
 pub(crate) use state::timestamp;
 
 pub(crate) enum Mode {
@@ -167,6 +168,10 @@ pub(crate) fn action(rest: &[String]) -> Option<Action> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--version" {
+        println!("{}", minarbot_launcher::about::current("minarbot-launcher"));
+        return;
+    }
     let result = match parse(&args) {
         Some(Invocation::RunServer(binary, parent)) => runtime::run_server(&binary, &parent),
         Some(Invocation::Backup(operation, database, path)) => {

@@ -92,7 +92,7 @@ Organize agents with scoped permissions into multi-agent projects, split big tas
 > - **Codex CLI** (`codex`), **Claude Code** (`claude`), **Antigravity CLI** (`agy`), **Pi** (`pi`), **OpenCode** (`opencode`), or **Qwen Code** (`qwen`), **or**
 > - Any **OpenAI-compatible** HTTP endpoint (`Ollama`, `vLLM`, `llama.cpp`, `OpenRouter`, etc.).
 
-### Install on Linux (`curl`, `python3`, `openssl` 3.x)
+### Install on Linux or macOS (`curl`, `python3`, `openssl` 3.x)
 
 **Stable channel** *(default — `http://127.0.0.1:4317`, `~/.local/share/minarbot`)*:
 
@@ -144,13 +144,13 @@ The update that first installs a version able to go back is carried out by the v
 
 | Platform | Prebuilt Signed Release | Build from Source | Notes |
 | --- | --- | --- | --- |
-| **Linux `x86_64`** | Server via `install.sh`; desktop `.deb` and `.AppImage` on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) when the release carries desktop builds | Supported | Built on Ubuntu 22.04 (`GLIBC 2.35`): runs on Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Arch/Omarchy, Fedora |
-| **Windows 11 `x64`** | Automated WSL 2 installer (`install.ps1`) | Supported | Runs the Linux server inside WSL 2 Ubuntu |
-| **Linux `aarch64`** | Server via `install.sh` | Supported | Same Linux support as `x86_64` |
-| **macOS `arm64`** | Server via `install.sh` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
-| **macOS `x86_64`** | Server via `install.sh`, Stable only; Nightly skips Intel Macs | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **Linux `x86_64`** | Server via `install.sh`; desktop `.deb` and `.AppImage` | Supported | Built on Ubuntu 22.04 (`GLIBC 2.35`): runs on Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Arch/Omarchy, Fedora |
+| **Windows 11 `x64`** | WSL 2 installer (`install.ps1`); desktop `.exe` installer | Supported | Runs the Linux `x86_64` server inside WSL 2 Ubuntu |
+| **Linux `aarch64`** | Server via `install.sh`; desktop `.AppImage` | Supported | Same Linux support as `x86_64` |
+| **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg`; Stable only, Nightly skips Intel Macs | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 
-Stable releases after 0.34.0 are built by the release workflow for every platform above. Minarbot 0.34.0 ships Linux `x86_64` only and needs `GLIBC 2.39` (Ubuntu 24.04 or newer); on an older system or another platform, install Nightly until the next Stable.
+Stable releases after 0.34.0 are built by the release workflow for every platform above. Desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) when the release carries desktop builds. Minarbot 0.34.0 ships Linux `x86_64` only and needs `GLIBC 2.39` (Ubuntu 24.04 or newer); on an older system or another platform, install Nightly until the next Stable.
 
 On Debian, Ubuntu or Linux Mint, download the `Minarbot-Tauri-*-linux-x86_64.deb` for your channel and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
 
