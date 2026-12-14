@@ -696,7 +696,7 @@ fn HostMetrics() -> impl IntoView {
     }
 }
 
-fn bytes(value: Value) -> String {
+pub(super) fn bytes(value: Value) -> String {
     let Some(size) = value
         .as_u64()
         .or_else(|| value.as_str()?.parse::<u64>().ok())
