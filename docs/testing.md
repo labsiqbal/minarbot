@@ -240,7 +240,7 @@ name) and, where listed, end to end by an e2e module.
 | N2 | `login status` / `auth status` exit 0 only with `auth.json` / `.credentials.json` in `CODEX_HOME` / `CLAUDE_CONFIG_DIR`. | - |
 | N3 | Fails if `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (except `minarbot-no-key`), `COMPOSIO_API_KEY`, `MINARBOT_SCRIPT_TOKEN`, `NODE_OPTIONS` or the canary is set. | every harness test |
 | N4 | Codex `initialize` -> `userAgent: fake`. | harness |
-| N5 | `thread/start` and `thread/resume` check cwd, a loopback `/mcp` URL, `bearer_token_env_var`, a token present, `on-request`, `approvals_reviewer: user`, `inherit: none`, and that neither the token nor the provider key is in `shell_environment_policy.set`. | harness |
+| N5 | `thread/start` and `thread/resume` check cwd, a loopback `/mcp` URL, `bearer_token_env_var`, a token present, `on-request`, `approvals_reviewer: user`, `project_doc_max_bytes: 0`, `inherit: none`, and that neither the token nor the provider key is in `shell_environment_policy.set`. | harness |
 | N6 | `turn/start` checks thread ID, no network and `workspaceWrite` roots, then logs `additionalContext`. | `native_check...` |
 | N7 | Default turn: `Harness ` delta, shell item, `finished` after 100 ms, usage 11/7, `turn/completed`. | `stream_tool_activity...` |
 | N8 | `NATIVE_CHECK`: file change plus a check command with output and exit code. | `native_check...` |
@@ -254,7 +254,7 @@ name) and, where listed, end to end by an e2e module.
 | N16 | `HOLD` (without `RESTART_FINISH`) spawns a logged descendant and waits. | `cancel_kills_descendants...` |
 | N17 | `turn/interrupt` and Claude `interrupt` log `interrupted` and answer. | `abort_flush...` |
 | N18 | `fake-log.jsonl` records each Codex message with `home`/`codexHome` and `excludeTurns`, plus turn, context, decision, gate and descendant entries. | harness |
-| N19 | Claude `initialize` stores the hook callbacks and logs `{type: init, resume, callback, context}`. The `--mcp-config` server must be stdio and must not contain the token. | `stream_tool_activity...` |
+| N19 | Claude `initialize` stores the hook callbacks and logs `{type: init, resume, callback, context}`. The `--mcp-config` server must be stdio and must not contain the token. A launch without tools (`--tools ""`) must use `--system-prompt`, not `--append-system-prompt`. | `stream_tool_activity...` |
 | N20 | Claude user input produces `system`, `stream_event` deltas, `assistant`/`user` tool messages and a `result` with usage 11/7. | harness |
 | N21 | Claude `PreToolUse` hooks for Bash, WebFetch and Write; `allow` -> `finished`, otherwise `denied`. | `durable_approval...` |
 | N22 | `Create a deliverable.`: a `Stop` hook; its reason runs a reminder turn in the same session. | `done_check_nudges...` |
@@ -270,6 +270,7 @@ name) and, where listed, end to end by an e2e module.
 | N32 | `HOLD_DETACHED`: logs two descendants, one in its own process group whose parent has exited and which ignores SIGTERM, then waits. Proven end to end only. | `harness::lifecycle::a_killed_server...` |
 | N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>", and of a record holding `archived` with `-32600` "session <id> is archived". Proven end to end only. | `harness::lifecycle::codex_thread_lost...`, `codex_thread_archived...` |
 | N34 | `LONG_TASK <n>`: Codex sends `n` finished shell items, Claude `n` assistant messages of a text block and a `Bash` call with its result; then the default answer. Proven end to end only. | `harness::lifecycle::a_long_task...` |
+| N35 | Codex `model/list` answers one page with the one model `fixture`, marked default. | - |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |

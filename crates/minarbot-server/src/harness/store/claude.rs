@@ -156,7 +156,9 @@ pub(super) fn args(
         ]);
     }
     args.extend([
-        "--append-system-prompt".into(),
+        // A background call replaces Claude Code's own system prompt, made
+        // for tool use it does not have.
+        if judging { "--system-prompt" } else { "--append-system-prompt" }.into(),
         if judging {instructions.clone()} else {format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")},
         "--mcp-config".into(),
         mcp.to_string(),
@@ -237,6 +239,7 @@ pub(super) async fn event(
         "assistant" => assistant(stream, value)?,
         // Claude echoes each message it reads from stdin; steering waits for
         // the command it starts instead.
+        _ if compacted(value) => stream.compacted = true,
         "user" if value["isReplay"] == true => (),
         "user" => tool_results(ctx, stream, value)?,
         "command_lifecycle" if value["state"] == "started" => {
@@ -513,4 +516,9 @@ fn tool_results(ctx: &TurnContext<'_>, stream: &mut Stream, value: &Value) -> Re
         }
     }
     Ok(())
+}
+
+/// Whether `value` is Claude Code's notice that it summarized the session.
+pub(super) fn compacted(value: &Value) -> bool {
+    value["type"] == "system" && value["subtype"] == "compact_boundary"
 }

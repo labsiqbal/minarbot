@@ -321,10 +321,10 @@ async fn scoped_auto_recall_history_reflection_and_standing_answer_refresh() -> 
     Ok(())
 }
 
-/// #87 removed the API account model catalog and with it the cheapest-model
-/// default for background learning (`api_memory_default`, `/api/models`),
-/// so learning now uses the Memory model when set and otherwise the agent's
-/// own model. The per-phase calls and their models carry over.
+/// Learning uses the Memory model when set; otherwise the smallest model of
+/// the agent's provider instance, and the agent's own model when the
+/// catalog names none. A message and its reply are read in one call, and
+/// consolidation waits for a batch of facts, so one message makes one call.
 #[tokio::test]
 async fn background_learning_uses_the_binding_catalog_unless_memory_model_is_set() -> Result<()> {
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -381,7 +381,7 @@ async fn background_learning_uses_the_binding_catalog_unless_memory_model_is_set
             )
             .await?;
             let background = until_value(
-                "background extraction and consolidation",
+                "background extraction",
                 || async {
                     let usage = app.get("/api/usage").await?;
                     Ok(usage["calls"]
@@ -399,11 +399,11 @@ async fn background_learning_uses_the_binding_catalog_unless_memory_model_is_set
                         })
                         .unwrap_or_default())
                 },
-                |rows| rows.len() == 3 && rows.iter().all(|row| row["status"] == "received"),
+                |rows| rows.len() == 1 && rows.iter().all(|row| row["status"] == "received"),
             )
             .await?;
             let seen = calls.lock().map_err(|_| "calls")?.clone();
-            ensure!(seen == [expected; 3], "learning models: {seen:?}");
+            ensure!(seen == [expected], "learning models: {seen:?}");
             let models: Vec<Value> = background.iter().map(|row| row["model"].clone()).collect();
             ensure!(
                 models == seen.iter().map(|model| json!(model)).collect::<Vec<_>>(),
@@ -414,15 +414,7 @@ async fn background_learning_uses_the_binding_catalog_unless_memory_model_is_set
                 .filter_map(|row| row["phase"].as_str().map(str::to_owned))
                 .collect();
             phases.sort();
-            ensure!(
-                phases
-                    == [
-                        "memory_consolidate_prompt",
-                        "memory_extract_prompt",
-                        "memory_extract_reply"
-                    ],
-                "phases: {phases:?}"
-            );
+            ensure!(phases == ["memory_extract"], "phases: {phases:?}");
             Ok::<_, minarbot_testkit::Error>(())
         }
     };

@@ -35,7 +35,7 @@ fn respond(request: &ModelRequest) -> Answer {
     match text.as_str() {
         "hang" => Answer::Defer,
         "fail" => Answer::Status(429, json!({"error": "private upstream detail"})),
-        _ => Answer::text(format!("reply:{text};history:{}", request.messages().len())),
+        _ => Answer::text(format!("reply:{text};history:{}", request.history())),
     }
 }
 

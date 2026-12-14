@@ -44,12 +44,14 @@ async fn step(state: &AppState) -> Result<bool> {
             return Ok(false);
         };
         let turn = string(work.source(), "id");
+        // The agent's memory model when the owner chose one; otherwise the
+        // background default (see `harness::background_model`).
         let model = one(
             db,
-            "SELECT model FROM memory_learning_candidates WHERE id=?",
+            "SELECT a.memory_model FROM memory_learning_candidates c JOIN agents a ON a.id=c.agent WHERE c.id=?",
             [turn],
         )?
-        .map(|row| string(&row, "model").to_owned())
+        .map(|row| string(&row, "memory_model").to_owned())
         .unwrap_or_default();
         if !exists(
             db,
@@ -66,10 +68,13 @@ async fn step(state: &AppState) -> Result<bool> {
     };
     let learned = crate::supervisor::caught(async {
     let (system, input) = work.prompt();
-    let content = crate::mcp::secrets::redact(string(&input, "content"), &secrets, false);
+    let content = crate::mcp::secrets::redact(work.text(), &secrets, false);
+    let role = if work.exchange() { "user" } else { string(&input, "role") };
+    // An exchange that opens with a greeting or a thank-you holds nothing
+    // to learn; a local check decides that without a call.
     if work.extracting()
-        && !super::decisions::worth_learning(state, work.source(), string(&input, "role"), &content)
-            .await
+        && (work.exchange() && trivial(&content)
+            || !super::decisions::worth_learning(state, work.source(), role, &content).await)
     {
         // Nothing to learn: the message stays searchable as conversation history.
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -83,6 +88,7 @@ async fn step(state: &AppState) -> Result<bool> {
         json!({"role":"user","content":crate::mcp::secrets::redact(&input.to_string(),&secrets,false)}),
     ];
     let phase = match (work.extracting(), string(work.source(), "role")) {
+        (true, _) if work.exchange() => "memory_extract",
         (true, "prompt") => "memory_extract_prompt",
         (true, _) => "memory_extract_reply",
         (false, "prompt") => "memory_consolidate_prompt",
@@ -135,6 +141,76 @@ async fn step(state: &AppState) -> Result<bool> {
                 .map_err(|_| Failure::storage())
         }
     }
+}
+
+/// Words of an owner message that carries nothing to remember: greetings,
+/// thanks and short acknowledgements, in English and Indonesian.
+const SMALL_TALK: &[&str] = &[
+    "hi",
+    "hello",
+    "hey",
+    "hai",
+    "halo",
+    "hallo",
+    "yo",
+    "morning",
+    "evening",
+    "afternoon",
+    "night",
+    "good",
+    "pagi",
+    "siang",
+    "sore",
+    "malam",
+    "selamat",
+    "thanks",
+    "thank",
+    "you",
+    "thx",
+    "ty",
+    "makasih",
+    "terima",
+    "kasih",
+    "ok",
+    "okay",
+    "oke",
+    "sip",
+    "siap",
+    "yes",
+    "ya",
+    "yup",
+    "yep",
+    "no",
+    "nope",
+    "sure",
+    "cool",
+    "great",
+    "nice",
+    "bye",
+    "see",
+    "later",
+    "mantap",
+    "done",
+    "got",
+    "it",
+    "noted",
+    "baik",
+    "iya",
+    "gak",
+    "nggak",
+    "tidak",
+    "there",
+];
+
+/// Whether an owner message is small talk alone: at most six words, each a
+/// greeting, a thank-you or an acknowledgement.
+pub(super) fn trivial(text: &str) -> bool {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    words.len() <= 6 && words.iter().all(|word| SMALL_TALK.contains(&word.as_str()))
 }
 
 async fn refresh_question(state: &AppState) -> Result<()> {
@@ -201,6 +277,29 @@ async fn refresh_question(state: &AppState) -> Result<()> {
 mod tests {
     use super::*;
     use crate::turns::test_support::{checked, Fixture};
+
+    #[test]
+    fn small_talk_starts_no_memory_call() {
+        for text in [
+            "hi",
+            "Hi!",
+            "thanks 🙏",
+            "ok, thank you",
+            "Selamat pagi",
+            "",
+            "makasih ya",
+        ] {
+            assert!(trivial(text), "{text}");
+        }
+        for text in [
+            "My name is Ada",
+            "hi, I moved to Bandung",
+            "ok use port 8080",
+            "thanks, the deadline is Friday",
+        ] {
+            assert!(!trivial(text), "{text}");
+        }
+    }
 
     #[tokio::test]
     async fn antigravity_keeps_raw_memory_and_ends_pending_work_without_a_provider(

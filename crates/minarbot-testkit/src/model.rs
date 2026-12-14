@@ -88,6 +88,16 @@ impl ModelRequest {
             .unwrap_or_default()
     }
 
+    /// How many messages the request carries apart from the context that
+    /// comes with each message: the instructions and the conversation.
+    pub fn history(&self) -> usize {
+        1 + self
+            .messages()
+            .iter()
+            .filter(|message| message["role"] != "system")
+            .count()
+    }
+
     /// Text content of every message, in order.
     pub fn texts(&self) -> Vec<String> {
         self.messages()
@@ -96,12 +106,9 @@ impl ModelRequest {
             .collect()
     }
 
-    /// Text content of the first (system) message.
+    /// The system context of this request (see [`system_context`]).
     pub fn system(&self) -> String {
-        self.messages()
-            .first()
-            .map(|message| text_of(&message["content"]))
-            .unwrap_or_default()
+        system_context(self.messages())
     }
 
     /// Names of the tools offered to the model, in request order.
@@ -567,4 +574,30 @@ async fn completion(State(shared): State<Shared>, headers: HeaderMap, body: Byte
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         _ => Json(reply.completion()).into_response(),
     }
+}
+
+/// The system context of a chat request's `messages`: the first (system)
+/// message, then the system messages that came with the current message,
+/// after the last reply. Minarbot sends what belongs to one message
+/// (recalled memory, the roster, room rules) there; earlier ones stay in a
+/// resumed session's thread and are left out.
+pub fn system_context(messages: &[Value]) -> String {
+    let current = messages
+        .iter()
+        .rposition(|message| message["role"] == "assistant")
+        .map_or(1, |index| index + 1)
+        .max(1);
+    messages
+        .first()
+        .into_iter()
+        .chain(
+            messages
+                .get(current..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|message| message["role"] == "system"),
+        )
+        .map(|message| text_of(&message["content"]))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }

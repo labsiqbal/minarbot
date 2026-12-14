@@ -41,8 +41,20 @@ struct CompletionRound {
 fn clean_messages(messages: &[Value], secrets: &[String]) -> Vec<Value> {
     let mut out = Vec::with_capacity(messages.len());
     for raw in messages {
+        // A replayed tool call goes as text that names the tool, its
+        // arguments and its answer: the endpoint never saw these calls.
+        if raw["role"] == "tool" || raw["tool_calls"].is_array() {
+            let role = if raw["role"] == "tool" {
+                "user"
+            } else {
+                "assistant"
+            };
+            let text = redact(&super::prepare::render(raw), secrets, false);
+            out.push(json!({"role": role, "content": text}));
+            continue;
+        }
         let role = match string(raw, "role") {
-            "system" | "user" | "assistant" | "tool" => string(raw, "role"),
+            "system" | "user" | "assistant" => string(raw, "role"),
             _ => "user",
         };
         let content = match &raw["content"] {

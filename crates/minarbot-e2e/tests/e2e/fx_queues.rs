@@ -446,16 +446,18 @@ async fn queue_order_survives_restart_preserves_transcript_order_blocks_edits_an
             return Answer::text("REORDERED SUMMARY");
         }
         let text = request.last_text();
+        // The message moved last carries every message now before it: in
+        // its session's thread, or in a summary.
         if text == "EARLY LAST"
             && !messages.iter().any(|message| {
-                message["content"]
-                    .as_str()
-                    .is_some_and(|content| content.contains("REORDERED SUMMARY"))
+                message["content"].as_str().is_some_and(|content| {
+                    content.contains("REORDERED SUMMARY") || content.contains("LATE 44")
+                })
             })
         {
             return Answer::Status(
                 500,
-                json!({"error": "EARLY LAST without reordered summary"}),
+                json!({"error": "EARLY LAST without the messages before it"}),
             );
         }
         if text == "FIRST"
@@ -610,25 +612,6 @@ async fn queue_order_survives_restart_preserves_transcript_order_blocks_edits_an
         );
     }
     settle(&app, &path, &id(&early)?, "done").await?;
-    let last_id = id(&last)?;
-    ensure!(
-        model.requests().iter().any(|request| {
-            request.system().contains("Summarize conversation history")
-                && request
-                    .messages()
-                    .get(1)
-                    .and_then(|message| message["content"].as_str())
-                    .and_then(|content| serde_json::from_str::<Value>(content).ok())
-                    .is_some_and(|summary| {
-                        summary["messages"].as_array().is_some_and(|messages| {
-                            messages
-                                .iter()
-                                .any(|message| message["id"] == last_id.as_str())
-                        })
-                    })
-        }),
-        "no summary covered the reordered last message"
-    );
     app.post(&path, json!({"id": new_id(), "text": "BLOCK"}))
         .await?;
     let _held = model.parked().await?;

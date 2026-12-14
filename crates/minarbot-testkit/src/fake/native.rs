@@ -14,6 +14,7 @@
 //! with [`crate::fakes::native_log`].
 
 mod lifecycle;
+mod setup;
 mod sign_in;
 
 use super::{check, cwd, env, log, spawn_idle_child, Args, Out, Result};
@@ -488,7 +489,7 @@ fn run_rest(peer: &Shared, text: &str) {
     if text.contains("NATIVE_SETUP_FIXTURE") && text.contains("Initial needs:") {
         let peer = peer.clone();
         super::spawn(async move {
-            if let Err(error) = native_setup(&peer).await {
+            if let Err(error) = setup::native_setup(&peer).await {
                 log(LOG, &json!({"setupError": error.to_string()}));
                 std::process::exit(1);
             }
@@ -598,49 +599,6 @@ fn run_rest(peer: &Shared, text: &str) {
         }
     }
     later(peer, Duration::from_millis(100), |peer| peer.finish(true));
-}
-
-async fn native_setup(peer: &Shared) -> Result<()> {
-    let url = peer.with(|state| state.mcp_url.clone());
-    let token = std::env::var("MINARBOT_MCP_TOKEN").unwrap_or_default();
-    let client = reqwest::Client::builder().no_proxy().build()?;
-    let call = |name: &'static str, arguments: Value| {
-        let request = client
-            .post(&url)
-            .bearer_auth(&token)
-            .header("Accept", "application/json, text/event-stream")
-            .json(
-                &json!({"jsonrpc": "2.0", "id": uuid(), "method": "tools/call",
-                "params": {"name": name, "arguments": arguments}}),
-            );
-        async move {
-            let response = request.send().await?;
-            let status = response.status().as_u16();
-            let body: Value = response.json().await?;
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((status, body))
-        }
-    };
-    let (status, _) = call(
-        "create_text_file",
-        json!({"name": "forbidden", "text": "x"}),
-    )
-    .await?;
-    check(
-        status == 403,
-        format!("create_text_file returned {status}, expected 403"),
-    )?;
-    let (_, body) = call(
-        "edit_profile",
-        json!({"revision": 1, "name": "Native assistant", "instructions": "Native setup saved."}),
-    )
-    .await?;
-    check(!body["result"].is_null(), body.to_string())?;
-    check(
-        crate::protocol::tool_object(&body["result"])["revision"] == 2,
-        body.to_string(),
-    )?;
-    peer.finish(true);
-    Ok(())
 }
 
 fn stream_gate(peer: &Shared, text: String) {
@@ -754,6 +712,11 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
     let params = &value["params"];
     match method {
         Some("initialize") => peer.send(json!({"id": id, "result": {"userAgent": "fake"}})),
+        // As Codex lists its models: one page, newest first, the default marked.
+        Some("model/list") => peer.send(json!({"id": id, "result": {"data": [{
+            "id": "fixture", "model": "fixture", "displayName": "Fixture",
+            "description": "The fake's only model.", "hidden": false, "isDefault": true
+        }], "nextCursor": null}})),
         Some("thread/start" | "thread/resume") => {
             let config = &params["config"];
             let server = &config["mcp_servers"]["minarbot"];
@@ -776,6 +739,10 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
             check(
                 config["approvals_reviewer"] == "user",
                 "approvals_reviewer must be user",
+            )?;
+            check(
+                config["project_doc_max_bytes"] == 0,
+                "Codex must leave the workspace instructions to Minarbot",
             )?;
             check(
                 config["shell_environment_policy.inherit"] == "none",
@@ -921,9 +888,20 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
                     state.callback = callback.clone();
                     state.stop_callback = stop;
                 });
+                // Background work runs without tools, on Minarbot's own
+                // system prompt in place of Claude Code's.
+                let background = peer
+                    .args
+                    .value("--tools")
+                    .is_some_and(|tools| tools.is_empty());
+                check(
+                    !background || !peer.args.has("--append-system-prompt"),
+                    "background work must replace the system prompt",
+                )?;
                 let context = peer
                     .args
                     .value("--append-system-prompt")
+                    .or_else(|| peer.args.value("--system-prompt"))
                     .map(Value::from)
                     .or_else(|| request.get("appendSystemPrompt").cloned());
                 let mut entry = json!({"type": "init", "resume": peer.has_resume, "callback": !callback.is_empty()});
