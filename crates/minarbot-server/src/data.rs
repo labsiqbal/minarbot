@@ -357,6 +357,7 @@ pub fn handles(path: &str) -> bool {
                 _,
                 "fork"
             ]
+            | ["api", "agents" | "threads" | "channels", _, "turns", "find"]
     )
 }
 pub async fn local(state: &AppState, request: Request) -> Result<Response> {
@@ -656,6 +657,7 @@ fn route(
         }
         ["api", "channels", id, "read"] if post => conversations::read_channel(db, id, v)?,
         ["api", kind, id, "turns"] if get => history::read(state, db, kind, id, q)?,
+        ["api", kind, id, "turns", "find"] if get => history::find::read(db, kind, id, q)?,
         ["api", kind, id, "dispatch"] if get => conversations::dispatch(db, kind, id)?,
         ["api", kind, id, "turns", turn, "fork"] if post => {
             conversations::fork(state, db, kind, id, turn, v)?
@@ -768,6 +770,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agents/{id}/dispatch", any(crate::dispatch))
         .route("/api/threads/{id}/dispatch", any(crate::dispatch))
         .route("/api/channels/{id}/dispatch", any(crate::dispatch))
+        .route("/api/agents/{id}/turns/find", any(crate::dispatch))
+        .route("/api/threads/{id}/turns/find", any(crate::dispatch))
+        .route("/api/channels/{id}/turns/find", any(crate::dispatch))
         .route("/api/agents/{id}/turns/{turn}/fork", any(crate::dispatch))
         .route("/api/threads/{id}/turns/{turn}/fork", any(crate::dispatch))
         .route("/api/channels/{id}/turns/{turn}/fork", any(crate::dispatch))

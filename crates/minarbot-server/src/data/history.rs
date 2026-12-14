@@ -2,6 +2,8 @@ use super::*;
 use crate::sync::Mutex;
 use conversations::{clause, owner};
 
+#[path = "history_find.rs"]
+pub(crate) mod find;
 #[path = "history_swarm.rs"]
 pub(crate) mod swarm;
 
