@@ -497,9 +497,10 @@ pub(crate) fn plan(db: &Connection, c: &Value, name: &str, a: &Value, id: &str) 
                     b["schedule"] = serde_json::from_str(v).map_err(|_| Failure::storage())?;
                 } else {
                     b["nextAt"] = r["next_at"].clone();
+                    // Whole seconds: the routine editor takes integers only.
                     b["intervalSeconds"] = r["interval_ms"]
-                        .as_f64()
-                        .map(|v| json!(v / 1000.))
+                        .as_i64()
+                        .map(|v| json!(v / 1000))
                         .unwrap_or(Value::Null);
                 }
             }
