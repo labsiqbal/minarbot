@@ -215,10 +215,9 @@ fn split_wasm(
         if !js.contains(&reference) {
             return Err(format!("Missing URL in {name} loader for {stem}.").into());
         }
-        js = js.replace(
-            &reference,
-            &format!("fetch({url:?}, {{ signal: AbortSignal.timeout(8000) }})"),
-        );
+        // The start script's download waits while data arrives and reports
+        // a file the server no longer has (see `crates/web/start.js`).
+        js = js.replace(&reference, &format!("globalThis.minarbotDownload({url:?})"));
         urls.insert(stem.to_owned(), url);
     }
     fs::write(modules.join(link), js)?;

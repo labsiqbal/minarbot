@@ -1,3 +1,60 @@
+// How long a download may stay silent. A slow link keeps sending and is
+// waited for; a stalled one is given up on.
+const STALL_MS = 20000;
+
+// Downloads `url` for the app and its screens, as long as data keeps
+// arriving. `progress` hears the bytes received so far. A file the server no
+// longer has belongs to an older build: the app hears `minarbot:client-gone`
+// and loads the new one.
+globalThis.minarbotDownload = async (url, { cache = 'default', progress } = {}) => {
+  const controller = new AbortController();
+  let timer;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), STALL_MS);
+  };
+  wait();
+  let response;
+  try {
+    response = await fetch(url, { cache, signal: controller.signal });
+  } catch (error) {
+    clearTimeout(timer);
+    throw error;
+  }
+  if (response.status === 404) window.dispatchEvent(new Event('minarbot:client-gone'));
+  if (!response.ok || !response.body) {
+    clearTimeout(timer);
+    return response;
+  }
+  const reader = response.body.getReader();
+  let received = 0;
+  const body = new ReadableStream({
+    async pull(stream) {
+      wait();
+      let part;
+      try {
+        part = await reader.read();
+      } catch (error) {
+        clearTimeout(timer);
+        throw error;
+      }
+      if (part.done) {
+        clearTimeout(timer);
+        stream.close();
+        return;
+      }
+      received += part.value.byteLength;
+      progress?.(received);
+      stream.enqueue(part.value);
+    },
+    cancel(reason) {
+      clearTimeout(timer);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+};
+
 const status = document.getElementById('appearance-startup');
 const fallback = document.getElementById('appearance-fallback');
 const title = fallback.querySelector('h1')?.textContent ?? 'Conversation';
@@ -36,10 +93,14 @@ window.addEventListener('unhandledrejection', event => {
   if (event.reason instanceof WebAssembly.RuntimeError) stop();
 });
 
+const loading = status?.textContent ?? '';
+const progress = received => {
+  if (status && !stopped) status.textContent = `${loading} ${(received / 1e6).toFixed(1)} MB`;
+};
 for (const cache of ['default', 'reload']) {
   try {
     const module = await import('./__APP__.js');
-    const response = await fetch('__WASM_URL__', { cache, signal: AbortSignal.timeout(4000) });
+    const response = await globalThis.minarbotDownload('__WASM_URL__', { cache, progress });
     if (!response.ok) throw new Error('Minarbot download failed');
     await module.default({ module_or_path: response });
     glue = module;
