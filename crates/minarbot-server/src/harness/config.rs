@@ -39,6 +39,8 @@ pub struct Config {
     #[serde(skip)]
     pub homes: Arc<Mutex<HashMap<String, super::store::Home>>>,
     #[serde(skip)]
+    pub background_models: Arc<Mutex<super::background_model::Chosen>>,
+    #[serde(skip)]
     clocks: Arc<SyncMutex<HashMap<String, TurnClock>>>,
 }
 

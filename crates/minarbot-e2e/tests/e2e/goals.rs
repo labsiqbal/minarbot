@@ -129,6 +129,21 @@ async fn goal_judges_work_separately_uses_the_configured_model_and_keeps_ordinar
         models == ["work", "judge", "work", "judge"],
         "models: {models:?}"
     );
+    // The judge's verdict changes with every round: it goes beside the
+    // request, outside the lasting context a saved session keeps.
+    let requests = model.requests();
+    let again = &requests[ordinary_calls + 2];
+    let lasting = again
+        .messages()
+        .first()
+        .map(|message| message["content"].to_string())
+        .unwrap_or_default();
+    ensure!(
+        !lasting.contains("Previous judge verdict")
+            && again.system().contains("Include exactly FIXTURE_READY."),
+        "goal notes: {:?}",
+        again.messages()
+    );
     let inspect = app
         .get(&format!(
             "/api/turns/{}/inspect",

@@ -217,6 +217,13 @@ async fn antigravity_session_lost_starts_a_new_one_with_the_conversation() -> Re
             .is_some_and(|text| text.contains("cobalt")),
         "the new session did not get the conversation: {last}"
     );
+    // The new session also gets Minarbot's instructions again.
+    ensure!(
+        last["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("<minarbot_context>")),
+        "the new session did not get the instructions: {last}"
+    );
     let third = send("And now?").await?;
     ensure!(
         third["status"] == "done"
@@ -224,6 +231,21 @@ async fn antigravity_session_lost_starts_a_new_one_with_the_conversation() -> Re
                 .to_string()
                 .contains("no longer had"),
         "third turn: {third}"
+    );
+    // A session that holds the instructions and the conversation gets only
+    // the new message.
+    let events = read_agy_log(&workspace)?;
+    let last = events
+        .iter()
+        .rev()
+        .find(|event| event["event"] == "session/prompt")
+        .and_then(|event| event["text"].as_str())
+        .ok_or("no prompt")?;
+    ensure!(
+        last.contains("And now?")
+            && !last.contains("<minarbot_context>")
+            && !last.contains("cobalt"),
+        "the resumed session got what it holds: {last}"
     );
     Ok(())
 }

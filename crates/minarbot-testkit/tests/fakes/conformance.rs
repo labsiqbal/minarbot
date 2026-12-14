@@ -288,7 +288,7 @@ async fn claude_session(workspace: &TempWorkspace) -> Result<(Vec<Value>, Vec<Va
 }
 
 #[tokio::test]
-async fn n36_native_fakes_write_the_messages_the_real_engines_write() -> Result<()> {
+async fn n37_native_fakes_write_the_messages_the_real_engines_write() -> Result<()> {
     let workspace = TempWorkspace::new()?;
     let mut found = Vec::new();
     let (written, sent) = codex_session(&workspace).await?;
@@ -320,7 +320,7 @@ fn missing(engine: &str) -> Result<Value> {
 }
 
 #[tokio::test]
-async fn n33_n35_n36_native_fakes_fail_a_missing_session_as_the_real_engines_do() -> Result<()> {
+async fn n33_n36_n37_native_fakes_fail_a_missing_session_as_the_real_engines_do() -> Result<()> {
     let workspace = TempWorkspace::new()?;
     let real = missing("codex")?;
     let mut peer = Peer::spawn(

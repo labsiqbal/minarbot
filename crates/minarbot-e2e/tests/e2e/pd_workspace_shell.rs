@@ -295,8 +295,15 @@ async fn rust_shell_caps_output_times_out_and_stops_descendants_after_exit_and_c
         "output size: {}",
         bounded["output"].as_str().map_or(0, str::len)
     );
-    let timed = run("sleep 30", 100).await?;
+    // What a command printed before it timed out comes back with it.
+    let timed = run("echo started; sleep 30", 2000).await?;
     ensure!(timed["timedOut"] == true, "timeout: {timed}");
+    ensure!(
+        timed["output"]
+            .as_str()
+            .is_some_and(|output| output.contains("started")),
+        "output before the timeout: {timed}"
+    );
     run(
         "(sleep 1; echo escaped > orphan) >/dev/null 2>&1 & exit 0",
         2000,

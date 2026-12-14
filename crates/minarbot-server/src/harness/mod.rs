@@ -1,4 +1,5 @@
 pub(crate) mod antigravity;
+mod background_model;
 pub mod config;
 mod fs;
 pub(crate) mod model_catalog;

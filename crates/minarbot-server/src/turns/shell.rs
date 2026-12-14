@@ -425,8 +425,9 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                 )
             })?;
         }
+        // What the command printed before a timeout stays in `bytes`.
+        let mut bytes = Vec::new();
         let read = async {
-            let mut bytes = Vec::new();
             let mut buf = [0; 8192];
             loop {
                 let n = output
@@ -434,32 +435,32 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                     .await
                     .map_err(|_| Failure::storage())?;
                 if n == 0 {
-                    return Ok::<_, Failure>((bytes, false));
+                    return Ok::<_, Failure>(false);
                 }
                 if bytes.len() + n > 256 * 1024 {
                     let remaining = (256 * 1024usize).saturating_sub(bytes.len() + 3);
                     bytes.extend_from_slice(&buf[..remaining.min(n)]);
-                    return Ok((bytes, true));
+                    return Ok(true);
                 }
                 bytes.extend_from_slice(&buf[..n]);
             }
         };
-        let (bytes, truncated, timed_out) = match tokio::time::timeout(
+        let (truncated, timed_out) = match tokio::time::timeout(
             std::time::Duration::from_millis(timeout.as_u64().unwrap_or(15000)),
             read,
         )
         .await
         {
             Ok(result) => {
-                let (bytes, truncated) = result?;
+                let truncated = result?;
                 if truncated {
                     let _ = child.kill().await;
                 }
-                (bytes, truncated, false)
+                (truncated, false)
             }
             Err(_) => {
                 let _ = child.kill().await;
-                (Vec::new(), false, true)
+                (false, true)
             }
         };
         let exit = child.wait().await.map_err(|_| Failure::storage())?;

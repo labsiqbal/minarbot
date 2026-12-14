@@ -242,7 +242,10 @@ pub(super) async fn background(
 }
 
 /// Answer turns that may message teammates get the team roster
-/// (`messaging::awareness`) after their system prompt.
+/// (`messaging::awareness`) as its own system message just before the
+/// request: teammates' status changes between messages, so it stays out of
+/// the system message a saved session holds, and a session gets it again
+/// only when it changed.
 fn with_awareness(state: &AppState, turn: &str, messages: &[Value]) -> Result<Vec<Value>> {
     let mut messages = messages.to_vec();
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
@@ -253,12 +256,16 @@ fn with_awareness(state: &AppState, turn: &str, messages: &[Value]) -> Result<Ve
     if super::profile::setup(db, &row)? || !super::messaging::allowed(db, turn)? {
         return Ok(messages);
     }
-    if let Some(first) = messages.first_mut().filter(|m| m["role"] == "system") {
-        first["content"] = json!(format!(
-            "{}\n\n{}",
-            string(first, "content"),
-            super::messaging::awareness(db, &row)?
-        ));
+    if messages.first().is_some_and(|m| m["role"] == "system") {
+        let request = format!("turn:{turn}");
+        let at = messages
+            .iter()
+            .position(|m| m["key"] == request.as_str())
+            .unwrap_or(1);
+        messages.insert(
+            at,
+            json!({"role":"system","content":super::messaging::awareness(db, &row)?}),
+        );
     }
     Ok(messages)
 }

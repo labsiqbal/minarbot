@@ -3,6 +3,7 @@
 
 mod acp;
 pub(crate) mod approval;
+mod background_home;
 mod claude;
 mod codex;
 mod execute;
@@ -31,5 +32,5 @@ pub use approval::{approve, approve_sandbox_command, inside};
 pub use home::Home;
 pub(super) use rpc::{response as rpc_response, rpc};
 pub use run::{run_with_override, FallbackOverride};
-pub use sessions::SESSION_MISSING;
+pub(crate) use sessions::SESSION_MISSING;
 pub use steer::steers;

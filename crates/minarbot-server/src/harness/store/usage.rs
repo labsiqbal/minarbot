@@ -87,6 +87,17 @@ impl Usage {
         )
     }
 
+    /// The usage an ACP engine reports with a prompt's result: Antigravity's
+    /// `inputTokens` counts every prompt token, cache reads among them.
+    pub(super) fn acp(usage: &Value) -> Option<Usage> {
+        Some(Usage {
+            input: usage["inputTokens"].as_i64()?,
+            output: usage["outputTokens"].as_i64()?,
+            cache_read: usage["cachedReadTokens"].as_i64().unwrap_or(0),
+            cache_write: usage["cachedWriteTokens"].as_i64().unwrap_or(0),
+        })
+    }
+
     /// The usage of one Pi assistant message, that is one model call.
     pub(super) fn pi(usage: &Value) -> Option<Usage> {
         Self::uncached(usage, ["input", "output", "cacheRead", "cacheWrite"])
@@ -144,6 +155,24 @@ mod tests {
                 cache_write: 0
             })
         );
+        Ok(())
+    }
+
+    #[test]
+    fn antigravity_reports_usage_with_the_prompt_result() -> crate::db::Result<()> {
+        // The `session/prompt` result of a signed-in agy 1.5.26.
+        let usage = json!({"inputTokens": 25460, "outputTokens": 24, "cachedReadTokens": 0,
+            "cachedWriteTokens": 0, "thoughtTokens": 14, "totalTokens": 25484});
+        assert_eq!(
+            Usage::acp(&usage),
+            Some(Usage {
+                input: 25460,
+                output: 24,
+                cache_read: 0,
+                cache_write: 0
+            })
+        );
+        assert_eq!(Usage::acp(&json!(null)), None);
         Ok(())
     }
 

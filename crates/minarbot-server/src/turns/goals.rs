@@ -490,12 +490,7 @@ pub struct Judgment {
     skipped: Option<&'static str>,
 }
 
-pub async fn judge(
-    state: &AppState,
-    turn: &Value,
-    reply: &str,
-    model: &str,
-) -> Result<Option<Judgment>> {
+pub async fn judge(state: &AppState, turn: &Value, reply: &str) -> Result<Option<Judgment>> {
     if state.auth.is_some() {
         return Ok(None);
     }
@@ -536,11 +531,8 @@ pub async fn judge(
             }
         }
         let configured = self::model(db, string(turn, "agent"))?;
-        let selected = if string(&configured, "model").is_empty() {
-            model
-        } else {
-            string(&configured, "model")
-        };
+        // The judge model the owner chose, else the background default.
+        let selected = string(&configured, "model");
         (result, messages, evidence, selected.to_owned(), secrets)
     };
     match provider::background(state, id, &model, &messages, JUDGE).await {

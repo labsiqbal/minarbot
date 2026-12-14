@@ -28,6 +28,8 @@ mod conformance;
 #[path = "fakes/gateway.rs"]
 mod gateway;
 use gateway::{gateway, gateway_turn};
+#[path = "fakes/codex_contract.rs"]
+mod codex_contract;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -159,7 +161,7 @@ const TOKEN: &str = "fixture-mcp-token";
 fn thread_params(workspace: &TempWorkspace, mcp: &str) -> Value {
     json!({"threadId": "thread-1", "cwd": workspace.path(), "approvalPolicy": "on-request",
         "config": {"mcp_servers": {"minarbot": {"url": mcp, "bearer_token_env_var": "MINARBOT_MCP_TOKEN"}},
-            "approvals_reviewer": "user", "shell_environment_policy.inherit": "none",
+            "approvals_reviewer": "user", "project_doc_max_bytes": 0, "shell_environment_policy.inherit": "none",
             "shell_environment_policy.set": {"PATH": "/usr/bin"}}})
 }
 
@@ -273,66 +275,6 @@ async fn n1_n2_n3_native_version_sign_in_status_and_scrubbed_environment() -> Re
     ensure!(
         peer.exit().await?.0 == Some(0),
         "N3 placeholder Anthropic key must be accepted"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn n5_n6_codex_thread_and_turn_assertions_fail_the_peer() -> Result<()> {
-    let workspace = TempWorkspace::new()?;
-    let mut bad = thread_params(&workspace, "http://example.com/mcp");
-    for (field, value) in [
-        ("approvalPolicy", json!("never")),
-        ("cwd", json!("/elsewhere")),
-    ] {
-        let mut params = thread_params(&workspace, "http://127.0.0.1:9/mcp");
-        params[field] = value;
-        let mut peer = Peer::spawn(
-            Fake::Codex,
-            &["app-server"],
-            workspace.path(),
-            &[("MINARBOT_MCP_TOKEN", TOKEN)],
-        )
-        .await?;
-        peer.send(json!({"id": 2, "method": "thread/start", "params": params}))
-            .await?;
-        ensure!(peer.exit().await?.0 == Some(1), "N5 {field} accepted");
-    }
-    let mut peer = Peer::spawn(
-        Fake::Codex,
-        &["app-server"],
-        workspace.path(),
-        &[("MINARBOT_MCP_TOKEN", TOKEN)],
-    )
-    .await?;
-    peer.send(json!({"id": 2, "method": "thread/start", "params": bad.take()}))
-        .await?;
-    ensure!(
-        peer.exit().await?.0 == Some(1),
-        "N5 non-loopback MCP accepted"
-    );
-    let mut leak = thread_params(&workspace, "http://127.0.0.1:9/mcp");
-    leak["config"]["shell_environment_policy.set"] = json!({"TOKEN": TOKEN});
-    let mut peer = Peer::spawn(
-        Fake::Codex,
-        &["app-server"],
-        workspace.path(),
-        &[("MINARBOT_MCP_TOKEN", TOKEN)],
-    )
-    .await?;
-    peer.send(json!({"id": 2, "method": "thread/start", "params": leak}))
-        .await?;
-    ensure!(
-        peer.exit().await?.0 == Some(1),
-        "N5 token in shell environment accepted"
-    );
-    let mut peer = codex(&workspace, &[]).await?;
-    peer.send(json!({"id": 3, "method": "turn/start", "params": {"threadId": "thread-1",
-        "input": [{"type": "text", "text": "x"}], "sandboxPolicy": {"type": "workspaceWrite", "networkAccess": true}}}))
-        .await?;
-    ensure!(
-        peer.exit().await?.0 == Some(1),
-        "N6 network sandbox accepted"
     );
     Ok(())
 }
@@ -664,7 +606,7 @@ fn stream_text(seen: &[Value]) -> String {
 #[tokio::test]
 async fn n19_n20_n24_n25_claude_stream_json_turns_usage_interrupt_and_resume() -> Result<()> {
     let workspace = TempWorkspace::new()?;
-    // N35: Claude resumes only a conversation it stored, so a first run
+    // N36: Claude resumes only a conversation it stored, so a first run
     // stores session-7.
     let mut first = claude(&workspace, &["--session-id", "session-7"], &stdio_config()).await?;
     user(&mut first, "hello").await?;
@@ -729,6 +671,38 @@ async fn n19_n20_n24_n25_claude_stream_json_turns_usage_interrupt_and_resume() -
         peer.exit().await?.0 == Some(1),
         "N19 token in --mcp-config accepted"
     );
+    // Background work (no tools) replaces the system prompt.
+    let config = stdio_config().to_string();
+    for (prompt, code) in [
+        ("--system-prompt", None),
+        ("--append-system-prompt", Some(1)),
+    ] {
+        let mut peer = Peer::spawn(
+            Fake::Claude,
+            &[
+                "-p",
+                "--mcp-config",
+                &config,
+                "--tools",
+                "",
+                prompt,
+                "judge",
+            ],
+            workspace.path(),
+            &[("MINARBOT_MCP_TOKEN", TOKEN)],
+        )
+        .await?;
+        peer.send(json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})).await?;
+        if code.is_none() {
+            peer.expect("initialize response", |v| v["type"] == "control_response")
+                .await?;
+        }
+        let (exit, _) = peer.exit().await?;
+        ensure!(
+            code.is_none_or(|code| exit == Some(code)),
+            "N19 background {prompt}: {exit:?}"
+        );
+    }
     Ok(())
 }
 

@@ -53,10 +53,8 @@ fn latest(body: &Value) -> String {
 }
 
 fn system(body: &Value) -> String {
-    body["messages"][0]["content"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
+    let messages = body["messages"].as_array().map_or(&[][..], Vec::as_slice);
+    minarbot_testkit::model::system_context(messages)
 }
 
 fn has_tool(body: &Value) -> bool {
