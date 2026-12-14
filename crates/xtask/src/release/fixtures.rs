@@ -38,7 +38,7 @@ pub fn fixture_build(root: &Path, options: Value) -> Result<Info> {
         build: options["build"] != false,
         local_gates: options["localGates"] == true,
     };
-    local.build_since(None, None)
+    local.build_since(None)
 }
 
 #[cfg(test)]

@@ -127,6 +127,7 @@ fn validate(info: &Info) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify(releases: &Path, id: &str) -> Result<Info> {
     let info = serde_json::from_value(files::verify(releases, id)?)?;
     validate(&info)?;
@@ -230,6 +231,12 @@ fn native_runtime(root: &Path, binaries: &Path, stage: &Path) -> Result<()> {
         }
     }
     provenance::stage(root, &stage.join("notices"))
+}
+
+/// The ancestry gate of a CI release: `commit` holds the branch of every
+/// shipped issue.
+pub(crate) fn shipped(root: &Path, issues: &[u64], commit: &str) -> Result<()> {
+    ancestry(root, issues, commit)
 }
 
 fn parse_issues(value: Option<&String>) -> Result<Vec<u64>> {
@@ -441,11 +448,7 @@ struct Local<'a> {
 }
 
 impl Local<'_> {
-    fn build_since(
-        &self,
-        image: Option<github::ImageCredentials>,
-        since: Option<&str>,
-    ) -> Result<Info> {
+    fn build_since(&self, since: Option<&str>) -> Result<Info> {
         let Self {
             root,
             source,
@@ -482,17 +485,6 @@ impl Local<'_> {
             }
             run_build(root, covered || since.is_some())?;
         }
-        let computer_image = if let Some(credentials) = image {
-            check_head(root, &commit)?;
-            Some(github::publish_image(
-                root,
-                &commit,
-                &binaries.join("minarbot-server"),
-                credentials,
-            )?)
-        } else {
-            None
-        };
         files::mkdir(releases)?;
         let stage = private_stage(".staging-", releases)?;
         stage_runtime(source, stage.path())?;
@@ -516,7 +508,7 @@ impl Local<'_> {
                 None => git(root, &["log", "-5", "--pretty=%s"])?,
             },
             files: files::manifest(stage.path())?,
-            computer_image,
+            computer_image: None,
         };
         validate(&info)?;
         metadata(&stage.path().join("release.json"), &info)?;
@@ -548,7 +540,13 @@ const VALUES: &[&str] = &[
     "--sign-nightly",
     "--output",
     "--changed-since",
+    "--runtimes",
+    "--desktops",
 ];
+
+/// Why a local build is never published: every shipped file is compiled by
+/// the release workflow on the oldest supported systems.
+const CI_ONLY: &str = "Stable releases are built by CI. Push the tag v<version> of app/package.json, wait for the release workflow to draft it, then run cargo xtask release --sign-ci <version>. A local build stays local: pass --no-github or --dry-run.";
 
 pub fn command(root: &Path, args: &[String], public_key: &[u8]) -> Result<()> {
     command_with_desktop(root, args, public_key, desktop::release)
@@ -569,8 +567,11 @@ pub(super) fn command_with_desktop(
     let key = files::absolute(&key)?;
     for (mode, allowed) in [
         ("--pack-ci", &["--notes", "--output"][..]),
-        ("--draft-ci", &["--notes"][..]),
-        ("--sign-ci", &["--signing-key"][..]),
+        (
+            "--draft-ci",
+            &["--notes", "--runtimes", "--desktops", "--dry-run"][..],
+        ),
+        ("--sign-ci", &["--signing-key", "--issues"][..]),
         ("--sign-nightly", &["--signing-key", "--dry-run"][..]),
     ] {
         if let Some(value) = flags.get(mode) {
@@ -591,7 +592,18 @@ pub(super) fn command_with_desktop(
                     notes(),
                 ),
                 "--draft-ci" => {
-                    github::draft_ci(root, &files::absolute(Path::new(value))?, notes())
+                    let list = |flag: &str| {
+                        flags.get(flag).map(String::as_str).ok_or_else(|| {
+                            format!("Pass {flag} with the platforms the release workflow built.")
+                        })
+                    };
+                    github::draft_ci(
+                        root,
+                        &files::absolute(Path::new(value))?,
+                        notes(),
+                        github::Plan::parse(list("--runtimes")?, list("--desktops")?)?,
+                        flags.contains_key("--dry-run"),
+                    )
                 }
                 "--sign-nightly" => {
                     check_clean(root)?;
@@ -601,11 +613,19 @@ pub(super) fn command_with_desktop(
                         &key,
                         public_key,
                         flags.contains_key("--dry-run"),
+                        desktop::sign_bundles,
                     )
                 }
                 _ => {
                     check_clean(root)?;
-                    github::sign_ci(root, value, &key, public_key)
+                    github::sign_ci(
+                        root,
+                        value,
+                        &parse_issues(flags.get("--issues"))?,
+                        &key,
+                        public_key,
+                        desktop::sign_bundles,
+                    )
                 }
             };
         }
@@ -615,18 +635,25 @@ pub(super) fn command_with_desktop(
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".local/share/minarbot/releases"));
     let releases = files::absolute(&releases)?;
-    if let Some(id) = flags.remove("--github-only") {
-        if flags
-            .keys()
-            .any(|flag| !["--signing-key", "--output"].contains(&flag.as_str()))
-        {
-            return Err("--github-only accepts only --releases and --signing-key.".into());
-        }
-        check_clean(root)?;
-        return github::upload(root, &releases, &id, &key, public_key);
-    }
     let allow_dirty = flags.contains_key("--allow-dirty");
     let dry_run = flags.contains_key("--dry-run");
+    let changed_since = flags.get("--changed-since").map(String::as_str);
+    if let Some(since) = changed_since {
+        if flags
+            .keys()
+            .all(|k| k == "--changed-since" || k == "--allow-dirty")
+        {
+            if !allow_dirty {
+                check_clean(root)?;
+            }
+            return changed::run_gate(root, since);
+        }
+    }
+    if flags.contains_key("--github-only")
+        || !(dry_run || allow_dirty || flags.contains_key("--no-github"))
+    {
+        return Err(CI_ONLY.into());
+    }
     let desktop = flags.contains_key("--desktop");
     if dry_run
         && !args
@@ -635,32 +662,10 @@ pub(super) fn command_with_desktop(
     {
         return Err("--dry-run requires an explicit --releases directory for its output.".into());
     }
-    let changed_since = flags.get("--changed-since").map(String::as_str);
-    let github = !dry_run && !allow_dirty && !flags.contains_key("--no-github");
     if !allow_dirty {
         check_clean(root)?;
-    } else if !flags.contains_key("--no-github") && !dry_run && changed_since.is_none() {
-        eprintln!("--allow-dirty publishes locally only.");
-    }
-    if let Some(since) = changed_since {
-        if flags
-            .keys()
-            .all(|k| k == "--changed-since" || k == "--allow-dirty")
-        {
-            return changed::run_gate(root, since);
-        }
     }
     let notes = flags.get("--notes").map(String::as_str);
-    if github && notes.is_none_or(|notes| notes.trim().is_empty()) {
-        return Err(
-            "Pass --notes with user-facing release notes for GitHub, or use --no-github.".into(),
-        );
-    }
-    let image = if github && !flags.contains_key("--no-image") {
-        Some(github::ImageCredentials::read(false)?)
-    } else {
-        None
-    };
     let local = Local {
         root,
         scripts_root: root,
@@ -687,7 +692,7 @@ pub(super) fn command_with_desktop(
         }
         leptos::require_build(local.source)?;
     }
-    let info = local.build_since(image, changed_since)?;
+    let info = local.build_since(changed_since)?;
     let verb = if dry_run { "Staged" } else { "Published" };
     println!("{verb} {} locally", info.id);
     let directory = releases.join(".github").join(&info.id);
@@ -727,8 +732,6 @@ pub(super) fn command_with_desktop(
     }
     if dry_run {
         github::preview(&releases, &directory, &info)?;
-    } else if github {
-        github::upload(root, &releases, &info.id, &key, public_key)?;
     }
     Ok(())
 }

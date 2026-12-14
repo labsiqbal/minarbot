@@ -3,7 +3,6 @@
 use super::*;
 
 mod publish;
-mod runtime;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +97,7 @@ fn prepare(
     stage: &Path,
     commit: &str,
     signer: &Signer,
+    sign_desktop: DesktopSigner,
 ) -> Result<Build> {
     let entries = artifacts(directory)?;
     let version = entries
@@ -112,10 +112,11 @@ fn prepare(
         return Err("Nightly version does not match app/package.json on main.".into());
     }
     let (targets, platforms) = platforms();
-    let mut names = ci_names(version, &targets, &platforms);
+    // CI builds the desktop bundles unsigned; this machine signs them.
+    let mut names = runtime_names(version, &targets);
     let desktop = entries.len() > targets.len();
-    if !desktop {
-        names.truncate(targets.len());
+    if desktop {
+        names.extend(bundle_names(version, &platforms));
     }
     if entries.len() != names.len() || !names.iter().all(|name| entries.contains_key(name)) {
         return Err(format!(
@@ -150,8 +151,13 @@ fn prepare(
         }
     }
     let info = info.ok_or("Missing runtime metadata.")?;
+    for name in names.iter().filter(|name| name.ends_with(".deb")) {
+        crate::glibc::check_deb(&stage.join(name))?;
+    }
     if desktop {
+        sign_desktop(root, stage, version, &platforms)?;
         verify_ci_tauri(stage, version, &platforms)?;
+        names = ci_names(version, &targets, &platforms);
     }
     let (assets, summary) = ci_assets(stage, &names)?;
     let manifest = ci_manifest(&info, &names[0], summary)?;
@@ -175,12 +181,20 @@ pub fn sign_nightly(
     key: &Path,
     public_key: &[u8],
     dry_run: bool,
+    sign_desktop: DesktopSigner,
 ) -> Result<()> {
     let commit = main_commit(root)?;
     git(root, &["merge-base", "--is-ancestor", &commit, "HEAD"])?;
     let signer = Signer::read(key, public_key)?;
     let stage = scratch("minarbot-nightly-")?;
-    let build = prepare(root, directory, stage.path(), &commit, &signer)?;
+    let build = prepare(
+        root,
+        directory,
+        stage.path(),
+        &commit,
+        &signer,
+        sign_desktop,
+    )?;
     println!(
         "Verified and signed {} at {}.\n{}",
         build.info.version, commit, build.info.notes

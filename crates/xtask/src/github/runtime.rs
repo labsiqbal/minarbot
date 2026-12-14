@@ -1,12 +1,14 @@
+//! Verify a CI runtime archive before it is drafted or signed: its file
+//! manifest, identity and executables, without unpacking or running it.
 use super::*;
 use flate2::read::MultiGzDecoder;
-use std::{collections::BTreeSet, io};
+use std::collections::BTreeSet;
 
 const BINARIES: [&str; 2] = ["bin/minarbot-server", "bin/minarbot-launcher"];
 
 // The target is recorded in the archive name, not in release.json. Check both
 // executables before signing a download for that platform.
-fn check_binary(header: &[u8; 20], target: &str) -> Result<()> {
+fn check_binary(header: &[u8], target: &str) -> Result<()> {
     let machine = match target {
         "linux-x86_64" => header.starts_with(b"\x7fELF\x02\x01") && header[18..] == [62, 0],
         "linux-aarch64" => header.starts_with(b"\x7fELF\x02\x01") && header[18..] == [183, 0],
@@ -51,32 +53,29 @@ pub(super) fn verify(path: &Path, target: &str) -> Result<Identity> {
         if !kind.is_file() {
             return Err("Only regular files and directories are allowed in runtimes.".into());
         }
-        let mut hash = Sha256::new();
-        if name == "release.json" || name == "package.json" {
-            if entry.size() > 8 << 20 {
-                return Err("Oversized runtime metadata.".into());
-            }
-            let mut bytes = Vec::new();
-            entry.read_to_end(&mut bytes)?;
-            if name == "release.json" {
+        if (name == "release.json" || name == "package.json") && entry.size() > 8 << 20 {
+            return Err("Oversized runtime metadata.".into());
+        }
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes)?;
+        match name.as_str() {
+            "release.json" => {
                 metadata = Some(serde_json::from_slice::<Value>(&bytes)?);
                 continue;
             }
-            package = serde_json::from_slice(&bytes)?;
-            hash.update(&bytes);
-        } else {
-            if BINARIES.contains(&name.as_str()) {
-                if entry.header().mode()? & 0o111 == 0 {
-                    return Err(format!("{name} is not executable.").into());
-                }
-                let mut header = [0; 20];
-                entry.read_exact(&mut header)?;
-                check_binary(&header, target)?;
-                hash.update(header);
-            }
-            io::copy(&mut entry, &mut hash)?;
+            "package.json" => package = serde_json::from_slice(&bytes)?,
+            _ => {}
         }
-        files.insert(name, format!("{:x}", hash.finalize()));
+        if BINARIES.contains(&name.as_str()) {
+            if entry.header().mode()? & 0o111 == 0 {
+                return Err(format!("{name} is not executable.").into());
+            }
+            check_binary(bytes.get(..20).ok_or("Truncated executable.")?, target)?;
+        }
+        if target.starts_with("linux-") {
+            crate::glibc::check(&format!("{target}:{name}"), &bytes)?;
+        }
+        files.insert(name, format!("{:x}", Sha256::digest(&bytes)));
     }
     // Finish the gzip stream so a truncated trailer also fails verification.
     let mut stream = archive.into_inner();
