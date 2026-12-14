@@ -252,7 +252,7 @@ async fn agent_memory_writes_preserve_scope_user_selection_atomic_errors_and_res
     let row = settle(&app, &path, &failed).await?;
     ensure!(row["status"] == "done", "journal failure turn: {row}");
     ensure!(
-        result()? == json!({"error": "Save failed. Repeat the same request.", "status": 500}),
+        result()? == json!({"error": "Save failed. Details are in the server log.", "status": 500}),
         "journal failure result: {}",
         result()?
     );

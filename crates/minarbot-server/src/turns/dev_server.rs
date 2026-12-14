@@ -56,6 +56,23 @@ impl DevServers {
         }
     }
 
+    /// Stops every server from a task, for callers on the async workers:
+    /// waiting for them to exit must not hold up the worker.
+    pub fn stop_all_later(&self) {
+        let list = std::mem::take(&mut self.0.lock().0);
+        if list.is_empty() {
+            return;
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(crate::supervisor::spawn_on(
+                &runtime,
+                "dev server stop",
+                terminate_entries(list),
+            )),
+            Err(_) => stop_entries_sync(&mut { list }),
+        }
+    }
+
     /// The loopback ports of the agent's running dev servers, which its
     /// Browser panel tabs may open.
     pub fn ports(&self, agent: &str) -> Vec<u16> {
@@ -516,6 +533,38 @@ mod tests {
 
     async fn ok(s: &AppState, id: &str, args: Value) -> std::result::Result<Value, String> {
         call(s, id, args).await.map_err(|e| e.message)
+    }
+
+    /// The scheduler stops servers while an update waits; that must not
+    /// block the async worker it runs on.
+    #[tokio::test]
+    async fn stopping_from_the_scheduler_leaves_the_worker_free() -> crate::db::Result<()> {
+        let tmp = std::env::temp_dir().join(format!("minarbot-devstop-{}", uuid::Uuid::new_v4()));
+        let (state, _scratch) = super::super::shell::dev_test_state(tmp.clone())?;
+        let command = "trap 'echo stopped > stopped.txt; exit 0' TERM; echo READY; while true; do sleep 0.02; done";
+        ok(
+            &state,
+            "s1",
+            json!({"action": "start", "name": "loop", "command": command}),
+        )
+        .await?;
+        state.turns.dev_servers.stop_all_later();
+        // Nothing else ran on this single-threaded runtime yet: the server
+        // was handed to a task, not signalled and waited for here.
+        assert!(state.turns.dev_servers.0.lock().0.is_empty());
+        assert!(
+            !tmp.join("stopped.txt").exists(),
+            "stopped before the task ran"
+        );
+        let end = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !tmp.join("stopped.txt").exists() {
+            if tokio::time::Instant::now() > end {
+                return Err("the server was never stopped".into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        Ok(())
     }
 
     #[tokio::test]

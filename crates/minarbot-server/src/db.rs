@@ -98,8 +98,21 @@ pub struct Database {
     _guard: Option<Connection>,
 }
 
+impl Database {
+    /// A database over `connection` without the server guard, for tests.
+    #[cfg(test)]
+    pub(crate) fn unguarded(connection: Connection) -> Self {
+        Self {
+            connection,
+            _guard: None,
+        }
+    }
+}
+
 mod shared;
-pub use shared::{Guard, Shared};
+#[cfg(test)]
+mod statements_tests;
+pub use shared::{Guard, LockError, Shared};
 
 pub fn open(path: &Path, canonical_mode: bool, now: i64) -> Result<Database> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

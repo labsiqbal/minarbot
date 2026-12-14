@@ -83,8 +83,20 @@ where
                 } else {
                     "failed"
                 };
-                let _=db.connection.execute("UPDATE turns SET status=?,error=?,stopped_at=? WHERE id=? AND status IN('queued','running') AND paused=0 AND(status='running' OR ?='failed')",params![status,failure.message,iso(&db.connection,task_state.config.now()).ok(),id,status]);
-                let _=db.connection.execute("UPDATE provider_calls SET status=?,finished=? WHERE turn=? AND status='pending'",params![status,iso(&db.connection,task_state.config.now()).ok(),id]);
+                let connection = &db.connection;
+                let stopped = iso(connection, task_state.config.now()).ok();
+                let saved = transaction(connection, || {
+                    connection.execute("UPDATE turns SET status=?,error=?,stopped_at=? WHERE id=? AND status IN('queued','running') AND paused=0 AND(status='running' OR ?='failed')",params![status,failure.message,stopped,id,status])?;
+                    connection.execute("UPDATE provider_calls SET status=?,finished=? WHERE turn=? AND status='pending'",params![status,stopped,id])?;
+                    Ok(())
+                });
+                // The turn shows as running until the next start sweeps it.
+                if let Err(saving) = saved {
+                    eprintln!(
+                        "Minarbot: could not record that turn {id} {status}: {}",
+                        saving.message
+                    );
+                }
             }
         }
         crate::swarm::cleanup_parent_turn(&task_state, &id, cancelled);

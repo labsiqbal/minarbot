@@ -148,7 +148,7 @@ fn eligible_agents(
         ],
     )?;
     for row in &mut rows {
-        let active=all(db,"SELECT status,channel FROM turns WHERE agent=? AND (status IN('queued','running') OR paused=1)",[string(row,"id")])?;
+        let active=all(db,"SELECT status,channel FROM turns WHERE agent=?1 AND status IN('queued','running') UNION ALL SELECT status,channel FROM turns WHERE agent=?1 AND paused=1 AND status NOT IN('queued','running')",[string(row,"id")])?;
         row["status"] = json!(if active.iter().any(|r| r["status"] == "running") {
             "working"
         } else if active.is_empty() {
@@ -450,7 +450,7 @@ pub fn effective(db: &Connection, id: &str) -> Result<Value> {
     if row["status"] != "done" {
         return Ok(row);
     }
-    let family=all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM turns t JOIN tree ON t.id=tree.id ORDER BY t.seq",[id])?;
+    let family=all(db,"WITH RECURSIVE tree(id) AS(SELECT id FROM turns WHERE id=? UNION ALL SELECT t.id FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.* FROM tree CROSS JOIN turns t ON t.id=tree.id ORDER BY t.seq",[id])?;
     for member in &family {
         if ["queued", "running"].contains(&string(member, "status"))
             || member["paused"] == 1
@@ -743,7 +743,7 @@ pub fn run(
     }
 }
 pub fn cancel(db: &Connection, roots: &[String], reason: &str) -> Result<Vec<String>> {
-    let rows=all(db,"WITH RECURSIVE tree(id,depth) AS(SELECT value,0 FROM json_each(?) UNION ALL SELECT t.id,tree.depth+1 FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.id FROM turns t JOIN tree ON tree.id=t.id WHERE t.status NOT IN('done','cancelled') ORDER BY tree.depth DESC",[json!(roots).to_string()])?;
+    let rows=all(db,"WITH RECURSIVE tree(id,depth) AS(SELECT value,0 FROM json_each(?) UNION ALL SELECT t.id,tree.depth+1 FROM turns t JOIN tree ON t.parent=tree.id) SELECT t.id FROM tree CROSS JOIN turns t ON t.id=tree.id WHERE t.status NOT IN('done','cancelled') ORDER BY tree.depth DESC",[json!(roots).to_string()])?;
     let mut ids = Vec::new();
     for row in rows {
         let id = string(&row, "id");

@@ -23,9 +23,10 @@ fn state() -> crate::db::Result<(Scratch, AppState)> {
     crate::turns::initialize(&database.connection).map_err(|e| e.message)?;
     crate::computer::initialize(&database.connection)?;
     let events = crate::events::Hub::new();
-    events.watch(&database.connection);
+    let database = Arc::new(crate::db::Shared::new(database));
+    events.watch(&database)?;
     let state = AppState {
-        database: Arc::new(crate::db::Shared::new(database)),
+        database,
         computer: Arc::new(crate::computer::Manager::new(&config)?),
         config: Arc::new(config),
         origin: "http://127.0.0.1".into(),

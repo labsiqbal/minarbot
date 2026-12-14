@@ -66,6 +66,7 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 keyring = { version = "3", features = ["apple-native"] }
 
 [dev-dependencies]
+rusqlite = { workspace = true, features = ["trace"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [lints]

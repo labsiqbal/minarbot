@@ -498,6 +498,20 @@ fn initialize_local(database: &db::Database) -> db::Result<()> {
     Ok(())
 }
 
+fn initialize_canonical(database: &db::Database) -> db::Result<()> {
+    let db = &database.connection;
+    db::provider_tables(db)?;
+    data::initialize_canonical(database)?;
+    turns::initialize_canonical(db).map_err(|e| e.message)?;
+    computer::initialize_canonical(db)?;
+    connectors::initialize(db).map_err(|e| e.message)?;
+    harness::initialize(db).map_err(|e| e.message)?;
+    mcp::initialize(db).map_err(|e| e.message)?;
+    files::init_canonical(db)?;
+    automation::project::initialize(db).map_err(|e| e.message)?;
+    Ok(())
+}
+
 fn main() -> db::Result<()> {
     supervisor::install_hook();
     if let Some(outcome) = cli_modes::try_sync_subcommand() {
@@ -529,21 +543,13 @@ async fn async_main() -> db::Result<()> {
         if config.auth.is_none() {
             initialize_local(&guard)?;
         } else {
-            db::provider_tables(&guard.connection)?;
-            data::initialize_canonical(&guard)?;
-            turns::initialize_canonical(&guard.connection).map_err(|e| e.message)?;
-            computer::initialize_canonical(&guard.connection)?;
-            connectors::initialize(&guard.connection).map_err(|e| e.message)?;
-            harness::initialize(&guard.connection).map_err(|e| e.message)?;
-            mcp::initialize(&guard.connection).map_err(|e| e.message)?;
-            files::init_canonical(&guard.connection)?;
-            automation::project::initialize(&guard.connection).map_err(|e| e.message)?;
+            initialize_canonical(&guard)?;
         }
         connectors::remove_retired_keys(&config.database);
         data::agent_folders::warn_unknown_bindings(&config, &guard.connection)
             .map_err(|e| e.message)?;
-        events.watch(&guard.connection);
     }
+    events.watch(&database)?;
     let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
     let origin = format!(
         "{}://{}",

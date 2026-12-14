@@ -1,0 +1,83 @@
+# Statements the SQL check accepts although they do not prepare against a fresh
+# schema of their mode (prepare), or walk every turn (scan). Only shrinks; see
+# src/db/statements_tests.rs.
+prepare	src/automation/mod.rs	747559016c57	INSERT INTO routine_runs SELECT routine,scheduled_at,turn,missed FROM routine_runs_old
+prepare	src/automation/mod.rs	cbc6b641f0ff	DROP TABLE routine_runs_old
+prepare	src/computer/desktop.rs	30783190840b	SELECT 1 FROM leases WHERE display=?
+prepare	src/computer/desktop.rs	58abffe61346	DELETE FROM leases WHERE display=?
+prepare	src/computer/desktop.rs	7fc3ddf0676f	DELETE FROM leases WHERE scope=? AND agent=? AND owner=?
+prepare	src/computer/desktop.rs	a169f4f63bd2	SELECT count(*) FROM leases WHERE scope=?
+prepare	src/computer/desktop.rs	b956acaf5fae	SELECT * FROM leases
+prepare	src/computer/desktop.rs	c0033063cdb4	SELECT 1 FROM leases WHERE scope=? AND agent=?
+prepare	src/computer/desktop.rs	c46428d1722f	INSERT INTO leases VALUES(?,?,?,?,?,?)
+prepare	src/computer/desktop.rs	d9d34e43d42c	SELECT agent,pid,birth FROM leases WHERE scope=?
+prepare	src/computer/devices/host.rs	0ec85ad95690	SELECT signing_ref,signing_public_key FROM device_enrollment_keys WHERE authority_generati
+prepare	src/computer/devices/host.rs	1335b50675c9	SELECT 1 FROM device_state
+prepare	src/computer/devices/host.rs	159d1c7f985c	INSERT OR IGNORE INTO device_enrollment_keys VALUES (?,?,?,?)
+prepare	src/computer/devices/host.rs	5aa2c76c49d5	INSERT INTO device_state VALUES (1,?,?,?,0,0,'[]') ON CONFLICT(id) DO UPDATE SET authority
+prepare	src/computer/devices/host.rs	6ddc0df13404	SELECT device_id FROM device_state WHERE id=1
+prepare	src/computer/hub.rs	6ddc0df13404	SELECT device_id FROM device_state WHERE id=1
+prepare	src/data/access/grants.rs	4f28de63324a	SELECT r.*,d.capabilities_json AS host_capabilities FROM resources r JOIN projects p ON p.
+prepare	src/data/agents/fallback.rs	1716773ccacb	SELECT model FROM model_fallbacks WHERE turn=?
+prepare	src/data/deletion.rs	2536ef6b7fa2	DELETE FROM agent_delete_ids
+prepare	src/data/deletion.rs	4cca6d1b3f9a	ALTER TABLE turns_deletion_upgrade RENAME TO turns
+prepare	src/data/deletion.rs	5111a25925d8	CREATE TABLE turns_deletion_upgrade
+prepare	src/data/deletion.rs	607ca33718cc	INSERT INTO turns_deletion_upgrade SELECT * FROM turns
+prepare	src/data/deletion.rs	b15bd88b613f	DELETE FROM agent_delete_rows
+prepare	src/data/deletion.rs	dba2cc5729ba	SELECT 1 FROM agent_delete_rows WHERE name=?
+prepare	src/data/deletion.rs	fb4ad1d03afc	INSERT OR IGNORE INTO agent_delete_ids VALUES(?)
+prepare	src/data/history.rs	6c02bc270809	SELECT added_tokens AS token_upper_bound,units FROM memory_recall_metrics WHERE turn=?
+prepare	src/data/provider_instances/legacy.rs	134d5b47cc6c	DROP TABLE engine_logins
+prepare	src/data/provider_instances/legacy.rs	2012594464ac	UPDATE agents SET provider_instance=CASE WHEN provider_account<>'' AND EXISTS(SELECT 1 FRO
+prepare	src/data/provider_instances/legacy.rs	7ea70bb718fe	SELECT id,name,family,base_url,key_ciphertext,default_model FROM provider_accounts WHERE f
+prepare	src/data/provider_instances/legacy.rs	810c954462c9	UPDATE agents SET provider_instance=CASE WHEN provider_account='device' AND runtime IN('co
+prepare	src/data/provider_instances/legacy.rs	842e50d3f426	DROP TABLE provider_accounts
+prepare	src/data/provider_instances/legacy.rs	8853b35f962f	UPDATE agents SET runtime='codex',provider_instance='' WHERE runtime='api' AND provider_ac
+prepare	src/data/provider_instances/legacy.rs	af53f53aa8fc	SELECT id,runtime,name,created FROM engine_logins WHERE runtime IN('codex','claude')
+prepare	src/data/provider_instances/legacy.rs	f47a748a8ff6	UPDATE agents SET provider_instance=CASE WHEN provider_account<>'' AND EXISTS(SELECT 1 FRO
+prepare	src/data/sync_projection.rs	b0b58e94367c	WITH viewer AS ( SELECT m.role,p.account AS owner FROM project_members m JOIN projects p O
+prepare	src/data/sync_projection.rs	b9e0006cfedd	SELECT 'project' AS kind,p.id AS id,p.revision, CASE WHEN p.deleted=1 THEN 'delete' ELSE '
+prepare	src/files/backup.rs	4494575f8184	INSERT INTO minarbot_backup VALUES(?,?,?)
+prepare	src/files/backup.rs	4a913ce834c0	DELETE FROM minarbot_backup
+prepare	src/hub.rs	63f574169b07	SELECT authority_generation FROM hub_state WHERE id=1 AND state='active'
+prepare	src/hub.rs	7a9c5b2d9e93	SELECT p.id FROM host_bindings h JOIN projects p ON p.id=h.project_id WHERE h.host=? AND h
+prepare	src/hub/meter.rs	9d487786bca4	SELECT 1 FROM turns WHERE id=? AND status='running' AND paused=0
+prepare	src/hub/storage.rs	373135bbf9a9	INSERT INTO hub_migrations VALUES(1,?)
+prepare	src/hub/storage.rs	6191ca6e55b6	SELECT version,checksum FROM hub_migrations ORDER BY version
+prepare	src/restore.rs	2f2ac73136c9	UPDATE minarbot_backup_authority SET owner_account=(SELECT min(account) FROM projects HAVI
+prepare	src/restore.rs	379e1d038141	SELECT count(*)=1 AND min(generation)=(SELECT generation FROM authority_state WHERE id=1) 
+prepare	src/restore.rs	55dd2edf4597	ALTER TABLE minarbot_backup_authority ADD COLUMN owner_account TEXT REFERENCES accounts(id
+prepare	src/restore.rs	5650de1817ae	SELECT a.generation,a.recovery_session_hash,a.recovery_expires_at,owner.issuer FROM author
+prepare	src/restore.rs	ca138c62839c	SELECT format,version,(SELECT count(*) FROM minarbot_backup) FROM minarbot_backup
+prepare	src/restore_fence.rs	297e5944a47b	SELECT * FROM restore_fence_request WHERE id=1
+prepare	src/restore_fence.rs	459b36805149	SELECT p.* FROM restore_activation_proofs p JOIN authority_state a ON a.id=1 WHERE p.reque
+prepare	src/restore_fence.rs	6a53dc83a9ea	INSERT INTO restore_activation_proofs VALUES(?,?,?,?)
+prepare	src/restore_fence.rs	7a31744b8bd7	DELETE FROM restore_fence_request
+prepare	src/restore_fence.rs	cd3b8b48efb8	SELECT generation FROM minarbot_backup_authority
+prepare	src/restore_fence.rs	f0c2515eef67	INSERT INTO restore_fence_request VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET request_js
+prepare	src/tasks/admission.rs	12917c920179	INSERT INTO tasks(id,logical_turn,project,agent,initiator_account,home_device,assignment_r
+prepare	src/tasks/human.rs	f9390240ca9f	INSERT INTO tasks(id,logical_turn,predecessor_task,project,agent,initiator_account,home_de
+prepare	src/tasks/messages.rs	12917c920179	INSERT INTO tasks(id,logical_turn,project,agent,initiator_account,home_device,assignment_r
+prepare	src/tasks/recovery.rs	074ad200c8f7	SELECT owner_account FROM minarbot_backup_authority
+prepare	src/turns/memory.rs	3b7b8531f54e	SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_ready r ON r.agent
+prepare	src/turns/memory.rs	74abcc3b1ad5	INSERT INTO memory_recall_metrics(turn,bank,added_tokens,units) VALUES(?,?,?,?) ON CONFLIC
+prepare	src/turns/memory.rs	be80f28272be	SELECT a.*,r.model AS learning_model FROM agents a JOIN memory_learning_candidates r ON r.
+prepare	src/turns/memory_worker.rs	13773023f8de	SELECT m.bank,m.id,m.revision,m.question,coalesce(g.generation,0) AS generation, (SELECT t
+prepare	src/turns/memory_worker.rs	3e4c7f64d673	UPDATE memory_mental_models SET answer=?,evidence=?,generation=?,retry_at=? WHERE bank=? A
+prepare	src/turns/memory_worker.rs	630a310e962f	SELECT model FROM memory_learning_candidates WHERE id=?
+prepare	src/turns/memory_worker.rs	b7a974741df0	SELECT 1 FROM memory_learning_ready WHERE id=? AND agent=?
+prepare	src/turns/verification.rs	1e457cdfe5f6	DROP TABLE verification_artifacts_old
+prepare	src/turns/verification.rs	526d4ffdea14	INSERT INTO verification_artifacts SELECT * FROM verification_artifacts_old
+scan	src/computer/hub.rs	c1f0002f6f0b	SELECT t.turn_id,t.frame,t.state,l.thread,a.name,turns.text,turns.reply FROM hub_link_turn
+scan	src/data/agents.rs	600384ab1462	SELECT 1 FROM turns WHERE (agent=? OR recipient=?) AND(status IN('queued','running') OR pa
+scan	src/data/deletion.rs	09c8c3e0c324	UPDATE turns SET recipient=NULL WHERE recipient=?
+scan	src/data/schema.rs	2adcda2fb0c2	UPDATE turns SET status='interrupted',error='The process stopped before the result was sav
+scan	src/data/vulp_monitor.rs	e5d49173033b	SELECT t.id,t.agent,coalesce(a.name,'Agent') AS agent_name,t.thread,t.channel,t.error,t.cr
+scan	src/files/git.rs	8a4a6973ea99	SELECT 1 FROM turns WHERE status='running' LIMIT 1
+scan	src/mcp/vulp_diagnostics.rs	ae44fa267a8d	SELECT t.id,a.name AS agentName,t.status,coalesce(t.error,'') AS error,t.created,t.stopped
+scan	src/mcp/vulp_report.rs	46354c514208	SELECT t.id,t.agent,a.name AS agentName,t.error,t.created FROM turns t JOIN agents a ON a.
+scan	src/mcp/vulp_report.rs	bae3d0d925fc	SELECT t.id,t.agent,a.name AS agentName,t.status,t.paused,t.channel,t.thread,t.created FRO
+scan	src/restore-local.sql	882ae85f6c5b	UPDATE turns SET status='interrupted',paused=1,revision=revision+1,error='Restored from ba
+scan	src/restore-v3.sql	f2b9b5c7d9ec	UPDATE turns SET paused=1,revision=revision+1 WHERE status IN('queued','running','interrup
+scan	src/turns/mod.rs	39bfa711eb0b	UPDATE turns SET status='interrupted',error='Server stopped during this turn. Check the re
+scan	src/updates/mod.rs	9ea6270f4443	SELECT count(*) FROM turns WHERE status='running'

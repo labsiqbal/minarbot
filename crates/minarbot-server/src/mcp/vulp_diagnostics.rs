@@ -226,10 +226,10 @@ pub(crate) fn collect_diagnostics(state: &AppState, db: &Connection) -> Result<V
             })
         })
         .collect::<Vec<_>>();
-    let machines = if data::table(db, "machines")? {
+    let machines = if data::table(db, "paired_machines")? {
         all(
             db,
-            "SELECT name,status,state AS pairingState,version FROM machines ORDER BY rowid LIMIT 20",
+            "SELECT name,status,state AS pairingState,version FROM paired_machines ORDER BY rowid LIMIT 20",
             [],
         )?
     } else {
@@ -473,6 +473,24 @@ pub(crate) async fn apply(state: &AppState, plan: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_list_the_paired_machines() -> crate::db::Result<()> {
+        let fixture = crate::turns::test_support::Fixture::open()?;
+        let guard = fixture.state.database.lock()?;
+        crate::mcp::initialize(&guard.connection).map_err(|failure| failure.message)?;
+        guard.connection.execute_batch(
+            "INSERT INTO paired_machines(environment_id,name,origin,token,local_token_id,state,status,version,agents)
+             VALUES('env-1','Studio','https://studio.example','token','local','paired','online','1.2.3','[]')",
+        )?;
+        let diagnostics = collect_diagnostics(&fixture.state, &guard.connection)
+            .map_err(|failure| failure.message)?;
+        assert_eq!(
+            diagnostics["machineHealth"],
+            json!([{"name": "Studio", "status": "online", "pairingState": "paired", "version": "1.2.3"}])
+        );
+        Ok(())
+    }
 
     #[test]
     fn sanitize_redacts_tokens_keys_paths_and_vault_secrets() {

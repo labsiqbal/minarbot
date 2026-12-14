@@ -33,9 +33,44 @@ impl Failure {
         error
     }
 }
+/// What the owner reads when a statement failed in a way repeating cannot fix.
+pub const STORAGE_FAILED: &str = "Save failed. Details are in the server log.";
+
 impl From<rusqlite::Error> for Failure {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::storage()
+    /// Logs SQLite's message with the place that ran the statement (the `?`
+    /// that converted the error). Only a busy or locked database is worth
+    /// repeating the request for.
+    #[track_caller]
+    fn from(error: rusqlite::Error) -> Self {
+        let at = std::panic::Location::caller();
+        log(format!(
+            "Minarbot: database error at {}:{}:{}: {error}",
+            at.file(),
+            at.line(),
+            at.column()
+        ));
+        if matches!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        ) {
+            Self::storage()
+        } else {
+            Self::new(500, "storage_failed", STORAGE_FAILED)
+        }
+    }
+}
+
+fn log(line: String) {
+    // Writing to stderr must not panic. Tests keep the line to read it.
+    #[cfg(not(test))]
+    {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "{line}");
+    }
+    #[cfg(test)]
+    {
+        eprintln!("{line}");
+        tests::LOGGED.lock().push(line);
     }
 }
 struct Unique(Value);
@@ -143,8 +178,65 @@ pub fn id(value: &str) -> Option<String> {
         .map(|id| id.to_string())
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) static LOGGED: crate::sync::Mutex<Vec<String>> = crate::sync::Mutex::new(Vec::new());
+
+    /// The logged database errors that mention `marker`.
+    pub(crate) fn logged(marker: &str) -> Vec<String> {
+        LOGGED
+            .lock()
+            .iter()
+            .filter(|line| line.contains(marker))
+            .cloned()
+            .collect()
+    }
+
+    fn run(db: &rusqlite::Connection, sql: &str) -> Result<(), Failure> {
+        db.execute_batch(sql)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_statement_is_logged_where_it_ran_and_offered_again_only_when_busy(
+    ) -> crate::db::Result<()> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        let failure = run(&db, "SELECT * FROM web_rs_missing_table")
+            .err()
+            .ok_or("the statement must fail")?;
+        assert!(!failure.retryable);
+        assert_eq!(
+            (failure.status, failure.code, failure.message.as_str()),
+            (500, "storage_failed", STORAGE_FAILED)
+        );
+        let lines = logged("web_rs_missing_table");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("no such table: web_rs_missing_table")
+                && lines[0].contains("src/web.rs:"),
+            "{lines:?}"
+        );
+
+        let directory =
+            std::env::temp_dir().join(format!("minarbot-busy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory)?;
+        let path = directory.join("busy.sqlite");
+        let holder = rusqlite::Connection::open(&path)?;
+        holder.execute_batch("CREATE TABLE web_rs_busy(id INTEGER); BEGIN EXCLUSIVE")?;
+        let waiter = rusqlite::Connection::open(&path)?;
+        waiter.busy_timeout(std::time::Duration::ZERO)?;
+        let busy = run(&waiter, "INSERT INTO web_rs_busy VALUES(1)")
+            .err()
+            .ok_or("the locked database must refuse the write")?;
+        assert!(busy.retryable);
+        assert_eq!(busy.message, Failure::storage().message);
+        holder.execute_batch("ROLLBACK")?;
+        drop((holder, waiter));
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     #[test]
     fn json_and_ids_reject_ambiguous_input() {
         assert_eq!(

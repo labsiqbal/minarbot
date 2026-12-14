@@ -83,6 +83,8 @@ pub struct Runtime {
     requested_pass: Arc<AtomicU64>,
     scheduled: watch::Sender<u64>,
     stopping: Arc<std::sync::atomic::AtomicBool>,
+    /// Scheduler passes since the start.
+    pub(crate) passes: Arc<AtomicU64>,
 }
 impl Runtime {
     pub fn new() -> std::result::Result<Self, String> {
@@ -96,6 +98,7 @@ impl Runtime {
             requested_pass: Default::default(),
             scheduled: Default::default(),
             stopping: Default::default(),
+            passes: Default::default(),
         })
     }
     pub(crate) fn cancel(&self, turn: &str) {
@@ -246,6 +249,7 @@ pub async fn schedule_loop(state: AppState, reader: Reader) {
         }
         let pass = state.turns.requested_pass.load(Ordering::Acquire);
         while changes.try_recv().is_ok() {}
+        state.turns.passes.fetch_add(1, Ordering::Relaxed);
         let scheduled = schedule(&state, &reader.lock());
         match scheduled {
             Ok(()) => {
@@ -258,7 +262,7 @@ pub async fn schedule_loop(state: AppState, reader: Reader) {
 }
 fn maintain(state: &AppState) -> Result<()> {
     if pending(state) {
-        state.turns.dev_servers.stop_all();
+        state.turns.dev_servers.stop_all_later();
         state.turns.panel_browsers.stop_all();
         return Ok(());
     }
@@ -287,7 +291,7 @@ fn capacity(state: &AppState) -> usize {
 fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
     maintain(state)?;
     if pending(state) {
-        state.turns.dev_servers.stop_all();
+        state.turns.dev_servers.stop_all_later();
         state.turns.panel_browsers.stop_all();
         return Ok(());
     }
@@ -470,7 +474,7 @@ fn handoff_possible(db: &Connection, id: &str, active: &HashMap<String, Active>)
 }
 
 pub(crate) fn refresh_routing(db: &Connection) -> Result<()> {
-    for turn in all(db, "SELECT id FROM turns WHERE agent IN(SELECT agent FROM agent_visibility WHERE hidden=1) AND coalesce(routing,'') NOT IN('released','room') AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held') AND channel IS NOT NULL AND parent IS NULL AND status='queued' AND paused=0 AND waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM provider_calls p WHERE p.turn=turns.id AND p.purpose='completion')", [])? {
+    for turn in all(db, "SELECT id FROM turns WHERE agent IN(SELECT agent FROM agent_visibility WHERE hidden=1) AND coalesce(routing,'') NOT IN('released','room') AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held') AND channel IS NOT NULL AND +parent IS NULL AND status='queued' AND paused=0 AND waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM provider_calls p WHERE p.turn=turns.id AND p.purpose='completion')", [])? {
         db.execute("UPDATE turns SET routing='released',revision=revision+1 WHERE id=?", [string(&turn,"id")])?;
     }
     for turn in all(db, "SELECT id,channel FROM turns WHERE routing='released' AND status='queued' AND id NOT IN(SELECT turn FROM queue_edits WHERE state='held')", [])? {
