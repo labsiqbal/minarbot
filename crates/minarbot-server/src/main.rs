@@ -3,6 +3,7 @@ mod app_paths;
 mod appearance;
 mod auth;
 mod automation;
+mod backup;
 mod background;
 mod cli_modes;
 mod computer;

@@ -16,13 +16,6 @@ use std::{
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-struct Staging(PathBuf);
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 pub(super) fn random_proof() -> db::Result<String> {
     let mut bytes = [0; 32];
     getrandom::getrandom(&mut bytes).map_err(|_| "Unable to generate recovery proof.")?;
@@ -34,7 +27,10 @@ pub fn read_only(source: &Path, target: &Path) -> db::Result<Value> {
         .ok_or_else(|| "Read-only restore requires a canonical backup.".into())
 }
 
-pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Result<Option<Value>> {
+/// Refuses a restore target that is not new: the database and its companion
+/// files must not exist, and the folder must not hold keys or agent folders of
+/// another Minarbot. Returns the folder.
+pub(crate) fn check_target(target: &Path) -> db::Result<PathBuf> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let path = minarbot_launcher::files::sidecar(target, suffix);
         match fs::symlink_metadata(path) {
@@ -48,18 +44,53 @@ pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Resu
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let mut taken: Vec<PathBuf> = crate::backup::clear::FILE_KEYS
+        .iter()
+        .map(|key| minarbot_launcher::files::sidecar(target, key.suffix))
+        .collect();
+    for name in [
+        ".local-keyring.key",
+        "local-keyring.json",
+        crate::backup::folders::ROOT,
+    ] {
+        taken.push(parent.join(name));
+    }
+    if taken.iter().any(|path| fs::symlink_metadata(path).is_ok()) {
+        return Err(format!(
+            "Restore into an empty folder: {} already holds keys or agent folders of a Minarbot.",
+            parent.display()
+        )
+        .into());
+    }
+    Ok(parent)
+}
+
+pub(crate) fn staging(parent: &Path) -> db::Result<Staging> {
     let directory = parent.join(format!(".minarbot-restore-{}", Uuid::new_v4()));
     DirBuilder::new().mode(0o700).create(&directory)?;
-    let staging = Staging(directory);
-    let staged = staging.0.join("backup.sqlite");
-    fs::copy(source, &staged)?;
-    fs::set_permissions(&staged, fs::Permissions::from_mode(0o600))?;
-    let connection = Connection::open(&staged)?;
+    Ok(Staging(directory))
+}
+
+pub(crate) struct Staging(pub(crate) PathBuf);
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Checks a staged backup database: its marker, its backup format and version,
+/// its integrity. Returns whether it is a canonical backup.
+pub(crate) fn verify(
+    connection: &Connection,
+    canonical_only: bool,
+    local_version: i64,
+) -> db::Result<bool> {
     connection.execute_batch(
         "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE;",
     )?;
-    if !minarbot_launcher::data_format::is_marked(&connection)? {
+    if !minarbot_launcher::data_format::is_marked(connection)? {
         return Err(minarbot_launcher::data_format::UNMARKED.into());
     }
     let manifest = connection.query_row(
@@ -74,18 +105,23 @@ pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Resu
         },
     )?;
     let (canonical_format, canonical_version) = minarbot_launcher::data_format::CANONICAL_BACKUP;
-    let (workspace_format, workspace_version) = minarbot_launcher::data_format::WORKSPACE_BACKUP;
+    let (workspace_format, _) = minarbot_launcher::data_format::WORKSPACE_BACKUP;
     let canonical =
         manifest.0 == canonical_format && manifest.1 == canonical_version && manifest.2 == 1;
     if !canonical && canonical_only {
         return Err("Read-only restore requires a canonical backup.".into());
     }
-    let has_authority = table(&connection, "authority_state").map_err(|e| e.message)?;
+    if !canonical && manifest.0 == workspace_format && manifest.1 > local_version {
+        return Err(if local_version == minarbot_launcher::data_format::WORKSPACE_BACKUP.1 {
+            "This is the database inside a backup file. Restore the whole backup file.".into()
+        } else {
+            "Unsupported Minarbot backup format.".into()
+        });
+    }
+    let has_authority = table(connection, "authority_state").map_err(|e| e.message)?;
     if canonical != has_authority
         || !canonical
-            && (manifest.0 != workspace_format
-                || manifest.1 != workspace_version
-                || manifest.2 != 1)
+            && (manifest.0 != workspace_format || manifest.1 != local_version || manifest.2 != 1)
     {
         return Err("Unsupported Minarbot backup format.".into());
     }
@@ -93,38 +129,71 @@ pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Resu
     if integrity != "ok" || connection.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err("Invalid backup integrity.".into());
     }
+    Ok(canonical)
+}
+
+/// Holds back what a restored workspace must not resume on its own, and clears
+/// every secret whose key did not come along.
+pub(crate) fn settle_local(
+    tx: &Connection,
+    installed: &crate::backup::keys::Installed,
+) -> db::Result<()> {
+    tx.execute_batch(include_str!("restore-local.sql"))?;
+    for (name, sql) in [
+        (
+            "mcp_connections",
+            "UPDATE mcp_connections SET enabled=0,revision=revision+1; DELETE FROM mcp_tests;",
+        ),
+        ("turn_waits", include_str!("restore-local-waits.sql")),
+        ("browser_devices", "DELETE FROM browser_devices;"),
+        ("computer_always_on", "DELETE FROM computer_always_on;"),
+        (
+            "guide_changes",
+            "UPDATE guide_changes SET status=CASE status WHEN 'applying' THEN 'unknown' ELSE 'expired' END
+             WHERE status IN('applying','pending')",
+        ),
+    ] {
+        if table(tx, name).map_err(|e| e.message)? {
+            tx.execute_batch(sql)?;
+        }
+    }
+    crate::backup::keys::clear_missing(tx, installed)?;
+    Ok(())
+}
+
+/// Puts a staged database in place as `target`: the last step of a restore.
+pub(crate) fn publish(staged: &Path, target: &Path, parent: &Path) -> db::Result<()> {
+    fs::File::open(staged)?.sync_all()?;
+    fs::hard_link(staged, target)?;
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+/// Restores a backup made as a single SQLite file: every workspace backup from
+/// before backup format 2, and canonical backups.
+pub fn workspace(source: &Path, target: &Path, canonical_only: bool) -> db::Result<Option<Value>> {
+    let parent = check_target(target)?;
+    let staging = staging(&parent)?;
+    let staged = staging.0.join("backup.sqlite");
+    fs::copy(source, &staged)?;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o600))?;
+    let connection = Connection::open(&staged)?;
+    let canonical = verify(
+        &connection,
+        canonical_only,
+        minarbot_launcher::data_format::WORKSPACE_BACKUP.1,
+    )?;
     let proof = if canonical {
         Some(restore_canonical(&connection, canonical_only)?)
     } else {
         let tx = connection.unchecked_transaction()?;
-        tx.execute_batch(include_str!("restore-local.sql"))?;
-        for (name, sql) in [
-            (
-                "mcp_connections",
-                "UPDATE mcp_connections SET enabled=0,revision=revision+1; DELETE FROM mcp_tests;",
-            ),
-            ("turn_waits", include_str!("restore-local-waits.sql")),
-            ("browser_devices", "DELETE FROM browser_devices;"),
-            ("voice_settings", "DELETE FROM voice_settings;"),
-            ("computer_always_on", "DELETE FROM computer_always_on;"),
-            (
-                "guide_changes",
-                "UPDATE guide_changes SET status=CASE status WHEN 'applying' THEN 'unknown' ELSE 'expired' END
-                 WHERE status IN('applying','pending')",
-            ),
-        ] {
-            if table(&tx, name).map_err(|e| e.message)? {
-                tx.execute_batch(sql)?;
-            }
-        }
+        settle_local(&tx, &crate::backup::keys::Installed::default())?;
         tx.commit()?;
         None
     };
     drop(connection);
-    fs::File::open(&staged)?.sync_all()?;
-    fs::hard_link(staged, target)?;
+    publish(&staged, target, &parent)?;
     drop(staging);
-    fs::File::open(parent)?.sync_all()?;
     Ok(proof)
 }
 

@@ -1,5 +1,4 @@
 pub(crate) mod attachments;
-mod backup;
 pub(crate) mod components;
 pub(crate) mod git;
 pub(crate) mod live_preview;
@@ -202,6 +201,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agents/{id}/sites/{site}", any(entry))
         .route("/api/skills", any(entry))
         .route("/api/backup", any(entry))
+        .route("/api/backup/clear", any(entry))
+        .route("/api/backup/dismiss", any(entry))
         .route("/api/data", any(entry))
         .route("/api/data/query", any(entry))
         .route("/api/data/drop", any(entry))
@@ -295,8 +296,11 @@ pub(crate) async fn entry(State(state): State<AppState>, req: Request) -> Respon
         if let ["api", kind, owner, "mcp-apps", id, action] = parts.as_slice() {
             return crate::mcp::apps::route(&state, req, kind, owner, id, Some(action)).await;
         }
-        if path == "/api/backup" {
-            return backup::handle(&state, req).await;
+        if matches!(
+            path.as_str(),
+            "/api/backup" | "/api/backup/clear" | "/api/backup/dismiss"
+        ) {
+            return crate::backup::http::handle(&state, req).await;
         }
         if path == "/api/data" || path == "/api/data/query" || path == "/api/data/drop" {
             return shared::handle(&state, req).await;

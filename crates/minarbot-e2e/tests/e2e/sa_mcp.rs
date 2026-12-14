@@ -479,12 +479,15 @@ async fn mcp_tests_before_save_protects_credentials_grants_and_journals_success_
     let backup = app
         .request(minarbot_testkit::http::Method::POST, "/api/backup")?
         .header("content-type", "application/json")
-        .body(json!({"id": new_id(), "confirmed": true}).to_string())
+        .body(
+            json!({"id": new_id(), "confirmed": true, "passphrase": "mcp backup passphrase"})
+                .to_string(),
+        )
         .send()
         .await?;
     ensure!(backup.status().is_success(), "backup: {}", backup.status());
     let bytes = backup.bytes().await?;
-    let backup_path = root.path().join("backup.sqlite");
+    let backup_path = root.path().join("backup.tar");
     std::fs::write(&backup_path, &bytes)?;
     app.shutdown().await?;
     let restored_root = TestRoot::new()?;
@@ -496,32 +499,41 @@ async fn mcp_tests_before_save_protects_credentials_grants_and_journals_success_
             &backup_path.to_string_lossy(),
             "--db",
             &restored_root.database().to_string_lossy(),
+            "--without-passphrase",
         ],
         &[],
         None,
     )?;
     ensure!(restored["exitCode"] == 0, "restore: {restored}");
-    let app = restored_root.start(options).await?;
     ensure!(
-        app.get("/api/mcp").await?["items"][0]["enabled"] == 0,
-        "restored connection enabled"
+        restored["reenter"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str().is_some_and(|item| item.starts_with("MCP connection")))),
+        "restore lists the MCP token for re-entry: {restored}"
     );
+    let app = restored_root.start(options).await?;
+    let restored_connection = app.get("/api/mcp").await?["items"][0].clone();
+    ensure!(
+        restored_connection["enabled"] == 0 && restored_connection["hasToken"] == false,
+        "restored connection: {restored_connection}"
+    );
+    let cleared_revision = restored_connection["revision"].as_i64().ok_or("revision")?;
     post_secret_free(
         &app,
         &format!("/api/mcp/{connection}"),
-        json!({"id": new_id(), "revision": 2, "enabled": true}),
+        json!({"id": new_id(), "revision": cleared_revision, "enabled": true}),
         200,
     )
     .await?;
     post_secret_free(
         &app,
         &gp,
-        json!({"id": new_id(), "revision": 2, "connectionRevision": 3, "tools": ["change"]}),
+        json!({"id": new_id(), "revision": 2, "connectionRevision": cleared_revision + 1, "tools": ["change"]}),
         200,
     )
     .await?;
     let missing = run(&app, &ap, "call").await?;
-    ensure!(refused(&missing, "host key"), "missing host key: {missing}");
+    ensure!(refused(&missing, "Enter it again"), "cleared token: {missing}");
     ensure!(calls(&state) == 3, "restored call reached the server");
     lock(&state)?.paged = true;
     let pages = post_secret_free(

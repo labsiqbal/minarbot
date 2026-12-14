@@ -296,7 +296,10 @@ async fn agent_event_waits_release_workers_survive_restart_honor_pause_and_accep
     let backup = app
         .request(Method::POST, "/api/backup")?
         .header("Content-Type", "application/json")
-        .body(json!({"id": new_id(), "confirmed": true}).to_string())
+        .body(
+            json!({"id": new_id(), "confirmed": true, "passphrase": "waits backup passphrase"})
+                .to_string(),
+        )
         .send()
         .await?;
     ensure!(
@@ -304,7 +307,7 @@ async fn agent_event_waits_release_workers_survive_restart_honor_pause_and_accep
         "backup {}",
         backup.status()
     );
-    let archive = first_root.path().join("backup.sqlite");
+    let archive = first_root.path().join("backup.tar");
     std::fs::write(&archive, backup.bytes().await?)?;
     app.shutdown().await?;
     drop(app);
@@ -436,6 +439,7 @@ fn restore_workspace(
         .arg(archive)
         .arg("--db")
         .arg(target)
+        .arg("--without-passphrase")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)

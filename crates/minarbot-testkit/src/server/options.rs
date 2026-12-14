@@ -18,6 +18,7 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "mailOrigin",
     "decisionOrigin",
     "testKeyring",
+    "testDataKeyring",
     "testRemotePairing",
     "channel",
     "updates",
