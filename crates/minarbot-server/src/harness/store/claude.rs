@@ -327,16 +327,17 @@ async fn control_request(
                 ClaudeTool::Allow => true,
                 ClaudeTool::UseWorkspaceShell => false,
                 ClaudeTool::Approve(kind) => {
-                    approve(
-                        state,
-                        string(turn, "id"),
-                        kind,
-                        args["command"].as_str(),
-                        &format!("Claude Code: {name}"),
-                        &args,
-                        token,
-                    )
-                    .await?
+                    process
+                        .unless_gone(approve(
+                            state,
+                            string(turn, "id"),
+                            kind,
+                            args["command"].as_str(),
+                            &format!("Claude Code: {name}"),
+                            &args,
+                            token,
+                        ))
+                        .await??
                 }
             };
         let reason = match policy {

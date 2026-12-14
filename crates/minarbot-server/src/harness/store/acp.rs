@@ -426,15 +426,16 @@ async fn request(
         return Ok(());
     }
     if value["method"] == "fs/read_text_file" || value["method"] == "fs/write_text_file" {
-        let result = crate::harness::fs::request(
-            state,
-            turn,
-            binding,
-            value["method"] == "fs/write_text_file",
-            p,
-            token,
-        )
-        .await;
+        let result = process
+            .unless_gone(crate::harness::fs::request(
+                state,
+                turn,
+                binding,
+                value["method"] == "fs/write_text_file",
+                p,
+                token,
+            ))
+            .await?;
         let reply = match result {
             Ok(v) => json!({"jsonrpc":"2.0","id":value["id"],"result":v}),
             Err(_) => {
@@ -455,21 +456,22 @@ async fn request(
         .filter(|s| !s.is_empty())
         .unwrap_or(&fallback_prompt);
     let allow = own_tool(state, token, input).await
-        || approve(
-            state,
-            string(turn, "id"),
-            match string(input, "kind") {
-                "execute" => "command",
-                "fetch" => "network",
-                "other" | "switch_mode" => "tool",
-                _ => "file",
-            },
-            input["rawInput"]["command"].as_str(),
-            description,
-            input,
-            token,
-        )
-        .await?;
+        || process
+            .unless_gone(approve(
+                state,
+                string(turn, "id"),
+                match string(input, "kind") {
+                    "execute" => "command",
+                    "fetch" => "network",
+                    "other" | "switch_mode" => "tool",
+                    _ => "file",
+                },
+                input["rawInput"]["command"].as_str(),
+                description,
+                input,
+                token,
+            ))
+            .await??;
     let option = p["options"].as_array().and_then(|opts| {
         opts.iter()
             .find(|o| o["kind"] == if allow { "allow_once" } else { "reject_once" })

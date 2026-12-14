@@ -310,16 +310,17 @@ async fn request(
         } else {
             "command"
         };
-        let allow = approve(
-            state,
-            string(turn, "id"),
-            kind,
-            p["command"].as_str(),
-            p["reason"].as_str().unwrap_or("Allow Codex tool?"),
-            p,
-            token,
-        )
-        .await?;
+        let allow = process
+            .unless_gone(approve(
+                state,
+                string(turn, "id"),
+                kind,
+                p["command"].as_str(),
+                p["reason"].as_str().unwrap_or("Allow Codex tool?"),
+                p,
+                token,
+            ))
+            .await??;
         if method.contains("permissions") {
             json!({"permissions":if allow{p["permissions"].clone()}else{json!({})},"scope":"turn"})
         } else {

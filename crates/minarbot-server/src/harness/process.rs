@@ -392,6 +392,22 @@ impl Process {
             tokio::time::sleep_until(deadline).await;
         }
     }
+    /// Runs `work` until it finishes, or fails once the engine exits or
+    /// closes its output first: nothing is left to answer, so waiting on, for
+    /// example, an approval card would hold the turn until its time limit.
+    pub async fn unless_gone<F: std::future::Future>(&mut self, work: F) -> Result<F::Output> {
+        let output_closed = async {
+            // Unread output keeps the engine counted as present; its exit still ends the wait.
+            if self.stdout.fill_buf().await.is_ok_and(|buf| !buf.is_empty()) {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            output = work => Ok(output),
+            _ = self.child.wait() => Err(gone()),
+            () = output_closed => Err(gone()),
+        }
+    }
     pub async fn next(&mut self) -> Result<Value> {
         loop {
             let buf = self.stdout.fill_buf().await.map_err(|_| stopped())?;
@@ -465,6 +481,9 @@ impl Drop for Process {
         }
         let _ = self.child.start_kill();
     }
+}
+fn gone() -> Failure {
+    error(502, "Agent engine stopped while this turn was waiting for an answer.")
 }
 pub fn stopped() -> Failure {
     error(502,"Agent engine stopped before completion. Check workspace changes before retrying; this turn was not replayed.")
