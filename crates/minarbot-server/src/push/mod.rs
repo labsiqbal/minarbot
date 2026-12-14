@@ -542,9 +542,16 @@ fn collect(state: &AppState) -> Result<()> {
 
 fn prune(state: &AppState) -> Result<()> {
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
-    guard.connection.execute(
-        "DELETE FROM push_events WHERE created<?",
-        [crate::config::now() - EVENT_RETENTION_MS],
+    prune_before(&guard.connection, crate::config::now() - EVENT_RETENTION_MS)
+}
+
+/// Forgets events recorded before `cutoff`, except a question or approval that
+/// still waits: [`PENDING`] would find it again and push it a second time.
+fn prune_before(db: &Connection, cutoff: i64) -> Result<()> {
+    db.execute(
+        "DELETE FROM push_events WHERE created<? AND key NOT IN
+           (SELECT kind||':'||turn||':'||request FROM conversation_attention)",
+        [cutoff],
     )?;
     Ok(())
 }
@@ -656,3 +663,7 @@ mod tests {
         assert!(!token_valid("android", ""));
     }
 }
+
+#[cfg(test)]
+#[path = "prune_tests.rs"]
+mod prune_tests;
