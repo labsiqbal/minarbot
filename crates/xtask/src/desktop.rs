@@ -23,7 +23,7 @@ const SIGNING_ENV: [&str; 3] = [
     "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
 ];
 const GITHUB: &str = "https://github.com/labsiqbal/minarbot/releases";
-const DEB: &str = "linux-x86_64-deb";
+pub const DEB: &str = "linux-x86_64-deb";
 #[cfg(unix)]
 pub const PLATFORMS: [&str; 6] = [
     "linux-x86_64",
@@ -68,6 +68,22 @@ pub fn tauri_names(version: &str, platform: &str) -> [String; 3] {
         name,
         format!("tauri-latest-{platform}.json"),
     ]
+}
+
+/// The installer or disk image of `platform`, without its signature and feed.
+pub fn bundle_name(version: &str, platform: &str) -> String {
+    let [_, bundle, _] = tauri_names(version, platform);
+    bundle
+}
+
+/// Where a published bundle is downloaded from: the Nightly release, or the
+/// Stable release tagged with its version.
+fn release_url(version: &str, artifact: &str) -> String {
+    if version.contains("-nightly.") {
+        format!("{GITHUB}/download/nightly/{artifact}")
+    } else {
+        format!("{GITHUB}/download/v{version}/{artifact}")
+    }
 }
 
 pub fn bundle_platforms(platform: &str) -> impl Iterator<Item = &str> {
@@ -222,6 +238,82 @@ fn build_binary(
     run(&mut build)
 }
 
+/// The updater signing key: the key itself or a file holding it.
+fn signing_key() -> Result<String> {
+    let value =
+        env::var("TAURI_SIGNING_PRIVATE_KEY").map_err(|_| "Set TAURI_SIGNING_PRIVATE_KEY.")?;
+    if Path::new(&value).is_file() {
+        Ok(fs::read_to_string(&value)?)
+    } else {
+        Ok(value)
+    }
+}
+
+fn updater_public_key() -> Result<String> {
+    Ok(env::var("MINARBOT_TAURI_UPDATER_PUBKEY")
+        .map_err(|_| "Set MINARBOT_TAURI_UPDATER_PUBKEY.")?)
+}
+
+/// Signs one bundle in `directory` for the updater and writes its feed, which
+/// announces `url` as the download.
+#[allow(clippy::too_many_arguments)]
+fn sign_bundle(
+    root: &Path,
+    binary: &Path,
+    directory: &Path,
+    version: &str,
+    platform: &str,
+    key: &str,
+    public: &str,
+    url: &str,
+    fixture: bool,
+) -> Result<()> {
+    let [signature_name, artifact_name, feed_name] = tauri_names(version, platform);
+    let artifact = directory.join(&artifact_name);
+    let mut sign = cli(root, binary);
+    sign.env("TAURI_SIGNING_PRIVATE_KEY", key.trim())
+        .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
+        .args(["signer", "sign", "--app-version", version])
+        .arg(&artifact);
+    if fixture {
+        sign.env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+    }
+    run(&mut sign)?;
+    let signature = fs::read_to_string(directory.join(&signature_name))?;
+    assert_signature(public, &artifact, &signature, version)?;
+    fs::write(
+        directory.join(&feed_name),
+        serde_json::to_vec_pretty(&json!({
+            "version": version, "url": url, "signature": signature.trim(),
+        }))?,
+    )?;
+    Ok(())
+}
+
+/// Signs the CI-built bundles of `platforms` in `directory` with the owner's
+/// updater key and writes each platform's update feed beside them.
+#[cfg(unix)]
+pub fn sign_bundles(
+    root: &Path,
+    directory: &Path,
+    version: &str,
+    platforms: &[&str],
+) -> Result<()> {
+    let binary = install_cli(root)?;
+    let public = updater_public_key()?;
+    let key = signing_key()?;
+    for platform in platforms {
+        let url = release_url(version, &bundle_name(version, platform));
+        sign_bundle(
+            root, &binary, directory, version, platform, &key, &public, &url, false,
+        )?;
+    }
+    Ok(())
+}
+
+/// Builds the desktop bundles of this machine's platform. `unsigned` leaves
+/// the updater signature and feed to `sign_bundles`, so the build needs only
+/// the public key.
 fn build_tauri(
     root: &Path,
     binary: &Path,
@@ -229,7 +321,8 @@ fn build_tauri(
     output: &Path,
     version: &str,
     fixture: Option<&Fixture>,
-) -> Result<()> {
+    unsigned: bool,
+) -> Result<Vec<String>> {
     let platform = platform()?;
     let target = env::var_os("MINARBOT_TAURI_TARGET_DIR")
         .map(PathBuf::from)
@@ -239,19 +332,12 @@ fn build_tauri(
     let public = if let Some(fixture) = fixture {
         fs::read_to_string(append_extension(&fixture.key, ".pub"))?
     } else {
-        env::var("MINARBOT_TAURI_UPDATER_PUBKEY")
-            .map_err(|_| "Set MINARBOT_TAURI_UPDATER_PUBKEY.")?
+        updater_public_key()?
     };
-    let key = if let Some(fixture) = fixture {
-        fs::read_to_string(&fixture.key)?
-    } else {
-        let value =
-            env::var("TAURI_SIGNING_PRIVATE_KEY").map_err(|_| "Set TAURI_SIGNING_PRIVATE_KEY.")?;
-        if Path::new(&value).is_file() {
-            fs::read_to_string(&value)?
-        } else {
-            value
-        }
+    let key = match fixture {
+        Some(fixture) => Some(fs::read_to_string(&fixture.key)?),
+        None if unsigned => None,
+        None => Some(signing_key()?),
     };
     let nightly_channel =
         env::var("MINARBOT_CHANNEL").as_deref() == Ok("nightly") || version.contains("-nightly.");
@@ -368,7 +454,7 @@ fn build_tauri(
         #[cfg(target_os = "linux")]
         drop(plugins);
 
-        let [signature_name, artifact_name, feed_name] = tauri_names(version, platform);
+        let artifact_name = bundle_name(version, platform);
         let extension = artifact_name
             .rsplit_once('.')
             .ok_or("Missing bundle extension.")?
@@ -383,52 +469,46 @@ fn build_tauri(
         } else {
             find_bundle(&bundle_dir.join(bundle), extension, version)?
         };
-        let artifact = stage.path().join(&artifact_name);
-        fs::copy(bundled, &artifact)?;
-        let mut sign = cli(root, binary);
-        sign.env("TAURI_SIGNING_PRIVATE_KEY", key.trim())
-            .env_remove("TAURI_SIGNING_PRIVATE_KEY_PATH")
-            .args(["signer", "sign", "--app-version", version])
-            .arg(&artifact);
-        if fixture.is_some() {
-            sign.env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
-        }
-        run(&mut sign)?;
-        let signature_path = stage.path().join(&signature_name);
-        let signature = fs::read_to_string(signature_path)?;
-        assert_signature(&public, &artifact, &signature, version)?;
+        fs::copy(bundled, stage.path().join(&artifact_name))?;
+        let Some(key) = &key else {
+            continue;
+        };
         let url = match fixture {
-            None => {
-                if nightly_channel {
-                    format!("{GITHUB}/download/nightly/{artifact_name}")
-                } else {
-                    format!("{GITHUB}/download/v{version}/{artifact_name}")
-                }
-            }
+            None => release_url(version, &artifact_name),
             Some(fixture) => fixture.feed.join(&artifact_name)?.into(),
         };
-        fs::write(
-            stage.path().join(&feed_name),
-            serde_json::to_vec_pretty(&json!({
-                "version": version, "url": url, "signature": signature.trim(),
-            }))?,
+        sign_bundle(
+            root,
+            binary,
+            stage.path(),
+            version,
+            platform,
+            key,
+            &public,
+            &url,
+            fixture.is_some(),
         )?;
     }
-    for name in bundle_platforms(platform).flat_map(|target| tauri_names(version, target)) {
-        fs::rename(stage.path().join(&name), output.join(&name))?;
+    let names: Vec<String> = if unsigned {
+        bundle_platforms(platform)
+            .map(|target| bundle_name(version, target))
+            .collect()
+    } else {
+        bundle_platforms(platform)
+            .flat_map(|target| tauri_names(version, target))
+            .collect()
+    };
+    for name in &names {
+        fs::rename(stage.path().join(name), output.join(name))?;
     }
-    Ok(())
+    Ok(names)
 }
 
 #[cfg(unix)]
 pub fn verify_feed(directory: &Path, version: &str, platform: &str) -> Result<()> {
     let [signature, artifact, feed] = tauri_names(version, platform);
     let value: Value = serde_json::from_slice(&fs::read(directory.join(feed))?)?;
-    let expected_url = if version.contains("-nightly.") {
-        format!("{GITHUB}/download/nightly/{artifact}")
-    } else {
-        format!("{GITHUB}/download/v{version}/{artifact}")
-    };
+    let expected_url = release_url(version, &artifact);
     if value["version"] != version
         || value["url"] != expected_url
         || value["signature"]
@@ -464,16 +544,25 @@ pub fn release(
     } else {
         None
     };
-    build_tauri(root, &binary, runtime, output, version, fixture.as_ref())?;
-    Ok(release_names(version, platform()?))
+    build_tauri(
+        root,
+        &binary,
+        runtime,
+        output,
+        version,
+        fixture.as_ref(),
+        false,
+    )
 }
 
 pub fn command(args: &[String]) -> Result<()> {
     // Match existing release commands' explicit, fixed arguments.
     let mut args = args.iter();
     let mut options = std::collections::BTreeMap::new();
+    let mut unsigned = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--unsigned" if !unsigned => unsigned = true,
             "--runtime" | "--output" | "--version" | "--fixture-key" | "--fixture-feed"
             | "--fixture-port" => {
                 let value = args
@@ -530,6 +619,9 @@ pub fn command(args: &[String]) -> Result<()> {
     } else {
         None
     };
+    if unsigned && fixture.is_some() {
+        return Err("Fixture builds are signed with the fixture key.".into());
+    }
     let binary = install_cli(&root)?;
     build_tauri(
         &root,
@@ -538,7 +630,26 @@ pub fn command(args: &[String]) -> Result<()> {
         &output,
         &version,
         fixture.as_ref(),
-    )
+        unsigned,
+    )?;
+    Ok(())
+}
+
+/// Test stand-in for [`sign_bundles`]: a fixed signature and a feed that
+/// [`verify_feed`] accepts, for each bundle that exists.
+#[cfg(all(test, unix))]
+pub fn fixture_sign(_: &Path, directory: &Path, version: &str, platforms: &[&str]) -> Result<()> {
+    for platform in platforms {
+        let [signature, artifact, feed] = tauri_names(version, platform);
+        if !directory.join(&artifact).is_file() {
+            return Err(format!("Missing {artifact}.").into());
+        }
+        fs::write(directory.join(signature), "fixture signature")?;
+        let url = release_url(version, &artifact);
+        let value = json!({"version": version, "url": url, "signature": "fixture signature"});
+        fs::write(directory.join(feed), value.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
