@@ -27,6 +27,9 @@ mod installers;
 #[cfg(unix)]
 mod leptos;
 
+#[cfg(test)]
+mod platform_docs;
+
 #[cfg(unix)]
 mod preview;
 
