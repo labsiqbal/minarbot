@@ -44,6 +44,7 @@ pub(crate) mod tools;
 pub(crate) use crate::media::transcription;
 mod verification;
 pub(crate) mod waits;
+pub(crate) mod wakeups;
 pub(crate) mod web;
 
 use crate::sync::Mutex;
@@ -126,6 +127,15 @@ impl Runtime {
     fn running(&self, turn: &str) -> Result<Option<watch::Receiver<bool>>> {
         let active = self.active.lock();
         Ok(active.get(turn).map(|turn| turn.cancel.subscribe()))
+    }
+    /// Asks the scheduler for a pass now, for work that settled outside a
+    /// turn slot, such as a subagent.
+    pub(crate) fn schedule_soon(&self) {
+        self.wake.notify_one();
+    }
+    /// Whether the server is shutting down.
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
     }
     pub(crate) fn mark_started(&self, turn: &str) {
         {
@@ -394,7 +404,9 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
             continue;
         }
         if !row["thread"].is_null() {
-            let count:i64 = db.query_row("SELECT count(*) FROM turns WHERE agent=? AND thread IS NOT NULL AND(status='running' OR id IN(SELECT value FROM json_each(?)))", params![agent,unavailable], |r|r.get(0))?;
+            // Subagents work for a conversation already counted here, so
+            // they leave the agent's other conversations free to run.
+            let count:i64 = db.query_row("SELECT count(*) FROM turns WHERE agent=? AND thread IS NOT NULL AND(status='running' OR id IN(SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)", params![agent,unavailable], |r|r.get(0))?;
             if count >= row["thread_limit"].as_i64().unwrap_or(2) {
                 continue;
             }
@@ -404,7 +416,7 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
         if capacity - reserved.len() == 1
             && exists(
                 db,
-                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?)))",
+                "SELECT 1 FROM turns WHERE agent=? AND(status='running' OR id IN(SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)",
                 params![agent, unavailable],
             )?
         {

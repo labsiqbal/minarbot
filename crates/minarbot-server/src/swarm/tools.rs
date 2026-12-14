@@ -1,6 +1,6 @@
 //! Native and MCP tool definitions and handlers for agent-internal subagent swarms.
 
-use super::{peer, runner, store, worktree};
+use super::{peer, report, runner, store, worktree};
 use crate::data::{agents, error, exists, one, string, transaction};
 use crate::web::Failure;
 use crate::AppState;
@@ -62,7 +62,7 @@ fn spec_spawn() -> Value {
         "type": "function",
         "function": {
             "name": "swarm_spawn",
-            "description": "Spawn 1 to 20 parallel ephemeral subagent coding sessions inside this swarm (max 20 workers total across depths 1 and 2) with clear non-overlapping file ownership, then monitor them via swarm_wait and verify before replying.",
+            "description": "Spawn 1 to 20 parallel ephemeral subagent coding sessions inside this swarm (max 20 workers total across depths 1 and 2) with clear non-overlapping file ownership. They keep working after your turn ends; when the last one finishes, Minarbot starts a new turn in this conversation with every outcome. To wait in place instead, use swarm_wait.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -440,6 +440,9 @@ fn exec_read(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
     if let Some(max_seen) = events.last().and_then(|e| e["seq"].as_i64()) {
         store::mark_read(db, &swarm_id, &reader, max_seen)?;
     }
+    if reader == store::COORDINATOR {
+        report::mark_reported(db, &swarm_id)?;
+    }
     let workers = store::list_workers(db, &swarm_id)?;
     Ok(json!({
         "swarmId": swarm_id,
@@ -502,6 +505,11 @@ async fn exec_wait(state: &AppState, turn: &Value, args: &Value) -> Result<Value
             if let Some(max_seen) = events.last().and_then(|e| e["seq"].as_i64()) {
                 store::mark_read(db, &swarm_id, &caller, max_seen)?;
             }
+            if caller == store::COORDINATOR {
+                // The coordinator sees every settled subagent's state here,
+                // so they are not reported to its conversation again.
+                report::mark_reported(db, &swarm_id)?;
+            }
             (events, workers, head, active, run_state, caller_running)
         };
 
@@ -559,6 +567,14 @@ fn exec_stop(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
         swarm_id
     };
     let stopped = runner::stop_workers(state, &swarm_id, target, reason)?;
+    {
+        // The coordinator knows the subagents it stopped itself.
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        guard.connection.execute(
+            "UPDATE swarm_workers SET reported=1 WHERE swarm_id=? AND name IN(SELECT value FROM json_each(?))",
+            rusqlite::params![swarm_id, json!(stopped).to_string()],
+        )?;
+    }
     Ok(json!({
         "swarmId": swarm_id,
         "stopped": stopped
