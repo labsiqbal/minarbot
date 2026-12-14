@@ -329,6 +329,21 @@ async fn remote_chat_follows_the_grant_on_the_host_without_reloading() -> Result
         page.wait_no_text("Aster").await?;
         page.fill("textbox", "Message Ezra on Workshop", "Limited message")
             .await?;
+        // The Enter that picks an input method's candidate (key code 229, as
+        // Safari reports it) does not send the half-composed text.
+        for kind in ["rawKeyDown", "keyUp"] {
+            page.call(
+                "Input.dispatchKeyEvent",
+                json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 229}),
+            )
+            .await?;
+        }
+        let field = page.find("textbox", "Message Ezra on Workshop").await?;
+        ensure!(
+            page.on(field, "function() { return [this.value, this.disabled]; }").await?
+                == json!(["Limited message", false]),
+            "an input method's Enter sent the message"
+        );
         page.click("button", "Send message").await?;
         page.wait_text("finished").await?;
         page.find("button", "Copy reply").await?;

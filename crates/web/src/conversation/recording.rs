@@ -274,6 +274,17 @@ pub(super) fn recording_control(
     let generation = StoredValue::new(0u64);
     let started = RwSignal::new(0.0f64);
     let elapsed = RwSignal::new(0u64);
+    // A recording, live voice or transcription keeps a new build from
+    // replacing the page until it ends.
+    let hold = StoredValue::new_local(None::<crate::session::Hold>);
+    Effect::new(move |_| {
+        let busy = recording.get() != "idle";
+        hold.update_value(|hold| {
+            if busy != hold.is_some() {
+                *hold = busy.then(crate::session::hold);
+            }
+        });
+    });
     let stop = move || {
         if let Some(session) = session.try_with_value(Clone::clone).flatten() {
             session.stop();

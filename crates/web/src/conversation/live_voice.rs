@@ -305,12 +305,10 @@ impl Session {
             .ok_or("Missing audio offer.")?;
         let request = Request::post("/api/voice/session")
             .header("Content-Type", "application/json")
-            .abort_signal(Some(&self.abort.signal()))
             .body(json!({"sdp":sdp,"version":version,"agent":self.identity}).to_string())
             .map_err(|_| "Voice conversation could not be started.")?;
-        let result: Value = read(request.send().await)
-            .await
-            .map_err(|error| error.message)?;
+        let answer = crate::net::send(request, crate::net::WRITE, Some(&self.abort.signal())).await;
+        let result: Value = read(answer).map_err(|error| error.message)?;
         if self.closed.get() {
             return Ok(());
         }

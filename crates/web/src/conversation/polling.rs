@@ -20,7 +20,6 @@ pub(super) fn polling(
     let base = chat.base();
     let focus = chat.focus.get_untracked();
     let before = chat.history.with_untracked(|pages| pages.last().copied());
-    let finding = chat.finding.get_untracked();
     let path = if protocol::id(&focus) {
         format!("{base}/turns?focus={focus}")
     } else if let Some(before) = before {
@@ -86,25 +85,13 @@ pub(super) fn polling(
                         pending.retain(|turn| !page.iter().any(|row| row.id == turn.id))
                     });
                 }
-                if chat.searched.get_untracked() {
-                    let previous = chat
-                        .turns
-                        .with_untracked(|rows| rows.clone().unwrap_or_default());
-                    Ok(history::merge(previous, page.clone()))
-                } else if finding {
-                    history::all_turns(&base, page.clone(), current, signal.as_ref()).await
-                } else {
-                    result
-                }
+                result
             }
         } else {
             result
         };
         if !current() {
             return;
-        }
-        if finding && result.is_ok() {
-            chat.searched.set(true);
         }
         {
             match result {

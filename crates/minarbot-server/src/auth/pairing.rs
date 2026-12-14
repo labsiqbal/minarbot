@@ -107,6 +107,11 @@ impl BrowserAccess {
         Self { local, hash }
     }
 
+    /// Whether the browser sent a device cookie, admitted or not.
+    fn presented(&self) -> bool {
+        self.hash.is_some()
+    }
+
     fn device(&self, db: &Connection, now: i64, seen: bool) -> Result<Option<String>> {
         self.hash
             .as_ref()
@@ -576,13 +581,24 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
             && path != "/api"
             && !path.starts_with("/api/")
         {
-            return Ok(page(
+            let mut response = page(
                 state,
                 StatusCode::UNAUTHORIZED,
                 "",
                 secure(&state.config, origin.unwrap_or_default()),
             )
-            .await);
+            .await;
+            // A browser whose pairing ended keeps none of the owner's drafts
+            // and other saved data. Only a device cookie the server no longer
+            // admits shows that: a paired browser sends no cookie when a link
+            // on another site opens Minarbot, and must keep its data.
+            if access.presented() {
+                response.headers_mut().insert(
+                    header::HeaderName::from_static("clear-site-data"),
+                    HeaderValue::from_static("\"storage\""),
+                );
+            }
+            return Ok(response);
         }
         return Err(denied());
     }

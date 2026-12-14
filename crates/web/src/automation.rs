@@ -419,7 +419,13 @@ pub(crate) fn prefetch_library(owner: &str) {
             .is_some_and(|(agent, _, at)| agent == owner && js_sys::Date::now() - at < 3000.0)
     });
     if !fresh {
-        let request = window().fetch_with_str(&format!("/api/agents/{owner}/workflows"));
+        // A read's limits, as one: the library is small.
+        let init = web_sys::RequestInit::new();
+        init.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(
+            crate::net::READ.start + crate::net::READ.idle,
+        )));
+        let request =
+            window().fetch_with_str_and_init(&format!("/api/agents/{owner}/workflows"), &init);
         LIBRARY.with_borrow_mut(|slot| {
             *slot = Some((owner.to_owned(), request, js_sys::Date::now()));
         });

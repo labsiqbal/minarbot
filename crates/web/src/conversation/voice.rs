@@ -124,10 +124,11 @@ pub(super) async fn transcribe(
     let request = Request::post("/api/voice/transcribe")
         .header("Content-Type", "audio/wav")
         .header("x-voice-version", version)
-        .abort_signal(Some(&abort.signal()))
         .body(body)
         .map_err(|_| "Transcription could not be started.".to_owned())?;
-    let value: Value = read(request.send().await).await.map_err(|e| e.message)?;
+    let limit = crate::net::dictation(bytes.len() as f64);
+    let answer = crate::net::send(request, limit, Some(&abort.signal())).await;
+    let value: Value = read(answer).map_err(|e| e.message)?;
     value["text"]
         .as_str()
         .map(str::trim)

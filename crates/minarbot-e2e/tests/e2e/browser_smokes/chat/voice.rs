@@ -397,7 +397,7 @@ async fn phone_keyboard_sends_once_after_composition_finishes() -> Result<()> {
         page.click("link", "Open Voice settings").await?;
         page.find("combobox", "Transcription provider").await?;
         ensure!(
-            phone_back(page).await?,
+            super::super::phone::phone_back(page).await?,
             "Voice settings did not handle Back"
         );
         page.gone("combobox", "Transcription provider").await?;

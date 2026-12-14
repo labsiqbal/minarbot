@@ -263,3 +263,171 @@ async fn history_pages_preserve_order_and_conversation_boundaries_across_restart
     );
     Ok(())
 }
+
+/// Find answers with the IDs of matching turns, newest first, and the
+/// history page that shows each one; it never mixes conversations.
+#[tokio::test]
+async fn find_returns_matches_with_their_pages_and_stays_in_its_conversation() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|_| Reply::text("Done."));
+    let root = TestRoot::new()?;
+    let mut app = root.start(ServerConfig::new().model(&model)).await?;
+    let agent = AgentSpec::new("Finder").runtime("api").create(&app).await?;
+    let agent_id = agent["id"].as_str().ok_or("missing agent id")?.to_owned();
+    let channel = app
+        .post(
+            "/api/channels",
+            json!({"id": new_id(), "name": "Finding", "instructions": "Help.",
+                "lead": agent_id, "members": [agent_id]}),
+        )
+        .await?;
+    let channel_id = channel["id"]
+        .as_str()
+        .ok_or("missing channel id")?
+        .to_owned();
+    let side = app
+        .post_expect(
+            &format!("/api/agents/{agent_id}/threads"),
+            json!({"id": new_id(), "name": "Side"}),
+            200,
+        )
+        .await?;
+    let side_id = side["id"]
+        .as_str()
+        .ok_or("missing side-thread id")?
+        .to_owned();
+    // 250 turns in each conversation, interleaved; every 20th mentions the
+    // needle, in its text or in its reply.
+    let owners = [
+        (None, None, format!("/api/agents/{agent_id}/turns")),
+        (
+            None,
+            Some(channel_id.clone()),
+            format!("/api/channels/{channel_id}/turns"),
+        ),
+        (
+            Some(side_id.clone()),
+            None,
+            format!("/api/threads/{side_id}/turns"),
+        ),
+    ];
+    app.edit_database(|db| {
+        for n in 0..250 {
+            for (index, (thread, channel, _)) in owners.iter().enumerate() {
+                let (text, reply) = match n % 20 {
+                    0 => (format!("Where is the NEEDLE {n}?"), "Done.".to_owned()),
+                    10 => (format!("Question {n}"), format!("The needle {n} is here.")),
+                    _ => (format!("Question {n}"), "Done.".to_owned()),
+                };
+                db.execute(
+                    "INSERT INTO turns(id,agent,channel,thread,text,reply,status,created) VALUES (?,?,?,?,?,?,'done','2026-11-14T00:00:00.000Z')",
+                    (format!("00000000-0000-4000-8{index:03}-{n:012}"), &agent_id, channel, thread, text, reply),
+                )?;
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    for (index, (_, _, path)) in owners.iter().enumerate() {
+        let all = {
+            let mut rows = page(&app, path).await?;
+            while rows.len() % 100 == 0 && !rows.is_empty() {
+                let older = page(&app, &format!("{path}?before={}", rows[0]["seq"])).await?;
+                if older.is_empty() {
+                    break;
+                }
+                rows.splice(0..0, older);
+            }
+            rows
+        };
+        ensure!(all.len() == 250, "{path}: {} turns", all.len());
+        let found = app
+            .get_expect(&format!("{path}/find?q=needle"), 200)
+            .await?;
+        ensure!(
+            found["count"] == 25 && found["more"] == false,
+            "{path}: {found}"
+        );
+        let matches = found["matches"].as_array().ok_or("matches")?;
+        let expected = (0..250)
+            .rev()
+            .filter(|n| n % 10 == 0)
+            .map(|n| json!(format!("00000000-0000-4000-8{index:03}-{n:012}")))
+            .collect::<Vec<_>>();
+        ensure!(
+            matches
+                .iter()
+                .map(|hit| hit["id"].clone())
+                .collect::<Vec<_>>()
+                == expected,
+            "{path}: matches {found}"
+        );
+        // A match in the latest page needs no page; an older one names the
+        // page that shows it with the ten turns after it.
+        for hit in matches {
+            let id = hit["id"].as_str().ok_or("match id")?;
+            let position = all
+                .iter()
+                .position(|row| row["id"] == id)
+                .ok_or("match turn")?;
+            if position >= 150 {
+                ensure!(hit["page"].is_null(), "{path}: {hit} is on the latest page");
+                continue;
+            }
+            let shown = page(&app, &format!("{path}?before={}", hit["page"])).await?;
+            let at = shown.iter().position(|row| row["id"] == id);
+            ensure!(
+                at.is_some_and(|at| shown.len() - at == 10),
+                "{path}: page {} for {hit} shows it at {at:?} of {}",
+                hit["page"],
+                shown.len()
+            );
+        }
+        // Matches page with `before`; the count stays the whole conversation's.
+        let older = app
+            .get_expect(
+                &format!("{path}/find?q=needle&before={}", matches[19]["seq"]),
+                200,
+            )
+            .await?;
+        ensure!(
+            older["count"] == 25
+                && older["matches"].as_array().map(Vec::as_slice) == Some(&matches[20..]),
+            "{path}: older matches {older}"
+        );
+        let none = app
+            .get_expect(&format!("{path}/find?q=haystack"), 200)
+            .await?;
+        ensure!(
+            none == json!({"count": 0, "matches": [], "more": false}),
+            "{path}: {none}"
+        );
+        for query in [
+            "q=",
+            "q=%20",
+            &format!("q={}", "a".repeat(201)),
+            "q=a&before=0",
+            "q=a&before=x",
+            "q=a&focus=1",
+            "q=a&q=b",
+        ] {
+            let request = format!("{path}/find?{query}");
+            let reply = app.call(Method::GET, &request, None).await?;
+            ensure!(
+                reply.status == 400,
+                "GET {request}: HTTP {}: {}",
+                reply.status,
+                reply.body
+            );
+        }
+    }
+    let reply = app
+        .call(
+            Method::GET,
+            &format!("/api/threads/{}/turns/find?q=a", new_id()),
+            None,
+        )
+        .await?;
+    ensure!(reply.status == 404, "unknown thread: HTTP {}", reply.status);
+    Ok(())
+}

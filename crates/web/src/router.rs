@@ -200,6 +200,9 @@ impl Router {
         ROUTER.with(|cell| cell.set(Some(router)));
         record(depth(), current(), false);
         let pop = window_event_listener(leptos::ev::popstate, move |_| {
+            if crate::session::navigate_to_update(&current()) {
+                return;
+            }
             record(depth(), current(), false);
             router.history_tick.update(|n| *n = n.wrapping_add(1));
             router.set(current());
@@ -400,6 +403,9 @@ impl Router {
     }
 
     fn go(self, url: &str, replace: bool) {
+        if url != current() && crate::session::navigate_to_update(url) {
+            return;
+        }
         if url == current() {
             self.set(current());
             return;
@@ -443,6 +449,7 @@ impl Router {
         } else if !settings(&previous) {
             self.background.set(Some(previous));
         }
+        crate::session::navigated();
         self.location.set(next);
         self.settle();
     }

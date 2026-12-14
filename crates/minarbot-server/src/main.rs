@@ -6,6 +6,7 @@ mod automation;
 mod background;
 mod backup;
 mod cli_modes;
+mod client_build;
 mod computer;
 mod config;
 mod connectors;
@@ -679,6 +680,14 @@ fn routes() -> Router<AppState> {
 /// The server's application: `routes` behind its layers. Catching panics is
 /// the outermost layer, so it covers every route and every other layer.
 fn app(routes: Router<AppState>, state: AppState, canonical: bool) -> Router {
+    let routes = if canonical {
+        routes
+    } else {
+        routes.layer(middleware::from_fn_with_state(
+            state.clone(),
+            client_build::name,
+        ))
+    };
     routes
         .layer(middleware::from_fn_with_state(
             state.clone(),

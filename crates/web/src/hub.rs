@@ -61,7 +61,10 @@ impl Failure {
 }
 
 async fn read<T: DeserializeOwned>(path: &str) -> Result<T, Failure> {
-    decode(Request::get(path).send().await).await
+    let request = Request::get(path)
+        .build()
+        .map_err(|_| Failure::message("Request could not be prepared."))?;
+    decode(crate::net::send(request, crate::net::READ, None).await)
 }
 async fn post<T: DeserializeOwned>(
     path: &str,
@@ -76,16 +79,15 @@ async fn post<T: DeserializeOwned>(
     let request = request
         .json(&value)
         .map_err(|_| Failure::message("Request could not be prepared."))?;
-    decode(request.send().await).await
+    decode(crate::net::send(request, crate::net::WRITE, None).await)
 }
-async fn decode<T: DeserializeOwned>(
-    response: Result<gloo_net::http::Response, gloo_net::Error>,
+fn decode<T: DeserializeOwned>(
+    answer: Result<crate::net::Answer, crate::net::Lost>,
 ) -> Result<T, Failure> {
-    let response =
-        response.map_err(|_| Failure::message("Minarbot connection lost. Try again."))?;
-    if !response.ok() {
-        let status = response.status();
-        let value: Value = response.json().await.unwrap_or_default();
+    let answer = answer.map_err(|lost| Failure::message(crate::net::message(lost)))?;
+    if !answer.ok() {
+        let status = answer.status;
+        let value: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
         return Err(Failure {
             status,
             code: value["error"]["code"].as_str().unwrap_or_default().into(),
@@ -95,9 +97,7 @@ async fn decode<T: DeserializeOwned>(
                 .into(),
         });
     }
-    response
-        .json()
-        .await
+    serde_json::from_slice(&answer.body)
         .map_err(|_| Failure::message("Hub returned invalid data. Try again."))
 }
 fn storage() -> Result<Storage, Failure> {

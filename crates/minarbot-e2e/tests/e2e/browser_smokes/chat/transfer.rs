@@ -8,8 +8,8 @@ use std::path::Path;
 
 /// The resumable upload records the composer keeps in session storage.
 const PENDING: &str =
-    "Object.keys(sessionStorage).filter(key => key.startsWith('minarbot:upload:')) \
-    .map(key => [key, JSON.parse(sessionStorage.getItem(key))])";
+    "Object.keys(localStorage).filter(key => key.startsWith('minarbot:upload:')) \
+    .map(key => [key, JSON.parse(localStorage.getItem(key))])";
 
 /// Pick `path` in the composer's file chooser, as a person choosing a file
 /// on disk does.
@@ -75,7 +75,8 @@ async fn composer_upload_resumes_after_a_lost_connection_and_sends() -> Result<(
         )
         .await?;
         choose_file(page, &notes).await?;
-        page.wait_text("Failed to fetch").await?;
+        page.wait_text("Minarbot connection lost. Try again.")
+            .await?;
         let lost = page.take_problems();
         ensure!(
             !lost.is_empty()

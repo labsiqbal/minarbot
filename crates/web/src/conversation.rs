@@ -13,6 +13,7 @@ mod header;
 mod history;
 mod inbox;
 mod input;
+mod leftovers;
 mod live_voice;
 mod message_actions;
 mod minimap;
@@ -48,7 +49,7 @@ use crate::{
     memory,
 };
 
-use gloo_net::http::{Request, Response};
+use gloo_net::http::Request;
 use leptos::{leptos_dom::helpers::set_timeout, prelude::*};
 use protocol::{Command, Partial, ReplyContext, MAX_FILES, MAX_MESSAGE};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -432,23 +433,22 @@ struct ApiError {
     definitive: bool,
 }
 
-async fn read<T: DeserializeOwned>(
-    response: Result<Response, gloo_net::Error>,
+fn read<T: DeserializeOwned>(
+    answer: Result<crate::net::Answer, crate::net::Lost>,
 ) -> Result<T, ApiError> {
-    let unavailable = || ApiError {
-        message: "Minarbot connection lost. Try again.".into(),
+    // A request that ended unanswered may still have reached the server.
+    let answer = answer.map_err(|lost| ApiError {
+        message: crate::net::message(lost).into(),
         definitive: false,
-    };
-    let response = response.map_err(|_| unavailable())?;
-    let status = response.status();
-    let bytes = response.text().await.map_err(|_| unavailable())?;
-    if response.ok() {
-        return serde_json::from_str(&bytes).map_err(|_| ApiError {
+    })?;
+    let status = answer.status;
+    if answer.ok() {
+        return serde_json::from_slice(&answer.body).map_err(|_| ApiError {
             message: "Minarbot returned an invalid response.".into(),
             definitive: false,
         });
     }
-    let body = serde_json::from_str::<Value>(&bytes).ok();
+    let body = serde_json::from_slice::<Value>(&answer.body).ok();
     let message = body
         .as_ref()
         .and_then(|value| {
@@ -464,6 +464,13 @@ async fn read<T: DeserializeOwned>(
     })
 }
 
+fn unprepared() -> ApiError {
+    ApiError {
+        message: "Request could not be created.".into(),
+        definitive: false,
+    }
+}
+
 async fn get<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
     get_with_signal(path, None).await
 }
@@ -472,18 +479,24 @@ async fn get_with_signal<T: DeserializeOwned>(
     path: &str,
     signal: Option<&web_sys::AbortSignal>,
 ) -> Result<T, ApiError> {
-    read(Request::get(path).abort_signal(signal).send().await).await
+    let request = Request::get(path).build().map_err(|_| unprepared())?;
+    read(crate::net::send(request, crate::net::READ, signal).await)
 }
 
 async fn post<T: DeserializeOwned>(path: &str, raw: &str) -> Result<T, ApiError> {
-    let body = Request::post(path)
+    let request = Request::post(path)
         .header("Content-Type", "application/json")
         .body(raw)
-        .map_err(|_| ApiError {
-            message: "Request could not be created.".into(),
-            definitive: false,
-        })?;
-    read(body.send().await).await
+        .map_err(|_| unprepared())?;
+    read(crate::net::send(request, crate::net::WRITE, None).await)
+}
+
+/// Drafts, their attachments and the records for retrying an uncertain
+/// request outlive the tab and the app, so they live in local storage, per
+/// conversation. Earlier releases kept them in session storage: a value
+/// still there is read until the next save moves it.
+fn local() -> Option<Storage> {
+    window().local_storage().ok().flatten()
 }
 
 fn session() -> Option<Storage> {
@@ -494,16 +507,31 @@ fn uuid() -> Option<String> {
     Some(window().crypto().ok()?.random_uuid())
 }
 
+/// Saves `value` under `key`. Fails when storage is full or turned off; the
+/// caller tells the owner what was not kept.
 fn save(key: &str, value: &str) -> bool {
-    session().is_some_and(|store| store.set_item(key, value).is_ok())
+    let saved = local().is_some_and(|store| store.set_item(key, value).is_ok());
+    if saved {
+        if let Some(store) = session() {
+            let _ = store.remove_item(key);
+        }
+        leftovers::noted(key);
+    }
+    saved
 }
 
 fn saved(key: &str) -> Option<String> {
-    session()?.get_item(key).ok().flatten()
+    local()
+        .and_then(|store| store.get_item(key).ok().flatten())
+        .or_else(|| session()?.get_item(key).ok().flatten())
 }
 
 fn remove(key: &str) -> bool {
-    session().is_some_and(|store| store.remove_item(key).is_ok())
+    let removed = local().is_some_and(|store| store.remove_item(key).is_ok());
+    if let Some(store) = session() {
+        let _ = store.remove_item(key);
+    }
+    removed
 }
 
 #[derive(Clone)]
@@ -534,7 +562,6 @@ struct Chat {
     query: RwSignal<String>,
     finding: RwSignal<bool>,
     history: RwSignal<Vec<u64>>,
-    searched: RwSignal<bool>,
     move_focus: RwSignal<bool>,
     tab: RwSignal<&'static str>,
     details: RwSignal<bool>,

@@ -28,7 +28,7 @@ const NAMESPACE: &str = "/_leptos/";
 // The workspace app and hosted Hub each get one document, CSS and Wasm.
 // The number is the primary module's gzip budget: see `budget` for the rules.
 const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
-    ("app", &["--features", "workspace"], 464_000),
+    ("app", &["--features", "workspace"], 452_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
 
@@ -216,10 +216,9 @@ fn split_wasm(
         if !js.contains(&reference) {
             return Err(format!("Missing URL in {name} loader for {stem}.").into());
         }
-        js = js.replace(
-            &reference,
-            &format!("fetch({url:?}, {{ signal: AbortSignal.timeout(8000) }})"),
-        );
+        // The start script's download waits while data arrives and reports
+        // a file the server no longer has (see `crates/web/start.js`).
+        js = js.replace(&reference, &format!("globalThis.minarbotDownload({url:?})"));
         urls.insert(stem.to_owned(), url);
     }
     fs::write(modules.join(link), js)?;

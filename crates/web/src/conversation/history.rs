@@ -292,46 +292,26 @@ pub(super) fn search_all(chat: Chat, dialog: NodeRef<leptos::html::Dialog>) -> i
     }
 }
 
-pub(super) fn merge(previous: Vec<Turn>, latest: Vec<Turn>) -> Vec<Turn> {
-    let combined = previous
-        .into_iter()
-        .chain(latest)
-        .map(|turn| (turn.id.clone(), turn))
-        .collect::<HashMap<_, _>>();
-    let mut turns = combined.into_values().collect::<Vec<_>>();
-    turns.sort_unstable_by(|left, right| {
-        left.seq
-            .cmp(&right.seq)
-            .then_with(|| left.id.cmp(&right.id))
-    });
-    turns
+/// What Find in the conversation found: every matching turn counted, the
+/// newest ones listed first, older ones loaded as the owner goes back.
+#[derive(Clone, Deserialize)]
+struct Found {
+    count: usize,
+    matches: Vec<Match>,
+    more: bool,
 }
 
-pub(super) async fn all_turns(
-    base: &str,
-    mut turns: Vec<Turn>,
-    current: impl Fn() -> bool,
-    signal: Option<&web_sys::AbortSignal>,
-) -> Result<Vec<Turn>, ApiError> {
-    let mut page = turns
-        .iter()
-        .filter(|turn| turn.history_page != Some(0))
-        .cloned()
-        .collect::<Vec<_>>();
-    while current() && page.len() >= 100 {
-        let Some(before) = page.first().map(|turn| turn.seq) else {
-            break;
-        };
-        page =
-            get_with_signal::<Vec<Turn>>(&format!("{base}/turns?before={before}"), signal).await?;
-        if page.first().is_none_or(|turn| turn.seq >= before) {
-            break;
-        }
-        turns = merge(page.clone(), turns);
-    }
-    Ok(turns)
+#[derive(Clone, Deserialize)]
+struct Match {
+    id: String,
+    seq: u64,
+    /// The history page that shows the match, or none for the latest one.
+    page: Option<u64>,
 }
 
+/// Find in conversation. The server finds the matching turns, so a long
+/// conversation costs no more than a short one; going to a match loads the
+/// page of history around it, where its text is highlighted.
 pub(super) fn find(
     chat: Chat,
     viewport: NodeRef<leptos::html::Section>,
@@ -339,23 +319,137 @@ pub(super) fn find(
 ) -> impl IntoView {
     let icons = use_context::<Icons>().unwrap_or_default();
     let input = NodeRef::<leptos::html::Input>::new();
-    let ranges = StoredValue::new_local(Vec::<web_sys::Range>::new());
-    let position = RwSignal::new((0_u32, 0_u32));
-    let select = move |offset: i32, scroll: bool| {
-        let Some(view) = viewport.get_untracked() else {
+    let found = RwSignal::new(None::<Found>);
+    // The match shown: 0 is the newest.
+    let index = RwSignal::new(0_usize);
+    let target = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(String::new());
+    // Each query asks anew; answers to an older one are dropped.
+    let asked = StoredValue::new(0_u64);
+    // The match the transcript last scrolled to.
+    let shown = StoredValue::new(None::<String>);
+    // Highlights the query in the turns on screen and the match among them.
+    let paint = move || {
+        if chat.finding.try_get_untracked() != Some(true) {
+            return;
+        }
+        let (Some(id), Some(view)) = (target.get_untracked(), viewport.get_untracked()) else {
+            clear_matches();
             return;
         };
-        let index = position.get_untracked().0;
-        ranges.with_value(|ranges| {
-            let count = ranges.len() as u32;
-            let index = if count == 0 {
-                0
-            } else {
-                (i64::from(index) + i64::from(offset)).rem_euclid(i64::from(count)) as u32
-            };
-            select_match(&view, ranges.get(index as usize), scroll);
-            position.set((index, count));
+        let Some(turn) = document()
+            .get_element_by_id(&format!("turn-{id}"))
+            .or_else(|| document().get_element_by_id(&format!("room-reply-{id}")))
+        else {
+            return;
+        };
+        let scroll = shown.with_value(|shown| shown.as_ref() != Some(&id));
+        shown.set_value(Some(id));
+        let ranges = find_matches(&view, &chat.query.get_untracked());
+        let current = ranges.iter().find(|range| {
+            range
+                .start_container()
+                .is_ok_and(|node| turn.contains(Some(&node)))
         });
+        select_match(&view, current, scroll);
+        if current.is_none() && scroll {
+            // Its text differs on screen, as Markdown does: show the turn.
+            turn.scroll_into_view();
+        }
+    };
+    let show = move |at: usize| {
+        let Some(found) = found.with_untracked(|found| {
+            found
+                .as_ref()
+                .and_then(|found| found.matches.get(at).cloned())
+        }) else {
+            return;
+        };
+        index.set(at);
+        follow.set(false);
+        shown.set_value(None);
+        target.set(Some(found.id));
+        let page = found.page.into_iter().collect::<Vec<_>>();
+        if chat.history.with_untracked(|pages| *pages != page) {
+            chat.turns.set(None);
+            chat.history.set(page);
+        } else {
+            paint();
+        }
+    };
+    let load = move |query: String, before: Option<u64>| {
+        let generation = asked.get_value();
+        let Ok(params) = web_sys::UrlSearchParams::new() else {
+            return;
+        };
+        params.set("q", &query);
+        if let Some(before) = before {
+            params.set("before", &before.to_string());
+        }
+        let path = format!(
+            "{}/turns/find?{}",
+            chat.base(),
+            params.to_string().as_string().unwrap_or_default()
+        );
+        busy.set(true);
+        error.set(String::new());
+        leptos::task::spawn_local(async move {
+            let result = get::<Found>(&path).await;
+            if asked.try_get_value() != Some(generation) {
+                return;
+            }
+            busy.try_set(false);
+            match result {
+                Ok(page) => {
+                    let next = found
+                        .with_untracked(Option::is_some)
+                        .then(|| index.get_untracked() + 1);
+                    found.update(|found| match found {
+                        Some(found) if before.is_some() => {
+                            found.count = page.count;
+                            found.more = page.more;
+                            found.matches.extend(page.matches);
+                        }
+                        _ => *found = Some(page),
+                    });
+                    show(next.filter(|_| before.is_some()).unwrap_or(0));
+                }
+                Err(reason) => {
+                    error.try_set(reason.message);
+                }
+            }
+        });
+    };
+    // Moves to an older match (`true`) or a newer one.
+    let step = move |older: bool| {
+        if !error.with_untracked(String::is_empty) || busy.get_untracked() {
+            if !busy.get_untracked() {
+                asked.update_value(|value| *value += 1);
+                found.set(None);
+                load(chat.query.get_untracked(), None);
+            }
+            return;
+        }
+        let at = index.get_untracked();
+        let (loaded, more, oldest) = found.with_untracked(|found| {
+            found.as_ref().map_or((0, false, None), |found| {
+                (
+                    found.matches.len(),
+                    found.more,
+                    found.matches.last().map(|hit| hit.seq),
+                )
+            })
+        });
+        if !older {
+            if at > 0 {
+                show(at - 1);
+            }
+        } else if at + 1 < loaded {
+            show(at + 1);
+        } else if more {
+            load(chat.query.get_untracked(), oldest);
+        }
     };
     Effect::new(move |_| {
         if chat.finding.get() {
@@ -368,37 +462,34 @@ pub(super) fn find(
             clear_matches();
         }
     });
-    let previous = StoredValue::new(String::new());
+    // Asks the server once typing pauses.
     Effect::new(move |_| {
-        if !chat.finding.get() {
+        let query = chat.query.get();
+        let finding = chat.finding.get();
+        asked.update_value(|value| *value += 1);
+        let generation = asked.get_value();
+        found.set(None);
+        target.set(None);
+        index.set(0);
+        busy.set(false);
+        error.set(String::new());
+        if !finding || query.trim().is_empty() {
             return;
         }
-        let query = chat.query.get();
+        set_timeout(
+            move || {
+                if asked.try_get_value() == Some(generation) {
+                    load(query, None);
+                }
+            },
+            Duration::from_millis(250),
+        );
+    });
+    // Brings the match's turn into view once its page has loaded.
+    Effect::new(move |_| {
         chat.turns.track();
-        request_animation_frame(move || {
-            if chat.finding.try_get_untracked() != Some(true) || chat.query.get_untracked() != query
-            {
-                return;
-            }
-            let Some(view) = viewport.get_untracked() else {
-                return;
-            };
-            let matches = find_matches(&view, &query);
-            let (index, count) = position.get_untracked();
-            let changed = previous.with_value(|last| *last != query);
-            let reset = changed || count == 0;
-            position.set((
-                if reset {
-                    0
-                } else {
-                    index.min((matches.len() as u32).saturating_sub(1))
-                },
-                matches.len() as u32,
-            ));
-            previous.set_value(query);
-            ranges.set_value(matches);
-            select(0, reset);
-        });
+        target.track();
+        request_animation_frame(paint);
     });
     on_cleanup(clear_matches);
     let close = move || {
@@ -406,24 +497,32 @@ pub(super) fn find(
         chat.finding.set(false);
         focus_element("#message");
     };
+    let count = move || {
+        if !error.with(String::is_empty) {
+            return error.get();
+        }
+        found.with(|found| match found {
+            Some(found) if found.count > 0 => format!("{} of {}", index.get() + 1, found.count),
+            _ => "0 of 0".into(),
+        })
+    };
     view! {
         <form class="message-find bs-root" role="search" aria-label="Find in conversation"
             hidden=move || !chat.finding.get()
-            on:submit=move |event| { event.prevent_default(); select(1, true); }
+            on:submit=move |event| { event.prevent_default(); step(true); }
             on:keydown=move |event| {
                 if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); close(); }
-                if event.key() == "Enter" && event.shift_key() && !event.is_composing() && event.key_code() != 229 { event.prevent_default(); select(-1, true); }
+                if event.key() == "Enter" && event.shift_key() && !super::controls::composing(&event) { event.prevent_default(); step(false); }
             }>
             <span class="appearance-icon" inner_html=icons.search></span>
             <input node_ref=input aria-label="Find in conversation" type="text" role="searchbox" maxlength="200"
-                prop:value=chat.query on:input=move |event| { follow.set(false); chat.query.set(event_target_value(&event)); } />
-            <span class="message-find__count" role="status">
-                {move || { let (index, count) = position.get(); if count == 0 { "0 of 0".into() } else { format!("{} of {count}", index + 1) } }}
-            </span>
-            <button type="button" class="k-icon-btn" aria-label="Previous match" disabled=move || position.with(|value| value.1 == 0)
-                on:click=move |_| select(-1, true)><span class="appearance-icon" inner_html=icons.up></span></button>
-            <button type="submit" class="k-icon-btn" aria-label="Next match" disabled=move || position.with(|value| value.1 == 0)>
-                <span class="appearance-icon" inner_html=icons.chevron></span></button>
+                prop:value=chat.query on:input=move |event| chat.query.set(event_target_value(&event)) />
+            <span class="message-find__count" role="status">{count}</span>
+            <button type="submit" class="k-icon-btn" aria-label="Older match"
+                disabled=move || found.with(|found| found.as_ref().is_none_or(|found| index.get() + 1 >= found.count))>
+                <span class="appearance-icon" inner_html=icons.up></span></button>
+            <button type="button" class="k-icon-btn" aria-label="Newer match" disabled=move || index.get() == 0
+                on:click=move |_| step(false)><span class="appearance-icon" inner_html=icons.chevron></span></button>
             <button type="button" class="k-icon-btn" aria-label="Close search" on:click=move |_| close()><span class="appearance-icon" inner_html=icons.close></span></button>
         </form>
     }

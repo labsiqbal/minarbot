@@ -18,7 +18,10 @@ pub(crate) fn WorkspaceShell(
     let widths = crate::panel_resize::Widths::new();
     provide_context(widths);
     #[cfg(not(feature = "hub"))]
-    crate::session::watch_device();
+    {
+        crate::session::watch_device();
+        crate::session::watch_updates();
+    }
     let directory = RwSignal::new(None::<Result<Directory, String>>);
     provide_context(directory.read_only());
     let lifecycle = Lifecycle::new(directory);
