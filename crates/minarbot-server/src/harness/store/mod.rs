@@ -22,6 +22,8 @@ mod usage;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]
+mod recorded_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) use acp::acp_args;

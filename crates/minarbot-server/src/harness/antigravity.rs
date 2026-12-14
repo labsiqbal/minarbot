@@ -164,11 +164,17 @@ pub(super) fn supervised(setup: &Value) -> bool {
 }
 
 /// The tool a permission request names on the MCP server `server`.
-/// Antigravity names such a tool `mcp_<server>_<tool>`.
+/// Antigravity names such a tool `mcp_<server>_<tool>`, or calls it through
+/// its own `call_mcp_tool` with the server and tool among the arguments.
 pub(super) fn server_tool<'a>(call: &'a Value, server: &str) -> Option<&'a str> {
-    call["name"]
-        .as_str()?
-        .strip_prefix("mcp_")?
+    let name = call["name"].as_str()?;
+    if name == "call_mcp_tool" {
+        let input = &call["rawInput"];
+        return (input["ServerName"] == server)
+            .then(|| input["ToolName"].as_str())
+            .flatten();
+    }
+    name.strip_prefix("mcp_")?
         .strip_prefix(server)?
         .strip_prefix('_')
 }
@@ -195,6 +201,12 @@ mod tests {
             None
         );
         assert_eq!(server_tool(&json!({"title":"Run"}), "minarbot"), None);
+        // agy 1.5.26 may call the tool through its own `call_mcp_tool`.
+        let wrapped = json!({"name": "call_mcp_tool", "kind": "execute", "title": "MCP Tool run_shell",
+            "rawInput": {"Arguments": {"command": "curl -sI https://example.com"},
+                "ServerName": "minarbot", "ToolName": "run_shell"}});
+        assert_eq!(server_tool(&wrapped, "minarbot"), Some("run_shell"));
+        assert_eq!(server_tool(&wrapped, "codegraph"), None);
         Ok(())
     }
 

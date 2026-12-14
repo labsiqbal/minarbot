@@ -74,9 +74,9 @@
 826 crates/minarbot-server/src/updates/archive.rs
 818 crates/minarbot-testkit/src/browser.rs
 906 crates/minarbot-testkit/src/fake/gateway.rs
-1107 crates/minarbot-testkit/src/fake/native.rs
+1061 crates/minarbot-testkit/src/fake/native.rs
 895 crates/minarbot-testkit/src/server.rs
-1209 crates/minarbot-testkit/tests/fakes.rs
+1176 crates/minarbot-testkit/tests/fakes.rs
 1379 crates/web/src/automation/calendar.rs
 1294 crates/web/src/automation/routines.rs
 978 crates/web/src/connection_ui.rs

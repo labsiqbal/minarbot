@@ -280,6 +280,8 @@ name) and, where listed, end to end by an e2e module.
 | N32 | `HOLD_DETACHED`: logs two descendants, one in its own process group whose parent has exited and which ignores SIGTERM, then waits. Proven end to end only. | `harness::lifecycle::a_killed_server...` |
 | N33 | Codex records each thread it starts, per home, in `fake-threads` of its working directory (the home stays untouched) and answers `thread/resume` of a thread unrecorded for its home with `-32600` "no rollout found for thread id <id>", and of a record holding `archived` with `-32600` "session <id> is archived". Proven end to end only. | `harness::lifecycle::codex_thread_lost...`, `codex_thread_archived...` |
 | N34 | `LONG_TASK <n>`: Codex sends `n` finished shell items, Claude `n` assistant messages of a text block and a `Bash` call with its result; then the default answer. Proven end to end only. | `harness::lifecycle::a_long_task...` |
+| N35 | Claude stores a conversation under `CLAUDE_CONFIG_DIR` (else `~/.claude`) by working folder once it takes a message while signed in; `--resume` of one it never stored writes an `error_during_execution` result, "No conversation found with session ID: <id>", before answering `initialize`, and exits 1. | `harness::claude_error_result_shows_its_reason` |
+| N36 | Every message fake Codex and fake Claude write has a kind and fields the real engine writes, and each field the server reads that the engine always writes; N33 and N35 fail as the recorded engines do. Checked against `recordings/` (below). | - |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |
@@ -306,6 +308,26 @@ name) and, where listed, end to end by an e2e module.
 
 When stdin closes, a peer finishes its pending work (timers, gates,
 requests) before it exits.
+
+### Recorded engines
+
+`crates/minarbot-testkit/recordings/<engine>/<scenario>.jsonl` holds real
+Codex, Claude Code and Antigravity sessions: the launch arguments, then each
+message Minarbot sent (`in`) and the engine wrote (`out`). The server's unit
+tests (`harness::store::recorded_tests`) replay them through its engine
+parsers: a turn, a resumed turn, an image, an approved tool call and a
+missing session. Each replay asks for the recorded model, resumes the
+recorded session, and fails when Minarbot answers one of the engine's
+requests otherwise than it did. The fakes' N36 test compares the fakes with
+them. Record them again after an engine changes its protocol, with the
+engines signed in (`--engine <kind>` records one), then read every file
+before committing; the recorder takes out paths, accounts, keys and the
+owner's own engine set-up, and refuses a file that still holds any:
+
+```sh
+~/.cache/minarbot-cargo-slot.sh cargo build -p minarbot-server -p xtask
+target/debug/xtask engine-smoke --server target/debug/minarbot-server --record crates/minarbot-testkit/recordings
+```
 
 ## Seams
 

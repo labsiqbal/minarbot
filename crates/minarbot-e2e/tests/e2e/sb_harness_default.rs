@@ -254,9 +254,11 @@ async fn agents_on_this_machines_claude_code_sign_in_run_with_the_real_home_and_
         turn["claudeConfigDir"].is_null(),
         "CLAUDE_CONFIG_DIR set: {turn}"
     );
+    // `projects` is where Claude Code itself keeps the conversation.
     ensure!(
-        entries(&home.join(".claude"))? == [".credentials.json"],
-        "~/.claude changed"
+        entries(&home.join(".claude"))? == [".credentials.json", "projects"],
+        "~/.claude changed: {:?}",
+        entries(&home.join(".claude"))?
     );
     Ok(())
 }
