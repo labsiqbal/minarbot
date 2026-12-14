@@ -59,7 +59,9 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# The Secret Service is reached over D-Bus in Rust (zbus), so the server does
+# not link the system libdbus and starts on machines without it.
+keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # keyring's native backend uses Apple Keychain via security-framework (MIT OR Apache-2.0).
