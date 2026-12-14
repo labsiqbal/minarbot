@@ -382,7 +382,7 @@ fn migrate_canonical(
     }
     let latest = BASELINE_VERSION + steps.len() as i64;
     if version > latest || through > latest {
-        return Err("Database schema is newer than this server".into());
+        return Err(data_format::NEWER_CANONICAL.into());
     }
     if version > through {
         return Err("Schema downgrade is not supported".into());
@@ -423,16 +423,17 @@ fn migrate_canonical(
 
 fn local(db: &Connection) -> Result<()> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    // Refuse data from a newer release before touching its schema, so the launcher
+    // recognises the refusal when it goes back to this release.
+    let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > LOCAL_MIGRATIONS.len() as i64 {
+        return Err(data_format::NEWER_LOCAL.into());
+    }
     tx.execute_batch(include_str!("data/local-current.sql"))?;
     provider_tables(&tx)?;
     tx.execute_batch(PROVIDER_INSTANCES)?;
     tx.execute_batch(include_str!("provider-indexes.sql"))?;
-    migrate_user_version(
-        &tx,
-        0,
-        LOCAL_MIGRATIONS,
-        "Unsupported local database version",
-    )?;
+    migrate_user_version(&tx, 0, LOCAL_MIGRATIONS, data_format::NEWER_LOCAL)?;
     tx.commit()?;
     Ok(())
 }
@@ -553,6 +554,22 @@ mod tests {
         )?;
         assert!(migrate(&db, 2, SCHEMA_VERSION)
             .is_err_and(|error| error.to_string() == "Unsupported canonical database version"));
+        assert!(db.is_autocommit());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_newer_local_data_before_changing_it() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        local(&db)?;
+        db.pragma_update(None, "user_version", LOCAL_MIGRATIONS.len() as i64 + 1)?;
+        let cookie: i64 = db.pragma_query_value(None, "schema_version", |row| row.get(0))?;
+        assert!(local(&db).is_err_and(|error| error.to_string() == data_format::NEWER_LOCAL));
+        assert!(data_format::refuses_newer_data(data_format::NEWER_LOCAL));
+        assert_eq!(
+            db.pragma_query_value(None, "schema_version", |row| row.get::<_, i64>(0))?,
+            cookie
+        );
         assert!(db.is_autocommit());
         Ok(())
     }

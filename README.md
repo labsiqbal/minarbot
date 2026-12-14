@@ -112,6 +112,18 @@ curl -fsSL https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/ins
 irm https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.ps1 | iex
 ```
 
+### Go back to the previous version
+
+If an update stops within ten minutes of installing, Minarbot goes back to the version it replaced by itself. To go back at any other time, use **Settings -> Updates -> Go back**, or run this on Linux or macOS when the web app does not open:
+
+```sh
+~/.local/share/minarbot/releases/current/bin/minarbot-launcher --config ~/.config/minarbot/launcher.json --return
+```
+
+For Nightly, use `~/.local/share/minarbot-nightly/releases/current/bin/minarbot-launcher --config ~/.config/minarbot-nightly/launcher.json --return`. The command asks the running service to go back, or goes back itself when the service is stopped; start the service again afterwards. Minarbot keeps your data as it is. If the older version cannot open data written by the newer one, the data from before the update is restored and the newer data is kept beside it, and the command says which of the two happened.
+
+The update that first installs a version able to go back is carried out by the version before it, so that update can be undone once Minarbot has restarted on the new version, for example after a reboot. Later updates can be undone right away.
+
 ---
 
 ## Why Minarbot

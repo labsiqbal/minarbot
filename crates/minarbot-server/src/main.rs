@@ -652,6 +652,7 @@ async fn async_main() -> db::Result<()> {
         ))
         .layer(middleware::from_fn(unread_body::close_unread))
         .merge(hub::meter::routes())
+        .merge(updates::health::routes())
         .with_state(state);
     println!("Minarbot: {origin}");
     let result = if let Some(tls) = tls {

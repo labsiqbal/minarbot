@@ -9,12 +9,31 @@ use std::{
     time::Duration,
 };
 
+/// The keys `launcher.json` may hold. A launcher from an older release reads this same
+/// file after going back and refuses keys it does not know, so this list never grows.
+pub const KEYS: [&str; 6] = [
+    "dataDir",
+    "envFile",
+    "releasesDir",
+    "channel",
+    "port",
+    "trialTimeoutMs",
+];
+/// Shortens probation for tests. It is read from the launcher's own environment, never
+/// from `launcher.json`, and is not passed on to the server.
+pub const PROBATION_ENV: &str = "MINARBOT_LAUNCHER_PROBATION_MS";
+
 pub struct Config {
+    /// The launcher.json this configuration came from.
+    pub path: PathBuf,
     pub data: PathBuf,
     pub releases: PathBuf,
     pub channel: Channel,
     pub port: u16,
     pub timeout: Duration,
+    /// How long after an update the launcher returns to the previous release by itself
+    /// when the new server stops.
+    pub probation: Duration,
     pub env: BTreeMap<String, String>,
 }
 impl Config {
@@ -22,19 +41,10 @@ impl Config {
         private_file(path)?;
         let value = json(path)?;
         let object = value.as_object().ok_or("Invalid launcher configuration.")?;
-        if object.keys().any(|key| {
-            ![
-                "dataDir",
-                "envFile",
-                "releasesDir",
-                "channel",
-                "port",
-                "trialTimeoutMs",
-            ]
-            .contains(&key.as_str())
-        }) || !value["dataDir"]
-            .as_str()
-            .is_some_and(|p| p.starts_with('/'))
+        if object.keys().any(|key| !KEYS.contains(&key.as_str()))
+            || !value["dataDir"]
+                .as_str()
+                .is_some_and(|p| p.starts_with('/'))
             || object.contains_key("envFile")
                 && !value["envFile"]
                     .as_str()
@@ -63,6 +73,17 @@ impl Config {
         if !(1..=65535).contains(&port) || !(500..=1_800_000).contains(&timeout) {
             return Err("Invalid launcher port or trial timeout.".into());
         }
+        // Ten minutes covers the work a server starts once an update commits (schedulers,
+        // automations, maintenance passes every minute) without taking the owner back
+        // after real work on the new version has begun.
+        let probation = match std::env::var_os(PROBATION_ENV) {
+            None => 600_000,
+            Some(value) => value
+                .to_str()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|value| (1_000..=86_400_000).contains(value))
+                .ok_or("Invalid launcher probation.")?,
+        };
         let data = absolute(Path::new(
             value["dataDir"]
                 .as_str()
@@ -94,6 +115,7 @@ impl Config {
             env.extend(parse_env(&std::fs::read_to_string(file)?));
             env.insert("MINARBOT_LAUNCHER_ENV_FILE".into(), file.into());
         }
+        env.remove(PROBATION_ENV);
         env.insert("PORT".into(), port.to_string());
         env.insert("MINARBOT_CHANNEL".into(), channel.as_str().into());
         for (key, path) in [
@@ -104,11 +126,13 @@ impl Config {
         }
         env.remove("MINARBOT_UPDATE_TRIAL");
         Ok(Self {
+            path: absolute(path)?,
             channel,
             data,
             releases,
             port: port as u16,
             timeout: Duration::from_millis(timeout),
+            probation: Duration::from_millis(probation),
             env,
         })
     }

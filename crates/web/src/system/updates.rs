@@ -3,6 +3,9 @@ mod updates_semver;
 use updates_semver::{
     label, newer, reconnecting, terminal, valid_id, Download, Release, Source, Version,
 };
+#[path = "updates_return.rs"]
+mod updates_return;
+use updates_return::Return;
 
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 #[cfg(feature = "workspace")]
@@ -25,6 +28,8 @@ struct Attempt {
     version: String,
     status: String,
     reason: Option<String>,
+    #[serde(default)]
+    started: String,
     #[serde(flatten)]
     download: Download,
 }
@@ -41,6 +46,9 @@ struct Status {
     github: Option<Release>,
     github_error: Option<String>,
     last_attempt: Option<Attempt>,
+    #[serde(default)]
+    can_return: bool,
+    last_return: Option<Return>,
     launcher_available: bool,
     running_turns: u64,
 }
@@ -468,8 +476,9 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
     let command_issue = RwSignal::new(String::new());
     let flight = RwSignal::new(false);
     let attempt_active = RwSignal::new(false);
+    let going_back = RwSignal::new(None::<String>);
     let active = move || run.with(|run| run.as_ref().is_some_and(Run::active));
-    let urgent = move || active() || attempt_active.get();
+    let urgent = move || active() || attempt_active.get() || going_back.with(Option::is_some);
     let shell_machines =
         use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>();
     let machines_disabled = RwSignal::new(shell_machines.is_some());
@@ -530,6 +539,9 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
         move || if urgent() { 1000 } else { 60_000 },
     );
     Effect::new(move |_| {
+        state.value.with(|v| {
+            updates_return::settle(going_back, v.as_ref().and_then(|s| s.last_return.as_ref()));
+        });
         let local_busy = state.value.with(|v| {
             v.as_ref()
                 .and_then(|s| s.last_attempt.as_ref())
@@ -1078,7 +1090,7 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
               {move || state.value.get().map(|status| {
                 let offers = status.offers();
                 let multiple = offers.len() > 1;
-                let disabled = Signal::derive(move || active() || run.with(Option::is_some) || state.value.with(|value| value.as_ref().and_then(|value| value.last_attempt.as_ref()).is_some_and(|attempt| !terminal(&attempt.status))));
+                let disabled = Signal::derive(move || active() || going_back.with(Option::is_some) || run.with(Option::is_some) || state.value.with(|value| value.as_ref().and_then(|value| value.last_attempt.as_ref()).is_some_and(|attempt| !terminal(&attempt.status))));
                 let running = status.running_turns;
                 let commit = if status.current.id == "development" { "Development".into() } else { status.current.commit.chars().take(8).collect::<String>() };
                 let no_offer = offers.is_empty();
@@ -1091,7 +1103,8 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
                     <Row leading=icons().monitor title=text("Current version") meta=content(move || commit.into_view())
                       trailing=content(move || view! { {badge(channel_tone, channel_label)} {badge("neutral", status.current.version)} }) />
                     {status.previous.filter(|_| status.launcher_available).map(|previous| view! {
-                      <Row title=text("Previous version") trailing=content(move || view! { {badge("neutral", previous.version)} }) />
+                      <Row title=text("Previous version") trailing=content(move || view! { {badge("neutral", previous.version.clone())}
+                        {status.can_return.then(|| updates_return::go_back(previous.version, disabled, command_issue, going_back))} }) />
                     })}
                     {status.launcher_available.then(|| offers.into_iter().map(|release| {
                       let selected_offer = release.clone();
@@ -1119,7 +1132,10 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
                         meta=content(|| "Managed outside minarbot-launcher (preview or source build).".into_view()) />
                     })}
                   </Card></Section>
-                  {status.last_attempt.map(|attempt| {
+                  {status.last_return.filter(|last| last.after(status.last_attempt.as_ref().map(|a| a.started.as_str()))).map(|last| {
+                    let (tone, title, lines) = last.summary();
+                    view! { <Section title="Last update"><Alert tone=tone title=text(title)><span>{lines.join(" ")}</span></Alert></Section> }.into_any()
+                  }).or_else(|| status.last_attempt.map(|attempt| {
                     let status = attempt.status.clone();
                     let is_downloading = status == "downloading";
                     let title = if is_downloading { attempt.download.label() } else { label(&status).to_owned() };
@@ -1130,8 +1146,8 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
                       {attempt.download.total_bytes.filter(|total| is_downloading && *total > 0).map(|total| view! {
                         <progress class="updates-download" aria-label="Download progress" max=total value=attempt.download.bytes_transferred.unwrap_or_default()></progress>
                       })}
-                    </Alert></Section> }
-                  })}
+                    </Alert></Section> }.into_any()
+                  }))}
                 }
               })}
               <Section title="Paired machines" actions=content(move || view! {
@@ -1254,65 +1270,5 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fan_out_precedes_local_and_recovers_progress() -> Result<(), String> {
-        let rows = (0..17)
-            .map(|index| format!("peer-{index}"))
-            .chain(["local".into()])
-            .map(|id| Target {
-                local: id == "local",
-                name: id.clone(),
-                id,
-                current: "0.15.9".into(),
-                target: Some("0.16.0".into()),
-                source: Some(Source::Github),
-                running: 0,
-                skipped: None,
-                status: "waiting".into(),
-                reason: None,
-                attempt_id: None,
-            })
-            .collect();
-        let mut id = 0;
-        let run = Run::plan(rows, || {
-            id += 1;
-            Ok(format!("request-{id}"))
-        })?;
-        assert_eq!(
-            run.commands
-                .iter()
-                .map(|command| command.machines.len())
-                .collect::<Vec<_>>(),
-            [16, 1, 1]
-        );
-        assert_eq!(run.commands[2].machines, ["local"]);
-        let raw = serde_json::to_string(&run).map_err(|error| error.to_string())?;
-        let mut restored: Run = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
-        assert!(restored.valid());
-        restored.commands[0].started_at = Some(1.0);
-        restored.rows[0].refresh(&restored.commands[0], Some("0.16.0"), None, 2.0);
-        assert_eq!(restored.rows[0].status, "done");
-        assert!(newer("0.16.0", "0.16.0-beta"));
-        assert!(!newer("0.16.0-beta2", "0.16.0-beta"));
-        Ok(())
-    }
-
-    #[test]
-    fn unmanaged_local_target_reports_launcher_unavailable() -> Result<(), String> {
-        let status: Status = serde_json::from_value(json!({
-            "channel": "nightly",
-            "current": { "id": "development", "version": "0.28.0", "notes": "", "created": "", "commit": "" },
-            "launcherAvailable": false,
-            "runningTurns": 0
-        }))
-        .map_err(|error| error.to_string())?;
-        let rows = targets(&status, &[], &[], "This device".into());
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].skipped.as_deref(), Some("Launcher unavailable"));
-        assert!(status.offers().is_empty());
-        Ok(())
-    }
-}
+#[path = "updates_tests.rs"]
+mod tests;

@@ -2,6 +2,7 @@ mod archive;
 mod attempts;
 pub mod config;
 mod github;
+pub(crate) mod health;
 pub mod install;
 mod peer_error;
 mod peers;
@@ -44,6 +45,8 @@ pub(crate) const STATUS_FIELDS: &[&str] = &[
     "available",
     "runningTurns",
     "lastAttempt",
+    "canReturn",
+    "lastReturn",
     "launcherAvailable",
     "githubError",
     "status",
@@ -84,6 +87,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/machines/updates", any(crate::dispatch))
         .route("/api/updates", any(crate::dispatch))
         .route("/api/updates/apply", any(crate::dispatch))
+        .route("/api/updates/return", any(crate::dispatch))
         .route("/api/updates/fan-out", any(crate::dispatch))
         .route("/api/updates/machines", any(crate::dispatch))
         .route("/api/peer/updates", any(crate::dispatch))
@@ -225,6 +229,7 @@ pub fn initialize(db: &rusqlite::Connection) -> crate::db::Result<()> {
         [],
     )?;
     attempts::initialize(db)?;
+    health::initialize(db)?;
     Ok(())
 }
 pub fn version() -> String {
@@ -281,6 +286,12 @@ pub async fn status(state: &AppState) -> Result<Value> {
     if let Some(attempt) = local_download_status(state, &result["lastAttempt"])? {
         result["lastAttempt"] = attempt;
     }
+    if let Some(last) = control.as_ref().and_then(|c| c.get("lastReturn")) {
+        result["lastReturn"] = last.clone();
+    }
+    result["canReturn"] = json!(control
+        .as_ref()
+        .is_some_and(|c| c["canReturn"] == true && result.get("previous").is_some()));
     result["launcherAvailable"] = json!(control.is_some_and(|c| c["protocol"] == 1));
     result["runningTurns"] = json!(state
         .database
@@ -549,6 +560,21 @@ async fn apply_github(
     }
 }
 
+/// Asks the launcher to go back to the release the last update replaced.
+async fn go_back(state: &AppState, value: &Value) -> Result<Value> {
+    if !value
+        .as_object()
+        .is_some_and(|m| m.keys().all(|k| k == "id"))
+    {
+        return Err(error(400, "Invalid return request."));
+    }
+    launcher(
+        state.config.update.options(),
+        json!({"type":"return","id":string(value, "id")}),
+    )
+    .await
+}
+
 fn save_update_result(state: &AppState, key: &str, result: &Value) -> Result<()> {
     state
         .database
@@ -613,6 +639,9 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         }
         if path == "/api/updates/apply" {
             return Ok(json_response(202, apply(state, &value).await?));
+        }
+        if path == "/api/updates/return" {
+            return Ok(json_response(202, go_back(state, &value).await?));
         }
         if path == "/api/updates/fan-out" {
             return Ok(json_response(202, fan_out(state, &value).await?));

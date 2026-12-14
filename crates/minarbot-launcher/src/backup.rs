@@ -14,16 +14,23 @@ pub fn safe_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Erro
     }
 }
 
+/// The operations `--backup` runs, all started by the launcher itself.
+pub const OPERATIONS: [&str; 4] = ["snapshot", "restore", "set-aside", "reinstate"];
+
+/// How long an operation waits for the database to be free: 50 tries, 5 s.
+const FREE_TRIES: u32 = 50;
+const FREE_PAUSE: Duration = Duration::from_millis(100);
+
 pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
+    if !OPERATIONS.contains(&command) {
+        return Err("Unknown update backup operation.".into());
+    }
     let source = fs::canonicalize(database)?;
     let metadata = fs::symlink_metadata(&source)?;
     if !metadata.is_file() || metadata.nlink() != 1 {
         return Err("Canonical database must be a file without hard links.".into());
     }
-    let _guard = lease(
-        &sidecar(&source, ".server-lock.sqlite"),
-        "Another canonical server is still running.",
-    )?;
+    let _guard = free_database(&source)?;
     match command {
         "snapshot" => {
             mkdir(destination.parent().ok_or("Invalid snapshot path")?)?;
@@ -54,19 +61,79 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
                 return Err("Invalid update snapshot.".into());
             }
             drop(snapshot);
-            let staged = source
-                .parent()
-                .ok_or("Invalid database path")?
-                .join(".update-restore.sqlite");
-            durable_copy(destination, &staged)?;
-            for suffix in ["-wal", "-shm", "-journal"] {
-                remove(&sidecar(&source, suffix))?;
+            replace(&source, destination)
+        }
+        // Keeps a whole copy of the live database before a return restores the snapshot,
+        // so data saved since the update is never lost. A copy is always made afresh and
+        // renamed over any file left by an earlier, unrecorded run of the same return:
+        // only the return's saved step says a copy is complete and current.
+        "set-aside" => {
+            let temp = destination.with_extension("tmp.sqlite");
+            let result = (|| {
+                let live = Connection::open(&source)?;
+                let mut copy = Connection::open(&temp)?;
+                rusqlite::backup::Backup::new(&live, &mut copy)?.run_to_completion(
+                    i32::MAX,
+                    Duration::from_millis(10),
+                    None,
+                )?;
+                drop(copy);
+                durable_copy(&temp, destination)
+            })();
+            let _ = fs::remove_file(temp);
+            result
+        }
+        // Puts a set-aside database back when the previous release cannot start on the
+        // restored snapshot either, so the release that keeps running has its own data.
+        "reinstate" => {
+            let copy = Connection::open_with_flags(destination, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let integrity: String = copy.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            if integrity != "ok" {
+                return Err("Invalid set-aside database.".into());
             }
-            fs::rename(staged, &source)?;
-            sync_dir(source.parent().ok_or("Invalid database path")?)
+            drop(copy);
+            replace(&source, destination)
         }
         _ => Err("Unknown update backup operation.".into()),
     }
+}
+/// Ends this worker when the launcher that started it is gone. The launcher holds the
+/// other end of standard input, which closes with it, however it stopped. Each operation
+/// is taken again from the launcher's saved step, so stopping part-way loses nothing,
+/// while a worker that outlived its launcher would keep the database from the next one.
+pub fn follow_launcher() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        eprintln!("[minarbot-launcher] The launcher stopped during this step.");
+        std::process::exit(1);
+    });
+}
+/// Holds the server's lease on the database for one operation. The launcher stops its
+/// server first, so the lease is only ever busy for the moment a stopped server or an
+/// earlier worker takes to exit, and that moment is waited out.
+fn free_database(source: &Path) -> Result<Connection> {
+    let lock = sidecar(source, ".server-lock.sqlite");
+    let message = "Another canonical server is still running.";
+    for _ in 0..FREE_TRIES {
+        if let Ok(guard) = lease(&lock, message) {
+            return Ok(guard);
+        }
+        std::thread::sleep(FREE_PAUSE);
+    }
+    lease(&lock, message)
+}
+/// Replaces the live database with a copy of `with`, dropping its WAL files.
+fn replace(source: &Path, with: &Path) -> Result<()> {
+    let staged = source
+        .parent()
+        .ok_or("Invalid database path")?
+        .join(".update-restore.sqlite");
+    durable_copy(with, &staged)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        remove(&sidecar(source, suffix))?;
+    }
+    fs::rename(staged, source)?;
+    sync_dir(source.parent().ok_or("Invalid database path")?)
 }
 fn snapshot(source: &Path, target: &Path) -> Result<()> {
     let source = Connection::open(source)?;
