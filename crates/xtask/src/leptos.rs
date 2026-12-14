@@ -2,6 +2,7 @@ mod budget;
 mod bundle;
 mod config;
 mod css;
+mod public;
 mod themes;
 
 use super::{copy, output, private_stage, run, sha256, Result};
@@ -500,7 +501,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             &stage.path().join(format!("wasm-bindgen.{name}")),
         )?;
     }
-    copy(&web.join("public"), &dist)?;
+    public::sync(&web.join("public"), &dist)?;
     let destination = dist.join("_leptos");
     if destination.exists() {
         fs::remove_dir_all(&destination)?;

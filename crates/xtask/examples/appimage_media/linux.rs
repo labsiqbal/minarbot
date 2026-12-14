@@ -599,7 +599,7 @@ pub fn run() -> Result<()> {
             .stdout(Stdio::null())
             .stderr(fs::File::create(logs.join("window-manager.log"))?),
     )?;
-    let tutorial = fs::read("crates/web/public/videos/settings.mp4")?;
+    let tutorial = fs::read("crates/xtask/examples/appimage_media/tutorial.mp4")?;
     let (send, events) = mpsc::channel();
     let (installation, mut command) = if installed {
         (Installation::Deb, audio.command(&executable))
