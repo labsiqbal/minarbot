@@ -530,3 +530,43 @@ async fn interrupted_trial_restores_snapshot_before_relaunch() -> Result<()> {
     assert!(terminate(restarted, Signal::SIGTERM).await?.success());
     Ok(())
 }
+
+/// `--check`, which an update runs on the new release's launcher, leaves nothing behind
+/// in the install or the temporary folder, and fails when it cannot bind a socket.
+#[tokio::test]
+async fn check_binds_a_private_socket_and_leaves_the_install_alone() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let first = f.first()?;
+    let listing = |path: &Path| -> Result<Vec<String>> {
+        let mut names = fs::read_dir(path)?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    };
+    let (data, temporary) = (listing(&f.data)?, listing(&f.root.0)?);
+    let output = cli(&f, Path::new(BIN), &["--check", &first.id])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!((listing(&f.data)?, listing(&f.root.0)?), (data, temporary));
+    let missing = f.root.0.join("missing");
+    let output = std::process::Command::new(BIN)
+        .arg("--config")
+        .arg(&f.config)
+        .args(["--check", &first.id])
+        .env_clear()
+        .env("HOME", &f.home)
+        .env("TMPDIR", &missing)
+        .output()?;
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .starts_with("[minarbot-launcher] Could not create a control socket: "),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}

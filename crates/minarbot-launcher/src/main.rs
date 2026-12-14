@@ -20,7 +20,8 @@ use minarbot_launcher::{
 use state::finished;
 use std::{
     cell::{Cell, RefCell},
-    path::Path,
+    ffi::OsString,
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
@@ -122,31 +123,65 @@ pub(crate) async fn run(
     stopped?;
     result
 }
+/// Every way this binary is run: by the service (`--config`), by the owner (`--config`
+/// with `--return`), by an older launcher before an update (`--config` with `--check`),
+/// and by the launcher itself (`--run-server`, `--backup`).
+pub(crate) enum Invocation {
+    RunServer(PathBuf, String),
+    Backup(String, PathBuf, PathBuf),
+    Config(PathBuf, Vec<String>),
+}
+pub(crate) enum Action {
+    Serve,
+    Check(String),
+    Return,
+}
+pub(crate) fn parse(args: &[OsString]) -> Option<Invocation> {
+    let text = |index: usize| args[index].to_string_lossy().into_owned();
+    if args.len() == 3 && args[0] == "--run-server" {
+        Some(Invocation::RunServer(PathBuf::from(&args[1]), text(2)))
+    } else if args.len() == 4 && args[0] == "--backup" {
+        Some(Invocation::Backup(
+            text(1),
+            PathBuf::from(&args[2]),
+            PathBuf::from(&args[3]),
+        ))
+    } else if (2..=4).contains(&args.len()) && args[0] == "--config" {
+        Some(Invocation::Config(
+            PathBuf::from(&args[1]),
+            (2..args.len()).map(text).collect(),
+        ))
+    } else {
+        None
+    }
+}
+/// What `--config CONFIG.json` is followed by.
+pub(crate) fn action(rest: &[String]) -> Option<Action> {
+    match rest {
+        [] => Some(Action::Serve),
+        [check, id] if check == "--check" => Some(Action::Check(id.clone())),
+        [back] if back == "--return" => Some(Action::Return),
+        _ => None,
+    }
+}
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let result = if args.len() == 3 && args[0] == "--run-server" {
-        runtime::run_server(Path::new(&args[1]), &args[2].to_string_lossy())
-    } else if args.len() == 4 && args[0] == "--backup" {
-        backup::run(
-            &args[1].to_string_lossy(),
-            Path::new(&args[2]),
-            Path::new(&args[3]),
-        )
-        .map_err(backup::safe_error)
-    } else if (2..=4).contains(&args.len()) && args[0] == "--config" {
-        let rest: Vec<_> = args[2..].iter().map(|arg| arg.to_string_lossy()).collect();
-        match (Config::load(Path::new(&args[1])), rest.as_slice()) {
+    let result = match parse(&args) {
+        Some(Invocation::RunServer(binary, parent)) => runtime::run_server(&binary, &parent),
+        Some(Invocation::Backup(operation, database, path)) => {
+            backup::run(&operation, &database, &path).map_err(backup::safe_error)
+        }
+        Some(Invocation::Config(path, rest)) => match (Config::load(&path), action(&rest)) {
             (Err(error), _) => Err(error),
-            (Ok(config), []) => LocalSet::new().run_until(launch(config)).await,
-            (Ok(config), [check, id]) if check == "--check" => cli::check(&config, id),
-            (Ok(config), [back]) if back == "--return" => {
+            (Ok(config), Some(Action::Serve)) => LocalSet::new().run_until(launch(config)).await,
+            (Ok(config), Some(Action::Check(id))) => cli::check(&config, &id),
+            (Ok(config), Some(Action::Return)) => {
                 LocalSet::new().run_until(cli::go_back(config)).await
             }
-            _ => Err(USAGE.into()),
-        }
-    } else {
-        Err(USAGE.into())
+            (Ok(_), None) => Err(USAGE.into()),
+        },
+        None => Err(USAGE.into()),
     };
     if let Err(error) = result {
         eprintln!("[minarbot-launcher] {error}");

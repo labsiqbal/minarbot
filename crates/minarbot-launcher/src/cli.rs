@@ -1,9 +1,14 @@
 //! The launcher's command-line modes besides running the service.
-use crate::{launcher::Launcher, runtime::POINTER, state, Result};
+use crate::{
+    launcher::Launcher,
+    runtime::{ControlSocket, POINTER},
+    state, Invocation, Result,
+};
 use minarbot_launcher::{config::Config, files::*};
-use nix::unistd::getuid;
+use nix::unistd::{getuid, mkdtemp};
 use serde_json::{json, Value};
 use std::{
+    ffi::OsString,
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::PathBuf,
     rc::Rc,
@@ -15,13 +20,49 @@ use tokio::{
     time::{sleep, timeout, Instant},
 };
 
-/// `--check RELEASE`: the start-up path of the service (configuration, state file and
-/// release) without the data lease, the control socket or a server. An update runs the
-/// new release's launcher this way before it commits.
+/// `--check RELEASE`: what the service's start needs, without touching the live install.
+/// An update runs the new release's launcher this way before it commits. It loads the
+/// configuration and the state file and verifies the release; it parses every argument
+/// form the service and the launcher run this binary with; and it binds a control socket
+/// in a private temporary directory, which it removes. It does not take the data lease,
+/// bind the install's own socket, write the state file or start a server.
 pub(crate) fn check(config: &Config, id: &str) -> Result<()> {
     state::load(config)?;
     verify(&config.releases, id)?;
-    Ok(())
+    let path = config.path.to_string_lossy();
+    let forms = |args: &[&str]| -> Vec<OsString> { args.iter().map(OsString::from).collect() };
+    let config_forms = [
+        (vec![], "the service's"),
+        (vec!["--return"], "--return"),
+        (vec!["--check", id], "--check"),
+    ];
+    for (rest, form) in config_forms {
+        let args = forms(&[&["--config", path.as_ref()], rest.as_slice()].concat());
+        let accepted = match crate::parse(&args) {
+            Some(Invocation::Config(_, rest)) => crate::action(&rest).is_some(),
+            _ => false,
+        };
+        if !accepted {
+            return Err(format!("This launcher does not accept {form} arguments.").into());
+        }
+    }
+    let server = crate::parse(&forms(&["--run-server", "minarbot-server", "1"]));
+    let backups = crate::backup::OPERATIONS.iter().all(|operation| {
+        matches!(
+            crate::parse(&forms(&["--backup", operation, "a", "b"])),
+            Some(Invocation::Backup(..))
+        )
+    });
+    if !matches!(server, Some(Invocation::RunServer(..))) || !backups {
+        return Err("This launcher does not accept its own server or backup arguments.".into());
+    }
+    let bound = (|| -> Result<()> {
+        let directory = mkdtemp(&std::env::temp_dir().join("minarbot-check-XXXXXX"))?;
+        let bound = ControlSocket::bind(&directory).and_then(|socket| Ok(socket.executable()?));
+        std::fs::remove_dir_all(&directory)?;
+        bound.map(drop)
+    })();
+    bound.map_err(|error| format!("Could not create a control socket: {error}").into())
 }
 
 /// `--return`: goes back to the previous release when the app does not open. A running

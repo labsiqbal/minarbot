@@ -14,7 +14,13 @@ pub fn safe_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Erro
     }
 }
 
+/// The operations `--backup` runs, all started by the launcher itself.
+pub const OPERATIONS: [&str; 4] = ["snapshot", "restore", "set-aside", "reinstate"];
+
 pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
+    if !OPERATIONS.contains(&command) {
+        return Err("Unknown update backup operation.".into());
+    }
     let source = fs::canonicalize(database)?;
     let metadata = fs::symlink_metadata(&source)?;
     if !metadata.is_file() || metadata.nlink() != 1 {
