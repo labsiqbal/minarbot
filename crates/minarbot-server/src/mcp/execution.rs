@@ -58,7 +58,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
         for row in rows.iter().take(1) {
             let grant = data::json(&row["permitted"])?;
             let tools = data::json(&row["tools"])?;
-            out.push(json!({"id":row["id"],"name":row["name"],"url":row["url"],"enabled":row["enabled"],"revision":row["revision"],"hasToken":!string(row,"token").is_empty(),"tools":tools.as_array().ok_or_else(Failure::storage)?.iter().filter(|t|super::apps::visible(t, "model") && grant.as_array().is_some_and(|g|g.contains(&t["name"]))).collect::<Vec<_>>()}));
+            out.push(json!({"id":row["id"],"name":row["name"],"url":row["url"],"enabled":row["enabled"],"revision":row["revision"],"hasToken":super::client::has_token(string(row,"token")),"tools":tools.as_array().ok_or_else(Failure::storage)?.iter().filter(|t|super::apps::visible(t, "model") && grant.as_array().is_some_and(|g|g.contains(&t["name"]))).collect::<Vec<_>>()}));
         }
         return Ok(
             json!({"connections":out,"next_after":if rows.len()>1{rows[0]["id"].clone()}else{Value::Null}}),

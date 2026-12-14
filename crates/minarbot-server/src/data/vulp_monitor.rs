@@ -132,15 +132,7 @@ impl Redactor {
             .into_iter()
             .filter_map(|a| a.key)
             .collect();
-        if table(db, "provider_instances")? {
-            for r in all(db, "SELECT id FROM provider_instances WHERE enabled=1", [])? {
-                if let Some((_, _, _, env)) =
-                    provider_instances::launch_config_from_db(state, db, string(&r, "id"))?
-                {
-                    secrets.extend(env.into_values());
-                }
-            }
-        }
+        secrets.extend(provider_instances::redaction_values(state, db)?);
         if let Some(tok) = &state.config.remaining_data.script_token {
             secrets.push(tok.clone());
         }

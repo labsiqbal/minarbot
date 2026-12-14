@@ -238,9 +238,21 @@ pub(crate) fn read(data_dir: &Path, service: &str, name: &str) -> io::Result<Opt
 pub(crate) fn write(data_dir: &Path, service: &str, name: &str, value: &str) -> io::Result<()> {
     let _guard = lock();
     ensure_dir(data_dir)?;
+    let store = load_store(data_dir)?;
+    // A new master key would leave every entry sealed with the old one unreadable.
+    if store
+        .as_ref()
+        .is_some_and(|store| !store.entries.is_empty())
+        && fs::symlink_metadata(key_path(data_dir)).is_err()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "The keyring key .local-keyring.key is missing from the data folder.",
+        ));
+    }
     let key = load_master_key(data_dir, true)?
         .ok_or_else(|| io::Error::other("local keyring master key could not be initialized"))?;
-    let mut store = load_store(data_dir)?.unwrap_or(StoreFile {
+    let mut store = store.unwrap_or(StoreFile {
         version: STORE_VERSION,
         entries: BTreeMap::new(),
     });

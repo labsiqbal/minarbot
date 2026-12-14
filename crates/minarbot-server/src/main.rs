@@ -4,6 +4,7 @@ mod appearance;
 mod auth;
 mod automation;
 mod background;
+mod backup;
 mod cli_modes;
 mod computer;
 mod config;
