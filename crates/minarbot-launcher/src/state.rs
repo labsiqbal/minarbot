@@ -6,11 +6,7 @@
 use crate::{launcher::Launcher, Result};
 use minarbot_launcher::{config::Config, files::*};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::{collections::BTreeMap, path::PathBuf, time::SystemTime};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,12 +150,10 @@ pub(crate) fn load(config: &Config) -> Result<State> {
                 || !valid_request_id(&r.commit)
                 || !release(&r.from)
                 || !release(&r.to)
-                // A return puts back only its own copy.
-                || r.set_aside.as_ref().is_some_and(|path| {
-                    Path::new(path) != set_aside_path(config, &r.id)
-                })
-                || matches!(r.step, Some(Step::SetAside | Step::Restored | Step::Reinstating))
-                    && r.set_aside.is_none()
+                || matches!(
+                    r.step,
+                    Some(Step::SetAside | Step::Restored | Step::Reinstating)
+                ) && r.set_aside.is_none()
         })
     {
         return Err("Invalid launcher state.".into());

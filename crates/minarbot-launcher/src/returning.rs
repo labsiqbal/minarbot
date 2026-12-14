@@ -24,7 +24,7 @@ use minarbot_launcher::{
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
     time::{Duration, SystemTime},
 };
@@ -295,7 +295,8 @@ impl Launcher {
                     })?;
                 }
                 Some(Step::Reinstating) => {
-                    let aside = PathBuf::from(record.set_aside.ok_or("Invalid launcher state.")?);
+                    // Only this return's own copy is ever put back.
+                    let aside = set_aside_path(&self.config, &back.id);
                     let failure = record.failure.unwrap_or_default();
                     if let Err(error) = self
                         .backup("reinstate", &aside, "Putting the newer data back")
