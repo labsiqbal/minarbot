@@ -200,8 +200,11 @@ pub(super) fn spawn_dev_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // A guard leads its own session and group (see process_guard).
     #[cfg(unix)]
-    cmd.process_group(0);
+    if !crate::process_guard::guarded() {
+        cmd.process_group(0);
+    }
     let hydrated = crate::harness::path(state);
     cmd.env(
         "PATH",

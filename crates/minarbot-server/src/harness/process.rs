@@ -226,8 +226,11 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(!guarded)
-            .process_group(0);
+            .kill_on_drop(!guarded);
+        // A guard leads its own session and group (see process_guard).
+        if !guarded {
+            command.process_group(0);
+        }
         for key in ["PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TERM"] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);

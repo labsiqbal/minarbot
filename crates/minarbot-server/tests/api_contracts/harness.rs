@@ -71,3 +71,40 @@ exit 2
     );
     Ok(())
 }
+
+/// The login shell that reads PATH at startup runs in its own session, so a
+/// server started from a terminal (or WSL) cannot have it stopped by SIGTTOU.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_login_shell_runs_without_the_server_terminal() -> Result<()> {
+    fn session(stat: &str) -> Option<String> {
+        stat.rsplit_once(") ")?
+            .1
+            .split(' ')
+            .nth(3)
+            .map(str::to_owned)
+    }
+    let root = TestRoot::new()?;
+    let owner = root.path().join("owner");
+    fs::create_dir_all(&owner)?;
+    fs::write(
+        owner.join(".bash_profile"),
+        "cat /proc/$$/stat > \"$HOME/login-stat\"\n",
+    )?;
+    let shell = OsStr::new("/bin/bash");
+    let path = OsStr::new("/usr/bin:/bin");
+    let environment: [(&str, &OsStr); 3] = [
+        ("PATH", path),
+        ("HOME", owner.as_os_str()),
+        ("SHELL", shell),
+    ];
+    let _app = root.start_with_env(json!({}), &environment).await?;
+    let login = fs::read_to_string(owner.join("login-stat"))?;
+    let ours = fs::read_to_string("/proc/self/stat")?;
+    let (login, ours) = (
+        session(&login).ok_or("login shell stat")?,
+        session(&ours).ok_or("test stat")?,
+    );
+    assert_ne!(login, ours, "the login shell shares the server's session");
+    Ok(())
+}
