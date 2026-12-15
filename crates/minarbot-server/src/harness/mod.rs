@@ -155,7 +155,9 @@ pub fn executable(state: &AppState, runtime: &str) -> Option<PathBuf> {
         return None;
     }
     let names: &[&str] = match runtime {
-        "antigravity" => &["agy", "antigravity"],
+        // Only the CLI: `antigravity` is the editor's launcher, which has no
+        // ACP server and opens a window when run.
+        "antigravity" => &["agy"],
         "qwen" => &["qwen", "qwen-code"],
         _ => std::slice::from_ref(&runtime),
     };
