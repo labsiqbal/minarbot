@@ -32,7 +32,12 @@ fn browser_missing_on_wsl_ubuntu_proposes_chrome_deb_not_snap_chromium() -> crat
     assert!(fix.needs_sudo);
     assert!(fix.sudo_needs_password);
     let cmd = fix.command.as_deref().ok_or("command")?;
-    assert!(cmd.contains("google-chrome-stable_current_amd64.deb"));
+    assert!(cmd.starts_with("sudo sh -c '"));
+    assert!(cmd.contains("mktemp -d /tmp/minarbot-chrome.XXXXXX"));
+    assert!(cmd.contains("--proto =https --proto-redir =https"));
+    assert!(cmd.contains(CHROME_DEB_URL));
+    assert!(cmd.contains("cmp -s -n 8"));
+    assert!(!cmd.contains("/tmp/google-chrome-stable.deb"));
     assert!(!cmd.contains("apt-get install -y chromium"));
     Ok(())
 }
@@ -236,8 +241,10 @@ fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
     assert_eq!(alerts, 1);
     assert_eq!(items[0]["id"], "browser");
     assert_eq!(items[0]["status"], "error");
+    assert_eq!(items[0]["fixCommand"], items[0]["fix"]);
     assert_eq!(items[1]["id"], "bubblewrap");
     assert_eq!(items[1]["status"], "ready");
+    assert!(items[1]["fixCommand"].is_null());
 
     // 2. Snap-only Chromium raises a warning alert and explains why html_preview rejects it.
     let mut snap_env = linux_ubuntu_wsl();
@@ -304,5 +311,58 @@ fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
     assert_eq!(items[0]["status"], "ready");
     assert_eq!(items[1]["status"], "unsupported");
     assert_eq!(items[2]["status"], "unsupported");
+    Ok(())
+}
+
+#[test]
+fn all_recipes_match_shown_and_executed_commands_and_pass_shell_syntax() -> crate::db::Result<()> {
+    use recipes::RecipeExec;
+    use std::process::Command;
+
+    assert!(!is_allowed_sudo_command(
+        "curl -fsSL -o /tmp/google-chrome-stable.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt-get update && sudo apt-get install -y /tmp/google-chrome-stable.deb && rm -- /tmp/google-chrome-stable.deb"
+    ));
+
+    for recipe in RecipeId::ALL {
+        let non_root = recipe.command(false);
+        let as_root = recipe.command(true);
+        assert_eq!(
+            is_allowed_sudo_command(&non_root),
+            recipe.is_privileged(),
+            "allowed sudo mismatch for {recipe:?}: {non_root}"
+        );
+        match recipe.exec() {
+            RecipeExec::Direct {
+                program,
+                args,
+                privileged,
+            } => {
+                let joined = format!("{program} {}", args.join(" "));
+                assert_eq!(as_root, joined);
+                if privileged {
+                    assert_eq!(non_root, format!("sudo {joined}"));
+                } else {
+                    assert_eq!(non_root, joined);
+                }
+            }
+            RecipeExec::PrivilegedShell { script } => {
+                assert!(
+                    !script.contains('\''),
+                    "single quote breaks sh -c '...' quoting in {recipe:?}"
+                );
+                assert_eq!(non_root, format!("sudo sh -c '{script}'"));
+                assert_eq!(as_root, format!("sh -c '{script}'"));
+                // Verify both the inner script and the outer `sh -c '...'` form parse cleanly.
+                let inner = Command::new("/bin/sh")
+                    .args(["-n", "-c", script])
+                    .status()?;
+                assert!(inner.success(), "sh -n failed for {recipe:?} inner script");
+                let outer = Command::new("/bin/sh")
+                    .args(["-n", "-c", &as_root])
+                    .status()?;
+                assert!(outer.success(), "sh -n failed for {recipe:?} outer command");
+            }
+        }
+    }
     Ok(())
 }

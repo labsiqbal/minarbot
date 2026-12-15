@@ -6,11 +6,10 @@
 //! with a bounded TTL, are bound to one `guide_changes` ID, and are dropped on
 //! Apply, Cancel, or expiry without ever touching SQLite or logs.
 
-use super::{RecipeId, CHROME_DEB_URL};
+use super::{recipes::RecipeExec, RecipeId};
 use crate::sync::Mutex;
 use std::{
     collections::HashMap,
-    fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -68,20 +67,10 @@ impl RepairSecrets {
 /// this server generates, preventing `request_secret` in Chief of Staff chat
 /// from ever being used for an arbitrary shell command.
 pub(crate) fn is_allowed_sudo_command(command: &str) -> bool {
-    let exact = [
-        format!(
-            "curl -fsSL -o /tmp/google-chrome-stable.deb {CHROME_DEB_URL} && sudo apt-get update && sudo apt-get install -y /tmp/google-chrome-stable.deb && rm -- /tmp/google-chrome-stable.deb"
-        ),
-        "sudo apt-get update && sudo apt-get install -y chromium".into(),
-        "sudo dnf install -y chromium".into(),
-        "sudo pacman -S --needed --noconfirm chromium".into(),
-        "sudo zypper --non-interactive install chromium".into(),
-        "sudo apt-get update && sudo apt-get install -y bubblewrap".into(),
-        "sudo dnf install -y bubblewrap".into(),
-        "sudo pacman -S --needed --noconfirm bubblewrap".into(),
-        "sudo zypper --non-interactive install bubblewrap".into(),
-    ];
-    exact.iter().any(|allowed| allowed == command)
+    RecipeId::ALL
+        .iter()
+        .filter(|recipe| recipe.is_privileged())
+        .any(|recipe| recipe.command(false) == command)
 }
 
 fn find_brew() -> Option<PathBuf> {
@@ -197,83 +186,12 @@ async fn run_privileged(
     }
 }
 
-async fn install_chrome_deb_apt(
-    password: Option<&str>,
-) -> std::result::Result<RepairOutput, String> {
-    let temp_dir = tempfile::Builder::new()
-        .prefix("minarbot-chrome-deb-")
-        .tempdir()
-        .map_err(|err| format!("Could not create temporary download directory: {err}"))?;
-    // Allow apt's sandboxed `_apt` user to traverse the temporary directory.
-    fs::set_permissions(temp_dir.path(), fs::Permissions::from_mode(0o755))
-        .map_err(|err| format!("Could not set temporary directory permissions: {err}"))?;
-    let deb_path = temp_dir.path().join("google-chrome-stable.deb");
-    let deb_str = deb_path
-        .to_str()
-        .ok_or_else(|| "Invalid temporary download path.".to_owned())?;
-
-    let download = timeout(
-        INSTALL_TIMEOUT,
-        Command::new("curl")
-            .args([
-                "-fsSL",
-                "--proto",
-                "=https",
-                "--connect-timeout",
-                "15",
-                "--max-time",
-                "300",
-                "--output",
-                deb_str,
-                "--",
-                CHROME_DEB_URL,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| "Downloading Google Chrome timed out.".to_owned())?
-    .map_err(|err| format!("Could not run curl to download Google Chrome: {err}"))?;
-
-    if !download.status.success() {
-        let msg = sanitize_output(&download.stderr, None);
-        return Err(if msg.is_empty() {
-            "Failed to download Google Chrome .deb package.".into()
-        } else {
-            format!("Failed to download Google Chrome .deb: {msg}")
-        });
-    }
-
-    fs::set_permissions(&deb_path, fs::Permissions::from_mode(0o644))
-        .map_err(|err| format!("Could not set package permissions: {err}"))?;
-    let header =
-        fs::read(&deb_path).map_err(|err| format!("Could not read downloaded package: {err}"))?;
-    if !header.starts_with(b"!<arch>\n") {
-        return Err("Downloaded file is not a valid Debian package.".into());
-    }
-
-    run_privileged(
-        "/bin/sh",
-        &[
-            "-c",
-            "DEBIAN_FRONTEND=noninteractive apt-get update </dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -- \"$1\" </dev/null",
-            "minarbot-install-chrome",
-            deb_str,
-        ],
-        password,
-    )
-    .await
-}
-
-async fn install_chrome_brew() -> std::result::Result<RepairOutput, String> {
+async fn run_brew(args: &[&str]) -> std::result::Result<RepairOutput, String> {
     let brew = find_brew().ok_or_else(|| "Homebrew (brew) is not installed.".to_owned())?;
     let output = timeout(
         INSTALL_TIMEOUT,
         Command::new(brew)
-            .args(["install", "--cask", "google-chrome"])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -286,7 +204,7 @@ async fn install_chrome_brew() -> std::result::Result<RepairOutput, String> {
 
     if output.status.success() {
         Ok(RepairOutput {
-            detail: "Homebrew installed google-chrome.".into(),
+            detail: "Homebrew exited cleanly.".into(),
         })
     } else {
         let detail = sanitize_output(&output.stderr, None);
@@ -298,65 +216,25 @@ async fn install_chrome_brew() -> std::result::Result<RepairOutput, String> {
     }
 }
 
-/// Runs one fixed, server-chosen installation recipe.
+/// Runs one fixed, server-chosen installation recipe using the exact execution
+/// spec shown to the owner on the approval card.
 pub(crate) async fn execute_recipe(
     recipe: RecipeId,
     password: Option<String>,
 ) -> std::result::Result<RepairOutput, String> {
     let pw = password.as_deref();
-    match recipe {
-        RecipeId::ChromeDebApt => install_chrome_deb_apt(pw).await,
-        RecipeId::ChromiumApt => {
-            run_privileged(
-                "/bin/sh",
-                &[
-                    "-c",
-                    "DEBIAN_FRONTEND=noninteractive apt-get update </dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y chromium </dev/null",
-                ],
-                pw,
-            )
-            .await
-        }
-        RecipeId::ChromiumDnf => run_privileged("dnf", &["install", "-y", "chromium"], pw).await,
-        RecipeId::ChromiumPacman => {
-            run_privileged("pacman", &["-S", "--needed", "--noconfirm", "chromium"], pw).await
-        }
-        RecipeId::ChromiumZypper => {
-            run_privileged(
-                "zypper",
-                &["--non-interactive", "install", "chromium"],
-                pw,
-            )
-            .await
-        }
-        RecipeId::ChromeBrew => install_chrome_brew().await,
-        RecipeId::BwrapApt => {
-            run_privileged(
-                "/bin/sh",
-                &[
-                    "-c",
-                    "DEBIAN_FRONTEND=noninteractive apt-get update </dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap </dev/null",
-                ],
-                pw,
-            )
-            .await
-        }
-        RecipeId::BwrapDnf => run_privileged("dnf", &["install", "-y", "bubblewrap"], pw).await,
-        RecipeId::BwrapPacman => {
-            run_privileged(
-                "pacman",
-                &["-S", "--needed", "--noconfirm", "bubblewrap"],
-                pw,
-            )
-            .await
-        }
-        RecipeId::BwrapZypper => {
-            run_privileged(
-                "zypper",
-                &["--non-interactive", "install", "bubblewrap"],
-                pw,
-            )
-            .await
-        }
+    match recipe.exec() {
+        RecipeExec::Direct {
+            program,
+            args,
+            privileged: true,
+        } => run_privileged(program, args, pw).await,
+        RecipeExec::Direct {
+            program: "brew",
+            args,
+            privileged: false,
+        } => run_brew(args).await,
+        RecipeExec::Direct { .. } => Err("Unsupported repair recipe.".into()),
+        RecipeExec::PrivilegedShell { script } => run_privileged("sh", &["-c", script], pw).await,
     }
 }

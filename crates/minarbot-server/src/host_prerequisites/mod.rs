@@ -25,8 +25,15 @@ use std::{
 
 const CACHE_TTL: Duration = Duration::from_secs(15);
 
-pub(crate) const CHROME_DEB_URL: &str =
-    "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb";
+macro_rules! chrome_deb_url {
+    () => {
+        "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+    };
+}
+pub(super) use chrome_deb_url;
+
+#[cfg(test)]
+pub(crate) const CHROME_DEB_URL: &str = chrome_deb_url!();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +91,19 @@ pub(crate) enum RecipeId {
 }
 
 impl RecipeId {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::ChromeDebApt,
+        Self::ChromiumApt,
+        Self::ChromiumDnf,
+        Self::ChromiumPacman,
+        Self::ChromiumZypper,
+        Self::ChromeBrew,
+        Self::BwrapApt,
+        Self::BwrapDnf,
+        Self::BwrapPacman,
+        Self::BwrapZypper,
+    ];
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::ChromeDebApt => "chrome_deb_apt",
@@ -113,6 +133,18 @@ impl RecipeId {
             "bwrap_zypper" => Some(Self::BwrapZypper),
             _ => None,
         }
+    }
+
+    pub(crate) fn exec(self) -> recipes::RecipeExec {
+        recipes::recipe_exec(self)
+    }
+
+    pub(crate) fn command(self, is_root: bool) -> String {
+        recipes::recipe_command(self, is_root)
+    }
+
+    pub(crate) fn is_privileged(self) -> bool {
+        recipes::recipe_is_privileged(self)
     }
 }
 
@@ -404,69 +436,79 @@ impl HostReport {
         let mut items = Vec::with_capacity(3);
         let mut alerts = 0;
 
-        let (browser_status, browser_detail, browser_fix) = match self.browser.status {
-            BrowserStatus::Ok => ("ready", "Ready".to_owned(), None),
-            BrowserStatus::NotUsableForHtmlPreview => {
-                alerts += 1;
-                (
-                    "warn",
-                    "Snap only (no HTML preview)".to_owned(),
-                    self.browser
-                        .fix
-                        .as_ref()
-                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
-                )
-            }
-            BrowserStatus::Missing => {
-                alerts += 1;
-                (
-                    "error",
-                    "Not installed".to_owned(),
-                    self.browser
-                        .fix
-                        .as_ref()
-                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
-                )
-            }
-        };
+        let (browser_status, browser_detail, browser_fix, browser_fix_command) =
+            match self.browser.status {
+                BrowserStatus::Ok => ("ready", "Ready".to_owned(), None, None),
+                BrowserStatus::NotUsableForHtmlPreview => {
+                    alerts += 1;
+                    (
+                        "warn",
+                        "Snap only (no HTML preview)".to_owned(),
+                        self.browser
+                            .fix
+                            .as_ref()
+                            .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                        self.browser.fix.as_ref().and_then(|f| f.command.clone()),
+                    )
+                }
+                BrowserStatus::Missing => {
+                    alerts += 1;
+                    (
+                        "error",
+                        "Not installed".to_owned(),
+                        self.browser
+                            .fix
+                            .as_ref()
+                            .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                        self.browser.fix.as_ref().and_then(|f| f.command.clone()),
+                    )
+                }
+            };
         items.push(json!({
             "id": "browser",
             "name": "Browser",
             "status": browser_status,
             "detail": browser_detail,
             "fix": browser_fix,
+            "fixCommand": browser_fix_command,
             "href": Value::Null,
         }));
 
-        let (bwrap_status, bwrap_detail, bwrap_fix) = match self.bubblewrap.status {
-            BubblewrapStatus::Ok => ("ready", "Ready".to_owned(), None),
-            BubblewrapStatus::Missing => {
-                alerts += 1;
-                (
-                    "error",
-                    "Not installed".to_owned(),
-                    self.bubblewrap
-                        .fix
-                        .as_ref()
-                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
-                )
-            }
-            BubblewrapStatus::Blocked => {
-                alerts += 1;
-                (
-                    "error",
-                    "Blocked by host".to_owned(),
-                    self.bubblewrap.fix.as_ref().map(|f| f.summary.clone()),
-                )
-            }
-            BubblewrapStatus::Unsupported => ("unsupported", "Not supported here".to_owned(), None),
-        };
+        let (bwrap_status, bwrap_detail, bwrap_fix, bwrap_fix_command) =
+            match self.bubblewrap.status {
+                BubblewrapStatus::Ok => ("ready", "Ready".to_owned(), None, None),
+                BubblewrapStatus::Missing => {
+                    alerts += 1;
+                    (
+                        "error",
+                        "Not installed".to_owned(),
+                        self.bubblewrap
+                            .fix
+                            .as_ref()
+                            .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                        self.bubblewrap.fix.as_ref().and_then(|f| f.command.clone()),
+                    )
+                }
+                BubblewrapStatus::Blocked => {
+                    alerts += 1;
+                    (
+                        "error",
+                        "Blocked by host".to_owned(),
+                        self.bubblewrap.fix.as_ref().map(|f| f.summary.clone()),
+                        None,
+                    )
+                }
+                BubblewrapStatus::Unsupported => {
+                    ("unsupported", "Not supported here".to_owned(), None, None)
+                }
+            };
         items.push(json!({
             "id": "bubblewrap",
             "name": "Sandbox",
             "status": bwrap_status,
             "detail": bwrap_detail,
             "fix": bwrap_fix,
+            "fixCommand": bwrap_fix_command,
             "href": Value::Null,
         }));
 
@@ -498,6 +540,7 @@ impl HostReport {
             "status": comp_status,
             "detail": comp_detail,
             "fix": comp_fix,
+            "fixCommand": Value::Null,
             "href": "/settings/computer",
         }));
 

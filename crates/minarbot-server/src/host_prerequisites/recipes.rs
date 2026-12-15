@@ -4,8 +4,120 @@
 use super::{
     BrowserCheck, BrowserStatus, BubblewrapCheck, BubblewrapStatus, BwrapProbe, ComputerCheck,
     ComputerStatus, FixRecipe, HostEnv, HostReport, PackageManager, Platform, RecipeId,
-    CHROME_DEB_URL,
 };
+
+/// Single source of truth for both the command displayed to the owner and the
+/// exact process + arguments executed by `repair::execute_recipe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecipeExec {
+    Direct {
+        program: &'static str,
+        args: &'static [&'static str],
+        privileged: bool,
+    },
+    /// Runs `sh -c <script>` as root (never contains single quotes so
+    /// `sudo sh -c '<script>'` matches the executed command verbatim).
+    PrivilegedShell { script: &'static str },
+}
+
+/// One privileged step: creates a root-owned temp dir in sticky `/tmp`,
+/// downloads Google Chrome over HTTPS-only into it while mode 0700, checks the
+/// 8-byte Debian archive header (`!<arch>\n`), grants `_apt` read-only access
+/// (only root can write or replace the directory or `.deb`), installs with
+/// `apt-get`, and always cleans up on exit.
+const CHROME_DEB_APT_SCRIPT: &str = concat!(
+    "set -eu; ",
+    "d=$(mktemp -d /tmp/minarbot-chrome.XXXXXX); ",
+    "trap \"rm -r -- \\\"$d\\\"\" EXIT; ",
+    "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 300 ",
+    "-o \"$d/google-chrome-stable.deb\" ",
+    super::chrome_deb_url!(),
+    "; ",
+    "printf \"!<arch>\\n\" | cmp -s -n 8 - \"$d/google-chrome-stable.deb\" ",
+    "|| { echo \"Downloaded file is not a valid Debian package.\" >&2; exit 1; }; ",
+    "chmod 0755 \"$d\"; ",
+    "chmod 0644 \"$d/google-chrome-stable.deb\"; ",
+    "DEBIAN_FRONTEND=noninteractive apt-get update; ",
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y -- \"$d/google-chrome-stable.deb\""
+);
+
+const CHROMIUM_APT_SCRIPT: &str =
+    "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y chromium";
+const BWRAP_APT_SCRIPT: &str =
+    "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap";
+
+pub(crate) fn recipe_exec(recipe: RecipeId) -> RecipeExec {
+    match recipe {
+        RecipeId::ChromeDebApt => RecipeExec::PrivilegedShell {
+            script: CHROME_DEB_APT_SCRIPT,
+        },
+        RecipeId::ChromiumApt => RecipeExec::PrivilegedShell {
+            script: CHROMIUM_APT_SCRIPT,
+        },
+        RecipeId::ChromiumDnf => RecipeExec::Direct {
+            program: "dnf",
+            args: &["install", "-y", "chromium"],
+            privileged: true,
+        },
+        RecipeId::ChromiumPacman => RecipeExec::Direct {
+            program: "pacman",
+            args: &["-S", "--needed", "--noconfirm", "chromium"],
+            privileged: true,
+        },
+        RecipeId::ChromiumZypper => RecipeExec::Direct {
+            program: "zypper",
+            args: &["--non-interactive", "install", "chromium"],
+            privileged: true,
+        },
+        RecipeId::ChromeBrew => RecipeExec::Direct {
+            program: "brew",
+            args: &["install", "--cask", "google-chrome"],
+            privileged: false,
+        },
+        RecipeId::BwrapApt => RecipeExec::PrivilegedShell {
+            script: BWRAP_APT_SCRIPT,
+        },
+        RecipeId::BwrapDnf => RecipeExec::Direct {
+            program: "dnf",
+            args: &["install", "-y", "bubblewrap"],
+            privileged: true,
+        },
+        RecipeId::BwrapPacman => RecipeExec::Direct {
+            program: "pacman",
+            args: &["-S", "--needed", "--noconfirm", "bubblewrap"],
+            privileged: true,
+        },
+        RecipeId::BwrapZypper => RecipeExec::Direct {
+            program: "zypper",
+            args: &["--non-interactive", "install", "bubblewrap"],
+            privileged: true,
+        },
+    }
+}
+
+pub(crate) fn recipe_is_privileged(recipe: RecipeId) -> bool {
+    match recipe_exec(recipe) {
+        RecipeExec::Direct { privileged, .. } => privileged,
+        RecipeExec::PrivilegedShell { .. } => true,
+    }
+}
+
+pub(crate) fn recipe_command(recipe: RecipeId, is_root: bool) -> String {
+    match recipe_exec(recipe) {
+        RecipeExec::Direct {
+            program,
+            args,
+            privileged,
+        } => {
+            let prefix = if privileged && !is_root { "sudo " } else { "" };
+            format!("{prefix}{program} {}", args.join(" "))
+        }
+        RecipeExec::PrivilegedShell { script } => {
+            let prefix = if is_root { "" } else { "sudo " };
+            format!("{prefix}sh -c '{script}'")
+        }
+    }
+}
 
 fn is_ubuntu_family(env: &HostEnv) -> bool {
     matches!(
@@ -32,14 +144,13 @@ fn can_run_sudo(env: &HostEnv) -> bool {
 fn browser_fix(env: &HostEnv) -> FixRecipe {
     let needs_sudo = !env.is_root;
     let sudo_needs_password = needs_sudo && !env.sudo_noninteractive;
-    let sudo = sudo_prefix(env);
     match env.platform {
         Platform::Macos => {
             if env.package_manager == Some(PackageManager::Brew) {
                 FixRecipe {
                     summary: "Install Google Chrome with Homebrew".into(),
                     package: Some("google-chrome".into()),
-                    command: Some("brew install --cask google-chrome".into()),
+                    command: Some(RecipeId::ChromeBrew.command(env.is_root)),
                     recipe_id: Some(RecipeId::ChromeBrew),
                     needs_sudo: false,
                     sudo_needs_password: false,
@@ -68,9 +179,7 @@ fn browser_fix(env: &HostEnv) -> FixRecipe {
                     FixRecipe {
                         summary: "Install Google Chrome (google-chrome-stable .deb)".into(),
                         package: Some("google-chrome-stable".into()),
-                        command: Some(format!(
-                            "curl -fsSL -o /tmp/google-chrome-stable.deb {CHROME_DEB_URL} && {sudo}apt-get update && {sudo}apt-get install -y /tmp/google-chrome-stable.deb && rm -- /tmp/google-chrome-stable.deb"
-                        )),
+                        command: Some(RecipeId::ChromeDebApt.command(env.is_root)),
                         recipe_id: Some(RecipeId::ChromeDebApt),
                         needs_sudo,
                         sudo_needs_password,
@@ -81,9 +190,7 @@ fn browser_fix(env: &HostEnv) -> FixRecipe {
                     FixRecipe {
                         summary: "Install Chromium (chromium apt package)".into(),
                         package: Some("chromium".into()),
-                        command: Some(format!(
-                            "{sudo}apt-get update && {sudo}apt-get install -y chromium"
-                        )),
+                        command: Some(RecipeId::ChromiumApt.command(env.is_root)),
                         recipe_id: Some(RecipeId::ChromiumApt),
                         needs_sudo,
                         sudo_needs_password,
@@ -109,7 +216,7 @@ fn browser_fix(env: &HostEnv) -> FixRecipe {
             Some(PackageManager::Dnf) => FixRecipe {
                 summary: "Install Chromium (dnf)".into(),
                 package: Some("chromium".into()),
-                command: Some(format!("{sudo}dnf install -y chromium")),
+                command: Some(RecipeId::ChromiumDnf.command(env.is_root)),
                 recipe_id: Some(RecipeId::ChromiumDnf),
                 needs_sudo,
                 sudo_needs_password,
@@ -119,7 +226,7 @@ fn browser_fix(env: &HostEnv) -> FixRecipe {
             Some(PackageManager::Pacman) => FixRecipe {
                 summary: "Install Chromium (pacman)".into(),
                 package: Some("chromium".into()),
-                command: Some(format!("{sudo}pacman -S --needed --noconfirm chromium")),
+                command: Some(RecipeId::ChromiumPacman.command(env.is_root)),
                 recipe_id: Some(RecipeId::ChromiumPacman),
                 needs_sudo,
                 sudo_needs_password,
@@ -129,7 +236,7 @@ fn browser_fix(env: &HostEnv) -> FixRecipe {
             Some(PackageManager::Zypper) => FixRecipe {
                 summary: "Install Chromium (zypper)".into(),
                 package: Some("chromium".into()),
-                command: Some(format!("{sudo}zypper --non-interactive install chromium")),
+                command: Some(RecipeId::ChromiumZypper.command(env.is_root)),
                 recipe_id: Some(RecipeId::ChromiumZypper),
                 needs_sudo,
                 sudo_needs_password,
@@ -187,14 +294,11 @@ fn bubblewrap_fix(env: &HostEnv) -> FixRecipe {
     }
     let needs_sudo = !env.is_root;
     let sudo_needs_password = needs_sudo && !env.sudo_noninteractive;
-    let sudo = sudo_prefix(env);
     match env.package_manager {
         Some(PackageManager::Apt) => FixRecipe {
             summary: "Install bubblewrap (apt)".into(),
             package: Some("bubblewrap".into()),
-            command: Some(format!(
-                "{sudo}apt-get update && {sudo}apt-get install -y bubblewrap"
-            )),
+            command: Some(RecipeId::BwrapApt.command(env.is_root)),
             recipe_id: Some(RecipeId::BwrapApt),
             needs_sudo,
             sudo_needs_password,
@@ -204,7 +308,7 @@ fn bubblewrap_fix(env: &HostEnv) -> FixRecipe {
         Some(PackageManager::Dnf) => FixRecipe {
             summary: "Install bubblewrap (dnf)".into(),
             package: Some("bubblewrap".into()),
-            command: Some(format!("{sudo}dnf install -y bubblewrap")),
+            command: Some(RecipeId::BwrapDnf.command(env.is_root)),
             recipe_id: Some(RecipeId::BwrapDnf),
             needs_sudo,
             sudo_needs_password,
@@ -214,7 +318,7 @@ fn bubblewrap_fix(env: &HostEnv) -> FixRecipe {
         Some(PackageManager::Pacman) => FixRecipe {
             summary: "Install bubblewrap (pacman)".into(),
             package: Some("bubblewrap".into()),
-            command: Some(format!("{sudo}pacman -S --needed --noconfirm bubblewrap")),
+            command: Some(RecipeId::BwrapPacman.command(env.is_root)),
             recipe_id: Some(RecipeId::BwrapPacman),
             needs_sudo,
             sudo_needs_password,
@@ -224,7 +328,7 @@ fn bubblewrap_fix(env: &HostEnv) -> FixRecipe {
         Some(PackageManager::Zypper) => FixRecipe {
             summary: "Install bubblewrap (zypper)".into(),
             package: Some("bubblewrap".into()),
-            command: Some(format!("{sudo}zypper --non-interactive install bubblewrap")),
+            command: Some(RecipeId::BwrapZypper.command(env.is_root)),
             recipe_id: Some(RecipeId::BwrapZypper),
             needs_sudo,
             sudo_needs_password,

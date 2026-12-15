@@ -648,20 +648,37 @@ def browser_hint(system, arch):
     with contextlib.suppress(OSError):
         distro = Path('/etc/os-release').read_text(errors='ignore').lower()
     is_ubuntu = 'id=ubuntu' in distro or 'id_like=ubuntu' in distro or 'id_like="ubuntu' in distro
+    chrome_cmd = (
+        "sudo sh -c 'set -eu; d=$(mktemp -d /tmp/minarbot-chrome.XXXXXX); "
+        "trap \"rm -r -- \\\"$d\\\"\" EXIT; "
+        "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 300 "
+        "-o \"$d/google-chrome-stable.deb\" "
+        "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; "
+        "printf \"!<arch>\\n\" | cmp -s -n 8 - \"$d/google-chrome-stable.deb\" "
+        "|| { echo \"Downloaded file is not a valid Debian package.\" >&2; exit 1; }; "
+        "chmod 0755 \"$d\"; chmod 0644 \"$d/google-chrome-stable.deb\"; "
+        "DEBIAN_FRONTEND=noninteractive apt-get update; "
+        "DEBIAN_FRONTEND=noninteractive apt-get install -y -- \"$d/google-chrome-stable.deb\"'"
+    )
     if found_any:
         if is_ubuntu and arch == 'x86_64':
             return ('A browser is installed, but HTML preview cannot use snap Chromium: '
-                    'install Google Chrome (google-chrome-stable .deb) so HTML preview works too.')
+                    f'install Google Chrome with: {chrome_cmd}')
         return ('A browser is installed, but HTML preview needs Google Chrome or a non-snap Chromium under /usr.')
 
     if is_ubuntu and arch == 'x86_64':
-        return ('Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: '
-                'install Google Chrome (google-chrome-stable .deb from https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; '
-                'Ubuntu\'s apt chromium package is a snap that HTML preview rejects).')
+        return ('Browser panel, agent browser tools, and HTML preview need Chrome or Chromium '
+                "(Ubuntu's apt chromium package is a snap that HTML preview rejects). "
+                f'Install Google Chrome with: {chrome_cmd}')
+    if shutil.which('apt-get') and not is_ubuntu:
+        return ("Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: "
+                "run sudo sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y chromium'.")
     if shutil.which('dnf'):
         return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo dnf install -y chromium.'
     if shutil.which('pacman'):
-        return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo pacman -S --needed chromium.'
+        return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo pacman -S --needed --noconfirm chromium.'
+    if shutil.which('zypper'):
+        return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo zypper --non-interactive install chromium.'
     return ('Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: '
             'install Google Chrome (google-chrome-stable) or your system\'s non-snap chromium package.')
 

@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(raw, b"dummy $ ( ' \\ \n");
         assert!(inputs.shell("a", "current", command).is_err());
 
-        let cmd = "sudo apt-get update && sudo apt-get install -y bubblewrap";
+        let cmd = "sudo sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap'";
         inputs.install(
             "sudo-ref".into(),
             Item::new("guide", "", Some(cmd), Fields::single("pw-once".into())),
