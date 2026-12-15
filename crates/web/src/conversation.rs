@@ -22,6 +22,7 @@ mod pane_width;
 mod panels;
 mod polling;
 mod protocol;
+mod pulse;
 mod queue;
 mod read_aloud;
 mod recording;

@@ -36,6 +36,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
     let snapshots = StoredValue::new(HashMap::new());
     let feed = Feed::new();
     subscribe(chat, snapshots, feed);
+    super::pulse::provide(chat);
     let visible = RwSignal::new(!document().hidden());
     crate::connection_ui::on_visibility(move || visible.set(!document().hidden()));
     let generation = RwSignal::new(0_u64);
