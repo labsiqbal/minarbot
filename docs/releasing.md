@@ -54,10 +54,6 @@ Linux runtime and desktop builds run on **Ubuntu 22.04 (`GLIBC 2.35`)**, so they
 
 A pull request that changes the release path, and a manual run with the `stable` channel from a branch, build the same Stable release and run every draft check with `cargo xtask release --draft-ci <artifacts> --runtimes <platforms> --desktops <platforms|none> --dry-run`, which stops before the first upload. Only a tag run drafts a release.
 
-### Minarbot 0.34.0
-
-0.34.0 was built outside the release workflow. Its Linux binaries need GLIBC 2.39, so they do not start on Ubuntu 22.04 or Debian 12, and it has no Linux aarch64 or macOS archives. It stays as published; the next Stable release replaces it as the latest.
-
 ## CI packaging and Nightly stamping
 
 - **Package a built runtime archive:**

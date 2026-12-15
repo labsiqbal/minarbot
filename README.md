@@ -150,7 +150,7 @@ The update that first installs a version able to go back is carried out by the v
 | **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 | **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg`; Stable only, Nightly skips Intel Macs | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 
-Stable releases after 0.34.0 are built by the release workflow for every platform above. Desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest) when the release carries desktop builds. Minarbot 0.34.0 ships Linux `x86_64` only and needs `GLIBC 2.39` (Ubuntu 24.04 or newer); on an older system or another platform, install Nightly until the next Stable.
+The release workflow builds every Stable release for each platform above, and the desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest).
 
 On Debian, Ubuntu or Linux Mint, download the `Minarbot-Tauri-*-linux-x86_64.deb` for your channel and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
 
