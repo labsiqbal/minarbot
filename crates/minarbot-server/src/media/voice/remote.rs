@@ -48,7 +48,10 @@ fn draft_custom(state: &AppState, body: &Value) -> Result<Provider> {
     let api_key = match settings::supplied_custom_key(body)? {
         Some("") => None,
         Some(key) => Some(key.to_owned()),
-        None => current.custom_key(state),
+        None if settings::same_origin(&base_url, &current.options.base_url) => {
+            current.custom_key(state)
+        }
+        None => None,
     };
     let model = if current.options.provider == "custom" {
         current.options.model

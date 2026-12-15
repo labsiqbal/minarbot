@@ -84,6 +84,19 @@ impl Form {
         })
     }
 
+    /// The saved key stays only while the URL is the one it was saved with.
+    fn keeps_custom_key(self) -> bool {
+        !self.clear_custom_key.get()
+            && self.settings.data.with(|saved| {
+                saved.as_ref().is_some_and(|saved| {
+                    saved.has_custom_key
+                        && self
+                            .draft
+                            .with(|draft| draft.custom_base_url.trim() == saved.custom_base_url)
+                })
+            })
+    }
+
     fn custom_configured(self) -> bool {
         self.custom_url().is_none_or(|url| !url.is_empty())
     }
@@ -383,7 +396,7 @@ fn custom_service(form: Form) -> impl IntoView {
             <Field label="API key" name="voice-custom-key" optional=true>
                 <input class="k-input" id="voice-custom-key" type="password" autocomplete="new-password"
                     autocapitalize="none" spellcheck="false" maxlength="512" disabled=move || form.unavailable()
-                    placeholder=move || if form.draft.with(|draft| draft.has_custom_key) && !form.clear_custom_key.get() { "Key saved" } else { "" }
+                    placeholder=move || if form.keeps_custom_key() { "Key saved" } else { "" }
                     prop:value=form.custom_key on:input=move |event| {
                         let value = event_target_value(&edited(event));
                         form.custom_key.set(value);

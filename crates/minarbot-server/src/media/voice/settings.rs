@@ -210,6 +210,15 @@ fn key<'a>(body: &'a Value, field: &str, message: &str) -> Result<Option<&'a str
     }
 }
 
+/// A saved key goes only to the service it was entered for: another
+/// scheme, host or port needs the key entered again.
+pub(super) fn same_origin(a: &str, b: &str) -> bool {
+    match (config::service_url(a, ""), config::service_url(b, "")) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
 /// The custom service base URL in `body`; `Some("")` clears the saved one.
 pub(super) fn supplied_base_url(body: &Value) -> Result<Option<String>> {
     let invalid = || error(400, "Enter a base URL such as https://api.example.com/v1.");
@@ -279,7 +288,8 @@ pub(super) async fn save(state: &AppState, body: &Value) -> Result<()> {
     transaction(db, || {
         let current = read(state, db)?;
         current.check_version(string(body, "version"))?;
-        options.base_url = base_url.unwrap_or(current.options.base_url);
+        options.base_url = base_url.unwrap_or_else(|| current.options.base_url.clone());
+        let moved = !same_origin(&options.base_url, &current.options.base_url);
         if options.provider == "custom" {
             options.destination = destination(state, &options)?["id"]
                 .as_str()
@@ -289,6 +299,7 @@ pub(super) async fn save(state: &AppState, body: &Value) -> Result<()> {
         let custom_key = match custom_key {
             Some("") => None,
             Some(key) => Some(provider_store::encrypt_secret(state, CUSTOM_KEY_ID, key)?),
+            None if moved => None,
             None => current.encrypted_custom_key,
         };
         let key = match supplied_key(body)? {

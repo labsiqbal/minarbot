@@ -446,13 +446,25 @@ async fn custom_dictation_service_is_set_in_voice_settings_with_an_encrypted_key
         "dictation did not reach the custom service with its key and model"
     );
 
-    // A new URL keeps the saved key and asks an open recording to start over.
-    let changed = app
+    // The saved key goes only to its own service: listing models at another
+    // origin, or saving it without a key, leaves the key behind.
+    let moved_url = format!("{}/v1", moved.origin());
+    let probe = app
         .post(
-            "/api/voice",
-            custom(&saved, &format!("{}/v1", moved.origin())),
+            "/api/voice/models",
+            json!({"provider":"custom","baseUrl":moved_url}),
         )
         .await?;
+    ensure!(probe["models"] == json!([]), "keyless probe: {probe}");
+    let keyless = app.post("/api/voice", custom(&saved, &moved_url)).await?;
+    ensure!(
+        keyless["hasCustomKey"] == false && keyless["version"] != saved["version"],
+        "moved service kept the old key: {keyless}"
+    );
+    // A new URL with its key asks an open recording to start over.
+    let mut input = custom(&keyless, &moved_url);
+    input["customKey"] = json!(CUSTOM_KEY);
+    let changed = app.post("/api/voice", input).await?;
     ensure!(
         changed["ready"] == true
             && changed["hasCustomKey"] == true
@@ -480,8 +492,9 @@ async fn custom_dictation_service_is_set_in_voice_settings_with_an_encrypted_key
     let sent = moved.requests();
     let last = sent.last().ok_or("no moved request")?;
     ensure!(
-        sent.len() == 3
-            && sent[..2]
+        sent.len() == 4
+            && sent[0].header("authorization").is_none()
+            && sent[1..3]
                 .iter()
                 .all(|r| r.header("authorization") == Some(&*format!("Bearer {CUSTOM_KEY}")))
             && last.header("authorization").is_none()
