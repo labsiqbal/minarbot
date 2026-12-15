@@ -17,6 +17,12 @@
 //! descendants, refreshed every second, so a process that detaches and loses
 //! its parent within one refresh can outlive the server there.
 //!
+//! The guard starts a new session, so the program has no controlling terminal
+//! even when the server was started from one (a terminal, or WSL under
+//! Windows). An interactive shell or a CLI that touches the terminal then
+//! reads end of file instead of being stopped by SIGTTIN or SIGTTOU, which
+//! would leave it and its guard stopped for good.
+//!
 //! A guard is never killed with SIGKILL by the server, since then it could not
 //! end the tree; [`stop`] asks it with SIGTERM. Every process the guard ends
 //! is matched by its start time first, so a reused process ID is left alone.
@@ -81,6 +87,8 @@ pub(crate) fn stop(child: &mut tokio::process::Child) {
         Some(pid) if guarded() => {
             if let Some(pid) = Pid::from_raw(pid as i32) {
                 let _ = kill_process(pid, Signal::TERM);
+                // A stopped guard acts on SIGTERM only once it runs again.
+                let _ = kill_process(pid, Signal::CONT);
             }
         }
         _ => {
@@ -103,6 +111,8 @@ pub(crate) fn run(arguments: &[OsString]) -> ! {
     if getppid() != Some(parent) {
         std::process::exit(125);
     }
+    // Fails only when the caller already made the guard a group leader.
+    let _ = rustix::process::setsid();
     #[cfg(target_os = "linux")]
     let _ = rustix::process::set_child_subreaper(Some(getpid()));
     let code = tokio::runtime::Builder::new_current_thread()
