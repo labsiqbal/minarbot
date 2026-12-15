@@ -519,7 +519,7 @@ pub fn panel() -> impl IntoView {
             </Show>
           })>
           <div class="k-stack machine-install set4-detail">
-            {hint("Linux and macOS requirements", "Requires curl, Python 3, and OpenSSL 3. Both machines need reachable HTTPS addresses configured in MINARBOT_ALLOWED_ORIGINS.")}
+            {hint("Linux and macOS requirements", "Requires curl and Python 3. Both machines need reachable HTTPS addresses configured in MINARBOT_ALLOWED_ORIGINS.")}
             {error(message)}
             <Show when=move || install.with(Option::is_some) && command.with(Option::is_none)><Alert tone="warn">"This install command expired. Create a new one to continue."</Alert></Show>
             <Show when=move || command.with(Option::is_some)>

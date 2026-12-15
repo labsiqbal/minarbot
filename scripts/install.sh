@@ -73,33 +73,77 @@ def valid_origin(value):
             and not any(c.isspace() or ord(c) < 32 for c in value))
 
 
-def openssl():
-    candidates = ['/opt/homebrew/opt/openssl@3/bin/openssl',
-                  '/usr/local/opt/openssl@3/bin/openssl', shutil.which('openssl')]
-    for executable in filter(None, candidates):
-        if os.access(executable, os.X_OK):
-            version = subprocess.check_output([executable, 'version'], text=True)
-            if re.match(r'OpenSSL [3-9]\.', version):
-                return executable
-    raise ValueError('OpenSSL 3 is required. On macOS, run brew install openssl@3.')
+# Ed25519 verification as RFC 8032 section 5.1.7 gives it, so installing needs
+# no OpenSSL 3 (macOS ships LibreSSL, which cannot verify Ed25519).
+ED_P = 2 ** 255 - 19
+ED_L = 2 ** 252 + 27742317777372353535851937790883648493
+ED_D = -121665 * pow(121666, ED_P - 2, ED_P) % ED_P
+ED_ROOT = pow(2, (ED_P - 1) // 4, ED_P)
 
 
-def fetch_signed_manifest(stage, base, tag, channel='stable'):
+def ed_add(a, b):
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    e = (y1 - x1) * (y2 - x2) % ED_P
+    f = (y1 + x1) * (y2 + x2) % ED_P
+    g = 2 * t1 * t2 * ED_D % ED_P
+    h = 2 * z1 * z2 % ED_P
+    e, f, g, h = f - e, h - g, h + g, f + e
+    return (e * f % ED_P, g * h % ED_P, f * g % ED_P, e * h % ED_P)
+
+
+def ed_multiply(scalar, point):
+    result = (0, 1, 1, 0)
+    while scalar:
+        if scalar & 1:
+            result = ed_add(result, point)
+        point = ed_add(point, point)
+        scalar >>= 1
+    return result
+
+
+def ed_decode(data):
+    y = int.from_bytes(data, 'little')
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    if y >= ED_P:
+        return None
+    square = (y * y - 1) * pow(ED_D * y * y + 1, ED_P - 2, ED_P) % ED_P
+    x = pow(square, (ED_P + 3) // 8, ED_P)
+    if (x * x - square) % ED_P:
+        x = x * ED_ROOT % ED_P
+    if (x * x - square) % ED_P or (x == 0 and sign):
+        return None
+    if x & 1 != sign:
+        x = ED_P - x
+    return (x, y, 1, x * y % ED_P)
+
+
+ED_BASE = ed_decode((4 * pow(5, ED_P - 2, ED_P) % ED_P).to_bytes(32, 'little'))
+
+
+def ed25519_verify(public_key, message, signature):
+    if len(public_key) != 32 or len(signature) != 64:
+        return False
+    key, point = ed_decode(public_key), ed_decode(signature[:32])
+    scalar = int.from_bytes(signature[32:], 'little')
+    if key is None or point is None or scalar >= ED_L:
+        return False
+    digest = hashlib.sha512(signature[:32] + public_key + message).digest()
+    left = ed_multiply(scalar, ED_BASE)
+    right = ed_add(point, ed_multiply(int.from_bytes(digest, 'little') % ED_L, key))
+    return ((left[0] * right[2] - right[0] * left[2]) % ED_P == 0
+            and (left[1] * right[2] - right[1] * left[2]) % ED_P == 0)
+
+
+def fetch_signed_manifest(base, tag, channel='stable'):
     manifest_file = 'nightly.json' if (channel == 'nightly' and not tag) else 'latest.json'
     prefix = f'download/{tag}' if tag else ('download/nightly' if channel == 'nightly' else 'latest/download')
-    manifest_path = stage / manifest_file
-    signature = stage / 'signature'
-    key = stage / 'key.der'
-    manifest_path.write_bytes(curl(f'{base}/{prefix}/{manifest_file}', redirects=True))
-    signature.write_bytes(base64.b64decode(
-        curl(f'{base}/{prefix}/{manifest_file}.sig', limit=88, redirects=True), validate=True))
-    key.write_bytes(bytes.fromhex('302a300506032b6570032100') + base64.b64decode(PUBLIC_KEY))
-    verified = subprocess.run(
-        [openssl(), 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', key,
-         '-rawin', '-in', manifest_path, '-sigfile', signature],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    require(verified.returncode == 0, 'Invalid GitHub release signature.')
-    manifest = json.loads(manifest_path.read_bytes())
+    signed = curl(f'{base}/{prefix}/{manifest_file}', redirects=True)
+    signature = base64.b64decode(
+        curl(f'{base}/{prefix}/{manifest_file}.sig', limit=88, redirects=True), validate=True)
+    require(ed25519_verify(base64.b64decode(PUBLIC_KEY), signed, signature),
+            'Invalid GitHub release signature.')
+    manifest = json.loads(signed)
     version, release_id, commit = (manifest.get(k, '') for k in ('version', 'id', 'commit'))
     require(re.fullmatch(VERSION, version) and re.fullmatch(ID, release_id)
             and re.fullmatch(r'[a-f0-9]{40}', commit) and release_id.startswith(version + '-')
@@ -110,7 +154,7 @@ def fetch_signed_manifest(stage, base, tag, channel='stable'):
 
 
 def signed_archive(stage, base, system, arch, tag, embedded, channel='stable'):
-    manifest = fetch_signed_manifest(stage, base, tag, channel)
+    manifest = fetch_signed_manifest(base, tag, channel)
     version = manifest['version']
     name = f'minarbot-{version}-{system}-{arch}.tar.gz'
     asset = manifest.get('assets', {}).get(name)
@@ -247,7 +291,7 @@ def local_install(root, config, args, system, arch, base):
             # The launcher owns the release selection of an existing install:
             # a newer release is only staged here and the running launcher
             # applies it, with its snapshot, trial and rollback.
-            if existing_id is None or offered_newer(stage, base, args, channel, existing_id):
+            if existing_id is None or offered_newer(base, args, channel, existing_id):
                 stage_dl = stage / 'dl'
                 stage_dl.mkdir(mode=0o700)
                 if args.archive_sha256:
@@ -321,17 +365,15 @@ def newer(candidate, current):
     return len(parts) > len(current_parts)
 
 
-def offered_newer(stage, base, args, channel, existing_id):
+def offered_newer(base, args, channel, existing_id):
     """Whether the release this run offers follows the installed one. A failed check keeps the install."""
     installed = existing_id.rsplit('-', 1)[0]
     if args.archive_sha256:
         return newer(args.tag[1:], installed)
     if args.ssh_install:
         return False
-    check = stage / 'check'
-    check.mkdir(mode=0o700)
     try:
-        return newer(fetch_signed_manifest(check, base, args.tag, channel)['version'], installed)
+        return newer(fetch_signed_manifest(base, args.tag, channel)['version'], installed)
     except (ValueError, OSError, KeyError, TypeError):
         return False
 
@@ -523,10 +565,6 @@ def ssh_release(home, root, config, args, system, arch, base):
             else:
                 ssh_cleanup(paths)
             return
-        try:
-            openssl()
-        except ValueError:
-            raise SystemExit(33) from None
         with socket.socket() as listener:
             try:
                 listener.bind(('127.0.0.1', args.port))
