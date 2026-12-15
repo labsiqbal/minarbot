@@ -9,7 +9,7 @@ use minarbot_testkit::providers::AgentSpec;
 const LONG_CHROME_FIX: &str = concat!(
     "sudo sh -c 'set -eu; d=$(mktemp -d /tmp/minarbot-chrome.XXXXXX); ",
     "trap \"rm -r -- \\\"$d\\\"\" EXIT; ",
-    "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 300 ",
+    "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 180 ",
     "-o \"$d/google-chrome-stable.deb\" ",
     "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; ",
     "printf \"!<arch>\\n\" | cmp -s -n 8 - \"$d/google-chrome-stable.deb\" ",

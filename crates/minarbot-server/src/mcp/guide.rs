@@ -74,6 +74,10 @@ pub fn initialize(db: &Connection) -> Result<()> {
             ) STRICT;
             UPDATE guide_changes SET status='unknown' WHERE status='applying';",
         )?;
+        let cols = all(db, "PRAGMA table_info(guide_changes)", [])?;
+        if !cols.iter().any(|c| c["name"] == "outcome") {
+            db.execute("ALTER TABLE guide_changes ADD COLUMN outcome TEXT", [])?;
+        }
         vulp_handoff::initialize(db)?;
         Ok(())
     })
@@ -545,7 +549,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
 pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
     let changes = all(
         db,
-        "SELECT id,plan,expires,status FROM guide_changes WHERE turn=? ORDER BY rowid",
+        "SELECT id,plan,expires,status,outcome FROM guide_changes WHERE turn=? ORDER BY rowid",
         [turn],
     )?
     .into_iter()
@@ -559,7 +563,15 @@ pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
         } else {
             row["status"].clone()
         };
-        Ok(json!({"id":row["id"],"change":preview(&data::json(&row["plan"])?)?,"status":status}))
+        let mut item = json!({
+            "id": row["id"],
+            "change": preview(&data::json(&row["plan"])?)?,
+            "status": status,
+        });
+        if let Some(message) = row["outcome"].as_str().filter(|s| !s.is_empty()) {
+            item["message"] = json!(message);
+        }
+        Ok(item)
     })
     .collect::<Result<Vec<_>>>()?;
     let screens = all(
@@ -575,13 +587,42 @@ pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
     Ok(json!({"changes":changes,"screens":screens,"handoffs":handoffs,"route":route}))
 }
 
-fn claim(db: &Connection, id: &str, now: i64, action: &str, change: &Value) -> Result<Value> {
+fn claim(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    now: i64,
+    action: &str,
+    change: &Value,
+) -> Result<(Value, Option<crate::host_prerequisites::RepairGuard>)> {
     let row = one(db, "SELECT * FROM guide_changes WHERE id=?", [id])?
         .ok_or_else(|| error(404, "Proposed change not found."))?;
     let plan = data::json(&row["plan"])?;
     if preview(&plan)? != *change || row["digest"] != crate::db::digest(&plan.to_string()) {
         return Err(error(409, "Proposed change does not match."));
     }
+    if row["status"] == "applying" {
+        return Err(error(409, "This change is already being applied."));
+    }
+    if row["status"] != "pending" || row["expires"].as_i64().is_none_or(|exp| exp <= now) {
+        return Err(error(409, "This change expired or was already reviewed."));
+    }
+    let repair_guard = if action == "apply" && plan.get("vulpPrerequisiteOperation").is_some() {
+        Some(
+            state
+                .turns
+                .repair_secrets
+                .try_start(id)
+                .ok_or_else(|| {
+                    error(
+                        409,
+                        "Another prerequisite installation is already running. Wait for it to finish before applying this one.",
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     let status = if action == "apply" {
         "applying"
     } else {
@@ -594,7 +635,7 @@ fn claim(db: &Connection, id: &str, now: i64, action: &str, change: &Value) -> R
     {
         return Err(error(409, "This change expired or was already reviewed."));
     }
-    Ok(plan)
+    Ok((plan, repair_guard))
 }
 
 pub fn handles(path: &str) -> bool {
@@ -638,7 +679,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     {
         return Err(error(400, "Invalid change request."));
     }
-    let plan = {
+    let (plan, repair_guard) = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         if data::agents::hidden(&lock.connection, ID)? {
             return Err(error(409, "Restore the guide before reviewing changes."));
@@ -658,6 +699,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
             ));
         }
         claim(
+            state,
             &lock.connection,
             &id,
             state.config.now(),
@@ -676,6 +718,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     {
         let state = state.clone();
         return crate::supervisor::spawn("guide action", async move {
+            let _repair_guard = repair_guard;
             let result = if plan.get("vulpDiagnosticsOperation").is_some() {
                 vulp_diagnostics::apply(&state, &plan).await
             } else if plan.get("vulpPrerequisiteOperation").is_some() {
@@ -702,6 +745,29 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     ))
 }
 
+fn outcome_text(result: &Result<Value>) -> Option<String> {
+    let raw = match result {
+        Ok(value) => value["message"].as_str(),
+        Err(error) => Some(error.message.as_str()),
+    }?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    const MAX_OUTCOME_CHARS: usize = 2000;
+    if trimmed.chars().count() <= MAX_OUTCOME_CHARS {
+        Some(trimmed.to_owned())
+    } else {
+        Some(format!(
+            "{}…",
+            trimmed
+                .chars()
+                .take(MAX_OUTCOME_CHARS - 1)
+                .collect::<String>()
+        ))
+    }
+}
+
 fn record_apply(state: &AppState, id: &str, result: &Result<Value>) -> Result<&'static str> {
     let status = match result {
         Ok(_) => "applied",
@@ -709,8 +775,16 @@ fn record_apply(state: &AppState, id: &str, result: &Result<Value>) -> Result<&'
         Err(_) => "unknown",
     };
     let lock = state.database.lock().map_err(|_| Failure::storage())?;
-    lock.connection
-        .execute("UPDATE guide_changes SET status=? WHERE id=?", [status, id])?;
+    let outcome = outcome_text(result).and_then(|text| {
+        features::clean(state, &lock.connection, &json!(text))
+            .ok()
+            .and_then(|cleaned| cleaned.as_str().map(str::to_owned))
+            .or(Some(text))
+    });
+    lock.connection.execute(
+        "UPDATE guide_changes SET status=?, outcome=? WHERE id=?",
+        params![status, outcome, id],
+    )?;
     Ok(status)
 }
 

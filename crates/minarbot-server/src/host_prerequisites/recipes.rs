@@ -29,7 +29,7 @@ const CHROME_DEB_APT_SCRIPT: &str = concat!(
     "set -eu; ",
     "d=$(mktemp -d /tmp/minarbot-chrome.XXXXXX); ",
     "trap \"rm -r -- \\\"$d\\\"\" EXIT; ",
-    "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 300 ",
+    "curl -fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 180 ",
     "-o \"$d/google-chrome-stable.deb\" ",
     super::chrome_deb_url!(),
     "; ",

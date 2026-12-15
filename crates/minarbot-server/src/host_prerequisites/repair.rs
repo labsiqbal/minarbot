@@ -32,17 +32,37 @@ struct StagedSecret {
 }
 
 /// Short-lived, memory-only store for one-time sudo passwords attached to
-/// pending Chief of Staff prerequisite repair cards.
+/// pending Chief of Staff prerequisite repair cards, plus a single-flight guard
+/// so two prerequisite installs cannot run concurrently on this host.
 #[derive(Clone, Default)]
-pub(crate) struct RepairSecrets(Arc<Mutex<HashMap<String, StagedSecret>>>);
+pub(crate) struct RepairSecrets {
+    staged: Arc<Mutex<HashMap<String, StagedSecret>>>,
+    active: Arc<Mutex<Option<String>>>,
+}
+
+/// Held for the full duration of one running host prerequisite installation.
+/// Dropping it releases the single-flight lock even on error or cancellation.
+pub(crate) struct RepairGuard {
+    active: Arc<Mutex<Option<String>>>,
+    change_id: String,
+}
+
+impl Drop for RepairGuard {
+    fn drop(&mut self) {
+        let mut active = self.active.lock();
+        if active.as_deref() == Some(self.change_id.as_str()) {
+            *active = None;
+        }
+    }
+}
 
 impl RepairSecrets {
     pub(crate) fn stage(&self, change_id: String, value: String, ttl: Duration) {
         let expires = Instant::now() + ttl;
-        self.0
+        self.staged
             .lock()
             .insert(change_id.clone(), StagedSecret { value, expires });
-        let weak = Arc::downgrade(&self.0);
+        let weak = Arc::downgrade(&self.staged);
         if tokio::runtime::Handle::try_current().is_ok() {
             crate::supervisor::spawn("host repair secret expiry", async move {
                 tokio::time::sleep_until(expires.into()).await;
@@ -54,12 +74,25 @@ impl RepairSecrets {
     }
 
     pub(crate) fn take(&self, change_id: &str) -> Option<String> {
-        let entry = self.0.lock().remove(change_id)?;
+        let entry = self.staged.lock().remove(change_id)?;
         (entry.expires > Instant::now()).then_some(entry.value)
     }
 
     pub(crate) fn remove(&self, change_id: &str) {
-        self.0.lock().remove(change_id);
+        self.staged.lock().remove(change_id);
+    }
+
+    /// Acquires the host-wide repair lock if no prerequisite install is running.
+    pub(crate) fn try_start(&self, change_id: &str) -> Option<RepairGuard> {
+        let mut active = self.active.lock();
+        if active.is_some() {
+            return None;
+        }
+        *active = Some(change_id.to_owned());
+        Some(RepairGuard {
+            active: self.active.clone(),
+            change_id: change_id.to_owned(),
+        })
     }
 }
 
@@ -112,6 +145,47 @@ fn sanitize_output(raw: &[u8], secret: Option<&str>) -> String {
     }
 }
 
+async fn run_command_bounded(
+    mut cmd: Command,
+    stdin_secret: Option<&str>,
+    bound: Duration,
+    timeout_message: &str,
+    start_error_prefix: &str,
+) -> std::result::Result<std::process::Output, String> {
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if stdin_secret.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("{start_error_prefix}: {err}"))?;
+    let secret_bytes = stdin_secret.map(|secret| {
+        let mut payload = Vec::with_capacity(secret.len() + 1);
+        payload.extend_from_slice(secret.as_bytes());
+        payload.push(b'\n');
+        payload
+    });
+
+    timeout(bound, async move {
+        if let Some(payload) = secret_bytes {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(&payload).await;
+                let _ = stdin.shutdown().await;
+                drop(stdin);
+            }
+        }
+        child.wait_with_output().await
+    })
+    .await
+    .map_err(|_| timeout_message.to_owned())?
+    .map_err(|err| format!("Installer failed to finish: {err}"))
+}
+
 async fn run_privileged(
     program: &str,
     args: &[&str],
@@ -138,36 +212,17 @@ async fn run_privileged(
             "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         )
         .env("LANG", "C.UTF-8")
-        .env("DEBIAN_FRONTEND", "noninteractive")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if !is_root && password.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
+        .env("DEBIAN_FRONTEND", "noninteractive");
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| format!("Could not start installer: {err}"))?;
-    if !is_root {
-        if let Some(secret) = password {
-            if let Some(mut stdin) = child.stdin.take() {
-                let mut payload = Vec::with_capacity(secret.len() + 1);
-                payload.extend_from_slice(secret.as_bytes());
-                payload.push(b'\n');
-                let _ = stdin.write_all(&payload).await;
-                let _ = stdin.shutdown().await;
-                drop(stdin);
-            }
-        }
-    }
-
-    let output = timeout(INSTALL_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| "Installer timed out after 5 minutes.".to_owned())?
-        .map_err(|err| format!("Installer failed to finish: {err}"))?;
+    let stdin_secret = if is_root { None } else { password };
+    let output = run_command_bounded(
+        cmd,
+        stdin_secret,
+        INSTALL_TIMEOUT,
+        "Installer timed out after 5 minutes.",
+        "Could not start installer",
+    )
+    .await?;
     if output.status.success() {
         Ok(RepairOutput {
             detail: "Installer exited cleanly.".into(),
@@ -188,19 +243,16 @@ async fn run_privileged(
 
 async fn run_brew(args: &[&str]) -> std::result::Result<RepairOutput, String> {
     let brew = find_brew().ok_or_else(|| "Homebrew (brew) is not installed.".to_owned())?;
-    let output = timeout(
+    let mut cmd = Command::new(brew);
+    cmd.args(args);
+    let output = run_command_bounded(
+        cmd,
+        None,
         INSTALL_TIMEOUT,
-        Command::new(brew)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .output(),
+        "Homebrew install timed out after 5 minutes.",
+        "Could not start Homebrew",
     )
-    .await
-    .map_err(|_| "Homebrew install timed out after 5 minutes.".to_owned())?
-    .map_err(|err| format!("Could not start Homebrew: {err}"))?;
+    .await?;
 
     if output.status.success() {
         Ok(RepairOutput {
@@ -236,5 +288,50 @@ pub(crate) async fn execute_recipe(
         } => run_brew(args).await,
         RecipeExec::Direct { .. } => Err("Unsupported repair recipe.".into()),
         RecipeExec::PrivilegedShell { script } => run_privileged("sh", &["-c", script], pw).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_command_enforces_single_total_timeout_across_steps() -> crate::db::Result<()> {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 0.12; sleep 0.12"]);
+        let err = run_command_bounded(
+            cmd,
+            None,
+            Duration::from_millis(160),
+            "Installer timed out after 5 minutes.",
+            "Could not start installer",
+        )
+        .await
+        .err()
+        .ok_or("expected multi-step command to hit total timeout")?;
+        assert_eq!(err, "Installer timed out after 5 minutes.");
+        Ok(())
+    }
+
+    #[test]
+    fn repair_guard_prevents_concurrent_installs_and_releases_on_drop() -> crate::db::Result<()> {
+        let secrets = RepairSecrets::default();
+        let first = secrets
+            .try_start("change-1")
+            .ok_or("first repair should acquire lock")?;
+        assert!(
+            secrets.try_start("change-1").is_none(),
+            "same change must not start twice"
+        );
+        assert!(
+            secrets.try_start("change-2").is_none(),
+            "second repair must wait for active repair"
+        );
+        drop(first);
+        let second = secrets
+            .try_start("change-2")
+            .ok_or("lock should release after drop")?;
+        drop(second);
+        Ok(())
     }
 }

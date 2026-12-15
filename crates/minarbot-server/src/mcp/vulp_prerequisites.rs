@@ -240,15 +240,17 @@ pub(crate) fn cancel(state: &AppState, change_id: &str) {
 
 /// Executes the fixed recipe from `plan`, re-runs the prerequisite check, and
 /// reports the real post-install status.
-pub(crate) async fn apply_with<F, Fut>(
+pub(crate) async fn apply_with<F, Fut, R, RFut>(
     plan: &Value,
     password: Option<String>,
     runner: F,
-    recheck: impl FnOnce() -> HostReport,
+    recheck: R,
 ) -> Result<Value>
 where
     F: FnOnce(RecipeId, Option<String>) -> Fut,
     Fut: Future<Output = std::result::Result<RepairOutput, String>>,
+    R: FnOnce() -> RFut,
+    RFut: Future<Output = HostReport>,
 {
     let recipe = RecipeId::from_str(string(plan, "recipe")).ok_or_else(Failure::storage)?;
     let prerequisite = string(plan, "prerequisiteId");
@@ -262,7 +264,7 @@ where
     }
 
     let install_result = runner(recipe, password).await;
-    let after = recheck();
+    let after = recheck().await;
     let (verified, detail) = match prerequisite {
         "browser" => (
             after.browser.status == BrowserStatus::Ok,
@@ -296,10 +298,19 @@ where
 
 pub(crate) async fn apply(state: &AppState, change_id: &str, plan: &Value) -> Result<Value> {
     let password = state.turns.repair_secrets.take(change_id);
-    let result = apply_with(plan, password, host_prerequisites::execute_recipe, || {
-        host_prerequisites::invalidate_cache();
-        host_prerequisites::check_fresh()
-    })
+    let result = apply_with(
+        plan,
+        password,
+        host_prerequisites::execute_recipe,
+        || async {
+            crate::supervisor::spawn_blocking("host prerequisite recheck", || {
+                host_prerequisites::invalidate_cache();
+                host_prerequisites::check_fresh()
+            })
+            .await
+            .unwrap_or_else(|_| host_prerequisites::check_fresh())
+        },
+    )
     .await;
     host_prerequisites::invalidate_cache();
     result

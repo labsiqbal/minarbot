@@ -139,7 +139,7 @@ async fn apply_runs_faked_installer_rechecks_and_clears_staged_secret() -> Resul
                 detail: "ok".into(),
             })
         },
-        || evaluate(&ubuntu_wsl_env(true, BwrapProbe::Ok, false)),
+        || async { evaluate(&ubuntu_wsl_env(true, BwrapProbe::Ok, false)) },
     )
     .await?;
 
@@ -175,7 +175,7 @@ async fn apply_reports_honest_failure_when_recheck_stays_missing_or_installer_fa
                 detail: "ok".into(),
             })
         },
-        || evaluate(&ubuntu_wsl_env(true, BwrapProbe::Missing, true)),
+        || async { evaluate(&ubuntu_wsl_env(true, BwrapProbe::Missing, true)) },
     )
     .await
     .err()
@@ -190,7 +190,7 @@ async fn apply_reports_honest_failure_when_recheck_stays_missing_or_installer_fa
         &plan,
         None,
         |_, _| async { Err("dpkg lock held".into()) },
-        || evaluate(&ubuntu_wsl_env(true, BwrapProbe::Missing, true)),
+        || async { evaluate(&ubuntu_wsl_env(true, BwrapProbe::Missing, true)) },
     )
     .await
     .err()

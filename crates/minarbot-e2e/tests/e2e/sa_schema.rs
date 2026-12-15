@@ -239,9 +239,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
          ALTER TABLE workspace_checkpoints ADD COLUMN left_out TEXT;",
     )?;
     if mode == Mode::Local {
-        // Vulp visible handoff threads (#149, #151).
+        // Vulp visible handoff threads (#149, #151) and persisted Apply outcomes (#273).
         db.execute_batch(
-            "CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;
+            "ALTER TABLE guide_changes ADD COLUMN outcome TEXT;
+             CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;
              CREATE TABLE vulp_followups( handoff TEXT PRIMARY KEY REFERENCES vulp_handoffs(id) ON DELETE CASCADE, members TEXT NOT NULL, wake TEXT UNIQUE REFERENCES turns(id) ON DELETE CASCADE ) STRICT;",
         )?;
         // Agent self-learning, run scoring, feedback, and skill proposals (#1).

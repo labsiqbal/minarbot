@@ -14,7 +14,9 @@ mod tests;
 
 use crate::sync::Mutex;
 pub(crate) use recipes::evaluate;
-pub(crate) use repair::{execute_recipe, is_allowed_sudo_command, RepairOutput, RepairSecrets};
+pub(crate) use repair::{
+    execute_recipe, is_allowed_sudo_command, RepairGuard, RepairOutput, RepairSecrets,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{

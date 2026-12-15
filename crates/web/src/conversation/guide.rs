@@ -1,6 +1,9 @@
+mod change_state;
+
 use super::*;
 use crate::{api, onboarding, settings, system::kit};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use change_state::{badge_label, progress_message, resolved_outcome};
 use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
 
@@ -49,6 +52,8 @@ struct Change {
     id: String,
     status: String,
     change: Value,
+    #[serde(default)]
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -284,7 +289,9 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
     let change = item.change;
     let key = StoredValue::new(item.id.clone());
     let path = StoredValue::new(format!("/api/guide/changes/{}", item.id));
-    let current = Memo::new(move |_| {
+    let initial_status = StoredValue::new(item.status);
+    let initial_message = StoredValue::new(item.message);
+    let current_change = Memo::new(move |_| {
         row.with(|turn| {
             turn.guide
                 .as_ref()
@@ -294,8 +301,18 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                         .iter()
                         .find(|change| change.id == key.get_value())
                 })
-                .map_or_else(|| item.status.clone(), |change| change.status.clone())
+                .cloned()
         })
+    });
+    let current = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_status.get_value(), |change| change.status)
+    });
+    let stored_message = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_message.get_value(), |change| change.message)
     });
     let tool = change["tool"].as_str().unwrap_or_default();
     let title = match tool {
@@ -342,26 +359,42 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         )
         .collect::<Vec<_>>();
     let target = StoredValue::new(change["target"].clone());
+    let package = StoredValue::new(
+        change["settings"]["package"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
     let tool = StoredValue::new(tool.to_owned());
     let change = StoredValue::new(change);
     let refresh = use_context::<crate::shell::DirectoryRefresh>();
     let heading = NodeRef::<leptos::html::H3>::new();
-    let busy = RwSignal::new(false);
+    let pending_action = RwSignal::new(None::<&'static str>);
+    let busy = move || pending_action.get().is_some();
     let status = RwSignal::new(None::<String>);
     let shown = move || status.get().unwrap_or_else(|| current.get());
+    let is_applying = move || pending_action.get() == Some("apply") || shown() == "applying";
     let error = RwSignal::new(String::new());
     let notice = RwSignal::new(None::<String>);
     let link = RwSignal::new(None::<String>);
     let command = RwSignal::new(None::<(Install, String)>);
+    Effect::new(move |_| {
+        if current.get() == "applied" && status.get_untracked().is_none() {
+            error.set(String::new());
+            if let Some(refresh) = refresh {
+                refresh.0.try_run(());
+            }
+        }
+    });
     // Changes to machine settings must be reviewed on the machine that
     // proposed them. Agent access does not grant access to its settings.
     let local = chat.machine().is_none();
-    let blocked = move || !local || chat.config.with_value(|config| config.archived) || busy.get();
-    let review = move |action| {
+    let blocked = move || !local || chat.config.with_value(|config| config.archived) || busy();
+    let review = move |action: &'static str| {
         if untrack(blocked) || untrack(shown) != "pending" {
             return;
         }
-        busy.set(true);
+        pending_action.set(Some(action));
         error.set(String::new());
         let endpoint = path.get_value();
         let body = json!({"action": action, "change": change.get_value()});
@@ -373,6 +406,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                             refresh.0.try_run(());
                         }
                     }
+                    error.try_set(String::new());
                     status.try_set(Some(receipt.status));
                     notice.try_set(receipt.message);
                     link.try_set(receipt.redirect_url.filter(|url| {
@@ -396,26 +430,44 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                     error.try_set(message);
                 }
             }
-            busy.try_set(false);
+            pending_action.try_set(None);
         });
     };
+    let outcome = Memo::new(move |_| {
+        let state = shown();
+        let local_notice = notice.get();
+        let local_error = error.get();
+        let stored = stored_message.get();
+        resolved_outcome(
+            &state,
+            local_notice.as_deref(),
+            &local_error,
+            stored.as_deref(),
+        )
+    });
     let heading_id = format!("guide-change-{}", key.get_value());
     view! {
         <article class="k-card guide-change" aria-labelledby=heading_id.clone()>
             <header class="guide-change__header">
                 <h3 id=heading_id.clone() tabindex="-1" node_ref=heading>{title}</h3>
-                <span role="status"><span class="k-badge" class:is-warn=move || shown() == "pending"
-                    class:is-neutral=move || shown() != "pending">
-                    {move || if busy.get() && shown() == "pending" { "Applying…".to_owned() } else { match shown().as_str() {
-                        "pending" => "Ready for review", "applied" => "Applied", "applying" => "Applying…",
-                        "cancelled" => "Cancelled", "expired" => "Expired", "failed" => "Failed",
-                        "unknown" => "Check settings to confirm", other => other,
-                    }.to_owned() }}
+                <span role="status"><span class="k-badge"
+                    class:is-brand=is_applying
+                    class:is-warn=move || !is_applying() && matches!(shown().as_str(), "pending" | "unknown")
+                    class:is-success=move || !is_applying() && shown() == "applied"
+                    class:is-error=move || !is_applying() && shown() == "failed"
+                    class:is-neutral=move || !is_applying() && !matches!(shown().as_str(), "pending" | "applied" | "failed" | "unknown")>
+                    {move || badge_label(&tool.get_value(), &shown(), is_applying())}
                 </span></span>
             </header>
             {(!fields.is_empty()).then(|| view! { <dl class="guide-change__fields">{fields.into_iter().map(|(key, value)| view! { <div><dt>{key}</dt><dd>{value}</dd></div> }).collect_view()}</dl> })}
-            {move || (!error.with(String::is_empty)).then(|| view! { <kit::Alert tone="error">{error}</kit::Alert> })}
-            {move || notice.get().map(|message| view! { <span role="status">{message}</span> })}
+            <Show when=is_applying>
+                <div class="guide-change__progress" role="status">
+                    <span class="guide-change__pulse" aria-hidden="true"></span>
+                    <span>{move || progress_message(&tool.get_value(), &package.get_value())}</span>
+                </div>
+            </Show>
+            {move || outcome.get().1.map(|message| view! { <kit::Alert tone="error">{message}</kit::Alert> })}
+            {move || outcome.get().0.map(|message| view! { <p class="guide-change__outcome" role="status">{message}</p> })}
             <Show when=move || local && shown() == "applied">
                 {move || if let Some((install, token)) = command.get() {
                     install_command(install, token, target.get_value()).into_any()
@@ -438,7 +490,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
             <Show when=move || !local && shown() == "pending">
                 <p class="k-field__hint">"Review this change on the machine running the Chief of Staff."</p>
             </Show>
-            <Show when=move || local && shown() == "pending">
+            <Show when=move || local && shown() == "pending" && !is_applying()>
                 <footer class="k-row-actions">
                     <kit::Button label=kit::text("Cancel") disabled=Signal::derive(blocked) on_click=move || review("cancel") />
                     <kit::Button label=kit::text("Apply") variant="primary" disabled=Signal::derive(blocked) on_click=move || review("apply") />
