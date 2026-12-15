@@ -92,7 +92,7 @@ Organize agents with scoped permissions into multi-agent projects, split big tas
 > - **Codex CLI** (`codex`), **Claude Code** (`claude`), **Antigravity CLI** (`agy`), **Pi** (`pi`), **OpenCode** (`opencode`), or **Qwen Code** (`qwen`), **or**
 > - Any **OpenAI-compatible** HTTP endpoint (`Ollama`, `vLLM`, `llama.cpp`, `OpenRouter`, etc.).
 
-### Install on Linux or macOS (`curl`, `python3`, `openssl` 3.x)
+### Install on Linux or macOS (`curl`, `python3`)
 
 **Stable channel** *(default — `http://127.0.0.1:4317`, `~/.local/share/minarbot`)*:
 

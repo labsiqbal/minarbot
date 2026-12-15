@@ -48,9 +48,9 @@ if (-not $wsl) { throw $guide }
 $distros = ((& $wsl --list --verbose 2>$null) -join "`n").Replace([string][char]0, '')
 $match = '(?m)^\s*\*?\s*' + [regex]::Escape($Distro) + '\s+.+\s+2\s*$'
 if ($LASTEXITCODE -ne 0 -or $distros -notmatch $match) { throw $guide }
-$check = 'command -v python3 >/dev/null && command -v curl >/dev/null && command -v openssl >/dev/null'
+$check = 'command -v python3 >/dev/null && command -v curl >/dev/null'
 & $wsl -d $Distro --exec sh -c $check
-if ($LASTEXITCODE -ne 0) { throw 'In Ubuntu, run sudo apt update and sudo apt install curl python3 openssl.' }
+if ($LASTEXITCODE -ne 0) { throw 'In Ubuntu, run sudo apt update and sudo apt install curl python3.' }
 
 $tempPath = $null
 $child = $null
