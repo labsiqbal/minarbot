@@ -1,51 +1,54 @@
 //! `cargo xtask preview`: run this checkout as a second Minarbot on this
 //! machine, beside the installed one, to try a branch without a release.
 //!
-//! The preview has its own port, data directory and systemd user unit. Its
-//! runtime is staged outside the checkout, so later builds or a removed
-//! worktree leave the running preview alone. No lint, test or signing gate
+//! The preview has its own port, data directory and systemd user unit. A
+//! preview on another port (`--port`) is a separate one with its own data and
+//! unit, so it runs beside the first. Its runtime is staged outside the
+//! checkout, so later builds or a removed worktree leave the running preview
+//! alone. No lint, test or signing gate
 //! runs: releases keep those.
 
 use super::*;
 use crate::leptos;
 use std::time::{Duration, Instant};
 
-const UNIT: &str = "minarbot-preview.service";
 const DEFAULT_PORT: u16 = 4327;
 const USAGE: &str = "cargo xtask preview [--port <port>] [--stop]";
+const NAME: &str = "minarbot-preview";
 
 struct Paths {
     base: PathBuf,
     runtime: PathBuf,
     data: PathBuf,
     unit: PathBuf,
+    /// The systemd user unit's name.
+    name: String,
 }
 
 impl Paths {
-    fn new() -> Result<Self> {
-        let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-        let base = home.join(".local/share/minarbot-preview");
-        Ok(Self {
+    /// The preview on `port`: `minarbot-preview` on the default port,
+    /// `minarbot-preview-<port>` on any other.
+    fn new(home: &Path, port: u16) -> Self {
+        let stem = if port == DEFAULT_PORT {
+            NAME.to_owned()
+        } else {
+            format!("{NAME}-{port}")
+        };
+        let base = home.join(".local/share").join(&stem);
+        let name = format!("{stem}.service");
+        Self {
             runtime: base.join("runtime"),
             data: base.join("data"),
-            unit: home.join(".config/systemd/user").join(UNIT),
+            unit: home.join(".config/systemd/user").join(&name),
             base,
-        })
+            name,
+        }
     }
 }
 
 pub fn command(root: &Path, args: &[String]) -> Result<()> {
     let options = options(args, &["--stop"], &["--port"])
         .map_err(|error| format!("{error}. Usage: {USAGE}"))?;
-    let paths = Paths::new()?;
-    if options.contains_key("--stop") {
-        systemctl(&["disable", "--now", UNIT])?;
-        println!(
-            "Stopped the preview. Data stays in {}.",
-            paths.data.display()
-        );
-        return Ok(());
-    }
     let port = match options.get("--port") {
         Some(value) => value
             .parse::<u16>()
@@ -54,10 +57,20 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
             .ok_or("--port must be 1..65535")?,
         None => DEFAULT_PORT,
     };
+    let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
+    let paths = Paths::new(&home, port);
+    if options.contains_key("--stop") {
+        systemctl(&["disable", "--now", &paths.name])?;
+        println!(
+            "Stopped the preview on port {port}. Data stays in {}.",
+            paths.data.display()
+        );
+        return Ok(());
+    }
     build(root)?;
     let tailnet = tailnet_origin(port);
     install(root, &paths, port, tailnet.as_deref())?;
-    wait_ready(port)?;
+    wait_ready(port, &paths.name)?;
     println!(
         "Preview of {} is running.",
         git(root, &["rev-parse", "--short", "HEAD"])?
@@ -67,7 +80,7 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         println!("  Tailnet: {origin}");
     }
     println!("  Data:    {}", paths.data.display());
-    println!("  Logs:    journalctl --user -u {UNIT} -f");
+    println!("  Logs:    journalctl --user -u {} -f", paths.name);
     Ok(())
 }
 
@@ -95,7 +108,7 @@ fn install(root: &Path, paths: &Paths, port: u16, tailnet: Option<&str>) -> Resu
     )?;
     // The server reads dist next to its bin directory; swap only while stopped.
     // Fails harmlessly on the first run, before the unit exists.
-    output(Command::new("systemctl").args(["--user", "stop", UNIT])).ok();
+    output(Command::new("systemctl").args(["--user", "stop", &paths.name])).ok();
     if paths.runtime.symlink_metadata().is_ok() {
         fs::remove_dir_all(&paths.runtime)?;
     }
@@ -106,8 +119,8 @@ fn install(root: &Path, paths: &Paths, port: u16, tailnet: Option<&str>) -> Resu
     }
     durable(&paths.unit, unit(paths, port, tailnet).as_bytes(), 0o644)?;
     systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", UNIT])?;
-    systemctl(&["restart", UNIT])
+    systemctl(&["enable", &paths.name])?;
+    systemctl(&["restart", &paths.name])
 }
 
 fn unit(paths: &Paths, port: u16, tailnet: Option<&str>) -> String {
@@ -168,7 +181,7 @@ fn tailnet_origin(port: u16) -> Option<String> {
     }
 }
 
-fn wait_ready(port: u16) -> Result<()> {
+fn wait_ready(port: u16, name: &str) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()?;
@@ -184,7 +197,7 @@ fn wait_ready(port: u16) -> Result<()> {
         std::thread::sleep(Duration::from_millis(500));
     }
     Err(
-        format!("The preview did not answer on port {port}. See journalctl --user -u {UNIT}.")
+        format!("The preview did not answer on port {port}. See journalctl --user -u {name}.")
             .into(),
     )
 }
@@ -194,12 +207,32 @@ mod tests {
     use super::*;
 
     fn paths() -> Paths {
-        Paths {
-            base: PathBuf::from("/home/me/.local/share/minarbot-preview"),
-            runtime: PathBuf::from("/home/me/.local/share/minarbot-preview/runtime"),
-            data: PathBuf::from("/home/me/.local/share/minarbot-preview/data"),
-            unit: PathBuf::from("/home/me/.config/systemd/user/minarbot-preview.service"),
-        }
+        Paths::new(Path::new("/home/me"), DEFAULT_PORT)
+    }
+
+    #[test]
+    fn a_preview_on_another_port_has_its_own_data_and_unit() -> Result<()> {
+        let first = paths();
+        let second = Paths::new(Path::new("/home/me"), 4400);
+        assert_eq!(
+            first.data,
+            Path::new("/home/me/.local/share/minarbot-preview/data")
+        );
+        assert_eq!(first.name, "minarbot-preview.service");
+        assert_eq!(
+            second.base,
+            Path::new("/home/me/.local/share/minarbot-preview-4400")
+        );
+        assert_eq!(
+            second.data,
+            Path::new("/home/me/.local/share/minarbot-preview-4400/data")
+        );
+        assert_eq!(
+            second.unit,
+            Path::new("/home/me/.config/systemd/user/minarbot-preview-4400.service")
+        );
+        assert_eq!(second.name, "minarbot-preview-4400.service");
+        Ok(())
     }
 
     #[test]
