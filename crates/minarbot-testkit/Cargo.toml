@@ -27,6 +27,10 @@ tokio-tungstenite = "0.29"
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Seccomp user notification for `read_gate`.
+libc = "0.2"
+
 [[bin]]
 name = "fake-codex"
 path = "src/bin/fake-codex.rs"

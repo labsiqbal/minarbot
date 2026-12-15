@@ -28,6 +28,7 @@ mod restore;
 mod restore_cli;
 mod restore_fence;
 mod script_cli;
+mod shared_data_worker;
 mod skill_directory;
 mod static_ui;
 mod supervisor;

@@ -3,16 +3,14 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{path::PathBuf, process::Stdio};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-fn worker() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(root) = exe.parent().and_then(|d| d.parent()) {
-            let path = root.join("app/shared-data-worker.py");
-            if path.is_file() {
-                return path;
-            }
-        }
+/// This server's own binary, which runs each request as the shared data
+/// worker in a process of its own.
+fn worker() -> std::io::Result<PathBuf> {
+    if cfg!(target_os = "linux") {
+        Ok(PathBuf::from("/proc/self/exe"))
+    } else {
+        std::env::current_exe()
     }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../app/shared-data-worker.py")
 }
 pub(crate) fn input(mode: &str, v: &Value) -> Result<Value> {
     let keys_allowed = if mode == "list" {
@@ -114,18 +112,16 @@ pub(crate) async fn prepare_project(
     payload["image"] = image
         .map(|v| json!(STANDARD.encode(v)))
         .unwrap_or(Value::Null);
-    let mut child = tokio::process::Command::new("python3")
-        .arg("-I")
-        .arg(worker())
+    let unavailable = |_| error(status, "The query worker could not start.");
+    let mut child = tokio::process::Command::new(worker().map_err(unavailable)?)
+        .arg(crate::shared_data_worker::ARGUMENT)
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("LANG", "C.UTF-8")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| error(status, "Python 3.11+ worker with sqlite3 is unavailable."))?;
+        .map_err(unavailable)?;
     let mut stdin = child.stdin.take().ok_or_else(Failure::storage)?;
     let stdout = child.stdout.take().ok_or_else(Failure::storage)?;
     let bytes = payload.to_string();

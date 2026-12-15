@@ -52,6 +52,8 @@ pub mod protocol;
 pub mod providers;
 pub mod proxy;
 pub mod push;
+#[cfg(target_os = "linux")]
+pub mod read_gate;
 pub mod reap;
 pub mod relay;
 pub mod release_fixture;

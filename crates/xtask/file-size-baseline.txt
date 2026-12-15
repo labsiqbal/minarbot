@@ -75,7 +75,6 @@
 818 crates/minarbot-testkit/src/browser.rs
 906 crates/minarbot-testkit/src/fake/gateway.rs
 1039 crates/minarbot-testkit/src/fake/native.rs
-895 crates/minarbot-testkit/src/server.rs
 1150 crates/minarbot-testkit/tests/fakes.rs
 1379 crates/web/src/automation/calendar.rs
 1294 crates/web/src/automation/routines.rs
