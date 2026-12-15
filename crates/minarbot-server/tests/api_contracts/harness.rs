@@ -71,3 +71,36 @@ exit 2
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn the_antigravity_editor_launcher_is_not_taken_for_the_engine() -> Result<()> {
+    let root = TestRoot::new()?;
+    let dir = root.path();
+    let owner = dir.join("owner");
+    fs::create_dir_all(&owner)?;
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin)?;
+    executable(
+        &bin.join("antigravity"),
+        "#!/bin/sh\necho 'Usage: antigravity [options]'\nexit 0\n",
+    )?;
+    let path = std::env::join_paths([bin.as_path(), Path::new("/bin")])?;
+    let environment: [(&str, &OsStr); 2] = [("PATH", &path), ("HOME", owner.as_os_str())];
+    let app = root.start_with_env(json!({}), &environment).await?;
+    let runtimes = json(app.get("/api/runtimes"), 200).await?;
+    let antigravity = runtimes["choices"]
+        .as_array()
+        .ok_or("missing runtime choices")?
+        .iter()
+        .find(|row| row["runtime"] == "antigravity")
+        .ok_or("Antigravity absent from runtime catalog")?;
+    assert_eq!(antigravity["available"], json!(false), "{antigravity}");
+    let providers = json(app.get("/api/provider-instances"), 200).await?;
+    let installed = providers["providers"]
+        .as_array()
+        .ok_or("missing providers")?
+        .iter()
+        .any(|row| row["kind"] == "antigravity" && row["installed"] == true);
+    assert!(!installed, "{providers}");
+    Ok(())
+}
