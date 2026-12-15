@@ -26,7 +26,7 @@ use tokio::{
 
 const INSTALLER: &[u8] = include_bytes!("../../../../scripts/install.sh");
 const PROBE: &str = "LC_ALL=C true";
-const PREFLIGHT: &str = "[ \"$(uname -s)\" = Linux ] || exit 30; command -v curl >/dev/null || exit 31; command -v python3 >/dev/null || exit 32; command -v openssl >/dev/null || exit 33; command -v systemctl >/dev/null || exit 35";
+const PREFLIGHT: &str = "[ \"$(uname -s)\" = Linux ] || exit 30; command -v curl >/dev/null || exit 31; command -v python3 >/dev/null || exit 32; command -v systemctl >/dev/null || exit 35";
 const DISCOVER: &str = r#"sh -c 'printf "%s\n" "$(hostname -I 2>/dev/null || :)"; tailscale status --json 2>/dev/null || printf "{}"'"#;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -688,7 +688,6 @@ fn install_error(result: &Output) -> Failure {
         Some(30) => error(409, "SSH installation requires Linux."),
         Some(31) => error(409, "The SSH host needs curl."),
         Some(32) => error(409, "The SSH host needs python3."),
-        Some(33) => error(409, "The SSH host needs OpenSSL 3."),
         Some(34) => error(409, "The Minarbot port is already in use."),
         Some(35) => error(409, "The SSH host needs a systemd user service manager."),
         Some(36) => error(

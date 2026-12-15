@@ -116,7 +116,7 @@ async fn main() -> Result<()> {
         let mut script = String::new();
         std::io::stdin().read_to_string(&mut script)?;
         if !script.contains("signed_archive")
-            || !script.contains("pkeyutl")
+            || !script.contains("ed25519_verify")
             || !script.contains("enable', '--now'")
         {
             return Err("missing signed release installer".into());

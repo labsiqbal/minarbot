@@ -183,12 +183,7 @@ async fn prerequisite_errors_and_failed_install_roll_back() -> Result<()> {
     let root = TestRoot::new()?;
     let app = root.start_in(&slots, fixture(&root, &remote)?).await?;
     let preflight = root.path().join("preflight-status");
-    for (status, message) in [
-        ("30", "Linux"),
-        ("31", "curl"),
-        ("32", "python3"),
-        ("33", "OpenSSL"),
-    ] {
+    for (status, message) in [("30", "Linux"), ("31", "curl"), ("32", "python3")] {
         fs::write(&preflight, status)?;
         let answer = add(&app, None).await?;
         ensure!(
