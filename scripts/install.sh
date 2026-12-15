@@ -135,16 +135,15 @@ def ed25519_verify(public_key, message, signature):
             and (left[1] * right[2] - right[1] * left[2]) % ED_P == 0)
 
 
-def fetch_signed_manifest(stage, base, tag, channel='stable'):
+def fetch_signed_manifest(base, tag, channel='stable'):
     manifest_file = 'nightly.json' if (channel == 'nightly' and not tag) else 'latest.json'
     prefix = f'download/{tag}' if tag else ('download/nightly' if channel == 'nightly' else 'latest/download')
-    manifest_path = stage / manifest_file
-    manifest_path.write_bytes(curl(f'{base}/{prefix}/{manifest_file}', redirects=True))
+    signed = curl(f'{base}/{prefix}/{manifest_file}', redirects=True)
     signature = base64.b64decode(
         curl(f'{base}/{prefix}/{manifest_file}.sig', limit=88, redirects=True), validate=True)
-    require(ed25519_verify(base64.b64decode(PUBLIC_KEY), manifest_path.read_bytes(), signature),
+    require(ed25519_verify(base64.b64decode(PUBLIC_KEY), signed, signature),
             'Invalid GitHub release signature.')
-    manifest = json.loads(manifest_path.read_bytes())
+    manifest = json.loads(signed)
     version, release_id, commit = (manifest.get(k, '') for k in ('version', 'id', 'commit'))
     require(re.fullmatch(VERSION, version) and re.fullmatch(ID, release_id)
             and re.fullmatch(r'[a-f0-9]{40}', commit) and release_id.startswith(version + '-')
@@ -155,7 +154,7 @@ def fetch_signed_manifest(stage, base, tag, channel='stable'):
 
 
 def signed_archive(stage, base, system, arch, tag, embedded, channel='stable'):
-    manifest = fetch_signed_manifest(stage, base, tag, channel)
+    manifest = fetch_signed_manifest(base, tag, channel)
     version = manifest['version']
     name = f'minarbot-{version}-{system}-{arch}.tar.gz'
     asset = manifest.get('assets', {}).get(name)
@@ -292,7 +291,7 @@ def local_install(root, config, args, system, arch, base):
             # The launcher owns the release selection of an existing install:
             # a newer release is only staged here and the running launcher
             # applies it, with its snapshot, trial and rollback.
-            if existing_id is None or offered_newer(stage, base, args, channel, existing_id):
+            if existing_id is None or offered_newer(base, args, channel, existing_id):
                 stage_dl = stage / 'dl'
                 stage_dl.mkdir(mode=0o700)
                 if args.archive_sha256:
@@ -366,17 +365,15 @@ def newer(candidate, current):
     return len(parts) > len(current_parts)
 
 
-def offered_newer(stage, base, args, channel, existing_id):
+def offered_newer(base, args, channel, existing_id):
     """Whether the release this run offers follows the installed one. A failed check keeps the install."""
     installed = existing_id.rsplit('-', 1)[0]
     if args.archive_sha256:
         return newer(args.tag[1:], installed)
     if args.ssh_install:
         return False
-    check = stage / 'check'
-    check.mkdir(mode=0o700)
     try:
-        return newer(fetch_signed_manifest(check, base, args.tag, channel)['version'], installed)
+        return newer(fetch_signed_manifest(base, args.tag, channel)['version'], installed)
     except (ValueError, OSError, KeyError, TypeError):
         return False
 
