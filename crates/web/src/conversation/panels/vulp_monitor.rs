@@ -149,6 +149,7 @@ pub(super) struct MonitorPrerequisite {
     pub(super) status: String,
     pub(super) detail: String,
     pub(super) fix: Option<String>,
+    pub(super) fix_command: Option<String>,
     pub(super) href: Option<String>,
 }
 
@@ -506,14 +507,24 @@ fn render_monitor(
                             } else {
                                 "swarm-inline-tag is-warn"
                             };
-                            let msg = match p.fix {
-                                Some(fix) if !fix.is_empty() => format!("{} — {}", p.detail, fix),
-                                _ => p.detail,
+                            let fix_cmd = p.fix_command.filter(|s| !s.is_empty());
+                            let fix_note = if fix_cmd.is_none() {
+                                p.fix.filter(|s| !s.is_empty())
+                            } else {
+                                None
                             };
                             view! {
-                                <div class="vulp-mon-err-row">
-                                    <span class=tag_cls>{p.name}</span>
-                                    <span class="vulp-mon-err-row__msg">{msg}</span>
+                                <div class="vulp-mon-err-row is-prereq">
+                                    <div class="vulp-mon-err-row__head">
+                                        <span class=tag_cls>{p.name}</span>
+                                        <span class="vulp-mon-err-row__detail">{p.detail}</span>
+                                    </div>
+                                    {fix_cmd.map(|cmd| view! {
+                                        <code class="vulp-mon-err-row__cmd" dir="ltr">{cmd}</code>
+                                    })}
+                                    {fix_note.map(|note| view! {
+                                        <span class="vulp-mon-err-row__note">{note}</span>
+                                    })}
                                 </div>
                             }
                         }).collect_view()}
