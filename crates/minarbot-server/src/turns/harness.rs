@@ -75,10 +75,19 @@ pub fn instructions(
             specs.push(json!({"function":{"name":name}}));
         }
     }
+    let browser_note =
+        crate::computer::panel_browser::unavailable_reason(state, db, string(turn, "agent"))?;
     // A coding CLI can bring the skills and MCP servers it has on this
     // machine; Minarbot's own tools still show things in the conversation.
     Ok(
-        execution::base_instructions(runtime, model, string(turn, "agent"), &specs)?.replace(
+        execution::base_instructions_with_browser_note(
+            runtime,
+            model,
+            string(turn, "agent"),
+            &specs,
+            browser_note.as_deref(),
+        )?
+        .replace(
             "Minarbot neither loads nor shows them there.",
             "Minarbot does not show them there, and other agents do not get them. Skills and MCP servers your CLI already has may also be available: use them when they fit, but show things in the conversation with Minarbot's tools.",
         ),
@@ -118,10 +127,9 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
             || (writable && string(&t["function"], "name") == "dev_server")
             || (turn["channel"].is_null() && string(&t["function"], "name") == "edit_profile")
             || (crate::files::rich_html::available(state, turn)
-                && matches!(
-                    string(&t["function"], "name"),
-                    "html_render" | "html_preview"
-                ))
+                && string(&t["function"], "name") == "html_render")
+            || (crate::files::rich_html::preview_available(state, turn)
+                && string(&t["function"], "name") == "html_preview")
     });
     for spec in &mut specs {
         if spec["function"]["name"] == "run_shell" {

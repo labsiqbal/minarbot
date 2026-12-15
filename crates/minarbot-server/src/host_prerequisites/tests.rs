@@ -217,3 +217,92 @@ fn detects_snap_wrapper_script_and_parses_os_release() -> crate::db::Result<()> 
     assert_eq!(pretty.as_deref(), Some("Ubuntu 24.04.1 LTS"));
     Ok(())
 }
+
+#[test]
+fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
+) -> crate::db::Result<()> {
+    // 1. WSL Ubuntu with working bwrap and missing browser.
+    let missing_browser = evaluate(&linux_ubuntu_wsl());
+    let err = missing_browser
+        .html_preview_problem()
+        .ok_or("missing browser preview error")?;
+    assert!(err.contains("Chrome or Chromium"));
+    assert!(!err.contains("bubblewrap (/usr/bin/bwrap)"));
+    assert!(missing_browser
+        .browser_unavailable_note()
+        .as_deref()
+        .is_some_and(|n| n.contains("browser_*") && n.contains("google-chrome-stable")));
+    let (items, alerts) = missing_browser.monitor_health(false, false);
+    assert_eq!(alerts, 1);
+    assert_eq!(items[0]["id"], "browser");
+    assert_eq!(items[0]["status"], "error");
+    assert_eq!(items[1]["id"], "bubblewrap");
+    assert_eq!(items[1]["status"], "ready");
+
+    // 2. Snap-only Chromium raises a warning alert and explains why html_preview rejects it.
+    let mut snap_env = linux_ubuntu_wsl();
+    snap_env.browsers = vec![BrowserCandidate {
+        path: PathBuf::from("/snap/bin/chromium"),
+        canonical: PathBuf::from("/snap/bin/chromium"),
+        is_snap: true,
+    }];
+    let snap = evaluate(&snap_env);
+    let snap_err = snap.html_preview_problem().ok_or("snap preview error")?;
+    assert!(snap_err.contains("snap Chromium"));
+    assert!(snap.browser_unavailable_note().is_none());
+    let (items, alerts) = snap.monitor_health(false, false);
+    assert_eq!(alerts, 1);
+    assert_eq!(items[0]["status"], "warn");
+
+    // 3. Browser present under /opt/google/chrome, bwrap missing -> names sandbox, not browser.
+    let mut no_bwrap_env = linux_ubuntu_wsl();
+    no_bwrap_env.browsers = vec![BrowserCandidate {
+        path: PathBuf::from("/usr/bin/google-chrome-stable"),
+        canonical: PathBuf::from("/opt/google/chrome/chrome"),
+        is_snap: false,
+    }];
+    no_bwrap_env.bwrap = BwrapProbe::Missing;
+    let no_bwrap = evaluate(&no_bwrap_env);
+    let bwrap_err = no_bwrap
+        .html_preview_problem()
+        .ok_or("bwrap preview error")?;
+    assert!(bwrap_err.contains("bubblewrap"));
+    assert!(!bwrap_err.contains("Chrome or Chromium, which is not installed"));
+    let (items, alerts) = no_bwrap.monitor_health(false, false);
+    assert_eq!(alerts, 1);
+    assert_eq!(items[0]["status"], "ready");
+    assert_eq!(items[1]["status"], "error");
+
+    // 4. macOS with Chrome in /Applications -> 0 alerts; bwrap and Computer are unsupported.
+    let mac = evaluate(&HostEnv {
+        platform: Platform::Macos,
+        arch: "aarch64".into(),
+        distro_id: Some("macos".into()),
+        distro_like: Vec::new(),
+        distro_name: Some("macOS".into()),
+        is_wsl: false,
+        package_manager: Some(PackageManager::Brew),
+        is_root: false,
+        has_sudo: false,
+        sudo_noninteractive: true,
+        browsers: vec![BrowserCandidate {
+            path: PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            canonical: PathBuf::from(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            ),
+            is_snap: false,
+        }],
+        bwrap: BwrapProbe::Unsupported,
+        computer_missing_programs: Vec::new(),
+    });
+    assert!(mac
+        .html_preview_problem()
+        .as_deref()
+        .is_some_and(|m| m.contains("not supported on this platform")));
+    let (items, alerts) = mac.monitor_health(false, false);
+    assert_eq!(alerts, 0);
+    assert_eq!(items[0]["status"], "ready");
+    assert_eq!(items[1]["status"], "unsupported");
+    assert_eq!(items[2]["status"], "unsupported");
+    Ok(())
+}

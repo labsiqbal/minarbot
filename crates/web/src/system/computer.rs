@@ -77,9 +77,10 @@ fn app_row(app: ComputerApp) -> impl IntoView {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
+    Unavailable,
     NoRuntime,
     ImageMissing,
     Downloading,
@@ -90,6 +91,7 @@ enum State {
 impl Status {
     fn label(&self) -> String {
         match self.state {
+            State::Unavailable => "Not available on this platform".into(),
             State::NoRuntime => "No container runtime".into(),
             State::ImageMissing => self
                 .runtime
@@ -144,6 +146,24 @@ pub fn panel() -> impl IntoView {
             busy.try_set(false);
         });
     };
+    let is_unavailable = move || {
+        status.value.with(|status| {
+            status
+                .as_ref()
+                .is_some_and(|s| s.state == State::Unavailable)
+        })
+    };
+    let status_info = move || {
+        if !is_unavailable() {
+            return String::new();
+        }
+        status.value.with(|status| {
+            status
+                .as_ref()
+                .and_then(|status| status.message.clone())
+                .unwrap_or_else(|| "Computer is unavailable on this platform.".into())
+        })
+    };
     let status_error = move || {
         let error = command_error.get();
         if !error.is_empty() {
@@ -151,6 +171,9 @@ pub fn panel() -> impl IntoView {
         }
         if !status.error.with(String::is_empty) {
             return "Computer status could not load.".into();
+        }
+        if is_unavailable() {
+            return String::new();
         }
         status.value.with(|status| {
             status
@@ -182,15 +205,17 @@ pub fn panel() -> impl IntoView {
                     <Button label=text("Set up Computer") variant="primary" on_click=setup busy=Signal::derive(move || busy.get() || downloading()) />
                   </Show>
                 }) />
-              <Row title=text("Per-agent Computer access")
-                meta=content(|| view! {
-                  <span>"Turn Computer on or pin always-on per agent in Edit profile, or open the Computer tab in any agent DM or Project Section. Bound project folders mount automatically under ~/Project."</span>
-                })
-                trailing=content(|| view! {
-                  <a class="k-btn k-btn--sm k-btn--secondary" href="/agents">"Manage agents"</a>
-                }) />
+              <Show when=move || !is_unavailable()>
+                <Row title=text("Per-agent Computer access")
+                  meta=content(|| view! {
+                    <span>"Turn Computer on or pin always-on per agent in Edit profile, or open the Computer tab in any agent DM or Project Section. Bound project folders mount automatically under ~/Project."</span>
+                  })
+                  trailing=content(|| view! {
+                    <a class="k-btn k-btn--sm k-btn--secondary" href="/agents">"Manage agents"</a>
+                  }) />
+              </Show>
             </Card>
-            <Show when=move || status.value.with(|value| value.as_ref().is_some_and(|status| !status.applications.is_empty()))>
+            <Show when=move || !is_unavailable() && status.value.with(|value| value.as_ref().is_some_and(|status| !status.applications.is_empty()))>
               <Section title="Applications">
                 <Card>
                   <For
@@ -201,6 +226,9 @@ pub fn panel() -> impl IntoView {
                 </Card>
               </Section>
             </Show>
+          </Show>
+          <Show when=move || !status_info().is_empty()>
+            <Alert tone="info">{status_info}</Alert>
           </Show>
           <Show when=move || !status_error().is_empty()>
             <Alert tone="error">{status_error}</Alert>
@@ -249,6 +277,17 @@ mod tests {
         assert!(app_icon("browser").contains("<svg"));
         assert!(app_icon("terminal").contains("<svg"));
         assert!(app_icon("files").contains("<svg"));
+
+        let unavailable: Status = serde_json::from_value(json!({
+            "state": "unavailable",
+            "runtime": null,
+            "missingPrograms": [],
+            "canSetup": false,
+            "message": "Computer is unavailable on this platform.",
+        }))?;
+        assert_eq!(unavailable.state, State::Unavailable);
+        assert_eq!(unavailable.label(), "Not available on this platform");
+        assert!(!unavailable.label().contains("failed"));
         Ok(())
     }
 }

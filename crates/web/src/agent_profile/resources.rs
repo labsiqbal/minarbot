@@ -159,6 +159,7 @@ pub(super) fn computer(agent: String) -> impl IntoView {
                 let off = value["state"] == "off";
                 let setup = match value["setup"]["state"].as_str() {
                     Some("installing") => "Setting up Computer…",
+                    Some("unavailable") => "Not available on this platform",
                     Some("failed") => "Setup failed",
                     Some("no_runtime") => "No container runtime",
                     Some("image_missing") => "Image missing",

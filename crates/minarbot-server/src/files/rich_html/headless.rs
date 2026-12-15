@@ -65,9 +65,16 @@ pub(super) async fn capture(source: String, width: u64, appearance: &str) -> Res
 }
 
 async fn run(html: &str, width: u64, appearance: &str) -> Result<Value> {
-    let browser =
-        crate::host_prerequisites::html_preview_browser().ok_or_else(|| error(503, UNAVAILABLE))?;
-    let browser = browser.to_str().ok_or_else(|| error(503, UNAVAILABLE))?;
+    let report = crate::host_prerequisites::check_fresh();
+    if let Some(problem) = report.html_preview_problem() {
+        return Err(error(503, problem));
+    }
+    let browser = report
+        .browser
+        .html_preview_path
+        .as_deref()
+        .and_then(Path::to_str)
+        .ok_or_else(|| error(503, UNAVAILABLE))?;
     let mut command = Command::new("/usr/bin/bwrap");
     command.args([
         "--unshare-all",

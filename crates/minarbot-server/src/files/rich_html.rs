@@ -26,6 +26,10 @@ pub fn available(state: &AppState, turn: &Value) -> bool {
     state.auth.is_none() && !text(turn, "origin").starts_with("peer:") && turn["profile_setup"] != 1
 }
 
+pub fn preview_available(state: &AppState, turn: &Value) -> bool {
+    crate::platform::LINUX_SANDBOX && available(state, turn)
+}
+
 fn source(state: &AppState, db: &Connection, turn: &Value, args: &Value) -> Result<String> {
     let html = match (args.get("html"), args.get("file"), args.get("path")) {
         (Some(Value::String(html)), None, None) => html.clone(),
@@ -225,6 +229,12 @@ pub fn sandboxed_document(html: String, policy: &str) -> Result<Response> {
 }
 
 pub async fn preview(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
+    if !crate::platform::LINUX_SANDBOX {
+        return Err(error(
+            503,
+            "HTML preview is not supported on this platform because it requires a Linux bubblewrap sandbox.",
+        ));
+    }
     if !available(state, turn) {
         return Err(error(
             403,

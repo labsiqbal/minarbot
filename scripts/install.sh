@@ -601,6 +601,71 @@ def interrupted(_signal, _frame):
     raise SystemExit('SSH install interrupted.')
 
 
+def browser_hint(system, arch):
+    """Returns a closing hint when no supported browser is found (or only snap Chromium on Linux)."""
+    names = ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'brave-browser')
+    if system == 'macos':
+        apps = (
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Chromium.app/Contents/MacOS/Chromium',
+            '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+        )
+        if any(os.path.isfile(p) and os.access(p, os.X_OK) for p in apps) or any(shutil.which(n) for n in names):
+            return None
+        return ('Browser panel and agent browser tools need Chrome, Chromium, or Brave in /Applications '
+                '(for example brew install --cask google-chrome).')
+
+    def is_snap(path, real):
+        if path.startswith('/snap/') or real.startswith('/snap/') or real.startswith('/var/lib/snapd/'):
+            return True
+        try:
+            if os.path.getsize(real) <= 8192:
+                with open(real, 'rb') as stream:
+                    data = stream.read(8192)
+                if data.startswith(b'#!'):
+                    text = data.decode('utf-8', 'ignore')
+                    return any(tok in text for tok in ('/snap/bin/', 'snap run', 'snap install', 'snapd'))
+        except OSError:
+            pass
+        return False
+
+    found_any = False
+    found_html_preview = False
+    candidates = [f'/usr/bin/{n}' for n in names] + [p for n in names if (p := shutil.which(n))] + ['/snap/bin/chromium']
+    for candidate in candidates:
+        if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)):
+            continue
+        found_any = True
+        real = os.path.realpath(candidate)
+        if not is_snap(candidate, real) and (real.startswith('/usr/') or real.startswith('/opt/google/chrome/')):
+            found_html_preview = True
+            break
+
+    if found_html_preview:
+        return None
+
+    distro = ''
+    with contextlib.suppress(OSError):
+        distro = Path('/etc/os-release').read_text(errors='ignore').lower()
+    is_ubuntu = 'id=ubuntu' in distro or 'id_like=ubuntu' in distro or 'id_like="ubuntu' in distro
+    if found_any:
+        if is_ubuntu and arch == 'x86_64':
+            return ('A browser is installed, but HTML preview cannot use snap Chromium: '
+                    'install Google Chrome (google-chrome-stable .deb) so HTML preview works too.')
+        return ('A browser is installed, but HTML preview needs Google Chrome or a non-snap Chromium under /usr.')
+
+    if is_ubuntu and arch == 'x86_64':
+        return ('Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: '
+                'install Google Chrome (google-chrome-stable .deb from https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; '
+                'Ubuntu\'s apt chromium package is a snap that HTML preview rejects).')
+    if shutil.which('dnf'):
+        return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo dnf install -y chromium.'
+    if shutil.which('pacman'):
+        return 'Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: run sudo pacman -S --needed chromium.'
+    return ('Browser panel, agent browser tools, and HTML preview need Chrome or Chromium: '
+            'install Google Chrome (google-chrome-stable) or your system\'s non-snap chromium package.')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Install Minarbot and optionally pair with another machine.')
     parser.add_argument('--source')
@@ -679,6 +744,9 @@ def main():
         if system == 'linux' and not os.path.isfile('/usr/bin/bwrap'):
             print('Sandboxed agents need bubblewrap: install it with your package manager '
                   '(for example sudo apt install bubblewrap).', flush=True)
+        hint = browser_hint(system, arch)
+        if hint:
+            print(hint, flush=True)
         opener = 'open' if system == 'macos' else 'xdg-open'
         if not args.no_open and not args.wsl and shutil.which(opener):
             with contextlib.suppress(OSError):

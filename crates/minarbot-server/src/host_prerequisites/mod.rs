@@ -11,9 +11,17 @@ mod recipes;
 #[cfg(test)]
 mod tests;
 
+use crate::sync::Mutex;
 pub(crate) use recipes::evaluate;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::{json, Value};
+use std::{
+    path::PathBuf,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+const CACHE_TTL: Duration = Duration::from_secs(15);
 
 pub(crate) const CHROME_DEB_URL: &str =
     "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb";
@@ -170,6 +178,182 @@ pub(crate) struct HostReport {
     pub(crate) computer: ComputerCheck,
 }
 
+impl HostReport {
+    /// Concise error explaining why `html_preview` cannot run on this host.
+    /// Returns `None` when both browser and bubblewrap are ready for it.
+    pub(crate) fn html_preview_problem(&self) -> Option<String> {
+        if self.platform != Platform::Linux {
+            return Some(
+                "HTML preview is not supported on this platform because it requires a Linux bubblewrap sandbox."
+                    .into(),
+            );
+        }
+        let browser_missing = self.browser.status == BrowserStatus::Missing;
+        let browser_limited = self.browser.status == BrowserStatus::NotUsableForHtmlPreview;
+        let bwrap_missing = self.bubblewrap.status == BubblewrapStatus::Missing;
+        let bwrap_blocked = self.bubblewrap.status == BubblewrapStatus::Blocked;
+
+        match (browser_missing, browser_limited, bwrap_missing, bwrap_blocked) {
+            (true, _, true, _) => Some(format!(
+                "HTML preview requires Chrome or Chromium and bubblewrap, and neither is installed on this host.{}",
+                hint_suffix(self.browser.fix.as_ref())
+            )),
+            (true, _, _, true) => Some(format!(
+                "HTML preview requires Chrome or Chromium (not installed) and unprivileged bubblewrap namespaces (blocked by this host).{}",
+                hint_suffix(self.browser.fix.as_ref())
+            )),
+            (true, _, false, false) => Some(format!(
+                "HTML preview requires Chrome or Chromium, which is not installed on this host.{}",
+                hint_suffix(self.browser.fix.as_ref())
+            )),
+            (_, true, true, _) => Some(format!(
+                "HTML preview requires a non-snap Chrome or Chromium under /usr or /opt/google/chrome and bubblewrap (not installed).{}",
+                hint_suffix(self.browser.fix.as_ref())
+            )),
+            (_, true, _, true) => Some(
+                "HTML preview requires a non-snap Chrome or Chromium under /usr or /opt/google/chrome, and bubblewrap user namespaces are blocked by this host."
+                    .into(),
+            ),
+            (_, true, false, false) => Some(format!(
+                "HTML preview cannot use the installed browser (snap Chromium or a binary outside /usr and /opt/google/chrome is inaccessible inside the bubblewrap sandbox).{}",
+                hint_suffix(self.browser.fix.as_ref())
+            )),
+            (false, false, true, _) => Some(format!(
+                "HTML preview requires bubblewrap (/usr/bin/bwrap), which is not installed on this host.{}",
+                hint_suffix(self.bubblewrap.fix.as_ref())
+            )),
+            (false, false, false, true) => Some(
+                "HTML preview requires bubblewrap to create unprivileged user namespaces, which this host blocks."
+                    .into(),
+            ),
+            (false, false, false, false) => None,
+        }
+    }
+
+    /// Concise guidance for an agent with Web access whose `browser_*` tools
+    /// were withheld because this host has no supported browser.
+    pub(crate) fn browser_unavailable_note(&self) -> Option<String> {
+        if self.browser.status != BrowserStatus::Missing {
+            return None;
+        }
+        Some(format!(
+            "Browser checks (browser_* tools) are unavailable because no supported Chrome or Chromium browser is installed on this host.{} Tell the owner if visual browser verification could not run; the Chief of Staff can offer to install it.",
+            hint_suffix(self.browser.fix.as_ref())
+        ))
+    }
+
+    /// Formats host prerequisites for the Monitor tab's System Health strip and
+    /// returns the count of actionable prerequisite alerts so System Health is
+    /// never "all clear" when a core prerequisite is missing or unusable.
+    pub(crate) fn monitor_health(
+        &self,
+        computer_ready: bool,
+        computer_enabled: bool,
+    ) -> (Vec<Value>, usize) {
+        let mut items = Vec::with_capacity(3);
+        let mut alerts = 0;
+
+        let (browser_status, browser_detail, browser_fix) = match self.browser.status {
+            BrowserStatus::Ok => ("ready", "Ready".to_owned(), None),
+            BrowserStatus::NotUsableForHtmlPreview => {
+                alerts += 1;
+                (
+                    "warn",
+                    "Snap only (no HTML preview)".to_owned(),
+                    self.browser
+                        .fix
+                        .as_ref()
+                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                )
+            }
+            BrowserStatus::Missing => {
+                alerts += 1;
+                (
+                    "error",
+                    "Not installed".to_owned(),
+                    self.browser
+                        .fix
+                        .as_ref()
+                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                )
+            }
+        };
+        items.push(json!({
+            "id": "browser",
+            "name": "Browser",
+            "status": browser_status,
+            "detail": browser_detail,
+            "fix": browser_fix,
+            "href": Value::Null,
+        }));
+
+        let (bwrap_status, bwrap_detail, bwrap_fix) = match self.bubblewrap.status {
+            BubblewrapStatus::Ok => ("ready", "Ready".to_owned(), None),
+            BubblewrapStatus::Missing => {
+                alerts += 1;
+                (
+                    "error",
+                    "Not installed".to_owned(),
+                    self.bubblewrap
+                        .fix
+                        .as_ref()
+                        .map(|f| f.command.clone().unwrap_or_else(|| f.summary.clone())),
+                )
+            }
+            BubblewrapStatus::Blocked => {
+                alerts += 1;
+                (
+                    "error",
+                    "Blocked by host".to_owned(),
+                    self.bubblewrap.fix.as_ref().map(|f| f.summary.clone()),
+                )
+            }
+            BubblewrapStatus::Unsupported => ("unsupported", "Not supported here".to_owned(), None),
+        };
+        items.push(json!({
+            "id": "bubblewrap",
+            "name": "Sandbox",
+            "status": bwrap_status,
+            "detail": bwrap_detail,
+            "fix": bwrap_fix,
+            "href": Value::Null,
+        }));
+
+        let (comp_status, comp_detail, comp_fix) = match self.computer.status {
+            ComputerStatus::Unsupported => ("unsupported", "Not supported here".to_owned(), None),
+            ComputerStatus::Ok => ("ready", "Ready".to_owned(), None),
+            ComputerStatus::Missing if computer_ready => ("ready", "Ready".to_owned(), None),
+            ComputerStatus::Missing if computer_enabled => {
+                alerts += 1;
+                (
+                    "warn",
+                    format!(
+                        "Missing {} program{}",
+                        self.computer.missing_programs.len(),
+                        if self.computer.missing_programs.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        }
+                    ),
+                    Some("Finish Computer setup in Settings > Computer.".to_owned()),
+                )
+            }
+            ComputerStatus::Missing => ("inactive", "Not set up".to_owned(), None),
+        };
+        items.push(json!({
+            "id": "computer",
+            "name": "Computer",
+            "status": comp_status,
+            "detail": comp_detail,
+            "fix": comp_fix,
+            "href": "/settings/computer",
+        }));
+
+        (items, alerts)
+    }
+}
+
 pub(crate) fn hint_suffix(fix: Option<&FixRecipe>) -> String {
     match fix.and_then(|f| f.command.as_deref()) {
         Some(cmd) => format!(" Fix: {cmd}"),
@@ -177,9 +361,38 @@ pub(crate) fn hint_suffix(fix: Option<&FixRecipe>) -> String {
     }
 }
 
-/// Runs a fresh prerequisite check on this host.
+struct CachedReport {
+    at: Instant,
+    report: HostReport,
+}
+
+fn cache() -> &'static Mutex<Option<CachedReport>> {
+    static CACHE: OnceLock<Mutex<Option<CachedReport>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Runs a fresh prerequisite check on this host and updates the short-TTL cache.
 pub(crate) fn check_fresh() -> HostReport {
-    evaluate(&detect::probe_host())
+    let report = evaluate(&detect::probe_host());
+    *cache().lock() = Some(CachedReport {
+        at: Instant::now(),
+        report: report.clone(),
+    });
+    report
+}
+
+/// Returns a recently cached prerequisite check (<= 15s) for frequent polls like
+/// System Monitor, probing fresh when stale or absent.
+pub(crate) fn check_cached() -> HostReport {
+    {
+        let guard = cache().lock();
+        if let Some(cached) = guard.as_ref() {
+            if cached.at.elapsed() < CACHE_TTL {
+                return cached.report.clone();
+            }
+        }
+    }
+    check_fresh()
 }
 
 /// Unified browser binary lookup for the Browser panel, agent browser tools,

@@ -68,6 +68,10 @@ pub fn read(
 
     let (providers_out, provider_alerts) = read_providers(state, db)?;
     let (machines_out, machine_alerts) = read_machines(db)?;
+    let computer_enabled = table(db, "agent_computers")?
+        && exists(db, "SELECT 1 FROM agent_computers WHERE enabled=1", [])?;
+    let (prerequisites_out, prerequisite_alerts) = crate::host_prerequisites::check_cached()
+        .monitor_health(state.computer.enabled(), computer_enabled);
 
     let active_agents = agents_out
         .iter()
@@ -92,8 +96,12 @@ pub fn read(
         .iter()
         .filter(|a| a["needsYou"].as_i64().unwrap_or(0) > 0)
         .count();
-    let alert_count =
-        provider_alerts + machine_alerts + failed_turns.len() + failed_swarms + needs_you_agents;
+    let alert_count = provider_alerts
+        + machine_alerts
+        + prerequisite_alerts
+        + failed_turns.len()
+        + failed_swarms
+        + needs_you_agents;
 
     Ok(json!({
         "generatedAt": iso(db, now_ms)?,
@@ -115,6 +123,7 @@ pub fn read(
         "health": {
             "providers": providers_out,
             "machines": machines_out,
+            "prerequisites": prerequisites_out,
             "failedTurns": failed_turns,
             "alertCount": alert_count,
         },

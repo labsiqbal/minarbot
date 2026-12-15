@@ -130,7 +130,8 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         | "verify_result" | "wait_for_event" | "list_data_tables" | "query_data" => true,
         "project_stack" | "library_docs" => docs_enabled,
         "web_fetch" => web_access.offered(string(&t["function"], "name")),
-        "html_render" | "html_preview" => crate::files::rich_html::available(state, turn),
+        "html_render" => crate::files::rich_html::available(state, turn),
+        "html_preview" => crate::files::rich_html::preview_available(state, turn),
         "read_provider_settings" => private,
         "generate_image" => state.config.media.image_provider.is_some(),
         "list_agents" | "send_message" | "delegate_task" | "task_status" | "wait_task"
