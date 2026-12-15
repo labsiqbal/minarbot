@@ -13,6 +13,9 @@ const CHECK_MS: u64 = 5_000;
 const WORKING_MS: f64 = 5_000.0;
 /// The fallback while the conversation is idle.
 const IDLE_MS: f64 = 60_000.0;
+/// The shortest time between two reads. A streaming turn changes many times a
+/// second, and focus and visibility often arrive together.
+const GAP_MS: f64 = 2_000.0;
 
 /// Counts the moments the panel's data may have changed. Readers read again
 /// when it moves.
@@ -24,21 +27,51 @@ fn due(since: f64, working: bool) -> bool {
     since >= if working { WORKING_MS } else { IDLE_MS }
 }
 
+/// How long to hold a beat `since` milliseconds after the last one, or `None`
+/// to beat now.
+fn hold(since: f64) -> Option<f64> {
+    (since < GAP_MS).then_some(GAP_MS - since)
+}
+
 /// Starts the conversation's pulse and shares it with the panels below.
 pub(super) fn provide(chat: Chat) {
     let count = RwSignal::new(0_u64);
     let last = StoredValue::new(js_sys::Date::now());
+    let held = StoredValue::new(false);
     let beat = move || {
-        last.set_value(js_sys::Date::now());
-        count.update(|n| *n = n.wrapping_add(1));
+        last.try_set_value(js_sys::Date::now());
+        count.try_update(|n| *n = n.wrapping_add(1));
     };
-    Effect::watch(move || chat.changed.get(), move |_, _, _| beat(), false);
+    // A burst of changes reads once at its start and once after it settles.
+    let nudge = move || {
+        if held.try_get_value() != Some(false) {
+            return;
+        }
+        let Some(since) = last.try_get_value().map(|at| js_sys::Date::now() - at) else {
+            return;
+        };
+        match hold(since) {
+            None => beat(),
+            Some(wait) => {
+                held.set_value(true);
+                set_timeout(
+                    move || {
+                        if held.try_set_value(false).is_none() {
+                            beat();
+                        }
+                    },
+                    Duration::from_millis(wait as u64),
+                );
+            }
+        }
+    };
+    Effect::watch(move || chat.changed.get(), move |_, _, _| nudge(), false);
     crate::connection_ui::on_visibility(move || {
         if !document().hidden() {
-            beat();
+            nudge();
         }
     });
-    let focus = window_event_listener(leptos::ev::focus, move |_| beat());
+    let focus = window_event_listener(leptos::ev::focus, move |_| nudge());
     let timer = set_interval_with_handle(
         move || {
             if document().hidden() {
@@ -76,7 +109,7 @@ pub(super) fn follow(read: Box<dyn Fn()>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{due, CHECK_MS};
+    use super::{due, hold, CHECK_MS};
 
     /// Beats in `minutes` of checks with no turn change and no focus.
     fn beats(minutes: u64, working: bool) -> u64 {
@@ -116,5 +149,13 @@ mod tests {
             return Err("the fallback ignores the last beat".into());
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_burst_of_changes_reads_at_most_every_two_seconds() -> Result<(), String> {
+        match (hold(0.0), hold(500.0), hold(2_000.0)) {
+            (Some(2_000.0), Some(1_500.0), None) => Ok(()),
+            other => Err(format!("held {other:?}")),
+        }
     }
 }
