@@ -30,7 +30,10 @@ function Convert-ToWslPath([string]$Path) {
     return $result.Trim()
 }
 
+# wsl.exe reads a quoted "-d" as the Linux command, so only arguments that
+# need quotes get them.
 function Quote-ProcessArgument([string]$Value) {
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
     return '"' + ($Value -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
 }
 
@@ -77,7 +80,7 @@ try {
                 if ($machines | Where-Object { $_.origin -eq $Source }) { $ready = $true; break }
             } catch { }
         }
-        if ($child.HasExited) { throw 'Minarbot setup in WSL failed. Check Ubuntu network access, OpenSSL 3, and the pairing token if used.' }
+        if ($child.HasExited) { throw 'Minarbot setup in WSL failed. Check Ubuntu network access and the pairing token if used.' }
         Start-Sleep -Milliseconds 500
     }
     if (-not $ready) { throw "Minarbot did not become healthy in WSL. Check WSL localhost forwarding and port $port." }
