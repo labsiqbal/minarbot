@@ -185,7 +185,9 @@ fn execute(
 }
 
 /// Prepares the first statement of `sql`, binds its parameters and reads up
-/// to one row past a page, stepping once more after the last row read.
+/// to one row past a page, stepping once more after the last row read. It
+/// keeps the page's rows only while they fit the result limit, and of the
+/// row past the page nothing but that it exists.
 fn step(
     db: &Connection,
     sql: &str,
@@ -217,15 +219,23 @@ fn step(
     if columns.is_empty() {
         return Ok((columns, found));
     }
+    let mut size = 0;
     while found.len() <= PAGE_ROWS {
         let Some(row) = next else {
             break;
         };
-        let mut cells = Vec::with_capacity(columns.len());
+        let kept = found.len() < PAGE_ROWS;
+        let mut cells = Vec::new();
         for (index, column) in columns.iter().enumerate() {
             let cell = Cell::new(row.get_ref(index)?)
                 .map_err(|bytes| Failure::Answer(statement::undecodable(column, bytes)))?;
-            cells.push(cell);
+            if kept {
+                size += cell.size();
+                if size > RESULT_LIMIT {
+                    return Err(too_large());
+                }
+                cells.push(cell);
+            }
         }
         found.push(cells);
         next = rows.next()?;

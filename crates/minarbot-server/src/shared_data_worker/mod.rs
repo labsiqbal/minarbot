@@ -2,14 +2,20 @@
 //! short-lived process of its own.
 //!
 //! The server starts this binary as `minarbot-server --shared-data-worker`
-//! for every shared data query, listing or drop. The worker caps the memory
-//! it may still take, its CPU time and its file writes first, then reads one
-//! JSON request on
-//! standard input: the database image, the SQL or table, and who asks. It
+//! for every shared data query, listing or drop. The worker limits its CPU
+//! time and file writes first, then reads one JSON request on standard input:
+//! the database image, the SQL or table, and who asks. It
 //! runs the request in an in-memory SQLite database and writes one JSON
 //! answer on standard output: the result and, when something changed, the
 //! new image; or an error for the caller. A request it cannot read, or that
 //! runs into its limits, ends it with a failure status and no answer.
+//!
+//! Memory has two limits. SQLite may allocate [`HEAP`] for a request on every
+//! system, and the worker keeps no more of a result than its size limit. On
+//! Linux the process may also map no more than [`MEMORY`] beyond what it
+//! starts with. macOS has no limit of that kind that fits: its allocator
+//! reserves address space 128 MiB at a time, so a limit on address space
+//! stops small requests at random.
 
 mod answer;
 mod authorize;
@@ -33,8 +39,13 @@ use std::{
 /// The argument that runs this binary as the shared data worker.
 pub(crate) const ARGUMENT: &str = "--shared-data-worker";
 
-/// The address space a request may take beyond what the worker starts with.
+/// The address space a request may take beyond what the worker starts with,
+/// on Linux.
+#[cfg(target_os = "linux")]
 const MEMORY: u64 = 256 * 1024 * 1024;
+/// What SQLite may allocate for one request: the database, its copy for the
+/// answer, sorting and temporary tables.
+const HEAP: u64 = 192 * 1024 * 1024;
 const REQUEST: u64 = 24 * 1024 * 1024;
 const IMAGE: usize = 16 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_millis(1500);
@@ -68,11 +79,10 @@ impl From<rusqlite::Error> for Failure {
 
 /// Runs one request from standard input to standard output.
 pub(crate) fn run() -> crate::db::Result<()> {
-    for (resource, limit) in [
-        (Resource::As, mapped()?.saturating_add(MEMORY)),
-        (Resource::Cpu, 2),
-        (Resource::Fsize, 0),
-    ] {
+    let mut limits = vec![(Resource::Cpu, 2), (Resource::Fsize, 0)];
+    #[cfg(target_os = "linux")]
+    limits.push((Resource::As, mapped()?.saturating_add(MEMORY)));
+    for (resource, limit) in limits {
         setrlimit(
             resource,
             Rlimit {
@@ -118,28 +128,6 @@ fn mapped() -> crate::db::Result<u64> {
     Ok(kilobytes.trim().parse::<u64>()?.saturating_mul(1024))
 }
 
-/// The address space the worker has before it reads a request. macOS refuses
-/// a limit below what a process already has mapped, so the smallest limit it
-/// accepts is that size. A system that accepts every limit counts from zero.
-#[cfg(not(target_os = "linux"))]
-fn mapped() -> crate::db::Result<u64> {
-    let maximum = rustix::process::getrlimit(Resource::As).maximum;
-    let (mut low, mut high) = (0, maximum.unwrap_or(1 << 62));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let limit = Rlimit {
-            current: Some(middle),
-            maximum,
-        };
-        match setrlimit(Resource::As, limit) {
-            Ok(()) => high = middle,
-            Err(rustix::io::Errno::INVAL) => low = middle + 1,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(low)
-}
-
 /// Runs the request and writes its answer, with the new image when the
 /// statement was allowed a change.
 fn respond(db: &mut Connection, request: &Value, out: &mut impl Write) -> Result<(), Failure> {
@@ -165,6 +153,7 @@ fn respond(db: &mut Connection, request: &Value, out: &mut impl Write) -> Result
 /// The request's database with the worker's settings and limits.
 fn open(image: Option<Value>) -> crate::db::Result<Connection> {
     let mut db = Connection::open_in_memory()?;
+    db.execute_batch(&format!("PRAGMA hard_heap_limit={HEAP}"))?;
     if authorize::truthy(image.as_ref()) {
         let Some(Value::String(image)) = image else {
             return Err("The database image is not text.".into());

@@ -36,7 +36,8 @@ impl Cell {
         })
     }
 
-    fn size(&self) -> usize {
+    /// The cell's size as the limits count it.
+    pub(super) fn size(&self) -> usize {
         match self {
             Self::Null => 4,
             Self::Integer(n) if n.unsigned_abs() > EXACT_INTEGER.unsigned_abs() => {

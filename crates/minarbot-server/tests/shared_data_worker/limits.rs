@@ -192,6 +192,22 @@ fn a_query_that_exhausts_memory_ends_the_worker() -> Result {
 }
 
 #[test]
+fn a_result_past_its_size_limit_is_refused_before_it_fills_memory() -> Result {
+    // 450 MB of blobs, were the worker to keep every row it reads.
+    let reply = Request::query(
+        "a",
+        "WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n<150) \
+         SELECT randomblob(1000000), randomblob(1000000), randomblob(1000000) FROM c",
+    )
+    .send()?;
+    assert!(
+        matches!(&reply, Reply::Error(message) if message.starts_with("Query result exceeds 128 KiB")),
+        "{reply:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_query_cannot_write_a_file() -> Result {
     let target = std::env::temp_dir().join(format!("minarbot-vacuum-{}.db", uuid::Uuid::new_v4()));
     let mut db = Shared::new();
