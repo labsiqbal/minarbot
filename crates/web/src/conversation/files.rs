@@ -86,11 +86,11 @@ pub(super) fn watch<T>(
 {
     let tick = RwSignal::new(0_u32);
     let running = RwSignal::new(false);
-    super::pulse::follow(move || {
+    super::pulse::follow(Box::new(move || {
         if !running.get_untracked() {
             tick.update(|n| *n = n.wrapping_add(1));
         }
-    });
+    }));
     let generation = StoredValue::new(0_u64);
     Effect::new(move |previous: Option<String>| {
         tick.track();

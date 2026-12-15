@@ -66,8 +66,9 @@ pub(super) fn provide(chat: Chat) {
     provide_context(Pulse(count.read_only()));
 }
 
-/// Runs `read` on each beat of the conversation's pulse.
-pub(super) fn follow(read: impl Fn() + 'static) {
+/// Runs `read` on each beat of the conversation's pulse. Boxed, so the
+/// generic panel readers share one copy.
+pub(super) fn follow(read: Box<dyn Fn()>) {
     if let Some(Pulse(count)) = use_context::<Pulse>() {
         Effect::watch(move || count.get(), move |_, _, _| read(), false);
     }

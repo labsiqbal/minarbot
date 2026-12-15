@@ -160,7 +160,7 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
     let dialog = NodeRef::<leptos::html::Dialog>::new();
     let editing = RwSignal::new(None::<(Thread, &'static str)>);
     // A fork or rename can come from another open Minarbot.
-    crate::conversation::pulse::follow(move || {
+    crate::conversation::pulse::follow(Box::new(move || {
         if chat.details.get_untracked()
             && chat.tab.get_untracked() == "chats"
             && !busy.get_untracked()
@@ -169,7 +169,7 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         {
             list.reload.run(());
         }
-    });
+    }));
     let new_name = RwSignal::new(String::new());
     let open_action = Callback::new(move |(thread, action): (Thread, &'static str)| {
         if thread.active && action == "delete" {
