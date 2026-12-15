@@ -70,6 +70,7 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
         if !canonical {
             db.execute_batch(include_str!("local.sql"))?;
             db.execute_batch(include_str!("../media/voice/schema.sql"))?;
+            column(db, "voice_settings", "custom_key", "TEXT")?;
             device_pairing::initialize(db)?;
         }
         provider_instances::migrate_legacy(db)?;

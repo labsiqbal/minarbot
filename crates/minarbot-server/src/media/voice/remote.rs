@@ -1,5 +1,8 @@
 use super::*;
-use crate::media::{config::Provider, images, transcription};
+use crate::media::{
+    config::{self, Provider},
+    images, transcription,
+};
 use std::time::Duration;
 
 fn openai(state: &AppState, key: String) -> Provider {
@@ -18,13 +21,45 @@ fn openai(state: &AppState, key: String) -> Provider {
     }
 }
 
-fn custom(state: &AppState) -> Result<Provider> {
-    state
-        .config
-        .media
-        .transcription_provider
-        .clone()
+fn custom(state: &AppState, current: &settings::Current) -> Result<Provider> {
+    current
+        .custom_service(state)
         .ok_or_else(|| error(409, "No transcription service is configured."))
+}
+
+/// The custom service to list models from: the server's, or the one in the
+/// owner's draft, falling back to the saved URL and key.
+fn draft_custom(state: &AppState, body: &Value) -> Result<Provider> {
+    let current = settings::load(state)?;
+    let draft = body.get("baseUrl").is_some() || body.get("customKey").is_some();
+    if state.config.media.transcription_provider.is_some() {
+        if draft {
+            return Err(error(400, "Choose a configured transcription service."));
+        }
+        return custom(state, &current);
+    }
+    let base_url = settings::supplied_base_url(body)?.unwrap_or(current.options.base_url.clone());
+    if base_url.is_empty() {
+        return Err(error(
+            400,
+            "Enter the base URL of the transcription service.",
+        ));
+    }
+    let api_key = match settings::supplied_custom_key(body)? {
+        Some("") => None,
+        Some(key) => Some(key.to_owned()),
+        None => current.custom_key(state),
+    };
+    let model = if current.options.provider == "custom" {
+        current.options.model
+    } else {
+        String::new()
+    };
+    Ok(Provider {
+        base_url,
+        model,
+        api_key,
+    })
 }
 
 fn request(provider: &Provider, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
@@ -36,7 +71,7 @@ fn request(provider: &Provider, method: Method, path: &str) -> Result<reqwest::R
         .map_err(|_| Failure::storage())?;
     let mut request = client.request(
         method,
-        provider.endpoint(path).map_err(|_| Failure::storage())?,
+        config::service_url(&provider.base_url, path).map_err(|_| Failure::storage())?,
     );
     if let Some(key) = &provider.api_key {
         request = request.bearer_auth(key);
@@ -78,11 +113,14 @@ async fn send(request: reqwest::RequestBuilder, provider: &Provider) -> Result<V
 }
 
 pub(super) async fn models(state: &AppState, body: &Value) -> Result<Value> {
-    if !closed(body, &["provider", "apiKey"]) {
+    if !closed(body, &["provider", "apiKey", "baseUrl", "customKey"]) {
         return Err(error(400, "Invalid model request."));
     }
     let is_openai = body["provider"] == "openai";
     let provider = match string(body, "provider") {
+        "openai" if body.get("baseUrl").is_some() || body.get("customKey").is_some() => {
+            return Err(error(400, "Invalid model request."))
+        }
         "openai" => openai(
             state,
             match settings::supplied_key(body)? {
@@ -91,7 +129,7 @@ pub(super) async fn models(state: &AppState, body: &Value) -> Result<Value> {
                 None => settings::load(state)?.openai_key(state)?,
             },
         ),
-        "custom" if body.get("apiKey").is_none() => custom(state)?,
+        "custom" if body.get("apiKey").is_none() => draft_custom(state, body)?,
         _ => return Err(error(400, "Choose a configured transcription service.")),
     };
     let response = send(request(&provider, Method::GET, "/models")?, &provider).await?;
@@ -134,7 +172,7 @@ pub(super) async fn transcribe(
     let options = &current.options;
     let mut provider = match options.provider.as_str() {
         "openai" => openai(state, current.openai_key(state)?),
-        "custom" => custom(state)?,
+        "custom" => custom(state, current)?,
         _ => return Err(error(409, "Choose a transcription service.")),
     };
     provider.model.clone_from(&options.model);

@@ -17,9 +17,12 @@ struct Settings {
     voice: String,
     version: String,
     has_key: bool,
+    /// The server sets the custom service; it is shown read-only.
     custom_available: bool,
     custom_model: String,
     custom_origin: String,
+    custom_base_url: String,
+    has_custom_key: bool,
     local_models: Vec<LocalModel>,
     voices: Vec<String>,
     live_model: String,
@@ -47,6 +50,8 @@ struct Form {
     draft: RwSignal<Settings>,
     key: RwSignal<String>,
     clear_key: RwSignal<bool>,
+    custom_key: RwSignal<String>,
+    clear_custom_key: RwSignal<bool>,
     busy: RwSignal<bool>,
     checking: RwSignal<bool>,
     downloading: RwSignal<String>,
@@ -72,13 +77,29 @@ impl Form {
             || (!self.clear_key.get() && self.draft.with(|draft| draft.has_key))
     }
 
+    /// The custom service URL the owner entered, when the server sets none.
+    fn custom_url(self) -> Option<String> {
+        self.draft.with(|draft| {
+            (!draft.custom_available).then(|| draft.custom_base_url.trim().to_owned())
+        })
+    }
+
+    fn custom_configured(self) -> bool {
+        self.custom_url().is_none_or(|url| !url.is_empty())
+    }
+
     fn changed(self) -> bool {
         !self.key.with(|key| key.trim().is_empty())
             || self.clear_key.get()
+            || !self.custom_key.with(|key| key.trim().is_empty())
+            || self.clear_custom_key.get()
             || self.settings.data.with(|saved| {
                 saved.as_ref().is_some_and(|saved| {
                     self.draft.with(|draft| {
-                        (saved.provider == "custom" && !saved.ready && saved.custom_available)
+                        (saved.provider == "custom"
+                            && !saved.ready
+                            && !saved.custom_origin.is_empty())
+                            || draft.custom_base_url.trim() != saved.custom_base_url
                             || draft.provider != saved.provider
                             || draft.model != saved.model
                             || draft.language != saved.language
@@ -100,7 +121,7 @@ impl Form {
     fn check_provider(self, provider: String, automatic: bool) {
         if !matches!(provider.as_str(), "openai" | "custom")
             || (provider == "openai" && !self.has_key())
-            || (provider == "custom" && !self.draft.with_untracked(|draft| draft.custom_available))
+            || (provider == "custom" && !untrack(move || self.custom_configured()))
             || self.checking.get_untracked()
         {
             return;
@@ -118,6 +139,9 @@ impl Form {
             } else if self.clear_key.get_untracked() {
                 body["apiKey"] = json!("");
             }
+        } else if let Some(url) = untrack(move || self.custom_url()) {
+            body["baseUrl"] = json!(url);
+            self.custom_key_into(&mut body);
         }
         spawn_local(async move {
             let result = api::post::<Models>(&format!("{PATH}/models"), &body).await;
@@ -184,6 +208,15 @@ impl Form {
         });
     }
 
+    fn custom_key_into(self, body: &mut serde_json::Value) {
+        let key = self.custom_key.get_untracked().trim().to_owned();
+        if !key.is_empty() {
+            body["customKey"] = json!(key);
+        } else if self.clear_custom_key.get_untracked() {
+            body["customKey"] = json!("");
+        }
+    }
+
     fn save(self) {
         if self.unavailable() || self.settings.data.with_untracked(Option::is_none) {
             return;
@@ -200,6 +233,10 @@ impl Form {
         } else if self.clear_key.get_untracked() {
             body["apiKey"] = json!("");
         }
+        if let Some(url) = untrack(move || self.custom_url()) {
+            body["baseUrl"] = json!(url);
+            self.custom_key_into(&mut body);
+        }
         self.busy.set(true);
         self.error.set(String::new());
         self.notice.set(String::new());
@@ -209,6 +246,8 @@ impl Form {
                     self.settings.data.try_set(Some(saved));
                     self.key.try_set(String::new());
                     self.clear_key.try_set(false);
+                    self.custom_key.try_set(String::new());
+                    self.clear_custom_key.try_set(false);
                     self.notice.try_set("Voice settings saved.".into());
                     changed_event();
                 }
@@ -308,21 +347,66 @@ fn local_models(form: Form) -> impl IntoView {
     }
 }
 
+fn custom_service(form: Form) -> impl IntoView {
+    let stale = move || {
+        form.settings.data.with(|saved| {
+            saved.as_ref().is_some_and(|saved| {
+                saved.provider == "custom" && !saved.ready && !saved.custom_origin.is_empty()
+            })
+        })
+    };
+    let edited = move |event| {
+        form.models.set(Vec::new());
+        form.notice.set(String::new());
+        event
+    };
+    view! {
+        <div class="k-alert is-info" hidden=move || !form.draft.with(|draft| draft.custom_available) && !stale()>
+            <div class="k-alert__body"><div class="k-alert__text">
+                {move || form.draft.with(|draft| if stale() {
+                    format!("The transcription service changed. Review {} and save to start using it.", draft.custom_origin)
+                } else {
+                    format!("Uses the transcription service configured for Minarbot: {}", draft.custom_origin)
+                })}
+            </div></div>
+        </div>
+        <div class="k-stack" hidden=move || form.draft.with(|draft| draft.custom_available)>
+            <Field label="Base URL" name="voice-base-url">
+                <input class="k-input" id="voice-base-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none"
+                    spellcheck="false" maxlength="2048" placeholder="https://api.example.com/v1" disabled=move || form.unavailable()
+                    prop:value=move || form.draft.with(|draft| draft.custom_base_url.clone())
+                    on:input=move |event| {
+                        let value = event_target_value(&edited(event));
+                        form.draft.update(|draft| draft.custom_base_url = value);
+                    } />
+            </Field>
+            <Field label="API key" name="voice-custom-key" optional=true>
+                <input class="k-input" id="voice-custom-key" type="password" autocomplete="new-password"
+                    autocapitalize="none" spellcheck="false" maxlength="512" disabled=move || form.unavailable()
+                    placeholder=move || if form.draft.with(|draft| draft.has_custom_key) && !form.clear_custom_key.get() { "Key saved" } else { "" }
+                    prop:value=form.custom_key on:input=move |event| {
+                        let value = event_target_value(&edited(event));
+                        form.custom_key.set(value);
+                        form.clear_custom_key.set(false);
+                    } />
+            </Field>
+            <div class="k-inline" hidden=move || !form.draft.with(|draft| draft.has_custom_key)>
+                <Button label="Clear saved key" size="sm" disabled=Signal::derive(move || form.unavailable() || form.clear_custom_key.get())
+                    click=UiAction::new(move |()| {
+                        form.custom_key.set(String::new());
+                        form.clear_custom_key.set(true);
+                        form.notice.set("Key will be removed when you save settings.".into());
+                    }) />
+            </div>
+        </div>
+    }
+}
+
 fn remote_provider(form: Form) -> impl IntoView {
     let openai = move || form.draft.with(|draft| draft.provider == "openai");
     view! {
         <div class="k-stack" hidden=move || form.draft.with(|draft| !matches!(draft.provider.as_str(), "openai" | "custom"))>
-            <div class="k-alert is-info" hidden=openai><div class="k-alert__body"><div class="k-alert__text">
-                {move || form.draft.with(|draft| if draft.custom_available {
-                    if draft.provider == "custom" && !draft.ready && form.settings.data.with(|s| s.as_ref().is_some_and(|s| s.provider == "custom")) {
-                        format!("The transcription service changed. Review {} and save to start using it.", draft.custom_origin)
-                    } else {
-                        format!("Uses the transcription service configured for Minarbot: {}", draft.custom_origin)
-                    }
-                } else {
-                    "No custom transcription service is configured on this machine. Choose Local or OpenAI, or configure a transcription service on the server.".into()
-                })}
-            </div></div></div>
+            <div class="k-stack" hidden=openai>{custom_service(form)}</div>
             <Field label="Transcription model" name="voice-model" hint="Available models are discovered when the provider connects. You can also enter a model name.">
                 <input class="k-input" id="voice-model" list="voice-model-options" autocomplete="off" autocapitalize="none" aria-describedby="voice-model-hint"
                     spellcheck="false" maxlength="160" disabled=move || form.unavailable()
@@ -334,7 +418,7 @@ fn remote_provider(form: Form) -> impl IntoView {
             </Field>
             <div class="k-inline" hidden=openai>
                 <Button label="Test connection" busy=form.checking
-                    disabled=Signal::derive(move || form.unavailable() || (openai() && !form.has_key()) || form.draft.with(|draft| draft.provider == "custom" && !draft.custom_available))
+                    disabled=Signal::derive(move || form.unavailable() || (openai() && !form.has_key()) || (!openai() && !form.custom_configured()))
                     click=UiAction::new(move |()| form.check(false)) />
             </div>
         </div>
@@ -431,6 +515,8 @@ pub fn panel() -> impl IntoView {
         draft: RwSignal::new(Settings::default()),
         key: RwSignal::new(String::new()),
         clear_key: RwSignal::new(false),
+        custom_key: RwSignal::new(String::new()),
+        clear_custom_key: RwSignal::new(false),
         busy: RwSignal::new(false),
         checking: RwSignal::new(false),
         downloading: RwSignal::new(String::new()),
@@ -450,6 +536,7 @@ pub fn panel() -> impl IntoView {
         settings.reload.run(());
     });
     let save_disabled = move || {
+        let configured = form.custom_configured();
         form.unavailable()
             || !form.changed()
             || form.draft.with(|draft| {
@@ -461,8 +548,7 @@ pub fn panel() -> impl IntoView {
                 } else if draft.provider == "openai" {
                     !form.has_key() || draft.model.trim().is_empty()
                 } else {
-                    draft.provider == "custom"
-                        && (!draft.custom_available || draft.model.trim().is_empty())
+                    draft.provider == "custom" && (!configured || draft.model.trim().is_empty())
                 }
             })
     };

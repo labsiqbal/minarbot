@@ -20,7 +20,7 @@ fn seeded() -> db::Result<(Folder, db::Database)> {
         r#"PRAGMA foreign_keys=OFF;
         INSERT INTO provider_instances(id,kind,display_name,environment) VALUES
             ('keyed','openai-compatible','Keyed','[{"name":"OPENAI_BASE_URL","value":"https://models","secret":false},{"name":"OPENAI_API_KEY","value":"sealed","secret":true}]');
-        INSERT INTO voice_settings VALUES(1,'r','{}','sealed');
+        INSERT INTO voice_settings VALUES(1,'r','{}','sealed','sealed');
         INSERT INTO composio_settings VALUES(1,1,'sealed');
         INSERT INTO paired_machines VALUES('machine','Desk','https://desk.example','sealed','local',NULL,'paired','online','1',NULL,'[]',1);
         INSERT INTO machine_update_policy VALUES('machine',1);
