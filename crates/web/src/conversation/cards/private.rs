@@ -211,9 +211,16 @@ pub(in crate::conversation) fn private_input(
                     {site.map(|url|view!{<strong dir="ltr">{url}</strong>})}
                     <p>{reason}</p>
                 </div>
-                {command.map(|cmd|view!{
-                    <p>"This command can read and copy the details from temporary files. Only approve a command you trust."</p>
-                    <pre dir="ltr"><code>{cmd}</code></pre>
+                {command.map(|cmd| {
+                    let note = if cmd.contains("/tmp/private/") {
+                        "This command can read and copy the details from temporary files. Only approve a command you trust."
+                    } else {
+                        "This fixed install command will use your password once and never save it. Only approve a command you trust."
+                    };
+                    view!{
+                        <p>{note}</p>
+                        <pre dir="ltr"><code>{cmd}</code></pre>
+                    }
                 })}
                 <p role="status" class="component-detail" hidden=move || machine.with(Result::is_ok)>
                     {move || machine.get().err()}

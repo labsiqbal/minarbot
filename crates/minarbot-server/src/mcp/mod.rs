@@ -6,6 +6,7 @@ pub(crate) mod execution;
 mod features;
 pub(crate) mod guide;
 pub(crate) mod guide_infra;
+mod guide_projects;
 mod project_lookup;
 mod registry;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod template;
 pub(crate) mod validate;
 pub(crate) mod vulp_diagnostics;
 pub(crate) mod vulp_handoff;
+pub(crate) mod vulp_prerequisites;
 pub(crate) mod vulp_report;
 pub(crate) mod vulp_settings;
 mod workflow_tools;

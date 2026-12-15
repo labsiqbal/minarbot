@@ -52,6 +52,27 @@ pub(crate) fn spec(shell: bool) -> Value {
         "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
 }
 
+/// Chief of Staff `request_secret` schema: supports site secrets and one-time
+/// sudo passwords bound to a fixed server-chosen host prerequisite repair command.
+pub(crate) fn guide_spec() -> Value {
+    let mut tool = spec(false);
+    tool["function"]["parameters"]["properties"]["command"] = json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "Only for a fixed host-prerequisite install command returned by read_host_prerequisites when sudoNeedsPassword is true. Omit origin so the password is used once and never saved."
+    });
+    tool["function"]["parameters"]["required"] = json!(["kind", "reason"]);
+    let desc = tool["function"]["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    tool["function"]["description"] = json!(format!(
+        "{desc} For host prerequisite repair requiring sudo, call request_secret with kind \"secret\", omit origin, and pass the exact command from read_host_prerequisites, then pass the returned secretRef to repair_host_prerequisite."
+    ));
+    tool
+}
+
 /// Lowercase letters, digits and single hyphens, as Vault names require.
 fn slug(raw: &str) -> String {
     let mut name = String::new();
@@ -183,12 +204,25 @@ pub(crate) async fn run(
             ));
         }
         let agent = string(turn, "agent");
-        if prompt["command"].is_string()
-            && (!crate::platform::LINUX_SANDBOX
-                || agent == crate::mcp::guide::ID
-                || crate::turns::tools::workspace(state, db, turn)?.is_none())
-        {
-            return Err(error(403, "This chat does not have a workspace shell."));
+        if let Some(cmd) = prompt["command"].as_str() {
+            if agent == crate::mcp::guide::ID {
+                if prompt["kind"] != "secret" || !prompt["origin"].is_null() {
+                    return Err(error(
+                        400,
+                        "Host repair sudo requests must use kind secret without a site origin.",
+                    ));
+                }
+                if !crate::host_prerequisites::is_allowed_sudo_command(cmd) {
+                    return Err(error(
+                        403,
+                        "This chat can only request a password for a server-chosen host repair command.",
+                    ));
+                }
+            } else if !crate::platform::LINUX_SANDBOX
+                || crate::turns::tools::workspace(state, db, turn)?.is_none()
+            {
+                return Err(error(403, "This chat does not have a workspace shell."));
+            }
         }
         prompt["agentName"] = db
             .query_row("SELECT name FROM agents WHERE id=?", [agent], |r| {

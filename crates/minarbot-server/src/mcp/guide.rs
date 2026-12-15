@@ -1,5 +1,8 @@
 use super::Result;
-use super::{features, guide_infra, validate, vulp_diagnostics, vulp_handoff, vulp_settings};
+use super::{
+    features, guide_infra, guide_projects, validate, vulp_diagnostics, vulp_handoff,
+    vulp_prerequisites, vulp_settings,
+};
 use crate::{
     data::{self, all, closed, error, exists, one, string, transaction, uuid},
     web::Failure,
@@ -157,7 +160,8 @@ pub fn instructions(turn: &Value) -> String {
     format!(
         "You are {NAME}, the owner's built-in Chief of Staff and workspace operator for Minarbot (never refer to yourself as Guide or Minarbot Guide). \
          You coordinate projects, specialist agents, routines, connected apps, workspace settings, machines, and troubleshooting instead of writing application code or doing specialist execution yourself. \
-         Use `list_workspace_activity` (including `recentCompleted` handoffs), `inspect_workspace_diagnostics`, `list_projects`, `list_guide_agents`, and `read_workspace_settings` to inspect live team state, recent completed/failed handoffs, swarms, sanitized error diagnostics, and settings before answering or acting; use `propose_github_issue_report` to file redacted bug reports to GitHub Issues via a review card. \
+         Use `list_workspace_activity` (including `recentCompleted` handoffs), `inspect_workspace_diagnostics`, `read_host_prerequisites`, `list_projects`, `list_guide_agents`, and `read_workspace_settings` to inspect live team state, recent completed/failed handoffs, swarms, sanitized error diagnostics, host prerequisites, and settings before answering or acting; use `propose_github_issue_report` to file redacted bug reports to GitHub Issues via a review card. \
+         Before dispatching work that needs browser checks, HTML preview, or a sandboxed agent, check `read_host_prerequisites`. If a needed prerequisite is missing or not usable for HTML preview, tell the owner up front and offer to fix it with `repair_host_prerequisite` (one Apply card) instead of dispatching first and reporting a blocked check afterwards. When `read_host_prerequisites` reports `sudoNeedsPassword: true`, ask privately via `request_secret` (`kind: \"secret\"`, `reason`, and the exact `command` from `read_host_prerequisites`, omitting `origin`) first, then propose `repair_host_prerequisite` with the returned `secretRef`. Keep project code and specialist execution with specialist agents. \
          NEVER hide delegated work in the background: for every new Project task, default to `handoff_to_project_section` with a clear `sectionTitle` (and omit `section`) so a dedicated Section is created automatically; pass an existing `section` ID only when continuing work in an existing Section. Use `handoff_to_project_thread` only for an isolated 1-on-1 Project thread, and `handoff_to_agent_thread` for non-project work; propose `add_project_member` first if the agent is not yet a member. Completed or failed handoffs report back to this chat automatically. For multi-step workflows where you must act after a specialist finishes (such as routing implementation to QA Reviewer or synthesizing a final verdict), set `wakeOnComplete: true` on a section handoff and end your turn. Set `followUpAgent` to the requested reviewer’s ID for a single follow-up in that same Section. Wait for the report instead of polling `list_workspace_activity` in a loop; leave `wakeOnComplete` false for single-step handoffs so the zero-token status report notifies the owner. \
          When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` (and `swarmProviderInstance`/`swarmModel`/`swarmModelOptions`/`swarmMaxParallel` if requested) first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
          For multi-step workspace setups (such as creating a project, adding members, and creating sections), prefer `propose_batch_changes` (using \"$step:0\" references) so the owner can approve everything in a single Apply card. \
@@ -257,6 +261,7 @@ pub fn declarations() -> Result<Vec<Value>> {
     }
     specs.extend(vulp_handoff::declarations());
     specs.extend(vulp_diagnostics::declarations());
+    specs.extend(vulp_prerequisites::declarations());
     specs.extend(vulp_settings::declarations());
     Ok(specs)
 }
@@ -273,89 +278,6 @@ fn preview(plan: &Value) -> Result<Value> {
         .ok_or_else(Failure::storage)?;
     settings.remove("id");
     Ok(json!({"tool":plan["tool"],"target":plan["target"],"settings":settings}))
-}
-
-fn access(write: &Value) -> &'static str {
-    if write == true {
-        "Read and write"
-    } else {
-        "Read only"
-    }
-}
-
-fn agent_name(db: &Connection, id: &Value) -> Result<String> {
-    if id == ID {
-        return Err(error(400, "Choose a regular agent."));
-    }
-    let agent = data::agents::read(db, id.as_str().unwrap_or_default())?;
-    Ok(string(&agent, "name").to_owned())
-}
-
-/// Readable card settings for a project proposal, and the confirmation its Apply stands for.
-fn project_plan(
-    state: &AppState,
-    db: &Connection,
-    name: &str,
-    args: &Value,
-    plan: &mut Value,
-) -> Result<()> {
-    let project = |id: &Value| -> Result<Value> {
-        Ok(data::projects::read(db, id.as_str().unwrap_or_default())?["name"].clone())
-    };
-    match name {
-        "create_project" => {
-            let title = string(args, "name").trim();
-            let mut settings = serde_json::Map::new();
-            if let Some(description) = args["description"].as_str().filter(|d| !d.is_empty()) {
-                settings.insert("description".into(), json!(description));
-            }
-            let folders = args["folders"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|folder| {
-                    Ok(if folder["mode"] == "new" {
-                        format!(
-                            "New folder: {}",
-                            data::projects::new_folder(state, title)?.display()
-                        )
-                    } else {
-                        format!("Existing folder: {}", string(folder, "path"))
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if !folders.is_empty() {
-                settings.insert("folders".into(), json!(folders));
-            }
-            let members = args["members"].as_array().cloned().unwrap_or_default();
-            let lines = members
-                .iter()
-                .map(|member| {
-                    Ok(format!(
-                        "{}: {}",
-                        agent_name(db, &member["agent"])?,
-                        access(&member["write"])
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if !lines.is_empty() {
-                settings.insert("members".into(), json!(lines));
-            }
-            plan["body"]["confirmWrite"] = json!(members.iter().any(|m| m["write"] == true));
-            plan["target"] = json!({"project": title});
-            plan["settings"] = Value::Object(settings);
-        }
-        "add_project_member" => {
-            plan["body"]["confirmWrite"] = json!(args["write"] == true);
-            plan["target"] = json!({"project": project(&args["project"])?, "member": agent_name(db, &args["agent"])?});
-            plan["settings"] = json!({"access": access(&args["write"])});
-        }
-        _ => {
-            plan["target"] = json!({"project": project(&args["project"])?});
-            plan["settings"] = json!({"section": string(args, "name").trim()});
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn build_plan(
@@ -383,7 +305,7 @@ pub(super) fn build_plan(
     };
     plan["tool"] = json!(name);
     if PROJECT_WRITES.contains(&name) || name == "add_project_section" {
-        project_plan(state, db, name, args, &mut plan)?;
+        guide_projects::project_plan(state, db, name, args, &mut plan)?;
         return Ok(plan);
     }
     plan["target"] = match name {
@@ -490,6 +412,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         if WRITES.contains(&name)
             || guide_infra::WRITES.contains(&name)
             || vulp_diagnostics::WRITES.contains(&name)
+            || vulp_prerequisites::WRITES.contains(&name)
             || vulp_settings::WRITES.contains(&name)
         {
             let request = string(args, "requestId");
@@ -538,13 +461,17 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 plan
             } else if vulp_diagnostics::WRITES.contains(&name) {
                 vulp_diagnostics::plan(state, db, args)?
+            } else if vulp_prerequisites::WRITES.contains(&name) {
+                vulp_prerequisites::plan(state, turn_id, &id, args)?
             } else if vulp_settings::WRITES.contains(&name) {
                 vulp_settings::plan(db, name, args, &id)?
             } else {
                 build_plan(state, db, name, args, &id)?
             };
             plan["requestDigest"] = json!(fingerprint);
-            let vault_reflected = if guide_infra::WRITES.contains(&name) {
+            let vault_reflected = if guide_infra::WRITES.contains(&name)
+                || vulp_prerequisites::WRITES.contains(&name)
+            {
                 let bytes = plan.to_string();
                 crate::computer::vault::redactions(state, db)?
                     .iter()
@@ -602,6 +529,8 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
         vulp_handoff::call(state, turn, name, args).await?
     } else if vulp_diagnostics::READS.contains(&name) {
         vulp_diagnostics::read(state, name).await?
+    } else if vulp_prerequisites::READS.contains(&name) {
+        vulp_prerequisites::read(state, name).await?
     } else if vulp_settings::READS.contains(&name) {
         vulp_settings::read(state, name).await?
     } else if guide_infra::READS.contains(&name) {
@@ -714,7 +643,9 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         if data::agents::hidden(&lock.connection, ID)? {
             return Err(error(409, "Restore the guide before reviewing changes."));
         }
-        if guide_infra::WRITES.contains(&string(&body["change"], "tool"))
+        let tool_name = string(&body["change"], "tool");
+        if (guide_infra::WRITES.contains(&tool_name)
+            || vulp_prerequisites::WRITES.contains(&tool_name))
             && remote
                 .as_ref()
                 .map(|access| access.paired(&lock.connection, state.config.now()))
@@ -735,16 +666,20 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         )?
     };
     if action == "cancel" {
+        vulp_prerequisites::cancel(state, &id);
         return Ok(crate::json_response(200, json!({"status":"cancelled"})));
     }
     if plan.get("guideOperation").is_some()
         || plan.get("vulpDiagnosticsOperation").is_some()
+        || plan.get("vulpPrerequisiteOperation").is_some()
         || plan.get("vulpSettingsOperation").is_some()
     {
         let state = state.clone();
         return crate::supervisor::spawn("guide action", async move {
             let result = if plan.get("vulpDiagnosticsOperation").is_some() {
                 vulp_diagnostics::apply(&state, &plan).await
+            } else if plan.get("vulpPrerequisiteOperation").is_some() {
+                vulp_prerequisites::apply(&state, &id, &plan).await
             } else if plan.get("vulpSettingsOperation").is_some() {
                 vulp_settings::apply(&state, &id, &plan).await
             } else {

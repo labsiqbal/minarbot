@@ -8,11 +8,13 @@
 
 mod detect;
 mod recipes;
+mod repair;
 #[cfg(test)]
 mod tests;
 
 use crate::sync::Mutex;
 pub(crate) use recipes::evaluate;
+pub(crate) use repair::{execute_recipe, is_allowed_sudo_command, RepairOutput, RepairSecrets};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -34,6 +36,16 @@ pub(crate) enum Platform {
     Other,
 }
 
+impl Platform {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Other => "other",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PackageManager {
@@ -42,6 +54,18 @@ pub(crate) enum PackageManager {
     Pacman,
     Zypper,
     Brew,
+}
+
+impl PackageManager {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Apt => "apt-get",
+            Self::Dnf => "dnf",
+            Self::Pacman => "pacman",
+            Self::Zypper => "zypper",
+            Self::Brew => "brew",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +81,39 @@ pub(crate) enum RecipeId {
     BwrapDnf,
     BwrapPacman,
     BwrapZypper,
+}
+
+impl RecipeId {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::ChromeDebApt => "chrome_deb_apt",
+            Self::ChromiumApt => "chromium_apt",
+            Self::ChromiumDnf => "chromium_dnf",
+            Self::ChromiumPacman => "chromium_pacman",
+            Self::ChromiumZypper => "chromium_zypper",
+            Self::ChromeBrew => "chrome_brew",
+            Self::BwrapApt => "bwrap_apt",
+            Self::BwrapDnf => "bwrap_dnf",
+            Self::BwrapPacman => "bwrap_pacman",
+            Self::BwrapZypper => "bwrap_zypper",
+        }
+    }
+
+    pub(crate) fn from_str(raw: &str) -> Option<Self> {
+        match raw {
+            "chrome_deb_apt" => Some(Self::ChromeDebApt),
+            "chromium_apt" => Some(Self::ChromiumApt),
+            "chromium_dnf" => Some(Self::ChromiumDnf),
+            "chromium_pacman" => Some(Self::ChromiumPacman),
+            "chromium_zypper" => Some(Self::ChromiumZypper),
+            "chrome_brew" => Some(Self::ChromeBrew),
+            "bwrap_apt" => Some(Self::BwrapApt),
+            "bwrap_dnf" => Some(Self::BwrapDnf),
+            "bwrap_pacman" => Some(Self::BwrapPacman),
+            "bwrap_zypper" => Some(Self::BwrapZypper),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +165,16 @@ pub(crate) enum BrowserStatus {
     Missing,
 }
 
+impl BrowserStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::NotUsableForHtmlPreview => "not_usable_for_html_preview",
+            Self::Missing => "missing",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BubblewrapStatus {
@@ -117,12 +184,33 @@ pub(crate) enum BubblewrapStatus {
     Unsupported,
 }
 
+impl BubblewrapStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Missing => "missing",
+            Self::Blocked => "blocked",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ComputerStatus {
     Ok,
     Missing,
     Unsupported,
+}
+
+impl ComputerStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Missing => "missing",
+            Self::Unsupported => "unsupported",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -179,6 +267,69 @@ pub(crate) struct HostReport {
 }
 
 impl HostReport {
+    /// Returns the structured JSON representation for Chief of Staff tools and
+    /// post-Apply repair reports.
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "platform": self.platform.as_str(),
+            "arch": self.arch,
+            "distro": self.distro,
+            "distroId": self.distro_id,
+            "isWsl": self.is_wsl,
+            "packageManager": self.package_manager.map(PackageManager::as_str),
+            "checks": [
+                {
+                    "id": "browser",
+                    "name": "Chrome or Chromium",
+                    "status": self.browser.status.as_str(),
+                    "detail": self.browser.detail,
+                    "path": self.browser.path.as_ref().map(|p| p.display().to_string()),
+                    "htmlPreviewPath": self.browser.html_preview_path.as_ref().map(|p| p.display().to_string()),
+                    "neededFor": self.browser.needed_for,
+                    "fix": self.browser.fix,
+                },
+                {
+                    "id": "bubblewrap",
+                    "name": "bubblewrap",
+                    "status": self.bubblewrap.status.as_str(),
+                    "detail": self.bubblewrap.detail,
+                    "neededFor": self.bubblewrap.needed_for,
+                    "fix": self.bubblewrap.fix,
+                },
+                {
+                    "id": "computer",
+                    "name": "Computer desktop programs",
+                    "status": self.computer.status.as_str(),
+                    "detail": self.computer.detail,
+                    "missingPrograms": self.computer.missing_programs,
+                    "neededFor": self.computer.needed_for,
+                    "fix": self.computer.fix,
+                },
+            ],
+            "browser": {
+                "status": self.browser.status.as_str(),
+                "detail": self.browser.detail,
+                "path": self.browser.path.as_ref().map(|p| p.display().to_string()),
+                "htmlPreviewPath": self.browser.html_preview_path.as_ref().map(|p| p.display().to_string()),
+                "neededFor": self.browser.needed_for,
+                "fix": self.browser.fix,
+            },
+            "bubblewrap": {
+                "status": self.bubblewrap.status.as_str(),
+                "detail": self.bubblewrap.detail,
+                "neededFor": self.bubblewrap.needed_for,
+                "fix": self.bubblewrap.fix,
+            },
+            "computer": {
+                "status": self.computer.status.as_str(),
+                "detail": self.computer.detail,
+                "missingPrograms": self.computer.missing_programs,
+                "neededFor": self.computer.needed_for,
+                "fix": self.computer.fix,
+            },
+        })
+    }
+
     /// Concise error explaining why `html_preview` cannot run on this host.
     /// Returns `None` when both browser and bubblewrap are ready for it.
     pub(crate) fn html_preview_problem(&self) -> Option<String> {
@@ -393,6 +544,10 @@ pub(crate) fn check_cached() -> HostReport {
         }
     }
     check_fresh()
+}
+
+pub(crate) fn invalidate_cache() {
+    *cache().lock() = None;
 }
 
 /// Unified browser binary lookup for the Browser panel, agent browser tools,

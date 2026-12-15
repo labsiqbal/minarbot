@@ -246,6 +246,12 @@ fn field(key: &str, value: &Value) -> (String, String) {
         "port" => "SSH port".into(),
         "servicePort" => "Minarbot port".into(),
         "restartRequired" => "Restart required".into(),
+        "prerequisite" => "Prerequisite".into(),
+        "platform" => "Platform".into(),
+        "package" => "Package".into(),
+        "command" => "Command".into(),
+        "requiresSudo" => "Requires sudo".into(),
+        "sudoPassword" => "Sudo password".into(),
         _ => key.chars().next().map_or_else(String::new, |first| {
             format!("{}{}", first.to_uppercase(), &key[first.len_utf8()..])
         }),
@@ -309,6 +315,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         "configure_guide_remote_access" => "Configure remote access",
         "setup_guide_computer" => "Set up Computer",
         "install_guide_update" => "Install update",
+        "repair_host_prerequisite" => "Install prerequisite",
         "propose_github_issue_report" => "File GitHub issue",
         "update_decision_settings" => "Update decision model",
         "update_background_model" => "Update background model",
