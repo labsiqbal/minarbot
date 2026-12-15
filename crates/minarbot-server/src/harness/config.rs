@@ -53,6 +53,8 @@ pub struct Bridge {
 
 const HOMES_SUFFIX: &str = ".harness-homes";
 pub(super) const SESSION_PREFIX: &str = "minarbot-session-";
+/// The folder of a Sandboxed launch's network sockets.
+pub(super) const NETWORK_PREFIX: &str = "minarbot-network-";
 
 pub(super) fn homes_root(database: &Path) -> std::io::Result<PathBuf> {
     let name = database
@@ -71,6 +73,7 @@ pub(super) fn homes_root(database: &Path) -> std::io::Result<PathBuf> {
 fn session_name(name: &str) -> bool {
     name.strip_prefix(SESSION_PREFIX)
         .or_else(|| name.strip_prefix("minarbot-session-"))
+        .or_else(|| name.strip_prefix(NETWORK_PREFIX))
         .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id))
 }
 
@@ -322,6 +325,8 @@ mod tests {
         let guard = prepare_homes(&database)?;
         assert_eq!(fs::metadata(&root)?.permissions().mode() & 0o777, 0o700);
         let stale = root.join(format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()));
+        let network = root.join(format!("{NETWORK_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&network)?;
         let file = root.join(format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()));
         let link = root.join(format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()));
         let unrelated = root.join("minarbot-session-not-a-uuid");
@@ -341,6 +346,7 @@ mod tests {
         guard.unlock()?;
         let _guard = prepare_homes(&database)?;
         assert!(!stale.exists());
+        assert!(!network.exists());
         assert!(unrelated.is_dir());
         assert!(outside.is_dir());
         assert!(fs::symlink_metadata(link)?.is_symlink());

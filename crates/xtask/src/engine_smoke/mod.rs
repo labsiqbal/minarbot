@@ -4,9 +4,12 @@
 //! The server starts from the built binary with its own temporary data
 //! folder and a free port, finds the engines installed on this machine the
 //! way an owner's server does, and for each signed-in one (Codex, Claude
-//! Code, Antigravity) runs a turn that calls one shell command and answers.
-//! An engine that is not installed or not signed in is skipped and named; a
-//! turn that fails, or answers without the tool call, fails the smoke.
+//! Code, Antigravity) runs a turn that calls one shell command and answers,
+//! then the same turn in a Sandboxed agent, which also calls one of
+//! Minarbot's tools: the engine reaches its model and Minarbot only through
+//! the sandbox's own network. An engine that is not installed or not signed
+//! in is skipped and named; a turn that fails, or answers without the tool
+//! call, fails the smoke.
 //! Everything it started stops when it ends.
 //!
 //! `--engine <kind>` runs one engine only. `--record <dir>` also runs the
@@ -33,6 +36,8 @@ const ENGINES: [&str; 3] = ["codex", "claude", "antigravity"];
 /// A real turn's limit; a short one takes seconds.
 const TURN_LIMIT: Duration = Duration::from_secs(240);
 const REPLY: &str = "SMOKE-OK";
+/// The Minarbot tool a Sandboxed smoke turn calls.
+const TOOL: &str = "list_skills";
 
 pub fn command(root: &Path, args: &[String]) -> Result<()> {
     let mut server = None;
@@ -95,20 +100,23 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
             continue;
         }
         let id = instance["id"].as_str().unwrap_or(kind).to_owned();
+        ran += 1;
         let clock = Instant::now();
         let result = match &record_to {
             Some(directory) => record::engine(&app, root, kind, &id, &directory.join(kind)),
             None => smoke(&app, &id).map(|_| ()),
         };
-        ran += 1;
-        match result {
-            Ok(()) => println!("{kind}: passed in {:.1}s.", clock.elapsed().as_secs_f64()),
-            Err(error) => {
-                println!(
-                    "{kind}: FAILED after {:.1}s: {error}",
-                    clock.elapsed().as_secs_f64()
-                );
-                failures.push(kind);
+        if !report(kind, clock, result) {
+            failures.push(kind.to_owned());
+        }
+        if record_to.is_none() {
+            let clock = Instant::now();
+            if !report(
+                &format!("{kind} Sandboxed"),
+                clock,
+                sandboxed(&app, &id).map(|_| ()),
+            ) {
+                failures.push(format!("{kind} Sandboxed"));
             }
         }
     }
@@ -122,6 +130,44 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         return Err(format!("Engine smoke failed for {}.", failures.join(", ")).into());
     }
     Ok(())
+}
+
+/// Prints how the smoke of `what` went, and whether it passed.
+fn report(what: &str, clock: Instant, result: Result<()>) -> bool {
+    let seconds = clock.elapsed().as_secs_f64();
+    match &result {
+        Ok(()) => println!("{what}: passed in {seconds:.1}s."),
+        Err(error) => println!("{what}: FAILED after {seconds:.1}s: {error}"),
+    }
+    result.is_ok()
+}
+
+/// The smoke turn in a Sandboxed agent on `instance`: one of Minarbot's
+/// tools, a shell command, then the answer.
+fn sandboxed(app: &App, instance: &str) -> Result<Value> {
+    let agent = app.agent(instance, json!({"isolationMode": "sandboxed"}))?;
+    let turn = app.turn(
+        &agent,
+        &format!(
+            "Call the Minarbot tool `{TOOL}` once, then run the shell command \
+            `echo minarbot-engine-smoke`, then reply with exactly {REPLY}."
+        ),
+        &[],
+    )?;
+    let done = app.settle(&agent, &turn)?;
+    check(&done)?;
+    let steps = done["activity"]["harness"].as_array();
+    if !steps.is_some_and(|steps| {
+        steps.iter().any(|step| {
+            step["state"] == "completed"
+                && step["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains(TOOL))
+        })
+    }) {
+        return Err(format!("no completed {TOOL} call: {}", done["activity"]["harness"]).into());
+    }
+    Ok(done)
 }
 
 /// The smoke turn on `instance`: a shell command, then the answer.

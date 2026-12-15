@@ -207,6 +207,8 @@ pub struct Process {
     bytes: usize,
     line: LineReader,
     pub(super) clock: Option<super::config::TurnClock>,
+    /// A Sandboxed engine's network, which lasts as long as the engine.
+    pub(crate) network: Option<super::sandbox::network::Network>,
 }
 impl Process {
     pub fn launch(
@@ -281,6 +283,7 @@ impl Process {
             bytes: 0,
             line: LineReader::default(),
             clock: None,
+            network: None,
         })
     }
 
