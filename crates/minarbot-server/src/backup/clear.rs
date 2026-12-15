@@ -72,7 +72,7 @@ pub fn holds(db: &Connection, suffix: &str) -> Result<bool> {
     Ok(match suffix {
         ".provider-key" => {
             exists(db, "provider_instances", "SELECT 1 FROM provider_instances p, json_each(p.environment) e WHERE json_extract(e.value,'$.secret') AND coalesce(json_extract(e.value,'$.value'),'')<>''")?
-                || exists(db, "voice_settings", "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>''")?
+                || exists(db, "voice_settings", "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>'' OR coalesce(custom_key,'')<>''")?
         }
         ".composio-key" => exists(db, "composio_settings", "SELECT 1 FROM composio_settings")?,
         ".peer-key" => exists(db, "paired_machines", "SELECT 1 FROM paired_machines")?,
@@ -164,9 +164,9 @@ pub fn clear(db: &Connection, suffix: &str) -> Result<()> {
             if exists(
                 db,
                 "voice_settings",
-                "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>''",
+                "SELECT 1 FROM voice_settings WHERE coalesce(api_key,'')<>'' OR coalesce(custom_key,'')<>''",
             )? {
-                db.execute("UPDATE voice_settings SET api_key=NULL", [])?;
+                db.execute("UPDATE voice_settings SET api_key=NULL,custom_key=NULL", [])?;
                 note(db, "Voice service key".into())?;
             }
         }

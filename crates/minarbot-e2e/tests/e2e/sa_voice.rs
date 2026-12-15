@@ -3,7 +3,7 @@ use minarbot_testkit::{
     db::Inspector,
     http::Method,
     prelude::*,
-    stub::{Stub, StubReply},
+    stub::{Stub, StubReply, StubRequest},
 };
 
 const KEY: &str = "sk-test-voice-only-secret";
@@ -328,6 +328,241 @@ async fn custom_dictation_never_receives_the_openai_key_or_follows_redirects() -
     ensure!(
         app.post("/api/voice", confirm).await?["ready"] == true,
         "could not confirm the new transcription service"
+    );
+    Ok(())
+}
+
+const CUSTOM_KEY: &str = "sk-test-custom-service-secret";
+
+fn custom(status: &Value, base_url: &str) -> Value {
+    let mut input = settings(status);
+    input["provider"] = json!("custom");
+    input["model"] = json!("cx/transcribe");
+    input["baseUrl"] = json!(base_url);
+    input
+}
+
+fn transcription_service(
+    text: &'static str,
+) -> impl Fn(&StubRequest) -> StubReply + Send + Sync + 'static {
+    move |request| match request.path() {
+        "/v1/models" => StubReply::ok(json!({"data":[{"id":"cx/transcribe"},{"id":"chat"}]})),
+        "/v1/audio/transcriptions" => StubReply::ok(json!({ "text": text })),
+        _ => StubReply::Json(404, json!({})),
+    }
+}
+
+#[tokio::test]
+async fn custom_dictation_service_is_set_in_voice_settings_with_an_encrypted_key() -> Result<()> {
+    let service = Stub::start(transcription_service("Halo dari layanan.")).await?;
+    let moved = Stub::start(move |request| match request.path() {
+        // A service that echoes the key back is refused.
+        "/v1/models" => StubReply::ok(json!({"data":[{"id":CUSTOM_KEY}]})),
+        "/v1/audio/transcriptions" => StubReply::ok(json!({"text":"Pindah."})),
+        _ => StubReply::Json(404, json!({})),
+    })
+    .await?;
+    let url = format!("{}/v1", service.origin());
+    let root = TestRoot::new()?;
+    let app = root.start(ServerConfig::new()).await?;
+    let before = app.get("/api/voice").await?;
+    ensure!(
+        before["customAvailable"] == false
+            && before["customBaseUrl"] == ""
+            && before["hasCustomKey"] == false,
+        "unexpected initial custom service: {before}"
+    );
+    for invalid in [
+        "",
+        "ftp://transcribe.example/v1",
+        "https://owner:secret@transcribe.example/v1",
+        "https://transcribe.example/v1?key=1",
+        "https://transcribe.example/v1#models",
+        "not a url",
+    ] {
+        app.post_expect("/api/voice", custom(&before, invalid), 400)
+            .await?;
+    }
+    app.post_expect(
+        "/api/voice/models",
+        json!({"provider":"custom","baseUrl":"ftp://transcribe.example"}),
+        400,
+    )
+    .await?;
+    let draft = app
+        .post(
+            "/api/voice/models",
+            json!({"provider":"custom","baseUrl":url,"customKey":CUSTOM_KEY}),
+        )
+        .await?;
+    ensure!(
+        draft["models"] == json!(["cx/transcribe"]),
+        "draft model discovery: {draft}"
+    );
+    let mut input = custom(&before, &format!("{url}/"));
+    input["customKey"] = json!(CUSTOM_KEY);
+    let saved = app.post("/api/voice", input).await?;
+    ensure!(
+        saved["ready"] == true
+            && saved["customBaseUrl"] == format!("{url}/")
+            && saved["customOrigin"] == service.origin()
+            && saved["hasCustomKey"] == true
+            && saved["hasKey"] == false
+            && !saved.to_string().contains(CUSTOM_KEY),
+        "unsafe or incomplete custom service status: {saved}"
+    );
+    ensure!(
+        app.get("/api/voice").await? == saved,
+        "status changed after save"
+    );
+    let stored = Inspector::open(root.database())?.row("SELECT * FROM voice_settings", [])?;
+    ensure!(
+        stored["custom_key"].is_string()
+            && stored["api_key"].is_null()
+            && !stored.to_string().contains(CUSTOM_KEY),
+        "custom key stored in plaintext"
+    );
+    let listed = app
+        .post("/api/voice/models", json!({"provider":"custom"}))
+        .await?;
+    ensure!(
+        listed["models"] == json!(["cx/transcribe"]),
+        "saved model discovery: {listed}"
+    );
+    ensure!(
+        dictate(&app, &saved, wav(), 200).await?["text"] == "Halo dari layanan.",
+        "missing transcript"
+    );
+    let requests = service.requests();
+    let upload = requests.last().ok_or("no transcription request")?;
+    ensure!(
+        requests.len() == 3
+            && requests
+                .iter()
+                .all(|r| r.header("authorization") == Some(&*format!("Bearer {CUSTOM_KEY}")))
+            && upload.path() == "/v1/audio/transcriptions"
+            && String::from_utf8_lossy(&upload.body)
+                .contains("name=\"model\"\r\n\r\ncx/transcribe"),
+        "dictation did not reach the custom service with its key and model"
+    );
+
+    // The saved key goes only to its own service: listing models at another
+    // origin, or saving it without a key, leaves the key behind.
+    let moved_url = format!("{}/v1", moved.origin());
+    let probe = app
+        .post(
+            "/api/voice/models",
+            json!({"provider":"custom","baseUrl":moved_url}),
+        )
+        .await?;
+    ensure!(probe["models"] == json!([]), "keyless probe: {probe}");
+    let keyless = app.post("/api/voice", custom(&saved, &moved_url)).await?;
+    ensure!(
+        keyless["hasCustomKey"] == false && keyless["version"] != saved["version"],
+        "moved service kept the old key: {keyless}"
+    );
+    // A new URL with its key asks an open recording to start over.
+    let mut input = custom(&keyless, &moved_url);
+    input["customKey"] = json!(CUSTOM_KEY);
+    let changed = app.post("/api/voice", input).await?;
+    ensure!(
+        changed["ready"] == true
+            && changed["hasCustomKey"] == true
+            && changed["customOrigin"] == moved.origin()
+            && changed["version"] != saved["version"],
+        "URL change: {changed}"
+    );
+    dictate(&app, &saved, wav(), 409).await?;
+    app.post_expect("/api/voice/models", json!({"provider":"custom"}), 502)
+        .await?;
+    ensure!(
+        dictate(&app, &changed, wav(), 200).await?["text"] == "Pindah.",
+        "moved service transcript"
+    );
+    let mut renamed = custom(&changed, &format!("{}/v1", moved.origin()));
+    renamed["model"] = json!("cx/transcribe-2");
+    let renamed = app.post("/api/voice", renamed).await?;
+    dictate(&app, &changed, wav(), 409).await?;
+    let mut cleared = custom(&renamed, &format!("{}/v1", moved.origin()));
+    cleared["model"] = json!("cx/transcribe-2");
+    cleared["customKey"] = json!("");
+    let cleared = app.post("/api/voice", cleared).await?;
+    ensure!(cleared["hasCustomKey"] == false, "key not cleared");
+    dictate(&app, &cleared, wav(), 200).await?;
+    let sent = moved.requests();
+    let last = sent.last().ok_or("no moved request")?;
+    ensure!(
+        sent.len() == 4
+            && sent[0].header("authorization").is_none()
+            && sent[1..3]
+                .iter()
+                .all(|r| r.header("authorization") == Some(&*format!("Bearer {CUSTOM_KEY}")))
+            && last.header("authorization").is_none()
+            && String::from_utf8_lossy(&last.body).contains("cx/transcribe-2"),
+        "moved service requests: {:?}",
+        sent.iter()
+            .map(|r| (
+                r.path().to_owned(),
+                r.header("authorization").map(str::to_owned)
+            ))
+            .collect::<Vec<_>>()
+    );
+    ensure!(
+        service.requests().len() == 3,
+        "old service was called again"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_server_transcription_service_takes_precedence_over_the_saved_one() -> Result<()> {
+    let saved_service = Stub::start(transcription_service("Saved.")).await?;
+    let server_service = Stub::start(transcription_service("Server.")).await?;
+    let root = TestRoot::new()?;
+    let mut app = root.start(ServerConfig::new()).await?;
+    let mut input = custom(
+        &app.get("/api/voice").await?,
+        &format!("{}/v1", saved_service.origin()),
+    );
+    input["customKey"] = json!(CUSTOM_KEY);
+    let saved = app.post("/api/voice", input).await?;
+    app.restart_with(ServerConfig::new().option(
+        "transcriptionProvider",
+        json!({"baseURL":format!("{}/v1", server_service.origin()),"model":"cx/transcribe"}),
+    ))
+    .await?;
+    let server = app.get("/api/voice").await?;
+    ensure!(
+        server["customAvailable"] == true
+            && server["customOrigin"] == server_service.origin()
+            && server["ready"] == false
+            && server["version"] != saved["version"],
+        "server service did not replace the saved one: {server}"
+    );
+    dictate(&app, &saved, wav(), 409).await?;
+    dictate(&app, &server, wav(), 409).await?;
+    app.post_expect(
+        "/api/voice/models",
+        json!({"provider":"custom","baseUrl":format!("{}/v1", saved_service.origin())}),
+        400,
+    )
+    .await?;
+    let confirmed = app.post("/api/voice", custom(&server, "")).await?;
+    ensure!(
+        confirmed["ready"] == true,
+        "could not confirm the server service"
+    );
+    ensure!(
+        dictate(&app, &confirmed, wav(), 200).await?["text"] == "Server.",
+        "server transcript"
+    );
+    ensure!(
+        saved_service.requests().is_empty()
+            && server_service
+                .requests()
+                .iter()
+                .all(|r| r.header("authorization").is_none()),
+        "saved service or key used while the server sets one"
     );
     Ok(())
 }

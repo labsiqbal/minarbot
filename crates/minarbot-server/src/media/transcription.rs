@@ -106,13 +106,17 @@ fn writable(db: &Connection, kind: &str, owner: &str) -> Result<()> {
     }
     Ok(())
 }
+/// The transcription service configured on the server, if any.
 pub(crate) fn destination(state: &AppState) -> Result<Value> {
-    let Some(config) = &state.config.media.transcription_provider else {
-        return Ok(Value::Null);
-    };
-    let url = config
-        .endpoint("/audio/transcriptions")
-        .map_err(|_| Failure::storage())?;
+    match &state.config.media.transcription_provider {
+        Some(config) => describe(config).map_err(|_| Failure::storage()),
+        None => Ok(Value::Null),
+    }
+}
+
+/// Names a transcription destination: a change of URL or model changes `id`.
+pub(crate) fn describe(config: &config::Provider) -> crate::db::Result<Value> {
+    let url = config.endpoint("/audio/transcriptions")?;
     let id = format!(
         "{:x}",
         Sha256::digest(json!([url.as_str(), config.model]).to_string().as_bytes())
