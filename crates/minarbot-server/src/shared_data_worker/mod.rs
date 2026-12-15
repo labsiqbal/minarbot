@@ -12,7 +12,7 @@
 //!
 //! Memory has two limits. SQLite may allocate [`HEAP`] for a request on every
 //! system, and the worker keeps no more of a result than its size limit. On
-//! Linux the process may also map no more than [`MEMORY`] beyond what it
+//! Linux the process may also map no more than 256 MiB beyond what it
 //! starts with. macOS has no limit of that kind that fits: its allocator
 //! reserves address space 128 MiB at a time, so a limit on address space
 //! stops small requests at random.
@@ -79,18 +79,10 @@ impl From<rusqlite::Error> for Failure {
 
 /// Runs one request from standard input to standard output.
 pub(crate) fn run() -> crate::db::Result<()> {
-    let mut limits = vec![(Resource::Cpu, 2), (Resource::Fsize, 0)];
+    limit(Resource::Cpu, 2)?;
+    limit(Resource::Fsize, 0)?;
     #[cfg(target_os = "linux")]
-    limits.push((Resource::As, mapped()?.saturating_add(MEMORY)));
-    for (resource, limit) in limits {
-        setrlimit(
-            resource,
-            Rlimit {
-                current: Some(limit),
-                maximum: Some(limit),
-            },
-        )?;
-    }
+    limit(Resource::As, mapped()?.saturating_add(MEMORY))?;
     let mut request = {
         let mut input = Vec::new();
         std::io::stdin()
@@ -114,6 +106,18 @@ pub(crate) fn run() -> crate::db::Result<()> {
         }
         Err(Failure::Stop(message)) => Err(message.into()),
     }
+}
+
+/// Sets a limit the worker cannot raise again.
+fn limit(resource: Resource, limit: u64) -> rustix::io::Result<()> {
+    let limit = Some(limit);
+    setrlimit(
+        resource,
+        Rlimit {
+            current: limit,
+            maximum: limit,
+        },
+    )
 }
 
 /// The address space the worker has before it reads a request: its own
