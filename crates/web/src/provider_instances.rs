@@ -146,7 +146,9 @@ fn ready(provider: &Instance) -> bool {
         return false;
     }
     match provider.kind.as_str() {
-        "pi" | "opencode" | "qwen" => provider.auth.status != "unauthenticated",
+        // Antigravity's sign-in check can time out while the CLI starts; only
+        // a definite "signed out" makes it unusable.
+        "pi" | "opencode" | "qwen" | "antigravity" => provider.auth.status != "unauthenticated",
         _ => provider.auth.status == "authenticated",
     }
 }
