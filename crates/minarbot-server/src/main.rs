@@ -16,6 +16,7 @@ mod db;
 mod events;
 mod files;
 mod harness;
+mod host_prerequisites;
 mod hub;
 mod local_keyring;
 mod mcp;
@@ -602,6 +603,7 @@ async fn async_main() -> db::Result<()> {
         computer: computer.clone(),
     };
     if state.auth.is_none() {
+        host_prerequisites::log_startup();
         let db = state.database.lock()?;
         mcp::guide::inherit_connection(&state, &db.connection).map_err(|e| e.message)?;
     }

@@ -65,8 +65,7 @@ fn craft_suite_detail(found: &[&str]) -> Option<String> {
 }
 
 fn applications_value(fixture_ready: bool) -> Value {
-    let browser_installed =
-        fixture_ready || program(&["google-chrome", "google-chrome-stable", "chromium"]).is_some();
+    let browser_installed = fixture_ready || crate::host_prerequisites::find_browser().is_some();
     let terminal_installed = fixture_ready || program(&["xfce4-terminal"]).is_some();
     let artcraft_installed = fixture_ready || program(&["artcraft", "artcraft-launcher"]).is_some();
     let artcraft_detail = if artcraft_installed {
@@ -242,7 +241,13 @@ const REQUIREMENTS: &[Requirement] = &[
 fn missing() -> Vec<&'static Requirement> {
     REQUIREMENTS
         .iter()
-        .filter(|item| program(item.programs).is_none())
+        .filter(|item| {
+            if item.programs.first() == Some(&"google-chrome") {
+                crate::host_prerequisites::html_preview_browser().is_none()
+            } else {
+                program(item.programs).is_none()
+            }
+        })
         .collect()
 }
 

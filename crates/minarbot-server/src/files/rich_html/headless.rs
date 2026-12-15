@@ -65,15 +65,8 @@ pub(super) async fn capture(source: String, width: u64, appearance: &str) -> Res
 }
 
 async fn run(html: &str, width: u64, appearance: &str) -> Result<Value> {
-    let browser = [
-        "/usr/bin/google-chrome",
-        "/usr/bin/google-chrome-stable",
-        "/usr/bin/chromium",
-    ]
-    .iter()
-    .find_map(|path| std::fs::canonicalize(path).ok())
-    .filter(|path| path.starts_with("/usr") || path.starts_with("/opt/google/chrome"))
-    .ok_or_else(|| error(503, UNAVAILABLE))?;
+    let browser =
+        crate::host_prerequisites::html_preview_browser().ok_or_else(|| error(503, UNAVAILABLE))?;
     let browser = browser.to_str().ok_or_else(|| error(503, UNAVAILABLE))?;
     let mut command = Command::new("/usr/bin/bwrap");
     command.args([

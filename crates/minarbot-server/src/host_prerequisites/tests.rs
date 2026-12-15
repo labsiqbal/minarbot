@@ -1,0 +1,219 @@
+use super::*;
+use std::{fs, os::unix::fs::PermissionsExt};
+
+fn linux_ubuntu_wsl() -> HostEnv {
+    HostEnv {
+        platform: Platform::Linux,
+        arch: "x86_64".into(),
+        distro_id: Some("ubuntu".into()),
+        distro_like: vec!["debian".into()],
+        distro_name: Some("Ubuntu 24.04 LTS".into()),
+        is_wsl: true,
+        package_manager: Some(PackageManager::Apt),
+        is_root: false,
+        has_sudo: true,
+        sudo_noninteractive: false,
+        browsers: Vec::new(),
+        bwrap: BwrapProbe::Ok,
+        computer_missing_programs: vec!["Xvnc".into(), "google-chrome".into()],
+    }
+}
+
+#[test]
+fn browser_missing_on_wsl_ubuntu_proposes_chrome_deb_not_snap_chromium() -> crate::db::Result<()> {
+    let report = evaluate(&linux_ubuntu_wsl());
+    assert_eq!(report.browser.status, BrowserStatus::Missing);
+    assert!(report.browser.path.is_none());
+    assert!(report.browser.html_preview_path.is_none());
+    let fix = report.browser.fix.as_ref().ok_or("missing browser fix")?;
+    assert_eq!(fix.package.as_deref(), Some("google-chrome-stable"));
+    assert_eq!(fix.recipe_id, Some(RecipeId::ChromeDebApt));
+    assert!(fix.can_apply);
+    assert!(fix.needs_sudo);
+    assert!(fix.sudo_needs_password);
+    let cmd = fix.command.as_deref().ok_or("command")?;
+    assert!(cmd.contains("google-chrome-stable_current_amd64.deb"));
+    assert!(!cmd.contains("apt-get install -y chromium"));
+    Ok(())
+}
+
+#[test]
+fn snap_only_chromium_is_reported_not_usable_for_html_preview() -> crate::db::Result<()> {
+    let mut env = linux_ubuntu_wsl();
+    env.browsers = vec![BrowserCandidate {
+        path: PathBuf::from("/snap/bin/chromium"),
+        canonical: PathBuf::from("/snap/bin/chromium"),
+        is_snap: true,
+    }];
+    let report = evaluate(&env);
+    assert_eq!(
+        report.browser.status,
+        BrowserStatus::NotUsableForHtmlPreview
+    );
+    assert_eq!(
+        report.browser.path.as_deref(),
+        Some(std::path::Path::new("/snap/bin/chromium"))
+    );
+    assert!(report.browser.html_preview_path.is_none());
+    assert!(report
+        .browser
+        .detail
+        .contains("not usable for HTML preview"));
+    let fix = report.browser.fix.as_ref().ok_or("snap fix")?;
+    assert_eq!(fix.recipe_id, Some(RecipeId::ChromeDebApt));
+    Ok(())
+}
+
+#[test]
+fn browser_under_usr_or_opt_google_chrome_is_ok_and_preferred_over_snap() -> crate::db::Result<()> {
+    let mut env = linux_ubuntu_wsl();
+    env.browsers = vec![
+        BrowserCandidate {
+            path: PathBuf::from("/snap/bin/chromium"),
+            canonical: PathBuf::from("/snap/bin/chromium"),
+            is_snap: true,
+        },
+        BrowserCandidate {
+            path: PathBuf::from("/usr/bin/google-chrome-stable"),
+            canonical: PathBuf::from("/opt/google/chrome/chrome"),
+            is_snap: false,
+        },
+    ];
+    let report = evaluate(&env);
+    assert_eq!(report.browser.status, BrowserStatus::Ok);
+    assert_eq!(
+        report.browser.path.as_deref(),
+        Some(std::path::Path::new("/usr/bin/google-chrome-stable"))
+    );
+    assert_eq!(
+        report.browser.html_preview_path.as_deref(),
+        Some(std::path::Path::new("/opt/google/chrome/chrome"))
+    );
+    assert!(report.browser.fix.is_none());
+
+    // Distro Chromium under /usr is also accepted.
+    env.browsers = vec![BrowserCandidate {
+        path: PathBuf::from("/usr/bin/chromium"),
+        canonical: PathBuf::from("/usr/lib/chromium/chromium"),
+        is_snap: false,
+    }];
+    let distro_report = evaluate(&env);
+    assert_eq!(distro_report.browser.status, BrowserStatus::Ok);
+    assert_eq!(
+        distro_report.browser.html_preview_path.as_deref(),
+        Some(std::path::Path::new("/usr/lib/chromium/chromium"))
+    );
+    Ok(())
+}
+
+#[test]
+fn bubblewrap_missing_reports_distro_package_and_command() -> crate::db::Result<()> {
+    let mut env = linux_ubuntu_wsl();
+    env.browsers = vec![BrowserCandidate {
+        path: PathBuf::from("/usr/bin/google-chrome-stable"),
+        canonical: PathBuf::from("/opt/google/chrome/chrome"),
+        is_snap: false,
+    }];
+    env.bwrap = BwrapProbe::Missing;
+    let report = evaluate(&env);
+    assert_eq!(report.browser.status, BrowserStatus::Ok);
+    assert_eq!(report.bubblewrap.status, BubblewrapStatus::Missing);
+    let fix = report.bubblewrap.fix.as_ref().ok_or("bwrap fix")?;
+    assert_eq!(fix.package.as_deref(), Some("bubblewrap"));
+    assert_eq!(fix.recipe_id, Some(RecipeId::BwrapApt));
+    assert!(fix
+        .command
+        .as_deref()
+        .is_some_and(|c| c.contains("apt-get install -y bubblewrap")));
+
+    // Fedora uses dnf.
+    env.distro_id = Some("fedora".into());
+    env.distro_like = Vec::new();
+    env.package_manager = Some(PackageManager::Dnf);
+    let fedora = evaluate(&env);
+    assert_eq!(
+        fedora.bubblewrap.fix.as_ref().and_then(|f| f.recipe_id),
+        Some(RecipeId::BwrapDnf)
+    );
+    Ok(())
+}
+
+#[test]
+fn macos_reports_applications_chrome_ok_and_bwrap_and_computer_unsupported() -> crate::db::Result<()>
+{
+    let env = HostEnv {
+        platform: Platform::Macos,
+        arch: "aarch64".into(),
+        distro_id: Some("macos".into()),
+        distro_like: Vec::new(),
+        distro_name: Some("macOS".into()),
+        is_wsl: false,
+        package_manager: Some(PackageManager::Brew),
+        is_root: false,
+        has_sudo: false,
+        sudo_noninteractive: true,
+        browsers: vec![BrowserCandidate {
+            path: PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            canonical: PathBuf::from(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            ),
+            is_snap: false,
+        }],
+        bwrap: BwrapProbe::Unsupported,
+        computer_missing_programs: Vec::new(),
+    };
+    let report = evaluate(&env);
+    assert_eq!(report.browser.status, BrowserStatus::Ok);
+    assert!(report.browser.fix.is_none());
+    assert!(report.browser.html_preview_path.is_none());
+    assert_eq!(report.bubblewrap.status, BubblewrapStatus::Unsupported);
+    assert_eq!(
+        report.bubblewrap.fix.as_ref().map(|f| f.supported),
+        Some(false)
+    );
+    assert_eq!(report.computer.status, ComputerStatus::Unsupported);
+    assert_eq!(
+        report.computer.fix.as_ref().map(|f| f.supported),
+        Some(false)
+    );
+
+    // macOS without Chrome offers Homebrew install.
+    let mut missing = env;
+    missing.browsers.clear();
+    let missing_report = evaluate(&missing);
+    assert_eq!(missing_report.browser.status, BrowserStatus::Missing);
+    let fix = missing_report.browser.fix.as_ref().ok_or("mac fix")?;
+    assert_eq!(fix.recipe_id, Some(RecipeId::ChromeBrew));
+    assert_eq!(
+        fix.command.as_deref(),
+        Some("brew install --cask google-chrome")
+    );
+    assert!(!fix.needs_sudo);
+    assert!(fix.can_apply);
+    Ok(())
+}
+
+#[test]
+fn detects_snap_wrapper_script_and_parses_os_release() -> crate::db::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let snap_wrapper = dir.path().join("chromium");
+    fs::write(&snap_wrapper, "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n")?;
+    fs::set_permissions(&snap_wrapper, fs::Permissions::from_mode(0o755))?;
+    assert!(detect::is_snap_browser(&snap_wrapper, &snap_wrapper));
+
+    let native_script = dir.path().join("google-chrome-stable");
+    fs::write(
+        &native_script,
+        "#!/bin/sh\nexec /opt/google/chrome/chrome \"$@\"\n",
+    )?;
+    fs::set_permissions(&native_script, fs::Permissions::from_mode(0o755))?;
+    assert!(!detect::is_snap_browser(&native_script, &native_script));
+
+    let (id, like, pretty) = detect::parse_os_release(
+        "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n",
+    );
+    assert_eq!(id.as_deref(), Some("ubuntu"));
+    assert_eq!(like, vec!["debian"]);
+    assert_eq!(pretty.as_deref(), Some("Ubuntu 24.04.1 LTS"));
+    Ok(())
+}
