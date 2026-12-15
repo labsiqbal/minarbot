@@ -52,7 +52,7 @@ pub(super) fn provider_options(data: &ProviderInstances) -> Vec<(String, String,
             let ready = provider.enabled
                 && provider.installed
                 && match provider.kind.as_str() {
-                    "pi" | "opencode" | "qwen" => provider
+                    "pi" | "opencode" | "qwen" | "antigravity" => provider
                         .auth
                         .as_ref()
                         .is_none_or(|auth| auth.status != "unauthenticated"),
@@ -248,5 +248,39 @@ pub(super) fn ModelSelect(
                 </span>
             </div>
         </Show>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(
+        kind: &str,
+        status: &str,
+    ) -> Result<Vec<(String, String, bool, String)>, serde_json::Error> {
+        let data: ProviderInstances = serde_json::from_value(serde_json::json!({
+            "providers": [{
+                "id": kind, "displayName": kind, "kind": kind,
+                "enabled": true, "installed": true,
+                "auth": { "status": status },
+            }],
+        }))?;
+        Ok(provider_options(&data))
+    }
+
+    fn ready(kind: &str, status: &str) -> Result<bool, serde_json::Error> {
+        Ok(options(kind, status)?.iter().all(|(_, _, ready, _)| *ready))
+    }
+
+    #[test]
+    fn antigravity_stays_selectable_when_its_sign_in_check_is_inconclusive(
+    ) -> Result<(), serde_json::Error> {
+        assert!(ready("antigravity", "authenticated")?);
+        assert!(ready("antigravity", "unknown")?);
+        assert!(!ready("antigravity", "unauthenticated")?);
+        assert!(!ready("codex", "unknown")?);
+        assert!(ready("codex", "authenticated")?);
+        Ok(())
     }
 }
