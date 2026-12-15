@@ -558,7 +558,7 @@ struct Request {
     args: Vec<String>,
 }
 
-pub(super) async fn forward(listener: TcpListener, path: &'static str) {
+pub(crate) async fn forward(listener: TcpListener, path: &'static str) {
     while let Ok((mut client, _)) = listener.accept().await {
         crate::supervisor::spawn("desktop supervisor", async move {
             if let Ok(mut upstream) = UnixStream::connect(path).await {

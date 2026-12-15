@@ -1,5 +1,11 @@
 //! Isolated home and Linux Bubblewrap (`bwrap`) boundary for agents configured
-//! with `isolationMode = "sandboxed"`.
+//! with `isolationMode = "sandboxed"`: a private home, and namespaces of their
+//! own for the network, processes and IPC. The network reaches the public
+//! internet and the turn's Minarbot tools through the server
+//! ([`network`]), relayed inside by [`supervisor`].
+
+pub(crate) mod network;
+pub(crate) mod supervisor;
 
 use crate::data;
 use crate::harness::{config, store::Home, Result};
@@ -35,12 +41,21 @@ const NO_BWRAP: Missing = Missing {
 };
 const NO_NAMESPACES: Missing = Missing {
     reason: "Host blocks bubblewrap",
-    message: "Sandboxed mode needs bubblewrap to create user namespaces, which this host does not allow, so this agent did not start. Allow unprivileged user namespaces for bubblewrap and restart Minarbot, or switch the agent to Personal.",
+    message: "Sandboxed mode needs bubblewrap to create user, network and process namespaces, which this host does not allow, so this agent did not start. Allow unprivileged user namespaces for bubblewrap and restart Minarbot, or switch the agent to Personal.",
 };
+
+/// The namespaces every Sandboxed agent gets.
+const UNSHARE: [&str; 5] = [
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-uts",
+    "--unshare-net",
+];
 
 /// Why a Sandboxed agent cannot run on a host where `linux` says whether it
 /// is Linux, `installed` whether bubblewrap is there and `runs` whether it
-/// starts a sandbox.
+/// starts a sandbox with all of [`UNSHARE`].
 fn missing_on(linux: bool, installed: bool, runs: impl FnOnce() -> bool) -> Option<Missing> {
     if !linux {
         Some(NOT_LINUX)
@@ -67,7 +82,9 @@ pub fn missing() -> Option<Missing> {
                     "/bin/true"
                 };
                 Command::new(BWRAP)
-                    .args(["--die-with-parent", "--ro-bind", "/", "/", "--", check])
+                    .arg("--die-with-parent")
+                    .args(UNSHARE)
+                    .args(["--ro-bind", "/", "/", "--", check])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -215,6 +232,19 @@ pub fn prepare_home(
                 "CLAUDE_CONFIG_DIR".into(),
                 claude.to_string_lossy().into_owned(),
             );
+        }
+        "antigravity" => {
+            // `agy` keeps its Google sign-in in one file under its folder.
+            let folder = Path::new(".gemini/antigravity-cli");
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(path.join(folder))
+                .map_err(|_| Failure::storage())?;
+            if let Some(h) = &host_home {
+                let token = folder.join("antigravity-oauth-token");
+                copy_credential_if_present(&h.join(&token), &path.join(&token))?;
+            }
         }
         "pi" => {
             let source_dir = existing_env
@@ -366,6 +396,9 @@ fn bind_executable(
     Some(())
 }
 
+/// The engine's command line under the sandbox: `supervisor` (this server's
+/// binary) starts first in it and runs `executable` with `inner_args`.
+/// `sockets` are mounted read-only, each at its path inside.
 #[allow(clippy::too_many_arguments)]
 fn build_wrap_args(
     executable: &Path,
@@ -375,9 +408,11 @@ fn build_wrap_args(
     sandbox_home: &Path,
     env: &HashMap<String, String>,
     host_home: Option<&Path>,
-    current_exe: Option<&Path>,
+    supervisor: &Path,
+    sockets: &[(PathBuf, &str)],
 ) -> Option<Vec<String>> {
     let mut args = vec!["--die-with-parent".to_owned()];
+    args.extend(UNSHARE.map(str::to_owned));
     for root_dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
         push_root_entry(&mut args, root_dir);
     }
@@ -444,8 +479,14 @@ fn build_wrap_args(
 
     let mut bound = Vec::new();
     bind_executable(&mut args, executable, &ro_dirs, &mut bound)?;
-    if let Some(server_exe) = current_exe {
-        bind_executable(&mut args, server_exe, &ro_dirs, &mut bound)?;
+    bind_executable(&mut args, supervisor, &ro_dirs, &mut bound)?;
+    args.extend(["--dir".into(), "/run/minarbot".into()]);
+    for (socket, inside) in sockets {
+        args.extend([
+            "--ro-bind".into(),
+            socket.to_str()?.to_owned(),
+            (*inside).to_owned(),
+        ]);
     }
 
     let sandbox_str = sandbox_home.to_str()?;
@@ -462,12 +503,18 @@ fn build_wrap_args(
     }
 
     args.extend(["--chdir".into(), ws_str.into(), "--".into()]);
-    args.push(executable.to_str()?.to_owned());
+    args.extend([
+        supervisor.to_str()?.to_owned(),
+        supervisor::ARGUMENT.to_owned(),
+        executable.to_str()?.to_owned(),
+    ]);
     args.extend(inner_args.iter().cloned());
 
     Some(args)
 }
 
+/// The engine's command line under the sandbox, on `network`; `None` where
+/// the sandbox cannot be built.
 pub fn wrap_command(
     executable: &Path,
     inner_args: &[String],
@@ -475,12 +522,13 @@ pub fn wrap_command(
     writable: bool,
     sandbox_home: &Path,
     env: &HashMap<String, String>,
+    network: &network::Network,
 ) -> Option<(PathBuf, Vec<String>)> {
     if !bwrap_available() {
         return None;
     }
     let host_home = std::env::home_dir();
-    let current_exe = std::env::current_exe().ok();
+    let current_exe = std::env::current_exe().ok()?;
     let args = build_wrap_args(
         executable,
         inner_args,
@@ -489,7 +537,8 @@ pub fn wrap_command(
         sandbox_home,
         env,
         host_home.as_deref(),
-        current_exe.as_deref(),
+        &current_exe,
+        &network.mounts(),
     )?;
     Some((PathBuf::from(BWRAP), args))
 }
@@ -594,6 +643,18 @@ mod tests {
         assert!(oc_iso.path.join(".config/opencode/opencode.json").is_file());
         assert!(!oc_iso.path.join(".config/opencode/AGENTS.md").exists());
 
+        // Antigravity gets its sign-in, and nothing else of the owner's folder.
+        let owner_agy = owner_home.join(".gemini/antigravity-cli");
+        fs::create_dir_all(owner_agy.join("skills"))?;
+        fs::write(owner_agy.join("antigravity-oauth-token"), "{}")?;
+        fs::write(owner_home.join(".gemini/GEMINI.md"), "secret")?;
+        let agy_iso = prepare_home(&homes_root, "antigravity", &host_env, "fp-agy".into())
+            .map_err(|e| e.message)?;
+        let agy = agy_iso.path.join(".gemini/antigravity-cli");
+        assert!(agy.join("antigravity-oauth-token").is_file());
+        assert!(!agy.join("skills").exists());
+        assert!(!agy_iso.path.join(".gemini/GEMINI.md").exists());
+
         let qw_iso =
             prepare_home(&homes_root, "qwen", &host_env, "fp-qw".into()).map_err(|e| e.message)?;
         assert!(qw_iso.path.join(".qwen/oauth_creds.json").is_file());
@@ -627,13 +688,21 @@ mod tests {
             fs::create_dir_all(dir)?;
         }
         let target_cli = version_dir.join("2.1.99");
-        fs::write(&target_cli, "#!/bin/sh\necho sandbox-ok\n")?;
+        // The engine reports what it sees: its network interfaces and the
+        // first process of its process namespace.
+        fs::write(
+            &target_cli,
+            "#!/bin/sh\necho sandbox-ok $(grep -c : /proc/net/dev) $(cat /proc/1/comm)\n",
+        )?;
         fs::set_permissions(&target_cli, fs::Permissions::from_mode(0o755))?;
         let symlink_cli = local_bin.join("claude");
         symlink(&target_cli, &symlink_cli)?;
 
+        // The supervisor runs the engine it is given.
         let fake_server = server_dir.join("minarbot-server");
-        fs::write(&fake_server, "#!/bin/sh\necho mcp-ok\n")?;
+        fs::write(&fake_server, "#!/bin/sh\nshift\nexec \"$@\"\n")?;
+        let socket = temp.join("proxy.sock");
+        fs::write(&socket, "")?;
         fs::set_permissions(&fake_server, fs::Permissions::from_mode(0o755))?;
 
         let args = build_wrap_args(
@@ -644,9 +713,23 @@ mod tests {
             &sandbox_home,
             &HashMap::new(),
             Some(&fake_home),
-            Some(&fake_server),
+            &fake_server,
+            &[(socket.clone(), network::PROXY_SOCKET)],
         )
         .ok_or("expected wrap args")?;
+        for flag in UNSHARE {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        let socket_str = socket.to_string_lossy().into_owned();
+        assert!(args
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind" && w[1] == socket_str && w[2] == network::PROXY_SOCKET));
+        let command = &args[args
+            .iter()
+            .position(|arg| arg == "--")
+            .ok_or("no command")?
+            + 1..];
+        assert_eq!(command[1], supervisor::ARGUMENT);
 
         let symlink_str = symlink_cli.to_string_lossy().into_owned();
         let target_str = fs::canonicalize(&target_cli)?
@@ -679,7 +762,11 @@ mod tests {
                 "bwrap failed: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "sandbox-ok");
+            // Only the loopback interface, and bubblewrap as process 1.
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).trim(),
+                "sandbox-ok 1 bwrap"
+            );
         }
 
         let _ = fs::remove_dir_all(&temp);

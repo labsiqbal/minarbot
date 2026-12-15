@@ -226,7 +226,7 @@ pub async fn run_with_override(
     );
     let fingerprint = home_fingerprint(&instance, instance_id, model)?;
     let mut env = environment(state, &turn, turn_id, judging, &instance_environment)?;
-    let meter = crate::hub::meter::start(
+    let mut meter = crate::hub::meter::start(
         state,
         turn_id,
         runtime,
@@ -234,7 +234,10 @@ pub async fn run_with_override(
         instance_args.as_deref().unwrap_or_default(),
         json!({"model": model, "phase": phase}),
     )?;
-    if let Some(meter) = &meter {
+    if let Some(meter) = &mut meter {
+        if sandboxed {
+            meter.url = crate::harness::sandbox::network::inside(&meter.url);
+        }
         meter_environment(&mut env, meter, runtime);
     }
     tool_budget(state, &profile, turn_id, &mut env)?;
@@ -268,7 +271,8 @@ pub async fn run_with_override(
     };
     let call = start_call(state, &turn, turn_id, model, phase, runtime, memory)?;
     let (mut lease, token) = mcp_session(state, &turn, turn_id, judging).await?;
-    session_environment(state, &mut env, runtime, &token, judging, mise, &key)?;
+    let session = (!judging).then(|| (token.as_str(), super::execute::mcp_url(state, sandboxed)));
+    session_environment(state, &mut env, runtime, session, mise, &key)?;
     // A background Codex call runs in a home holding only the sign-in.
     let background_home = (judging && runtime == "codex")
         .then(|| super::background_home::codex(state, &mut env))
@@ -293,6 +297,7 @@ pub async fn run_with_override(
                 meter: meter.as_ref(),
                 memory,
                 judging,
+                sandboxed,
             },
             Launch {
                 executable: executable.as_deref(),
@@ -629,17 +634,17 @@ async fn mcp_session(
     Ok((lease, token))
 }
 
-/// Adds the MCP session, runtime and mise variables to the environment.
+/// Adds the MCP session (its token and URL, none for a private
+/// completion), runtime and mise variables to the environment.
 fn session_environment(
     state: &AppState,
     env: &mut HashMap<String, String>,
     runtime: &str,
-    token: &str,
-    judging: bool,
+    session: Option<(&str, String)>,
     mise: bool,
     key: &str,
 ) -> Result<()> {
-    if !judging {
+    if let Some((token, url)) = session {
         if runtime == "claude" {
             env.insert(
                 "MCP_TOOL_TIMEOUT".into(),
@@ -647,7 +652,7 @@ fn session_environment(
             );
         }
         env.insert("MINARBOT_MCP_TOKEN".into(), token.to_owned());
-        env.insert("MINARBOT_MCP_URL".into(), crate::mcp::url(state));
+        env.insert("MINARBOT_MCP_URL".into(), url);
     }
     if mise {
         // mise records trust in its state dir. A turn on the owner's HOME keeps

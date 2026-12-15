@@ -214,3 +214,78 @@ for raw in sys.stdin:
     );
     Ok(())
 }
+
+/// A Sandboxed agent's engine has a network and process list of its own: the
+/// server, this machine's loopback and private networks are out of reach, the
+/// proxy refuses them too, and the turn's own Minarbot tools answer only with
+/// the turn's token.
+#[tokio::test]
+async fn a_sandboxed_agent_reaches_only_the_proxy_and_its_own_tools() -> Result<()> {
+    let root = TestRoot::new()?;
+    let workspace = root.dir("sandboxed-network-ws")?;
+    let agent = new_id();
+    let app = root
+        .start(ServerConfig::new().workspace(&agent, &workspace, true))
+        .await?;
+    let server = app
+        .origin()
+        .strip_prefix("http://")
+        .ok_or("server origin")?
+        .to_owned();
+    app.post_expect(
+        "/api/provider-instances",
+        json!({
+            "id": new_id(), "instanceId": "probe-agy", "kind": "antigravity",
+            "displayName": "Probe AGY", "enabled": true,
+            "binaryPath": fakes::path(Fake::Antigravity)?,
+            "environment": [{"name": "PROBE_SERVER", "value": server, "secret": false}]
+        }),
+        201,
+    )
+    .await?;
+    AgentSpec::new("Sandboxed probe")
+        .field("id", agent.clone())
+        .field("model", "gemini-4-neon-high")
+        .field("isolationMode", "sandboxed")
+        .instance("probe-agy")
+        .create(&app)
+        .await?;
+    let turns = format!("/api/agents/{agent}/turns");
+    let turn = new_id();
+    app.post_expect(
+        &turns,
+        json!({"id": turn, "text": "probe-sandbox-network"}),
+        202,
+    )
+    .await?;
+    let done = app
+        .wait_row(&turns, &turn, |row| {
+            ["done", "failed"].contains(&row["status"].as_str().unwrap_or(""))
+        })
+        .await?;
+    let report: Value = serde_json::from_str(done["reply"].as_str().ok_or("no reply")?)
+        .map_err(|error| format!("{error}: {done}"))?;
+    ensure!(
+        report["direct"] == "ConnectionRefused",
+        "the server is reachable from the sandbox: {report}"
+    );
+    for target in ["server", "loopback", "localhost", "private", "metadata"] {
+        ensure!(
+            report["proxy"][target] == "403",
+            "the proxy let {target} through: {report}"
+        );
+    }
+    ensure!(
+        report["mcp"] == "200" && report["mcpWrongToken"] == "401",
+        "the turn's tools: {report}"
+    );
+    ensure!(
+        report["ownerApi"] == "404" && report["ownerApiWithOrigin"] == "404",
+        "the owner API is reachable from the sandbox: {report}"
+    );
+    ensure!(
+        report["pid1"] == "bwrap" && report["processes"].as_u64().is_some_and(|n| n <= 4),
+        "the sandbox sees processes beyond its own: {report}"
+    );
+    Ok(())
+}

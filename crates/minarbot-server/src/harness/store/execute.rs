@@ -37,6 +37,25 @@ pub(super) struct TurnContext<'a> {
     /// A private completion (goal judge, memory, routing or compaction) that
     /// may use no tools.
     pub(super) judging: bool,
+    /// The engine runs in a Sandboxed agent's sandbox.
+    pub(super) sandboxed: bool,
+}
+
+impl TurnContext<'_> {
+    /// Minarbot's MCP endpoint as the engine reaches it.
+    pub(super) fn mcp_url(&self) -> String {
+        mcp_url(self.state, self.sandboxed)
+    }
+}
+
+/// Minarbot's MCP endpoint as an engine reaches it, inside a sandbox or not.
+pub(super) fn mcp_url(state: &AppState, sandboxed: bool) -> String {
+    let url = crate::mcp::url(state);
+    if sandboxed {
+        crate::harness::sandbox::network::inside(&url)
+    } else {
+        url
+    }
 }
 
 /// How the harness process is launched.

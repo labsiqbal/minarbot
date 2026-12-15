@@ -88,6 +88,7 @@ pub async fn main(args: Args) -> Result<ExitCode> {
     let mut authenticated = !signed_out;
     let mut workspace: Option<PathBuf> = None;
     let mut current_session = String::new();
+    let mut mcp_servers = Value::Null;
     let mut current_model = args
         .value("--model")
         .unwrap_or_else(|| String::from("gemini-4-neon-high"));
@@ -191,6 +192,7 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                     }
                     let _ = std::fs::write(&record, "");
                     current_session.clone_from(&session_id);
+                    mcp_servers = params["mcpServers"].clone();
                     append_log(
                         workspace.as_deref(),
                         &json!({
@@ -322,6 +324,20 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                         "id": prompt_id,
                         "result": {"stopReason": "end_turn"}
                     }));
+                } else if text.contains("probe-sandbox-network") {
+                    let report = super::sandbox_probe::report(&mcp_servers[0]);
+                    out.send(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": current_session,
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": report.to_string()}
+                            }
+                        }
+                    }));
+                    out.send(&json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}}));
                 } else if text.contains("hold-until-cancel") {
                     out.send(&json!({
                         "jsonrpc": "2.0",

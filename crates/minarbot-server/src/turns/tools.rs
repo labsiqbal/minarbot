@@ -116,6 +116,10 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     let private = super::messaging::channel(db, string(turn, "id"))?.is_none();
     let binding = workspace(state, db, turn)?;
     let bound = binding.is_some();
+    // A dev server listens on this machine's network, which a Sandboxed
+    // agent's commands do not reach.
+    let sandboxed = crate::data::agents::isolation::get(db, string(turn, "agent"))?
+        == crate::data::agents::isolation::SANDBOXED;
     let writable = bound && binding.as_ref().is_some_and(|b| b.write);
     let web_access = super::web::access(db, string(turn, "agent"))?;
     let docs_enabled = super::library_docs::enabled(db, string(turn, "agent"))?;
@@ -136,7 +140,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         }
         name if PRIVATE_TOOLS.contains(&name) => private,
         "run_shell" => bound && crate::platform::LINUX_SANDBOX,
-        "dev_server" => writable && cfg!(unix),
+        "dev_server" => writable && cfg!(unix) && !sandboxed,
         "git_status"
         | "git_diff"
         | "git_log"
