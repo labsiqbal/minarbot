@@ -447,6 +447,10 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
     Ok(selected)
 }
 
+pub(crate) fn wake(state: &AppState) {
+    state.turns.wake.notify_one();
+}
+
 pub(crate) async fn start_queued(state: &AppState, id: &str) -> Result<()> {
     let mut scheduled = state.turns.scheduled.subscribe();
     let pass = state.turns.requested_pass.fetch_add(1, Ordering::AcqRel) + 1;

@@ -251,6 +251,9 @@ fn decorate_page(
         )? {
             turn["goalContinuation"] = json!(true);
         }
+        if crate::mcp::guide::is_review_wake(turn) {
+            turn["reviewContinuation"] = json!(true);
+        }
         decorate(
             state,
             db,

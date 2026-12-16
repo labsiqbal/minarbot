@@ -31,7 +31,7 @@ pub(super) fn register(
 }
 
 pub(crate) fn declarations(db: &Connection, turn: &Value) -> Result<Vec<Value>> {
-    if !guide::is_wake(turn) {
+    if !guide::is_handoff_wake(turn) {
         return Ok(Vec::new());
     }
     let Some(scope) = one(db,
@@ -44,11 +44,11 @@ pub(crate) fn declarations(db: &Connection, turn: &Value) -> Result<Vec<Value>> 
          JOIN local_project_sections s ON s.project=h.project AND s.channel=h.section AND s.archived=0
          WHERE w.id=? AND w.agent=? AND w.origin=? AND w.status IN ('queued','running')
          AND w.thread IS p.thread AND w.channel IS NULL AND w.workflow_run IS NULL
-         AND p.parent IS NULL AND p.origin IS NULL AND p.channel IS NULL
+         AND ((p.parent IS NULL AND p.origin IS NULL) OR p.origin=?) AND p.channel IS NULL
          AND p.workflow_run IS NULL AND p.status='done' AND t.status='done'
          AND (w.thread IS NULL OR EXISTS(SELECT 1 FROM threads th WHERE th.id=w.thread AND th.agent=w.agent AND th.archived=0 AND th.deleted=0))
          AND h.kind='project_section' AND h.wake_on_complete=1 AND h.reported=1",
-        [string(turn,"id"), guide::ID, vulp_report::WAKE_ORIGIN])? else {
+        [string(turn,"id"), guide::ID, vulp_report::WAKE_ORIGIN, guide::REVIEW_WAKE_ORIGIN])? else {
         return Ok(Vec::new());
     };
     let members = all(

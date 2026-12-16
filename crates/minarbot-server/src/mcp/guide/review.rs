@@ -2,7 +2,8 @@
 //! viewer context.
 
 use super::{
-    features, guide_infra, preview, vulp_diagnostics, vulp_prerequisites, vulp_settings, Result, ID,
+    features, followup, guide_infra, preview, vulp_diagnostics, vulp_prerequisites, vulp_settings,
+    Result, ID,
 };
 use crate::{
     computer::{require_owner_review, token_can_review, Forwarded, ReviewMachine},
@@ -21,6 +22,10 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         ("reviewed_at", "INTEGER"),
         ("reviewed_by_machine", "TEXT"),
         ("reviewed_by_machine_name", "TEXT"),
+        ("continue_after_apply", "INTEGER NOT NULL DEFAULT 0"),
+        ("followup_reported", "INTEGER NOT NULL DEFAULT 0"),
+        ("followup_turn", "TEXT"),
+        ("followup_data", "TEXT"),
     ] {
         if !cols.iter().any(|c| c["name"] == column) {
             db.execute(
@@ -267,6 +272,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     };
     if action == "cancel" {
         vulp_prerequisites::cancel(state, &id);
+        followup::notify_for_change(state, &id);
         return Ok(crate::json_response(200, json!({"status":"cancelled"})));
     }
     if plan.get("guideOperation").is_some()
@@ -287,6 +293,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
                 guide_infra::apply(&state, &id, &plan).await
             };
             let status = record_apply(&state, &id, &result)?;
+            followup::notify_for_change(&state, &id);
             let mut result = result?;
             result["status"] = json!(status);
             Ok(crate::json_response(200, result))
@@ -297,6 +304,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     // An interrupted Apply remains consumed. Existing feature commands keep their own receipts.
     let result = features::api(state, string(&plan, "path"), plan.get("body")).await;
     let status = record_apply(state, &id, &result)?;
+    followup::notify_for_change(state, &id);
     Ok(crate::json_response(
         200,
         json!({"status":status,"redirect_url":result?["redirect_url"]}),
@@ -326,6 +334,21 @@ fn outcome_text(result: &Result<Value>) -> Option<String> {
     }
 }
 
+fn redact_text(state: &AppState, db: &Connection, raw: &str) -> String {
+    let mut text = features::clean(state, db, &json!(raw))
+        .ok()
+        .and_then(|cleaned| cleaned.as_str().map(str::to_owned))
+        .unwrap_or_else(|| raw.to_owned());
+    if let Ok(secrets) = crate::computer::vault::redactions(state, db) {
+        for secret in secrets {
+            if secret.len() >= 4 {
+                text = text.replace(&secret, "[redacted]");
+            }
+        }
+    }
+    text
+}
+
 pub(super) fn record_apply(
     state: &AppState,
     id: &str,
@@ -337,15 +360,21 @@ pub(super) fn record_apply(
         Err(_) => "unknown",
     };
     let lock = state.database.lock().map_err(|_| Failure::storage())?;
-    let outcome = outcome_text(result).and_then(|text| {
-        features::clean(state, &lock.connection, &json!(text))
-            .ok()
-            .and_then(|cleaned| cleaned.as_str().map(str::to_owned))
-            .or(Some(text))
-    });
+    let outcome = outcome_text(result).map(|text| redact_text(state, &lock.connection, &text));
+    let plan = one(
+        &lock.connection,
+        "SELECT plan FROM guide_changes WHERE id=?",
+        [id],
+    )?
+    .and_then(|row| data::json(&row["plan"]).ok());
+    let followup_data = plan
+        .as_ref()
+        .and_then(|plan| followup::extract_apply_summary(plan, result))
+        .and_then(|summary| features::clean(state, &lock.connection, &summary).ok())
+        .map(|cleaned| redact_text(state, &lock.connection, &cleaned.to_string()));
     lock.connection.execute(
-        "UPDATE guide_changes SET status=?, outcome=? WHERE id=?",
-        params![status, outcome, id],
+        "UPDATE guide_changes SET status=?, outcome=?, followup_data=? WHERE id=?",
+        params![status, outcome, followup_data, id],
     )?;
     Ok(status)
 }

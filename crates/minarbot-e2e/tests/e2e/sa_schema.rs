@@ -240,12 +240,16 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
          ALTER TABLE harness_steps ADD COLUMN kind TEXT;",
     )?;
     if mode == Mode::Local {
-        // Vulp visible handoff threads (#149, #151), persisted Apply outcomes (#273), and remote review tracking (#277).
+        // Vulp visible handoff threads (#149, #151), persisted Apply outcomes (#273), remote review tracking (#277), and continue-after-apply follow-ups (#278).
         db.execute_batch(
             "ALTER TABLE guide_changes ADD COLUMN outcome TEXT;
              ALTER TABLE guide_changes ADD COLUMN reviewed_at INTEGER;
              ALTER TABLE guide_changes ADD COLUMN reviewed_by_machine TEXT;
              ALTER TABLE guide_changes ADD COLUMN reviewed_by_machine_name TEXT;
+             ALTER TABLE guide_changes ADD COLUMN continue_after_apply INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE guide_changes ADD COLUMN followup_reported INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE guide_changes ADD COLUMN followup_turn TEXT;
+             ALTER TABLE guide_changes ADD COLUMN followup_data TEXT;
              CREATE TABLE guide_turn_sources( turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, machine TEXT NOT NULL, machine_name TEXT NOT NULL, token_id TEXT NOT NULL ) STRICT;
              CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;
              CREATE TABLE vulp_followups( handoff TEXT PRIMARY KEY REFERENCES vulp_handoffs(id) ON DELETE CASCADE, members TEXT NOT NULL, wake TEXT UNIQUE REFERENCES turns(id) ON DELETE CASCADE ) STRICT;",

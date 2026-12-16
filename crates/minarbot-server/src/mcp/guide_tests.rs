@@ -372,6 +372,10 @@ fn initialize_migrates_legacy_guide_changes_table_without_outcome_column() -> Re
         "reviewed_at",
         "reviewed_by_machine",
         "reviewed_by_machine_name",
+        "continue_after_apply",
+        "followup_reported",
+        "followup_turn",
+        "followup_data",
     ] {
         assert!(
             cols.iter().any(|c| c["name"] == expected),
@@ -596,7 +600,18 @@ fn eligibility_and_wake_allow_main_chat_and_secondary_conversations_only() {
     thread_wake["thread"] = json!("11111111-1111-4111-8111-111111111111");
     assert!(!eligible(&thread_wake));
     assert!(is_wake(&thread_wake));
+    assert!(is_handoff_wake(&thread_wake));
+    assert!(!is_review_wake(&thread_wake));
     assert!(can_route(&thread_wake));
+
+    let mut review_wake = base.clone();
+    review_wake["origin"] = json!(REVIEW_WAKE_ORIGIN);
+    review_wake["parent"] = json!("22222222-2222-4222-8222-222222222222");
+    assert!(!eligible(&review_wake));
+    assert!(is_wake(&review_wake));
+    assert!(is_review_wake(&review_wake));
+    assert!(!is_handoff_wake(&review_wake));
+    assert!(can_route(&review_wake));
 
     // Channels, peer origins, non-wake parents, and workflow runs stay ineligible.
     for (field, value) in [

@@ -375,8 +375,8 @@ fn should_wake_vulp(db: &Connection, parent_turn: &str, wake_on_complete: bool) 
              UNION ALL
              SELECT t.id,t.parent,t.origin FROM turns t JOIN chain c ON t.id=c.parent
          )
-         SELECT count(*) FROM chain WHERE origin=?",
-        params![parent_turn, WAKE_ORIGIN],
+         SELECT count(*) FROM chain WHERE origin IN (?, ?)",
+        params![parent_turn, WAKE_ORIGIN, guide::REVIEW_WAKE_ORIGIN],
         |r| r.get(0),
     )?;
     Ok(wake_depth < MAX_WAKE_CHAIN)

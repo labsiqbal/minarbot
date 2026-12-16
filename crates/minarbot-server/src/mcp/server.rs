@@ -55,7 +55,7 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
                 Ok(guide_specs)
             } else {
                 let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                super::vulp_handoff::followup::declarations(&guard.connection, &turn)
+                super::guide::wake_declarations(&guard.connection, &turn)
             };
         }
         let native_specs = {

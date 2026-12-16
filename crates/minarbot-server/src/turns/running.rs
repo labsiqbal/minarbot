@@ -100,6 +100,7 @@ where
         }
         crate::swarm::cleanup_parent_turn(&task_state, &id);
         crate::mcp::vulp_report::notify_outcome(&task_state, &id);
+        crate::mcp::guide::notify_settled_for_turn(&task_state, &id);
         learning::scoring::score_turn_best_effort(&task_state, &id);
     })
 }
