@@ -88,7 +88,47 @@ pub(super) fn run(peer: &Shared, text: &str) -> bool {
         }
         return true;
     }
+    if peer.mode == Mode::Claude && text.contains("Create a deliverable.") {
+        claude_deliverable_stop(peer);
+        return true;
+    }
     false
+}
+
+fn claude_deliverable_stop(peer: &Shared) {
+    let session = peer.session();
+    peer.send(json!({
+        "type": "assistant", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"id": "deliver-edit", "role": "assistant", "type": "message",
+            "content": [{"type": "tool_use", "id": "deliver-edit", "name": "Write",
+                "input": {"file_path": "deliverable.txt", "content": "draft"}}],
+            "model": "fake", "stop_reason": "tool_use", "stop_sequence": null,
+            "usage": {"input_tokens": 11, "output_tokens": 7}},
+    }));
+    peer.send(json!({
+        "type": "user", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"role": "user", "content": [{"type": "tool_result",
+            "tool_use_id": "deliver-edit", "content": "File saved.", "is_error": false}]},
+    }));
+    peer.send(json!({
+        "type": "assistant", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"id": "deliver-draft", "role": "assistant", "type": "message",
+            "content": [{"type": "text", "text": "Draft answer before check."}],
+            "model": "fake", "stop_reason": "end_turn", "stop_sequence": null,
+            "usage": {"input_tokens": 11, "output_tokens": 7}},
+    }));
+    let callback = peer.with(|state| state.stop_callback.clone());
+    peer.send(json!({
+        "type": "control_request", "request_id": "sv-stop",
+        "request": {"subtype": "hook_callback", "callback_id": callback, "input": {
+            "session_id": session, "transcript_path": "", "cwd": cwd(),
+            "hook_event_name": "Stop", "stop_hook_active": false,
+            "last_assistant_message": "Draft answer before check.",
+        }},
+    }));
 }
 
 /// Asks the owner to approve a shell command.

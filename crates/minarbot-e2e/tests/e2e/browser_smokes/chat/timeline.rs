@@ -244,3 +244,91 @@ async fn room_commentary_moves_a_pending_reply_into_the_timeline_before_the_fina
     })
     .await
 }
+
+#[tokio::test]
+async fn verification_reminder_shows_one_answer_and_one_work_group() -> Result<()> {
+    let root = TestRoot::new()?;
+    let model = GatedModel::start().await?;
+    model.catalog(MODELS);
+    model.respond(|request| {
+        if request
+            .last_user_text()
+            .starts_with("One verification reminder")
+        {
+            if request.tool_results().len() < 2 {
+                return Answer::Stream(
+                    vec![Chunk::Tool(ToolCall::new(
+                        "check-file",
+                        "read_workspace_file",
+                        json!({"path": "report.txt"}),
+                    ))],
+                    "tool_calls".into(),
+                );
+            }
+            return Answer::Stream(
+                vec![Chunk::Text("Saved and verified the report.".into())],
+                "stop".into(),
+            );
+        }
+        match request.tool_results().len() {
+            0 => Answer::Stream(
+                vec![Chunk::Tool(ToolCall::new(
+                    "make-file",
+                    "create_text_file",
+                    json!({"name": "report.txt", "text": "Verified contents."}),
+                ))],
+                "tool_calls".into(),
+            ),
+            _ => Answer::Stream(
+                vec![Chunk::Text("Unverified premature draft.".into())],
+                "stop".into(),
+            ),
+        }
+    });
+    let (app, agent) = streaming_agent(&root, &model).await?;
+    browser::smoke("verification-single-answer", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        let composer = page.find("textbox", "Message Smoke Agent").await?;
+        page.fill_element(composer, "Write report.txt").await?;
+        page.key("Enter").await?;
+        page.wait_text("Saved and verified the report.").await?;
+
+        let snapshot = page
+            .evaluate(
+                "(() => {
+                    const turn = document.querySelector('.turn-block');
+                    if (!turn) return null;
+                    const text = turn.innerText;
+                    const workGroups = [...turn.querySelectorAll('.turn-activity__details.timeline-work')];
+                    const commentary = [...turn.querySelectorAll('.timeline-commentary')].map(el => el.innerText.trim());
+                    return {
+                        workGroupCount: workGroups.length,
+                        commentary,
+                        hasDraft: text.includes('Unverified premature draft.'),
+                        verifiedCount: text.split('Saved and verified the report.').length - 1,
+                    };
+                })()",
+            )
+            .await?;
+        ensure!(
+            snapshot["hasDraft"] == false,
+            "pre-reminder draft should not be shown: {snapshot}"
+        );
+        ensure!(
+            snapshot["verifiedCount"] == 1,
+            "verified reply should appear once: {snapshot}"
+        );
+        ensure!(
+            snapshot["workGroupCount"] == 1,
+            "edit and check should collapse into one work group: {snapshot}"
+        );
+        ensure!(
+            snapshot["commentary"]
+                .as_array()
+                .is_some_and(|items| items.is_empty()),
+            "pre-reminder draft should not render as inline commentary: {snapshot}"
+        );
+        Ok(())
+    })
+    .await
+}

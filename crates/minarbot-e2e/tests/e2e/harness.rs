@@ -238,6 +238,8 @@ per_runtime!(
 mod context;
 mod lifecycle;
 mod steer;
+mod verification;
+use verification::done_check_nudges_once_and_preserves_native_session;
 async fn native_check_receipt_prevents_a_second_verification_turn(
     runtime: &'static str,
 ) -> Result<()> {
@@ -895,40 +897,6 @@ async fn large_codex_image_item_and_resumed_history_keep_turns_working() -> Resu
         resumes.len() == 1 && resumes[0]["excludeTurns"] == true,
         "follow-up must resume without history: {resumes:?}"
     );
-    Ok(())
-}
-
-async fn done_check_nudges_once_and_preserves_native_session(runtime: &'static str) -> Result<()> {
-    let f = Harness::new(runtime, Options::default()).await?;
-    let id = f.send("Create a deliverable.").await?;
-    f.until(&id, |row| status(row) == "done").await?;
-    let log = f.log()?;
-    let turns = fakes::turns(&log);
-    ensure!(turns.len() == 2, "native turns: {turns:?}");
-    ensure!(
-        turns[1]["prompt"]
-            .as_str()
-            .is_some_and(|prompt| prompt.contains("One verification reminder")),
-        "reminder: {}",
-        turns[1]["prompt"]
-    );
-    ensure!(
-        turns[0]["session"] == turns[1]["session"],
-        "reminder used a new session"
-    );
-    if runtime == "claude" {
-        let hook = log
-            .iter()
-            .find(|row| row["type"] == "stop-hook")
-            .ok_or("no stop hook")?;
-        ensure!(hook["decision"] == "block", "stop hook: {hook}");
-    } else {
-        let usage = f.app.get("/api/usage").await?;
-        ensure!(
-            minarbot_testkit::fake::usage::reported(&usage, 2),
-            "usage: {usage}"
-        );
-    }
     Ok(())
 }
 

@@ -134,6 +134,18 @@ async fn synthetic_done_without_verification_gets_one_nudge_checks_precede_final
         !reply.contains("test-summary"),
         "evidence in reply: {reply}"
     );
+    // What the agent said before the verification check must not stay as an
+    // earlier reply in the conversation stream.
+    let pre_reminder_texts: Vec<&Value> = row["activity"]["stream"]
+        .as_array()
+        .ok_or("activity.stream")?
+        .iter()
+        .filter(|segment| segment["kind"] == "text" && segment["final"] == 0)
+        .collect();
+    ensure!(
+        pre_reminder_texts.is_empty(),
+        "pre-reminder reply leaked into conversation stream: {pre_reminder_texts:?}"
+    );
     app.restart_with(config).await?;
     let restored = app.row(&path, &turn).await?.ok_or("restored turn")?;
     ensure!(
@@ -141,5 +153,57 @@ async fn synthetic_done_without_verification_gets_one_nudge_checks_precede_final
         "generated files: {restored}"
     );
     ensure!(restored["reply"] == reply.as_str(), "restored: {restored}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_only_turns_with_action_words_get_no_verification_reminder() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|request| {
+        if request.last_user_text().starts_with(REMINDER) {
+            return Reply::text("Unexpected second answer.");
+        }
+        let last = request.messages().last().cloned().unwrap_or(Value::Null);
+        if last["role"] == "tool" {
+            return Reply::text("Already on the latest version.");
+        }
+        Reply::tool("list_agents", json!({}))
+    });
+    let root = TestRoot::new()?;
+    let app = root.start(ServerConfig::new().model(&model)).await?;
+    let agent = new_id();
+    app.post(
+        "/api/agents",
+        json!({"id": agent, "name": "Checker", "model": "fixture", "instructions": "Answer questions."}),
+    )
+    .await?;
+    let path = format!("/api/agents/{agent}/turns");
+    for prompt in [
+        "udah paling update versi nya?",
+        "Should we make a change or update the docs?",
+    ] {
+        let turn = new_id();
+        app.post_expect(&path, json!({"id": turn, "text": prompt}), 202)
+            .await?;
+        let row = app
+            .wait_row(&path, &turn, |row| {
+                row["status"] == "done" || row["status"] == "failed"
+            })
+            .await?;
+        ensure!(row["status"] == "done", "turn for {prompt}: {row}");
+        ensure!(
+            row["reply"] == "Already on the latest version.",
+            "reply for {prompt}: {}",
+            row["reply"]
+        );
+    }
+    let saw_reminder = model
+        .requests()
+        .iter()
+        .any(|request| request.last_user_text().starts_with(REMINDER));
+    ensure!(
+        !saw_reminder,
+        "read-only turns unexpectedly received a verification reminder"
+    );
     Ok(())
 }

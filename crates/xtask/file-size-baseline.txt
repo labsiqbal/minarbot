@@ -27,7 +27,7 @@
 1099 crates/minarbot-e2e/tests/e2e/fx_dispatch.rs
 1769 crates/minarbot-e2e/tests/e2e/fx_tools.rs
 981 crates/minarbot-e2e/tests/e2e/fx_waits.rs
-1069 crates/minarbot-e2e/tests/e2e/harness.rs
+1037 crates/minarbot-e2e/tests/e2e/harness.rs
 1683 crates/minarbot-e2e/tests/e2e/pd_local_projects.rs
 1506 crates/minarbot-e2e/tests/e2e/pd_rust_desktop_http.rs
 910 crates/minarbot-e2e/tests/e2e/pr_github.rs
@@ -74,7 +74,7 @@
 826 crates/minarbot-server/src/updates/archive.rs
 818 crates/minarbot-testkit/src/browser.rs
 906 crates/minarbot-testkit/src/fake/gateway.rs
-1039 crates/minarbot-testkit/src/fake/native.rs
+1037 crates/minarbot-testkit/src/fake/native.rs
 1150 crates/minarbot-testkit/tests/fakes.rs
 1379 crates/web/src/automation/calendar.rs
 1294 crates/web/src/automation/routines.rs

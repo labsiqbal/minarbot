@@ -292,18 +292,28 @@ impl Peer {
     fn finish(&self, allowed: bool) {
         let prompt = self.prompt();
         let checked = prompt.contains("NATIVE_CHECK");
+        let deliverable = prompt.contains("Create a deliverable.")
+            && !prompt.contains("One verification reminder");
         self.project_environment(&prompt);
         match self.mode {
             Mode::Codex => {
-                if checked {
+                if checked || deliverable {
                     self.notify(
                         "item/completed",
                         json!({"item": {"id": "edit", "type": "fileChange", "status": "completed"}}),
                     );
                 }
-                let item = lifecycle::shell_item(checked, allowed);
-                self.notify("item/completed", json!({"item": item}));
-                self.delta(if allowed { "finished" } else { "denied" });
+                if !deliverable {
+                    let item = lifecycle::shell_item(checked, allowed);
+                    self.notify("item/completed", json!({"item": item}));
+                }
+                self.delta(if deliverable {
+                    "Draft answer before check."
+                } else if allowed {
+                    "finished"
+                } else {
+                    "denied"
+                });
                 if prompt.contains("FINAL_SECRET") {
                     self.delta(" test-mcp-session-");
                     self.delta("token");
@@ -492,18 +502,6 @@ fn run_rest(peer: &Shared, text: &str) {
         return;
     }
     let session = peer.session();
-    if peer.mode == Mode::Claude && text.contains("Create a deliverable.") {
-        let callback = peer.with(|state| state.stop_callback.clone());
-        peer.send(json!({
-            "type": "control_request", "request_id": "sv-stop",
-            "request": {"subtype": "hook_callback", "callback_id": callback, "input": {
-                "session_id": session, "transcript_path": "", "cwd": cwd(),
-                "hook_event_name": "Stop", "stop_hook_active": false,
-                "last_assistant_message": "Done.",
-            }},
-        }));
-        return;
-    }
     if text.contains("NATIVE_SETUP_FIXTURE") && text.contains("Initial needs:") {
         let peer = peer.clone();
         super::spawn(async move {
