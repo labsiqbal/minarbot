@@ -4,6 +4,7 @@ use super::*;
 
 mod agent_browser;
 mod any_text;
+mod chief_of_staff_conversations;
 mod computer;
 mod copy;
 mod drafts;
