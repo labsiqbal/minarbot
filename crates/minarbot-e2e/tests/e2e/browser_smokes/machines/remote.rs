@@ -2,6 +2,7 @@
 use super::*;
 use minarbot_testkit::server::start_pair;
 
+mod chief_of_staff;
 mod projects;
 mod settings;
 
