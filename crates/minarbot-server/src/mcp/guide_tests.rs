@@ -366,3 +366,53 @@ fn initialize_migrates_legacy_guide_changes_table_without_outcome_column() -> Re
     assert!(cols.iter().any(|c| c["name"] == "outcome"));
     Ok(())
 }
+
+#[test]
+fn eligibility_and_wake_allow_main_chat_and_secondary_conversations_only() {
+    let base = json!({
+        "agent": ID,
+        "channel": null,
+        "thread": null,
+        "parent": null,
+        "origin": null,
+        "workflow_run": null,
+    });
+    assert!(eligible(&base));
+    assert!(!is_wake(&base));
+    assert!(can_route(&base));
+
+    let mut thread_turn = base.clone();
+    thread_turn["thread"] = json!("11111111-1111-4111-8111-111111111111");
+    assert!(eligible(&thread_turn));
+    assert!(!is_wake(&thread_turn));
+    assert!(can_route(&thread_turn));
+
+    let mut main_wake = base.clone();
+    main_wake["origin"] = json!(super::super::vulp_report::WAKE_ORIGIN);
+    main_wake["parent"] = json!("22222222-2222-4222-8222-222222222222");
+    assert!(!eligible(&main_wake));
+    assert!(is_wake(&main_wake));
+    assert!(can_route(&main_wake));
+
+    let mut thread_wake = main_wake.clone();
+    thread_wake["thread"] = json!("11111111-1111-4111-8111-111111111111");
+    assert!(!eligible(&thread_wake));
+    assert!(is_wake(&thread_wake));
+    assert!(can_route(&thread_wake));
+
+    // Channels, peer origins, non-wake parents, and workflow runs stay ineligible.
+    for (field, value) in [
+        ("channel", json!("33333333-3333-4333-8333-333333333333")),
+        ("origin", json!("peer:remote")),
+        ("parent", json!("22222222-2222-4222-8222-222222222222")),
+        (
+            "workflow_run",
+            json!("44444444-4444-4444-8444-444444444444"),
+        ),
+    ] {
+        let mut refused = thread_turn.clone();
+        refused[field] = value;
+        assert!(!eligible(&refused), "expected ineligible for {field}");
+        assert!(!can_route(&refused), "expected non-routable for {field}");
+    }
+}

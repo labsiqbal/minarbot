@@ -446,8 +446,11 @@ pub(crate) fn create(
         return Ok((202, old));
     }
     let (agent, thread, channel) = conversation(db, kind, owner, v)?;
-    if agent == crate::mcp::guide::ID && (thread.is_some() || channel.is_some()) {
-        return Err(error(403, "Use the guide's direct conversation."));
+    if agent == crate::mcp::guide::ID && channel.is_some() {
+        return Err(error(
+            403,
+            "Message the Chief of Staff in a direct conversation instead of a project section.",
+        ));
     }
     if data::agents::hidden(db, &agent)? {
         return Err(error(

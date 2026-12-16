@@ -110,7 +110,7 @@ pub fn inherit_connection(_state: &AppState, db: &Connection) -> Result<()> {
 
 pub fn eligible(turn: &Value) -> bool {
     turn["agent"] == ID
-        && ["channel", "thread", "parent", "origin", "workflow_run"]
+        && ["channel", "parent", "origin", "workflow_run"]
             .iter()
             .all(|key| turn[key].is_null())
 }
@@ -119,7 +119,7 @@ pub fn is_wake(turn: &Value) -> bool {
     turn["agent"] == ID
         && turn["origin"] == super::vulp_report::WAKE_ORIGIN
         && turn["parent"].is_string()
-        && ["channel", "thread", "workflow_run"]
+        && ["channel", "workflow_run"]
             .iter()
             .all(|key| turn[key].is_null())
 }
@@ -383,7 +383,10 @@ pub(super) fn build_plan(
 
 pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> Result<Value> {
     if crate::updates::pending(state) || !can_route(turn) {
-        return Err(error(403, "Guide tools require a direct conversation."));
+        return Err(error(
+            403,
+            "Chief of Staff tools are only available in direct conversations.",
+        ));
     }
     let allowed = if eligible(turn) {
         declarations()?
