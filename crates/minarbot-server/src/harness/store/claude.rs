@@ -234,7 +234,7 @@ pub(super) async fn event(
     let TurnContext { state, turn, .. } = *ctx;
     let workspace = &ctx.binding.directory;
     match string(value, "type") {
-        "control_request" => control_request(ctx, process, value).await?,
+        "control_request" => control_request(ctx, process, stream, value).await?,
         "stream_event" => stream_event(stream, &value["event"])?,
         "assistant" => assistant(stream, value)?,
         // Claude echoes each message it reads from stdin; steering waits for
@@ -280,6 +280,7 @@ pub(super) async fn event(
 async fn control_request(
     ctx: &TurnContext<'_>,
     process: &mut Process,
+    stream: &mut Stream,
     value: &Value,
 ) -> Result<()> {
     let TurnContext {
@@ -296,9 +297,12 @@ async fn control_request(
     let req = &value["request"];
     let input = &req["input"];
     let result = if input["hook_event_name"] == "Stop" {
-        reminder(state, turn, profile, phase)?
-            .map(|reason| json!({"decision":"block","reason":reason}))
-            .unwrap_or(json!({}))
+        if let Some(reason) = reminder(state, turn, profile, phase)? {
+            stream.snapshot.discard_unverified_reply()?;
+            json!({"decision":"block","reason":reason})
+        } else {
+            json!({})
+        }
     } else if req["subtype"] == "hook_callback" || req["subtype"] == "can_use_tool" {
         let name = input["tool_name"]
             .as_str()
@@ -426,6 +430,17 @@ pub(super) fn stream_event(stream: &mut Stream, event: &Value) -> Result<()> {
     Ok(())
 }
 
+fn claude_step_kind(name: &str) -> Option<&'static str> {
+    match name {
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => Some("edit"),
+        "Bash" => Some("execute"),
+        "Read" | "Glob" | "Grep" | "LS" => Some("read"),
+        "WebSearch" => Some("search"),
+        "WebFetch" => Some("fetch"),
+        _ => None,
+    }
+}
+
 /// Records the text and tool calls of a complete or per-block assistant message.
 pub(super) fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
     let raw_id = string(&value["message"], "id");
@@ -464,9 +479,10 @@ pub(super) fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
                             .then(|| string(&block["input"], "command").to_owned()),
                     ),
                 );
-                stream.snapshot.tool(
+                stream.snapshot.tool_with_kind(
                     string(block, "id"),
                     string(block, "name"),
+                    claude_step_kind(string(block, "name")),
                     "running",
                     &block["input"],
                     &Value::Null,
@@ -488,9 +504,10 @@ fn tool_results(ctx: &TurnContext<'_>, stream: &mut Stream, value: &Value) -> Re
                 else {
                     continue;
                 };
-                stream.snapshot.tool(
+                stream.snapshot.tool_with_kind(
                     string(block, "tool_use_id"),
                     &name,
+                    claude_step_kind(&name),
                     if block["is_error"] == true {
                         "failed"
                     } else {

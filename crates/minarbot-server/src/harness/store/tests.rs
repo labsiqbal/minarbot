@@ -390,6 +390,8 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         usage: None,
         codex_start: None,
         acp_segment: 0,
+        acp_tools: HashMap::new(),
+        pi_commands: HashMap::new(),
         claude_message: String::new(),
         claude_message_seq: 0,
         claude_text_indices: Vec::new(),

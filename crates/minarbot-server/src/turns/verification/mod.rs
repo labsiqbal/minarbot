@@ -1,7 +1,49 @@
+mod commands;
+
+use commands::shell_command;
+pub use commands::{check_command, mutating_command};
+
 use super::*;
 use sha2::{Digest, Sha256};
 
+/// Reminder sent once when a turn wrote/generated files or ran state-changing
+/// commands without a current verification check.
+pub const REMINDER: &str = "One verification reminder: no current check is recorded. Run one relevant check and compare it with the request. Your earlier unverified draft was discarded and will not be shown; after the check, give one concise final answer confirming or correcting the result. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply.";
+
+const DELIVERABLE_FLOW_TOOLS: &[&str] = &[
+    "replace_workspace_file",
+    "create_workspace_file",
+    "delete_workspace_file",
+    "restore_workspace_file",
+    "create_workspace_directory",
+    "copy_skill_file",
+    "create_routine",
+    "update_routine",
+    "set_routine_flow",
+    "create_workflow",
+    "update_workflow",
+];
+
+const UI_STATE_FLOW_TOOLS: &[&str] = &[
+    "computer_open_url",
+    "computer_click",
+    "computer_type",
+    "computer_key",
+    "computer_scroll",
+    "browser_click",
+    "browser_type",
+    "browser_select",
+    "browser_hover",
+    "browser_press",
+    "browser_navigate",
+    "browser_back",
+    "browser_tabs",
+];
+
 pub fn migrate(db: &Connection) -> Result<()> {
+    if data::table(db, "harness_steps")? && !table_has_column(db, "harness_steps", "kind")? {
+        db.execute("ALTER TABLE harness_steps ADD COLUMN kind TEXT", [])?;
+    }
     if !all(db, "PRAGMA table_info(verification_artifacts)", [])?
         .iter()
         .any(|column| column["name"] == "file" && column["notnull"] == 1)
@@ -24,16 +66,193 @@ pub fn migrate(db: &Connection) -> Result<()> {
     Ok(result?)
 }
 
+fn table_has_column(db: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(all(db, &format!("PRAGMA table_info({table})"), [])?
+        .iter()
+        .any(|row| row["name"] == column))
+}
+
+fn step_failed(state: &str) -> bool {
+    matches!(
+        state.trim().to_ascii_lowercase().as_str(),
+        "failed"
+            | "error"
+            | "declined"
+            | "denied"
+            | "cancelled"
+            | "canceled"
+            | "interrupted"
+            | "aborted"
+    )
+}
+
+fn is_file_write_step(name: &str, kind: Option<&str>) -> bool {
+    if let Some(kind) = kind.map(str::trim) {
+        if kind.eq_ignore_ascii_case("edit")
+            || kind.eq_ignore_ascii_case("delete")
+            || kind.eq_ignore_ascii_case("move")
+        {
+            return true;
+        }
+    }
+    let bare = name.rsplit("__").next().unwrap_or(name).trim();
+    let lower = bare.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "write"
+            | "edit"
+            | "multiedit"
+            | "notebookedit"
+            | "filechange"
+            | "apply_patch"
+            | "patch"
+            | "write_file"
+            | "edit_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "delete_file"
+            | "replace"
+    ) || lower.contains("apply_patch")
+}
+
+fn is_shell_step(name: &str, kind: Option<&str>) -> bool {
+    if kind.is_some_and(|k| k.trim().eq_ignore_ascii_case("execute")) {
+        return true;
+    }
+    let bare = name.rsplit("__").next().unwrap_or(name).trim();
+    matches!(
+        bare.to_ascii_lowercase().as_str(),
+        "commandexecution" | "exec_command" | "bash" | "powershell" | "run_command" | "shell"
+    )
+}
+
+fn extract_command(raw_args: &str) -> Option<String> {
+    let trimmed = raw_args.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    let value = match value {
+        Value::String(inner) => serde_json::from_str::<Value>(&inner).ok()?,
+        other => other,
+    };
+    value
+        .get("command")
+        .or_else(|| value.get("CommandLine"))
+        .or_else(|| value.get("cmd"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn flow_counts(db: &Connection, turn: &str) -> Result<(i64, i64)> {
+    let mut deliverable = 0i64;
+    let mut ui = 0i64;
+    let mut stmt = db.prepare("SELECT call,result FROM flow_tool_calls WHERE turn=?")?;
+    let rows = stmt
+        .query_map([turn], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (call_raw, result_raw) in rows {
+        let Ok(call) = serde_json::from_str::<Value>(&call_raw) else {
+            continue;
+        };
+        let Ok(result) = serde_json::from_str::<Value>(&result_raw) else {
+            continue;
+        };
+        let name = string(&call["function"], "name");
+        let status = result.get("status").and_then(Value::as_str).unwrap_or("");
+        let has_error = result.get("error").is_some_and(|v| !v.is_null())
+            || matches!(status, "error" | "failed");
+        if DELIVERABLE_FLOW_TOOLS.contains(&name) {
+            if !has_error {
+                deliverable += 1;
+            }
+            continue;
+        }
+        if UI_STATE_FLOW_TOOLS.contains(&name) {
+            if status != "error" {
+                ui += 1;
+            }
+            continue;
+        }
+        if name == "run_shell"
+            && !has_error
+            && result.get("exitCode").and_then(Value::as_i64).unwrap_or(0) == 0
+        {
+            if let Some(cmd) = extract_command(string(&call["function"], "arguments")) {
+                if mutating_command(&cmd)? {
+                    deliverable += 1;
+                }
+            }
+        }
+    }
+    Ok((deliverable, ui))
+}
+
+fn harness_deliverable_count(db: &Connection, turn: &str) -> Result<i64> {
+    let has_id = table_has_column(db, "harness_steps", "id")?;
+    let has_state = table_has_column(db, "harness_steps", "state")?;
+    let has_kind = table_has_column(db, "harness_steps", "kind")?;
+    let has_diag = has_id && data::table(db, "turn_step_diagnostics")?;
+    let sql = match (has_id, has_state, has_kind, has_diag) {
+        (true, true, true, true) => {
+            "SELECT h.name,h.state,h.kind,s.arguments,coalesce(s.failed,0) FROM harness_steps h LEFT JOIN turn_step_diagnostics s ON s.turn=h.turn AND s.id=h.id WHERE h.turn=?"
+        }
+        (true, true, false, true) => {
+            "SELECT h.name,h.state,NULL,s.arguments,coalesce(s.failed,0) FROM harness_steps h LEFT JOIN turn_step_diagnostics s ON s.turn=h.turn AND s.id=h.id WHERE h.turn=?"
+        }
+        (_, true, true, false) => "SELECT name,state,kind,NULL,0 FROM harness_steps WHERE turn=?",
+        (_, true, false, false) => "SELECT name,state,NULL,NULL,0 FROM harness_steps WHERE turn=?",
+        (_, false, true, false) => {
+            "SELECT name,'completed',kind,NULL,0 FROM harness_steps WHERE turn=?"
+        }
+        _ => "SELECT name,'completed',NULL,NULL,0 FROM harness_steps WHERE turn=?",
+    };
+    let mut stmt = db.prepare(sql)?;
+    let rows = stmt
+        .query_map([turn], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut count = 0i64;
+    for (name, state, kind, arguments, failed) in rows {
+        if step_failed(&state) || failed != 0 {
+            continue;
+        }
+        if is_file_write_step(&name, kind.as_deref()) {
+            count += 1;
+            continue;
+        }
+        if is_shell_step(&name, kind.as_deref()) {
+            if let Some(cmd) = arguments.as_deref().and_then(extract_command) {
+                if mutating_command(&cmd)? {
+                    count += 1;
+                }
+            }
+        }
+    }
+    Ok(count)
+}
+
 fn stamp(db: &Connection, turn: &str) -> Result<String> {
-    let changes:i64=db.query_row("SELECT count(*) FROM flow_tool_calls WHERE turn=? AND json_extract(call,'$.function.name') IN ('replace_workspace_file','create_workspace_file','delete_workspace_file','create_routine','update_routine','create_workflow','update_workflow','computer_open_url','computer_click','computer_type','computer_key','computer_scroll','browser_click','browser_type','browser_select','browser_hover','browser_press','browser_navigate','browser_back','browser_tabs') AND json_extract(result,'$.status') IS NOT 'error'",[turn],|r|r.get(0))?;
-    let writes:i64=db.query_row("SELECT count(*) FROM harness_steps WHERE turn=? AND (name IN ('Write','Edit','MultiEdit','fileChange') OR name LIKE '%apply_patch%')",[turn],|r|r.get(0))?;
+    let (flow_deliverable, flow_ui) = flow_counts(db, turn)?;
+    let writes = harness_deliverable_count(db, turn)?;
     let files: i64 = db.query_row(
         "SELECT count(*) FROM generated_files WHERE turn=?",
         [turn],
         |r| r.get(0),
     )?;
-    Ok(json!([changes, writes, files]).to_string())
+    Ok(json!([flow_deliverable + flow_ui, writes, files]).to_string())
 }
+
 fn artifact(
     db: &Connection,
     turn: &str,
@@ -76,19 +295,7 @@ fn artifact(
     db.execute_batch("RELEASE verification_artifact")?;
     result
 }
-fn shell_command(command: &str) -> Result<String> {
-    let wrapper = regex::Regex::new(r#"^/(?:usr/)?bin/(?:bash|sh) -[^\s]+ ['"]([\s\S]*)['"]$"#)
-        .map_err(|_| Failure::storage())?;
-    Ok(wrapper
-        .captures(command)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str())
-        .unwrap_or(command)
-        .to_owned())
-}
-pub fn check_command(command: &str) -> Result<bool> {
-    Ok(regex::Regex::new(r"(?:^|[;&|])\s*(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test(?::[\w-]+)?|build|lint|check)|pytest|vitest|jest|node\s+(?:(?:--[^\s]+\s+)*--test\b|[\w./-]+\.(?:test|spec)\.[cm]?js\b)|cargo\s+(?:test|check|build)|go\s+(?:test|build)|python3?\s+-m\s+(?:unittest|pytest)|make\s+(?:test|check|build))\b").map_err(|_|Failure::storage())?.is_match(&shell_command(command)?))
-}
+
 pub fn command(
     db: &Connection,
     turn: &str,
@@ -115,6 +322,7 @@ pub fn command(
     }
     Ok(())
 }
+
 pub fn capture(db: &Connection, turn: &str) -> Result<()> {
     let mut statement=db.prepare("SELECT f.call_id,f.call,f.result,c.image FROM flow_tool_calls f LEFT JOIN computer_actions c ON c.turn=f.turn AND c.call_id=f.call_id WHERE f.turn=?")?;
     let rows = statement
@@ -155,6 +363,7 @@ pub fn capture(db: &Connection, turn: &str) -> Result<()> {
     }
     Ok(())
 }
+
 fn evidence(db: &Connection, turn: &str, kind: &str) -> Result<bool> {
     match kind {
         "code"|"ui"=>exists(db,"SELECT 1 FROM verification_artifacts WHERE turn=? AND kind=? AND stamp=?",[turn,if kind=="code" {"check"}else{"screenshot"},&stamp(db,turn)?]),
@@ -162,6 +371,7 @@ fn evidence(db: &Connection, turn: &str, kind: &str) -> Result<bool> {
         _=>Ok(exists(db,"SELECT 1 FROM verification_artifacts WHERE turn=? AND kind='file-check' AND stamp=?",[turn,&stamp(db,turn)?])? || exists(db,"SELECT 1 FROM flow_tool_calls WHERE turn=? AND json_extract(call,'$.function.name') IN ('read_attachment','read_workspace_file') AND json_type(result,'$.text')='text' AND after_output=(SELECT count(*) FROM generated_files WHERE turn=?)",[turn,turn])?),
     }
 }
+
 pub fn goal_evidence(db: &Connection, turn: &str, secrets: &[String]) -> Result<Vec<Value>> {
     capture(db, turn)?;
     let stamp = stamp(db, turn)?;
@@ -216,6 +426,7 @@ pub fn review(db: &Connection, turn: &Value, args: &Value) -> Result<Value> {
     db.execute("INSERT INTO turn_verification(turn,review,kind,stamp) VALUES(?,?,?,?) ON CONFLICT(turn) DO UPDATE SET review=excluded.review,kind=excluded.kind,stamp=excluded.stamp",params![id,string(args,"review"),string(args,"kind"),stamp(db,id)?])?;
     Ok(json!({"verified":true,"evidenceInWorkLog":true}))
 }
+
 pub fn nudge(db: &Connection, id: &str, turn: &Value, profile: &Value) -> Result<bool> {
     if turn["agent"] == crate::mcp::guide::ID {
         return Ok(false);
@@ -239,22 +450,35 @@ pub fn nudge(db: &Connection, id: &str, turn: &Value, profile: &Value) -> Result
         return Ok(false);
     }
     capture(db, id)?;
-    let stamp = stamp(db, id)?;
+    let (flow_deliverable, flow_ui) = flow_counts(db, id)?;
+    let harness_deliverable = harness_deliverable_count(db, id)?;
+    let generated_count: i64 = db.query_row(
+        "SELECT count(*) FROM generated_files WHERE turn=?",
+        [id],
+        |r| r.get(0),
+    )?;
+    let stamp = json!([
+        flow_deliverable + flow_ui,
+        harness_deliverable,
+        generated_count
+    ])
+    .to_string();
     let used = one(db, "SELECT tool_budget_used FROM turns WHERE id=?", [id])?
         .ok_or_else(Failure::storage)?;
     let budget = profile["tool_budget"].as_i64().unwrap_or(90);
     if exists(db,"SELECT 1 FROM turn_verification WHERE turn=? AND (nudged=1 OR (review IS NOT NULL AND stamp=?))",[id,&stamp])? || exists(db,"SELECT 1 FROM verification_artifacts WHERE turn=? AND stamp=?",[id,&stamp])? || evidence(db,id,"routine")? || used["tool_budget_used"].as_i64().unwrap_or(0)>=budget || db.query_row("SELECT count(*) FROM harness_steps WHERE turn=?",[id],|r|r.get::<_,i64>(0))?>=budget {return Ok(false);}
-    let generated = exists(db, "SELECT 1 FROM generated_files WHERE turn=?", [id])?;
+    let generated = generated_count > 0;
     if generated && evidence(db, id, "file")? {
         return Ok(false);
     }
-    let deliverable=generated || exists(db,"SELECT 1 FROM harness_steps WHERE turn=? AND name IN ('Write','Edit','MultiEdit','fileChange')",[id])? || regex::Regex::new(r"(?i)\b(build|implement|fix|create|save|set up|deliver|write|edit|update|change|make)\s").map_err(|_|Failure::storage())?.is_match(string(turn,"text"));
+    let deliverable = generated || flow_deliverable > 0 || harness_deliverable > 0;
     if !deliverable {
         return Ok(false);
     }
     db.execute("INSERT INTO turn_verification(turn,nudged) VALUES(?,1) ON CONFLICT(turn) DO UPDATE SET nudged=1",[id])?;
     Ok(true)
 }
+
 pub fn receipt(db: &Connection, turn: &str, call: &str) -> Result<Option<Value>> {
     Ok(exists(
         db,
@@ -263,173 +487,6 @@ pub fn receipt(db: &Connection, turn: &str, call: &str) -> Result<Option<Value>>
     )?
     .then(|| json!({"recorded":true,"evidenceInWorkLog":true})))
 }
+
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn check_runners() {
-        for command in [
-            "npm test",
-            "npm run build",
-            "pnpm test:unit",
-            "node --test app.test.mjs",
-            "node cart.test.mjs",
-            "node tests/cart.test.js",
-            "python3 -m unittest",
-            "cargo test",
-            "/bin/sh -lc 'cargo test'",
-        ] {
-            assert!(
-                super::check_command(command).is_ok_and(|value| value),
-                "{command}"
-            );
-        }
-        for command in [
-            "echo done",
-            "cat test.js",
-            "touch result.txt",
-            "echo pytest",
-            "cat jest.js",
-            "echo node --test",
-            "echo cargo test",
-        ] {
-            assert!(
-                super::check_command(command).is_ok_and(|value| !value),
-                "{command}"
-            );
-        }
-    }
-
-    #[test]
-    fn evidence_stamps_invalidate_after_edits_and_distinguish_review_kinds() -> super::Result<()> {
-        use super::*;
-        let db = Connection::open_in_memory()?;
-        db.execute_batch(
-            "CREATE TABLE turns(id TEXT, agent TEXT, channel TEXT, thread TEXT, tool_budget_used INTEGER);
-             INSERT INTO turns VALUES('turn','agent',NULL,NULL,0);
-             CREATE TABLE files(id TEXT, scope TEXT, name TEXT, digest TEXT, bytes BLOB, created TEXT);
-             CREATE TABLE flow_tool_calls(turn TEXT, call_id TEXT, call TEXT, result TEXT, after_output INTEGER DEFAULT 0);
-             CREATE TABLE harness_steps(turn TEXT, name TEXT);
-             CREATE TABLE generated_files(turn TEXT);
-             CREATE TABLE computer_actions(turn TEXT, call_id TEXT, image BLOB);
-             CREATE TABLE turn_verification(turn TEXT PRIMARY KEY, review TEXT, kind TEXT, stamp TEXT, nudged INTEGER);
-             CREATE TABLE verification_artifacts(turn TEXT, source TEXT, file TEXT, kind TEXT, stamp TEXT, PRIMARY KEY(turn,source));",
-        )?;
-        let turn = json!({"id":"turn","text":"Create a result"});
-        let profile = json!({});
-        let review_kind = |kind: &str| -> Result<Value> {
-            review(
-                &db,
-                &turn,
-                &json!({"kind":kind,"review":"Compared with the request"}),
-            )
-        };
-        let tool = |id: &str, name: &str, args: Value, result: Value| -> Result<()> {
-            let call = json!({"function":{"name":name,"arguments":args.to_string()}});
-            db.execute(
-                "INSERT INTO flow_tool_calls(turn,call_id,call,result) VALUES('turn',?,?,?)",
-                params![id, call.to_string(), result.to_string()],
-            )?;
-            Ok(())
-        };
-        command(
-            &db,
-            "turn",
-            "native-check",
-            "node result.test.mjs",
-            Some(0),
-            false,
-        )?;
-        let recorded = Some(json!({"recorded":true,"evidenceInWorkLog":true}));
-        assert_eq!(receipt(&db, "turn", "native-check")?, recorded);
-        assert!(!nudge(&db, "turn", &turn, &profile)?);
-        tool(
-            "readback",
-            "run_shell",
-            json!({"command":"cat result.txt"}),
-            json!({"output":"Requested result","exitCode":0}),
-        )?;
-        assert_eq!(review_kind("code")?["verified"], true);
-        assert!(!nudge(&db, "turn", &turn, &profile)?);
-        db.execute("INSERT INTO harness_steps VALUES('turn','fileChange')", [])?;
-        assert_eq!(review_kind("code")?["verified"], false);
-        assert_eq!(receipt(&db, "turn", "native-check")?, None);
-        assert!(nudge(&db, "turn", &turn, &profile)?);
-        assert!(!nudge(&db, "turn", &turn, &profile)?);
-        assert!(!exists(&db, "SELECT 1 FROM files", [])?);
-        tool("capture", "computer_screenshot", json!({}), json!({}))?;
-        db.execute(
-            "INSERT INTO computer_actions VALUES('turn','capture',?)",
-            [b"screenshot fixture".as_slice()],
-        )?;
-        assert_eq!(review_kind("ui")?["verified"], true);
-        assert_eq!(review_kind("routine")?["verified"], false);
-        db.execute("DELETE FROM turn_verification", [])?;
-        db.execute("INSERT INTO harness_steps VALUES('turn','fileChange')", [])?;
-        tool(
-            "routine",
-            "read_routine",
-            json!({}),
-            json!({"routine":{"id":"routine"}}),
-        )?;
-        assert!(!nudge(&db, "turn", &turn, &profile)?);
-        assert_eq!(review_kind("routine")?["verified"], true);
-        tool(
-            "custom-check",
-            "run_shell",
-            json!({"command":"python3 custom_check.py","check":true}),
-            json!({"output":"","exitCode":0}),
-        )?;
-        capture(&db, "turn")?;
-        assert_eq!(receipt(&db, "turn", "custom-check")?, recorded);
-        assert_eq!(review_kind("code")?["verified"], true);
-        assert_eq!(
-            db.query_row("SELECT count(*) FROM verification_artifacts", [], |r| r
-                .get::<_, u32>(0))?,
-            4
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn nudge_skips_chief_of_staff_and_pending_approval_cards() -> super::Result<()> {
-        use super::*;
-        let db = Connection::open_in_memory()?;
-        db.execute_batch(
-            "CREATE TABLE turns(id TEXT, agent TEXT, channel TEXT, thread TEXT, tool_budget_used INTEGER);
-             CREATE TABLE flow_tool_calls(turn TEXT, call_id TEXT, call TEXT, result TEXT, after_output INTEGER DEFAULT 0);
-             CREATE TABLE harness_steps(turn TEXT, name TEXT);
-             CREATE TABLE generated_files(turn TEXT);
-             CREATE TABLE computer_actions(turn TEXT, call_id TEXT, image BLOB);
-             CREATE TABLE turn_verification(turn TEXT PRIMARY KEY, review TEXT, kind TEXT, stamp TEXT, nudged INTEGER);
-             CREATE TABLE verification_artifacts(turn TEXT, source TEXT, file TEXT, kind TEXT, stamp TEXT, PRIMARY KEY(turn,source));
-             CREATE TABLE guide_changes(id TEXT PRIMARY KEY, turn TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending');
-             CREATE TABLE skill_proposals(id TEXT PRIMARY KEY, evidence_turns TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending');
-             INSERT INTO turns VALUES('vulp-turn', '00000000-0000-4000-8000-000000000005', NULL, NULL, 0);
-             INSERT INTO turns VALUES('proposal-turn', 'agent-1', NULL, NULL, 0);
-             INSERT INTO turns VALUES('skill-turn', 'agent-1', NULL, NULL, 0);
-             INSERT INTO turns VALUES('normal-turn', 'agent-1', NULL, NULL, 0);
-             INSERT INTO guide_changes VALUES('change-1', 'proposal-turn', 'pending');
-             INSERT INTO skill_proposals VALUES('skill-1', '[\"skill-turn\"]', 'pending');",
-        )?;
-        let prompt = "Create a Landing Page project with a frontend agent and a QA reviewer.";
-        let profile = json!({});
-
-        let vulp_turn = json!({"id": "vulp-turn", "agent": crate::mcp::guide::ID, "text": prompt});
-        assert!(!nudge(&db, "vulp-turn", &vulp_turn, &profile)?);
-        assert!(!exists(
-            &db,
-            "SELECT 1 FROM turn_verification WHERE turn='vulp-turn'",
-            []
-        )?);
-
-        let proposal_turn = json!({"id": "proposal-turn", "agent": "agent-1", "text": prompt});
-        assert!(!nudge(&db, "proposal-turn", &proposal_turn, &profile)?);
-
-        let skill_turn = json!({"id": "skill-turn", "agent": "agent-1", "text": prompt});
-        assert!(!nudge(&db, "skill-turn", &skill_turn, &profile)?);
-
-        let normal_turn = json!({"id": "normal-turn", "agent": "agent-1", "text": prompt});
-        assert!(nudge(&db, "normal-turn", &normal_turn, &profile)?);
-        Ok(())
-    }
-}
+mod tests;

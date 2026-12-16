@@ -424,8 +424,15 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 && !crate::swarm::is_worker_turn(db, id)?
                 && super::verification::nudge(db, id, &turn, &profile)?
             {
-                messages.push(json!({"role":"system","content":"One verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply.","each_turn":true}));
-                db.execute("UPDATE provider_stream_segments SET final=0 WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",[id])?;
+                messages.push(json!({"role":"system","content":super::verification::REMINDER,"each_turn":true}));
+                db.execute(
+                    "DELETE FROM provider_stream_segments WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?) AND kind='text' AND final=1",
+                    [id],
+                )?;
+                db.execute(
+                    "UPDATE provider_streams SET text='' WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",
+                    [id],
+                )?;
                 continue;
             }
         }

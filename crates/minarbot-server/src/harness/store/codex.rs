@@ -350,9 +350,19 @@ fn tool_item(ctx: &TurnContext<'_>, stream: &mut Stream, method: &str, item: &Va
     let status = item["status"]
         .as_str()
         .unwrap_or(if completed { "completed" } else { "running" });
-    stream.snapshot.tool(
+    let step_name = item["tool"].as_str().unwrap_or(kind);
+    let step_kind = match kind {
+        "fileChange" => Some("edit"),
+        "commandExecution" => Some("execute"),
+        "webSearch" => Some("search"),
+        "imageView" => Some("read"),
+        _ if step_name.to_ascii_lowercase().contains("apply_patch") => Some("edit"),
+        _ => None,
+    };
+    stream.snapshot.tool_with_kind(
         string(item, "id"),
-        item["tool"].as_str().unwrap_or(kind),
+        step_name,
+        step_kind,
         status,
         &arguments,
         &result,

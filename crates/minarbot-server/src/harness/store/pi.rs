@@ -9,7 +9,8 @@ use crate::harness::{
     process::{self, ProbeHome, Process},
     Result,
 };
-use crate::web::Failure;
+use crate::mcp::secrets::redact;
+use crate::{turns, web::Failure};
 use serde_json::{json, Value};
 use std::{
     fs::DirBuilder,
@@ -275,11 +276,33 @@ pub(super) async fn event(
         value["type"].as_str(),
         Some("tool_execution_start" | "tool_execution_update" | "tool_execution_end")
     ) {
-        stream.snapshot.tool(
-            string(value, "toolCallId"),
-            string(value, "toolName"),
-            if value["type"] == "tool_execution_end" {
-                if value["isError"] == true {
+        let tool_id = string(value, "toolCallId");
+        let tool_name = string(value, "toolName");
+        let step_kind = match tool_name {
+            "write" | "edit" => Some("edit"),
+            "bash" | "powershell" => Some("execute"),
+            "read" | "grep" | "find" | "ls" => Some("read"),
+            _ => None,
+        };
+        if matches!(tool_name, "bash" | "powershell") {
+            if let Some(cmd) = value["args"]["command"]
+                .as_str()
+                .or_else(|| value["args"]["cmd"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                stream
+                    .pi_commands
+                    .insert(tool_id.to_owned(), cmd.to_owned());
+            }
+        }
+        let is_end = value["type"] == "tool_execution_end";
+        let is_error = value["isError"] == true;
+        stream.snapshot.tool_with_kind(
+            tool_id,
+            tool_name,
+            step_kind,
+            if is_end {
+                if is_error {
                     "failed"
                 } else {
                     "completed"
@@ -290,6 +313,31 @@ pub(super) async fn event(
             &value["args"],
             &value["result"],
         )?;
+        if is_end {
+            let command = if matches!(tool_name, "bash" | "powershell") {
+                stream.pi_commands.remove(tool_id).or_else(|| {
+                    value["args"]["command"]
+                        .as_str()
+                        .or_else(|| value["args"]["cmd"].as_str())
+                        .map(str::to_owned)
+                })
+            } else if tool_name == "read" && !is_error {
+                Some("cat file".into())
+            } else {
+                None
+            };
+            if let Some(command) = command {
+                let guard = state.database.lock().map_err(|_| Failure::storage())?;
+                turns::harness::command(
+                    &guard.connection,
+                    string(turn, "id"),
+                    tool_id,
+                    &redact(&command, &ctx.secrets, false),
+                    Some(if is_error { 1 } else { 0 }),
+                    false,
+                )?;
+            }
+        }
     }
     if value["type"] == "agent_end" {
         return Ok(Flow::Done);

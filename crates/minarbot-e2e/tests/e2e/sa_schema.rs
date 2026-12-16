@@ -236,7 +236,8 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     // checkpoint left out (#215).
     db.execute_batch(
         "CREATE TABLE turn_notices(turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,kind TEXT NOT NULL,text TEXT NOT NULL,PRIMARY KEY(turn,kind)) STRICT;
-         ALTER TABLE workspace_checkpoints ADD COLUMN left_out TEXT;",
+         ALTER TABLE workspace_checkpoints ADD COLUMN left_out TEXT;
+         ALTER TABLE harness_steps ADD COLUMN kind TEXT;",
     )?;
     if mode == Mode::Local {
         // Vulp visible handoff threads (#149, #151) and persisted Apply outcomes (#273).

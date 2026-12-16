@@ -27,7 +27,8 @@ pub fn reminder(db: &Connection, turn: &Value, profile: &Value) -> Result<Option
     if turn["agent"] == crate::mcp::guide::ID || super::profile::setup(db, turn)? {
         return Ok(None);
     }
-    Ok(verification::nudge(db,string(turn,"id"),turn,profile)?.then(||"One verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply.".into()))
+    Ok(verification::nudge(db, string(turn, "id"), turn, profile)?
+        .then(|| verification::REMINDER.into()))
 }
 pub fn peer(db: &Connection, turn: &str) -> Result<bool> {
     exists(db,"WITH RECURSIVE a(id,parent,origin) AS(SELECT id,parent,origin FROM turns WHERE id=? UNION SELECT t.id,t.parent,t.origin FROM turns t JOIN a ON a.parent=t.id) SELECT 1 FROM a WHERE origin LIKE 'peer:%'",[turn])

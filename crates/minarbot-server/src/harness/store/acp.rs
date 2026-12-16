@@ -11,8 +11,8 @@ use crate::harness::{
     process::{self, Process},
     Result,
 };
-use crate::mcp::codegraph;
-use crate::web::Failure;
+use crate::mcp::{codegraph, secrets::redact};
+use crate::{turns, web::Failure};
 use serde_json::{json, Value};
 
 pub(in crate::harness) fn acp_args() -> Vec<String> {
@@ -357,15 +357,96 @@ pub(super) async fn event(
             stream.acp_segment += 1;
             stream.tool_calls += 1;
         }
-        stream.snapshot.tool(
-            string(update, "toolCallId"),
+        let tool_id = string(update, "toolCallId");
+        let status = string(update, "status");
+        let entry = stream.acp_tools.entry(tool_id.to_owned()).or_default();
+        if acp_server_tool(update, "minarbot").is_some() {
+            entry.own_minarbot = true;
+        }
+        if let Some(kind) = acp_step_kind(update) {
+            entry.kind = Some(kind);
+        }
+        if let Some(cmd) = update["rawInput"]["command"]
+            .as_str()
+            .or_else(|| update["rawInput"]["CommandLine"].as_str())
+            .or_else(|| update["rawInput"]["cmd"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            entry.command = Some(cmd.to_owned());
+        }
+        let own_minarbot = entry.own_minarbot;
+        let effective_kind = (!own_minarbot).then(|| entry.kind.clone()).flatten();
+        let command = entry.command.clone();
+        stream.snapshot.tool_with_kind(
+            tool_id,
             string(update, "title"),
-            string(update, "status"),
+            effective_kind.as_deref(),
+            status,
             &update["rawInput"],
             &update["rawOutput"],
         )?;
+        let terminal = matches!(status, "completed" | "done" | "failed" | "error");
+        if terminal {
+            stream.acp_tools.remove(tool_id);
+            if !own_minarbot && effective_kind.as_deref() == Some("execute") {
+                if let Some(command) = command {
+                    let failed = matches!(status, "failed" | "error")
+                        || crate::turns::diagnostics::tool_failed(&update["rawOutput"]);
+                    let guard = ctx.state.database.lock().map_err(|_| Failure::storage())?;
+                    turns::harness::command(
+                        &guard.connection,
+                        string(ctx.turn, "id"),
+                        tool_id,
+                        &redact(&command, &ctx.secrets, false),
+                        Some(if failed { 1 } else { 0 }),
+                        false,
+                    )?;
+                }
+            }
+        }
     }
     Ok(Flow::Next)
+}
+
+fn acp_step_kind(update: &Value) -> Option<String> {
+    if let Some(kind) = update["kind"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(kind.to_ascii_lowercase());
+    }
+    let raw_name = update["name"]
+        .as_str()
+        .or_else(|| update["_meta"]["toolName"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let lower = raw_name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "write"
+            | "edit"
+            | "multiedit"
+            | "patch"
+            | "apply_patch"
+            | "write_file"
+            | "edit_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "delete_file"
+            | "replace"
+    ) || lower.contains("apply_patch")
+    {
+        return Some("edit".into());
+    }
+    if matches!(
+        lower.as_str(),
+        "run_command" | "bash" | "shell" | "exec_command"
+    ) {
+        return Some("execute".into());
+    }
+    None
 }
 
 fn match_server_tool<'a>(raw: &'a str, server: &str) -> Option<&'a str> {
