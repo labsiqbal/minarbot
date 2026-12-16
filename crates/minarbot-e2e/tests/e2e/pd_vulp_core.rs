@@ -658,3 +658,5 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
     );
     Ok(())
 }
+
+mod host_repair_followup;

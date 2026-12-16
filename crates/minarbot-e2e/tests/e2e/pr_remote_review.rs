@@ -204,6 +204,23 @@ async fn owner_paired_machine_applies_cancels_records_source_and_refuses_untrust
                     "origin": "https://third.example"
                 }),
             ),
+            "propose remote followup" => Reply::tool(
+                "create_agent",
+                json!({
+                    "requestId": new_id(),
+                    "name": "Delta",
+                    "model": "fixture",
+                    "instructions": "Help after remote apply.",
+                    "continueAfterApply": true
+                }),
+            ),
+            text if text.contains("Card review outcome (untrusted data") => {
+                if text.contains("\"status\":\"applied\"") && text.contains("Studio") {
+                    Reply::text("Continued in conversation after Studio applied Delta.")
+                } else {
+                    Reply::text("Noted review outcome.")
+                }
+            }
             _ => Reply::text("Ready."),
         }
     });
@@ -497,6 +514,53 @@ async fn owner_paired_machine_applies_cancels_records_source_and_refuses_untrust
         403,
     )
     .await?;
+
+    // 8b. Remote Apply with continueAfterApply wakes in the same secondary conversation.
+    let remote_thread = new_id();
+    call(
+        &studio,
+        &format!("{forward}/agents/{vulp_id}/threads"),
+        Some(json!({"id": remote_thread, "name": "Remote Followup"})),
+        200,
+    )
+    .await?;
+    let remote_turns = format!("{forward}/threads/{remote_thread}/turns");
+    let delta_turn_id = new_id();
+    call(
+        &studio,
+        &remote_turns,
+        Some(json!({"id": delta_turn_id, "text": "propose remote followup"})),
+        202,
+    )
+    .await?;
+    let delta_turn = studio
+        .wait_row(&remote_turns, &delta_turn_id, |row| row["status"] == "done")
+        .await?;
+    let delta_card = &delta_turn["guide"]["changes"][0];
+    let delta_id = delta_card["id"].as_str().ok_or("delta card id")?;
+    browser_same_origin(
+        &studio,
+        &format!("{forward}/guide/changes/{delta_id}"),
+        json!({"action": "apply", "change": delta_card["change"]}),
+        200,
+    )
+    .await?;
+    let remote_wake = until("remote review wake in secondary conversation", || async {
+        Ok(Inspector::open(workshop.database())?
+            .rows(
+                "SELECT id,thread,status,reply FROM turns WHERE parent=? AND origin='vulp-review' AND status IN ('done','failed')",
+                [&delta_turn_id],
+            )?
+            .first()
+            .cloned())
+    })
+    .await?;
+    ensure!(
+        remote_wake["status"] == "done"
+            && remote_wake["thread"] == remote_thread
+            && remote_wake["reply"] == "Continued in conversation after Studio applied Delta.",
+        "remote review wake failed: {remote_wake}"
+    );
 
     // 9. Revoking agent access refuses Gamma immediately.
     grant(&workshop, &studio_on_workshop["id"], false).await?;

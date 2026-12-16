@@ -671,3 +671,124 @@ async fn chief_of_staff_handoffs_report_and_wake_in_their_originating_conversati
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn chief_of_staff_continue_after_apply_stays_in_secondary_conversation() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(move |request| {
+        let text = request.last_user_text();
+        let after_tool = request
+            .messages()
+            .last()
+            .is_some_and(|m| m["role"] == "tool");
+        if after_tool {
+            return Reply::text("Ready in thread.");
+        }
+        if text == "create helper and send welcome" {
+            return Reply::tool(
+                "create_agent",
+                json!({
+                    "requestId": new_id(),
+                    "name": "ThreadHelper",
+                    "model": "fixture",
+                    "instructions": "Help in secondary conversation.",
+                    "continueAfterApply": true
+                }),
+            );
+        }
+        if text.contains("Card review outcome (untrusted data") {
+            let line = text.lines().find(|l| l.starts_with('[')).unwrap_or("[]");
+            let items: Vec<Value> = serde_json::from_str(line).unwrap_or_default();
+            let agent_id = items
+                .first()
+                .and_then(|item| item["result"]["agentId"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            return Reply::tool(
+                "handoff_to_agent_thread",
+                json!({
+                    "requestId": new_id(),
+                    "agent": agent_id,
+                    "title": "Welcome",
+                    "task": "SECONDARY_WELCOME_TASK"
+                }),
+            );
+        }
+        if text.contains("SECONDARY_WELCOME_TASK") {
+            return Reply::text("SECONDARY_WELCOME_DONE");
+        }
+        Reply::text("Ok.")
+    });
+
+    let root = TestRoot::new()?;
+    let app = root.start(ServerConfig::new().model(&model)).await?;
+    let db = Inspector::open(app.database())?;
+    let vulp_id = configure_chief_of_staff(&app).await?;
+    let thread_b = new_id();
+    let thread_c = new_id();
+    for tid in [&thread_b, &thread_c] {
+        browser(
+            &app,
+            &format!("/api/agents/{vulp_id}/threads"),
+            Some(json!({"id": tid, "name": "Secondary"})),
+            200,
+        )
+        .await?;
+    }
+    let main_turns = format!("/api/agents/{vulp_id}/turns");
+    let turns_b = format!("/api/threads/{thread_b}/turns");
+    let turns_c = format!("/api/threads/{thread_c}/turns");
+
+    let parent = send_done(&app, &turns_b, "create helper and send welcome").await?;
+    let parent_id = parent["id"].as_str().ok_or("parent id")?.to_owned();
+    let card = &parent["guide"]["changes"][0];
+    let card_id = card["id"].as_str().ok_or("card id")?;
+    browser(
+        &app,
+        &format!("/api/guide/changes/{card_id}"),
+        Some(json!({"action": "apply", "change": card["change"]})),
+        200,
+    )
+    .await?;
+
+    let wake = until("secondary conversation review wake completed", || async {
+        Ok(db
+            .rows(
+                "SELECT id,thread,status FROM turns WHERE parent=? AND origin='vulp-review' AND status IN ('done','failed')",
+                [&parent_id],
+            )?
+            .first()
+            .cloned())
+    })
+    .await?;
+    ensure!(
+        wake["status"] == "done" && wake["thread"] == thread_b,
+        "review wake did not stay in thread B: {wake}"
+    );
+    until("handoff report arrived in thread B", || async {
+        let rows = browser(&app, &turns_b, None, 200).await?;
+        Ok(rows
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter().any(|r| {
+                    r["reply"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("SECONDARY_WELCOME_DONE"))
+                })
+            })
+            .then_some(()))
+    })
+    .await?;
+    ensure!(
+        browser(&app, &main_turns, None, 200)
+            .await?
+            .as_array()
+            .is_some_and(Vec::is_empty)
+            && browser(&app, &turns_c, None, 200)
+                .await?
+                .as_array()
+                .is_some_and(Vec::is_empty),
+        "secondary continue-after-apply leaked into main or idle thread"
+    );
+    Ok(())
+}
