@@ -330,6 +330,8 @@ struct Turn {
     room: Option<Value>,
     #[serde(default, rename = "goalContinuation")]
     goal_continuation: bool,
+    #[serde(default, rename = "reviewContinuation")]
+    review_continuation: bool,
     history_page: Option<u8>,
     checkpoint: Option<Value>,
     #[serde(default)]
