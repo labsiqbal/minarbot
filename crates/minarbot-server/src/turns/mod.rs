@@ -586,6 +586,10 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         return waits::local(state, request).await;
     }
     let path = request.uri().path().to_owned();
+    let forwarded = request
+        .extensions()
+        .get::<crate::computer::Forwarded>()
+        .cloned();
     let p: Vec<_> = path.split('/').skip(1).collect();
     let method = request.method().clone();
     let q = data::query(&request);
@@ -660,7 +664,14 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
                     room::stop(db, p[2], p[4], string(&v, "id"), string(&v, "generation"))?,
                 ));
             }
-            admission::route(state, db, &path, &p, &method, &q, &v)
+            let (status, value) = admission::route(state, db, &path, &p, &method, &q, &v)?;
+            if let Some(peer) = forwarded
+                .as_ref()
+                .filter(|_| status == 202 && value["agent"] == crate::mcp::guide::ID)
+            {
+                crate::mcp::guide::record_turn_source(db, string(&value, "id"), peer)?;
+            }
+            Ok((status, value))
         })?
     };
     if room_stop {
@@ -678,9 +689,23 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
 pub fn routes() -> Router<AppState> {
     let mut routes = Router::new();
     for kind in ["agents", "threads", "channels"] {
-        for action in ["goal", "goal/stop", "loop"] {
+        for suffix in [
+            "goal",
+            "goal/stop",
+            "loop",
+            "compaction",
+            "turns",
+            "queue",
+            "turns/{turn}/harness-approvals/{approval}",
+            "turns/{turn}/cancel",
+            "turns/{turn}/pause",
+            "turns/{turn}/resume",
+            "turns/{turn}/reassign",
+            "turns/{turn}/edit",
+            "turns/{turn}/questions/{question}/answer",
+        ] {
             routes = routes.route(
-                &format!("/api/{kind}/{{id}}/{action}"),
+                &format!("/api/{kind}/{{id}}/{suffix}"),
                 any(crate::dispatch),
             );
         }
@@ -689,62 +714,8 @@ pub fn routes() -> Router<AppState> {
         .merge(learning::routes())
         .route("/api/turn-waits/{id}", any(crate::dispatch))
         .route("/api/turn-waits/{id}/events", any(crate::dispatch))
-        .route("/api/agents/{id}/compaction", any(crate::dispatch))
-        .route("/api/threads/{id}/compaction", any(crate::dispatch))
-        .route("/api/channels/{id}/compaction", any(crate::dispatch))
-        .route(
-            "/api/agents/{id}/turns/{turn}/harness-approvals/{approval}",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/threads/{id}/turns/{turn}/harness-approvals/{approval}",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/channels/{id}/turns/{turn}/harness-approvals/{approval}",
-            any(crate::dispatch),
-        )
-        .route("/api/agents/{id}/turns", any(crate::dispatch))
-        .route("/api/threads/{id}/turns", any(crate::dispatch))
-        .route("/api/channels/{id}/turns", any(crate::dispatch))
         .route(
             "/api/channels/{id}/discussions/{root}/stop",
-            any(crate::dispatch),
-        )
-        .route("/api/agents/{id}/turns/{turn}/cancel", any(crate::dispatch))
-        .route(
-            "/api/threads/{id}/turns/{turn}/cancel",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/channels/{id}/turns/{turn}/cancel",
-            any(crate::dispatch),
-        )
-        .route("/api/agents/{id}/turns/{turn}/pause", any(crate::dispatch))
-        .route("/api/threads/{id}/turns/{turn}/pause", any(crate::dispatch))
-        .route(
-            "/api/channels/{id}/turns/{turn}/pause",
-            any(crate::dispatch),
-        )
-        .route("/api/agents/{id}/turns/{turn}/resume", any(crate::dispatch))
-        .route(
-            "/api/threads/{id}/turns/{turn}/resume",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/channels/{id}/turns/{turn}/resume",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/agents/{id}/turns/{turn}/reassign",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/threads/{id}/turns/{turn}/reassign",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/channels/{id}/turns/{turn}/reassign",
             any(crate::dispatch),
         )
         .route(
@@ -753,24 +724,6 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/threads/{id}/turns/{turn}/dispatch",
-            any(crate::dispatch),
-        )
-        .route("/api/agents/{id}/turns/{turn}/edit", any(crate::dispatch))
-        .route("/api/threads/{id}/turns/{turn}/edit", any(crate::dispatch))
-        .route("/api/channels/{id}/turns/{turn}/edit", any(crate::dispatch))
-        .route("/api/agents/{id}/queue", any(crate::dispatch))
-        .route("/api/threads/{id}/queue", any(crate::dispatch))
-        .route("/api/channels/{id}/queue", any(crate::dispatch))
-        .route(
-            "/api/agents/{id}/turns/{turn}/questions/{question}/answer",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/threads/{id}/turns/{turn}/questions/{question}/answer",
-            any(crate::dispatch),
-        )
-        .route(
-            "/api/channels/{id}/turns/{turn}/questions/{question}/answer",
             any(crate::dispatch),
         )
 }

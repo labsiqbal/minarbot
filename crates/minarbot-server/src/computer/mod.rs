@@ -13,7 +13,9 @@ pub mod hub;
 pub mod hub_config;
 pub mod machines;
 pub(crate) mod panel_browser;
-pub(crate) use machines::{agent_access_gate, Forwarded};
+pub(crate) use machines::{
+    agent_access_gate, require_owner_review, token_can_review, Forwarded, ReviewMachine,
+};
 pub mod options;
 pub(crate) mod project_mounts;
 pub mod remote;

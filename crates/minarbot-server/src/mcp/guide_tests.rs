@@ -272,6 +272,7 @@ fn repeated_or_concurrent_prerequisite_apply_cannot_start_second_install() -> Re
             now,
             "apply",
             &shown1,
+            None,
         )?;
         // Repeating Apply on the same in-flight card is rejected cleanly.
         let repeat = claim(
@@ -281,6 +282,7 @@ fn repeated_or_concurrent_prerequisite_apply_cannot_start_second_install() -> Re
             now,
             "apply",
             &shown1,
+            None,
         )
         .err()
         .ok_or_else(|| error(500, "expected repeat apply to fail"))?;
@@ -296,6 +298,7 @@ fn repeated_or_concurrent_prerequisite_apply_cannot_start_second_install() -> Re
             now,
             "apply",
             &shown2,
+            None,
         )
         .err()
         .ok_or_else(|| error(500, "expected concurrent apply to fail"))?;
@@ -328,6 +331,7 @@ fn repeated_or_concurrent_prerequisite_apply_cannot_start_second_install() -> Re
         now,
         "apply",
         &shown2,
+        None,
     )?;
     assert!(guard2.is_some());
     assert_eq!(
@@ -363,7 +367,201 @@ fn initialize_migrates_legacy_guide_changes_table_without_outcome_column() -> Re
     )?;
     initialize(&lock.connection)?;
     let cols = all(&lock.connection, "PRAGMA table_info(guide_changes)", [])?;
-    assert!(cols.iter().any(|c| c["name"] == "outcome"));
+    for expected in [
+        "outcome",
+        "reviewed_at",
+        "reviewed_by_machine",
+        "reviewed_by_machine_name",
+    ] {
+        assert!(
+            cols.iter().any(|c| c["name"] == expected),
+            "missing column {expected}"
+        );
+    }
+    assert!(exists(
+        &lock.connection,
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guide_turn_sources'",
+        [],
+    )?);
+    Ok(())
+}
+
+#[test]
+fn remote_claim_records_source_machine_and_prevents_replay_or_mismatch() -> Result<()> {
+    let fixture = crate::turns::test_support::Fixture::open()
+        .map_err(|err| error(500, format!("fixture: {err}")))?;
+    let turn_id = "88888888-8888-4888-8888-888888888881";
+    let change_a = "88888888-8888-4888-8888-888888888882";
+    let change_b = "88888888-8888-4888-8888-888888888883";
+    let now = fixture.state.config.now();
+    let reviewer = crate::computer::ReviewMachine {
+        id: "99999999-9999-4999-8999-999999999991".into(),
+        name: "Studio".into(),
+    };
+    let lock = fixture
+        .state
+        .database
+        .lock()
+        .map_err(|_| Failure::storage())?;
+    initialize(&lock.connection)?;
+    lock.connection.execute(
+        "INSERT INTO turns(id,agent,text,status,created) VALUES(?,?,?,'done','2026-12-16T00:00:00Z')",
+        params![turn_id, ID, "Create agent"],
+    )?;
+    let (_, shown_a) = seed_prerequisite_change(
+        &lock.connection,
+        turn_id,
+        change_a,
+        "req-a",
+        "google-chrome-stable",
+        now + TTL_MS,
+    )?;
+    let (_, shown_b) = seed_prerequisite_change(
+        &lock.connection,
+        turn_id,
+        change_b,
+        "req-b",
+        "bubblewrap",
+        now + TTL_MS,
+    )?;
+
+    // Pointing card B's preview at card A's ID is rejected.
+    let mismatch = claim(
+        &fixture.state,
+        &lock.connection,
+        change_a,
+        now,
+        "cancel",
+        &shown_b,
+        Some(&reviewer),
+    )
+    .err()
+    .ok_or_else(|| error(500, "expected mismatch failure"))?;
+    assert_eq!(mismatch.status, 409);
+
+    // Cancelling from the paired machine records its ID, name, and timestamp.
+    let (_, guard) = claim(
+        &fixture.state,
+        &lock.connection,
+        change_a,
+        now,
+        "cancel",
+        &shown_a,
+        Some(&reviewer),
+    )?;
+    assert!(guard.is_none());
+
+    // Replaying the same review is rejected.
+    let replay = claim(
+        &fixture.state,
+        &lock.connection,
+        change_a,
+        now,
+        "apply",
+        &shown_a,
+        Some(&reviewer),
+    )
+    .err()
+    .ok_or_else(|| error(500, "expected replay failure"))?;
+    assert_eq!(replay.status, 409);
+
+    let loaded = actions(&lock.connection, turn_id, now)?;
+    let first = &loaded["changes"][0];
+    assert_eq!(first["status"], "cancelled");
+    assert_eq!(first["reviewedAt"], now);
+    assert_eq!(first["reviewedBy"]["machine"], reviewer.id);
+    assert_eq!(first["reviewedBy"]["name"], "Studio");
+    assert!(loaded["changes"][1].get("reviewedBy").is_none());
+    Ok(())
+}
+
+#[test]
+fn viewer_context_and_proposal_context_reflect_live_owner_pairing() -> Result<()> {
+    let fixture = crate::turns::test_support::Fixture::open()
+        .map_err(|err| error(500, format!("fixture: {err}")))?;
+    let lock = fixture
+        .state
+        .database
+        .lock()
+        .map_err(|_| Failure::storage())?;
+    let db = &lock.connection;
+    initialize(db)?;
+    let now = fixture.state.config.now();
+    db.execute(
+        "UPDATE environment_identity SET name='Workshop' WHERE singleton=1",
+        [],
+    )?;
+    let local_turn = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+    let owner_turn = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+    let shared_turn = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+    for turn in [local_turn, owner_turn, shared_turn] {
+        db.execute(
+            "INSERT INTO turns(id,agent,text,status,created) VALUES(?,?,?,'running','2026-12-16T00:00:00Z')",
+            params![turn, ID, "Create an agent"],
+        )?;
+    }
+    db.execute(
+        "INSERT INTO mcp_server_tokens(id,token_hash,kind,name,scopes,created,revoked,expires,request_digest)
+         VALUES('tok-owner','h1','peer','Studio','[\"agents:message\",\"agents:operate\",\"machines:settings\"]',?,NULL,NULL,'d1')",
+        [now],
+    )?;
+    db.execute(
+        "INSERT INTO mcp_server_tokens(id,token_hash,kind,name,scopes,created,revoked,expires,request_digest)
+         VALUES('tok-shared','h2','peer','Guest','[\"agents:message\",\"agents:operate\"]',?,NULL,NULL,'d2')",
+        [now],
+    )?;
+    db.execute(
+        "INSERT INTO paired_machines(environment_id,name,origin,token,local_token_id,return_token,state,status,version,last_seen,agents,allow_agent_messaging)
+         VALUES('env-owner','Studio','https://studio.example','t','tok-owner','r','paired','online','0.35.1',?,'[]',1)",
+        [now],
+    )?;
+    db.execute(
+        "INSERT INTO paired_machines(environment_id,name,origin,token,local_token_id,return_token,state,status,version,last_seen,agents,allow_agent_messaging)
+         VALUES('env-shared','Guest','https://guest.example','t','tok-shared','r','paired','online','0.35.1',?,'[]',1)",
+        [now],
+    )?;
+    db.execute(
+        "INSERT INTO guide_turn_sources(turn,machine,machine_name,token_id) VALUES(?,'env-owner','Studio','tok-owner')",
+        [owner_turn],
+    )?;
+    db.execute(
+        "INSERT INTO guide_turn_sources(turn,machine,machine_name,token_id) VALUES(?,'env-shared','Guest','tok-shared')",
+        [shared_turn],
+    )?;
+
+    // Local turn has no remote note or proposal block.
+    assert!(turn_review_hint(db, local_turn, now)?.is_empty());
+    assert!(proposal_context(db, local_turn, "create_agent", now)?.is_none());
+
+    // Owner-paired remote turn allows regular proposals, blocks add_guide_machine.
+    let owner_hint = turn_review_hint(db, owner_turn, now)?;
+    assert!(owner_hint.contains("Studio"));
+    assert!(owner_hint.contains("Apply or Cancel"));
+    assert!(proposal_context(db, owner_turn, "create_agent", now)?.is_none());
+    let add_machine =
+        proposal_context(db, owner_turn, "add_guide_machine", now)?.ok_or_else(Failure::storage)?;
+    assert_eq!(add_machine["reviewableHere"], false);
+    assert_eq!(add_machine["reviewMachine"], "Workshop");
+
+    // Shared (non-owner) remote turn warns Chief of Staff not to tell owner to click Apply.
+    let shared_hint = turn_review_hint(db, shared_turn, now)?;
+    assert!(shared_hint.contains("Guest"));
+    assert!(shared_hint.contains("Workshop"));
+    assert!(shared_hint.contains("Do NOT tell the owner to click Apply"));
+    let shared_ctx =
+        proposal_context(db, shared_turn, "create_agent", now)?.ok_or_else(Failure::storage)?;
+    assert_eq!(shared_ctx["reviewableHere"], false);
+    assert_eq!(shared_ctx["reviewMachine"], "Workshop");
+
+    // Revoking the owner token flips the live viewer check to read-only immediately.
+    db.execute(
+        "UPDATE mcp_server_tokens SET revoked=? WHERE id='tok-owner'",
+        [now],
+    )?;
+    let revoked_ctx =
+        proposal_context(db, owner_turn, "create_agent", now)?.ok_or_else(Failure::storage)?;
+    assert_eq!(revoked_ctx["reviewableHere"], false);
+    assert_eq!(revoked_ctx["reviewMachine"], "Workshop");
     Ok(())
 }
 

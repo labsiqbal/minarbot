@@ -30,12 +30,13 @@ mod updates;
 mod tests;
 
 pub(super) use access::{forward, forward_target};
-pub(crate) use access::{gate as agent_access_gate, roster_change, Forwarded};
+pub(crate) use access::{gate as agent_access_gate, roster_change, Forwarded, ReviewMachine};
 pub(super) use credentials::authorize_route;
 pub use credentials::bridge;
 pub(crate) use credentials::now;
 pub use health::health;
 pub(crate) use health::roster_changed;
+pub(crate) use owner::{require_review as require_owner_review, token_can_review};
 pub(crate) use pairing::pairing_code;
 use peer_agents::agent_setup_allowed;
 pub use requests::call_tool;

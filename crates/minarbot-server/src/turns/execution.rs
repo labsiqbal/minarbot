@@ -143,6 +143,11 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let mut notes = String::new();
         if vulp_direct {
             notes.push_str(&super::decisions::vulp_route_hint(db, id)?);
+            notes.push_str(&crate::mcp::guide::turn_review_hint(
+                db,
+                id,
+                state.config.now(),
+            )?);
         }
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(

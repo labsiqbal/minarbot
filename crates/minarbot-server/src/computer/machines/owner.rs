@@ -160,22 +160,72 @@ pub(super) async fn accept(s: &AppState, v: &Value, header: Option<&str>) -> Res
     Ok(ok)
 }
 
-/// The owner can answer a pending private card. Vault management, pairing,
-/// trust changes, host networking and recovery stay local.
-/// Never forward another forward route.
+/// Owner review routes that require a live owner-code pairing (`machines:settings`
+/// plus active agent access) on the machine running the agent or Chief of Staff.
+/// Add any new remote-reviewable card endpoint here so both forwarding and
+/// receiving gates stay in lockstep.
+pub(super) fn review_route(method: &Method, parts: &[&str]) -> bool {
+    let write = method == Method::POST;
+    match parts {
+        ["api", "secret-requests", "respond"] => write,
+        ["api", "guide", "changes", id] => write && crate::data::uuid(id),
+        _ => false,
+    }
+}
+
+/// Checks inside the caller's DB lock that a forwarded owner-review request
+/// still belongs to a live, unrevoked owner-code pairing, returning the
+/// paired machine identity to record alongside the review. Local requests
+/// (`peer` is `None`) pass through and return `Ok(None)`.
+pub(crate) fn require_review(
+    peer: Option<&super::access::Forwarded>,
+    db: &Connection,
+    now: i64,
+    refusal: &str,
+) -> Result<Option<super::access::ReviewMachine>> {
+    let Some(peer) = peer else {
+        return Ok(None);
+    };
+    peer.owner_machine(db, now)?
+        .map(Some)
+        .ok_or_else(|| error(403, refusal))
+}
+
+/// Returns whether a paired peer token ID currently holds live owner-code
+/// pairing with active agent access.
+pub(crate) fn token_can_review(db: &Connection, token_id: &str, now: i64) -> Result<bool> {
+    Ok(one(
+        db,
+        "SELECT 1
+         FROM paired_machines m
+         JOIN mcp_server_tokens t ON m.local_token_id = t.id
+         WHERE m.state = 'paired'
+           AND t.id = ?1
+           AND t.kind = 'peer'
+           AND t.revoked IS NULL
+           AND (t.expires IS NULL OR t.expires > ?2)
+           AND EXISTS(SELECT 1 FROM json_each(t.scopes) WHERE value = ?3)
+           AND EXISTS(SELECT 1 FROM json_each(t.scopes) WHERE value = ?4)",
+        params![token_id, now, AGENT_ACCESS_SCOPE, SETTINGS],
+    )?
+    .is_some())
+}
+
+/// The owner can answer pending private and Chief of Staff review cards.
+/// Vault management, pairing, trust changes, host networking and recovery
+/// stay local. Never forward another forward route.
 pub(super) fn settings(method: &Method, path: &str) -> bool {
     if path.contains("..") || path.contains("//") || path.contains(['%', '\\']) {
         return false;
     }
     let read = matches!(*method, Method::GET | Method::HEAD);
     let write = method == Method::POST;
-    match path
-        .trim_start_matches('/')
-        .split('/')
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["api", "environment"] | ["api", "secret-requests", "respond"] => write,
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    if review_route(method, parts.as_slice()) {
+        return true;
+    }
+    match parts.as_slice() {
+        ["api", "environment"] => write,
         ["api", "usage" | "host-metrics"] => read,
         ["api", "settings", "time-zone"] | ["api", "conversations", "settings"] => read || write,
         ["api", "provider-instances"] => write,
@@ -193,24 +243,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_machine_preferences_and_providers_are_editable() -> Result<()> {
+    fn only_machine_preferences_providers_and_review_cards_are_editable() -> Result<()> {
         for path in [
             "/api/environment",
             "/api/conversations/settings",
             "/api/settings/time-zone",
             "/api/provider-instances/work/update",
+            "/api/secret-requests/respond",
+            "/api/guide/changes/11111111-1111-4111-8111-111111111111",
         ] {
             assert!(settings(&Method::POST, path), "{path}");
         }
+        assert!(!settings(
+            &Method::GET,
+            "/api/guide/changes/11111111-1111-4111-8111-111111111111"
+        ));
+        assert!(!settings(&Method::POST, "/api/guide/changes/not-a-uuid"));
+        assert!(!settings(&Method::POST, "/api/guide/changes/"));
+        assert!(!settings(
+            &Method::POST,
+            "/api/guide/changes/11111111-1111-4111-8111-111111111111/extra"
+        ));
         for path in [
             "/api/machines/agent-access",
             "/api/machines",
             "/api/pairing-codes",
             "/api/machines/id/forward/environment",
             "/api/vault",
+            "/api/vault/respond",
+            "/api/install/tokens",
             "/api/backup/restore",
             "/api/provider-instances/../delete",
             "/api/provider-instances/a%2fb/delete",
+            "/api/guide/changes/../vault",
         ] {
             assert!(!settings(&Method::POST, path), "{path}");
             assert!(!settings(&Method::GET, path), "{path}");

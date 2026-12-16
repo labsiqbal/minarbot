@@ -297,11 +297,12 @@ fn attempt(
     let approval_id = string(body, "approval");
     let mut pending = None;
     let result = data::transaction(db, || {
-        if let Some(peer) = peer {
-            if !peer.owner_active(db, state.config.now())? {
-                return Err(error(403, "Answer this request on the agent’s machine."));
-            }
-        }
+        crate::computer::require_owner_review(
+            peer,
+            db,
+            state.config.now(),
+            "Answer this request on the agent’s machine.",
+        )?;
         let missing = || error(404, "Private request not found.");
         let turn = one(db, "SELECT * FROM turns WHERE id=?", [turn_id])?.ok_or_else(missing)?;
         let agent = string(&turn, "agent");

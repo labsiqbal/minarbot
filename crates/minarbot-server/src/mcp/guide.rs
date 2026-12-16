@@ -1,14 +1,21 @@
+mod review;
+
+pub use review::local;
+#[cfg(test)]
+use review::{claim, proposal_context, record_apply};
+pub(crate) use review::{record_turn_source, turn_review_hint};
+
 use super::Result;
 use super::{
     features, guide_infra, guide_projects, validate, vulp_diagnostics, vulp_handoff,
     vulp_prerequisites, vulp_settings,
 };
 use crate::{
-    data::{self, all, closed, error, exists, one, string, transaction, uuid},
+    data::{self, all, error, exists, one, string, transaction},
     web::Failure,
     AppState,
 };
-use axum::{extract::Request, http::Method, response::Response, routing::any, Router};
+use axum::{routing::any, Router};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
@@ -74,10 +81,7 @@ pub fn initialize(db: &Connection) -> Result<()> {
             ) STRICT;
             UPDATE guide_changes SET status='unknown' WHERE status='applying';",
         )?;
-        let cols = all(db, "PRAGMA table_info(guide_changes)", [])?;
-        if !cols.iter().any(|c| c["name"] == "outcome") {
-            db.execute("ALTER TABLE guide_changes ADD COLUMN outcome TEXT", [])?;
-        }
+        review::initialize(db)?;
         vulp_handoff::initialize(db)?;
         Ok(())
     })
@@ -170,6 +174,7 @@ pub fn instructions(turn: &Value) -> String {
          When the owner asks an agent to run a swarm (parallel subagents), check `swarmEnabled` via `list_guide_agents`: if false, propose `update_agent` with `swarmEnabled: true` (and `swarmProviderInstance`/`swarmModel`/`swarmModelOptions`/`swarmMaxParallel` if requested) first, then dispatch with `swarm: true` so the target runs `swarm_spawn` instead of delegating to teammates. \
          For multi-step workspace setups (such as creating a project, adding members, and creating sections), prefer `propose_batch_changes` (using \"$step:0\" references) so the owner can approve everything in a single Apply card. \
          Use `show_surface` (or `ask_user` for a single quick choice) whenever details need owner selection before proposing an Apply card (never ask for secrets or passwords in forms); each write returns a proposed change card requiring Apply or Cancel in Minarbot. \
+         If a tool result or remote viewer context says a card cannot be reviewed from the current machine (`reviewableHere: false`), never tell the owner to click Apply or Cancel there; name the `reviewMachine` where they can review it and explain why. \
          Use `list_guide_connections` and `read_workspace_settings` for provider accounts, decision model, background model, and device pairing policy. Use request_secret for missing credentials when available. Offer Vault when the owner asks to save a login. Keep secrets and pairing codes out of chat and direct users to Settings for provider keys. \
          Use `open_guide_screen` to link directly to relevant Settings or workspace screens. Report proposed, applied, dispatched, and cancelled actions accurately.\n\n{PAGES}"
     )
@@ -449,7 +454,19 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 } else {
                     string(&receipt, "status")
                 };
-                return Ok(json!({"status":status,"change":preview(&saved)?}));
+                let mut reply = json!({"status":status,"change":preview(&saved)?});
+                if status == "proposed" {
+                    if let Some(extra) =
+                        review::proposal_context(db, turn_id, name, state.config.now())?
+                    {
+                        if let (Some(dst), Some(src)) = (reply.as_object_mut(), extra.as_object()) {
+                            for (k, v) in src {
+                                dst.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                return Ok(reply);
             }
             if exists(
                 db,
@@ -495,7 +512,15 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
                 "INSERT INTO guide_changes(id,turn,request,plan,digest,expires) VALUES(?,?,?,?,?,?)",
                 params![id,turn_id,request,plan.to_string(),digest,state.config.now()+TTL_MS],
             )?;
-            return Ok(json!({"status":"proposed","change":change}));
+            let mut reply = json!({"status":"proposed","change":change});
+            if let Some(extra) = review::proposal_context(db, turn_id, name, state.config.now())? {
+                if let (Some(dst), Some(src)) = (reply.as_object_mut(), extra.as_object()) {
+                    for (k, v) in src {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            return Ok(reply);
         }
         match name {
             "open_guide_screen" => {
@@ -552,7 +577,7 @@ pub async fn call(state: &AppState, turn: &Value, name: &str, args: &Value) -> R
 pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
     let changes = all(
         db,
-        "SELECT id,plan,expires,status,outcome FROM guide_changes WHERE turn=? ORDER BY rowid",
+        "SELECT id,plan,expires,status,outcome,reviewed_at,reviewed_by_machine,reviewed_by_machine_name FROM guide_changes WHERE turn=? ORDER BY rowid",
         [turn],
     )?
     .into_iter()
@@ -574,6 +599,19 @@ pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
         if let Some(message) = row["outcome"].as_str().filter(|s| !s.is_empty()) {
             item["message"] = json!(message);
         }
+        if let Some(at) = row["reviewed_at"].as_i64() {
+            item["reviewedAt"] = json!(at);
+        }
+        if let Some(machine) = row["reviewed_by_machine"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            let name = row["reviewed_by_machine_name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(machine);
+            item["reviewedBy"] = json!({"machine": machine, "name": name});
+        }
         Ok(item)
     })
     .collect::<Result<Vec<_>>>()?;
@@ -590,205 +628,12 @@ pub fn actions(db: &Connection, turn: &str, now: i64) -> Result<Value> {
     Ok(json!({"changes":changes,"screens":screens,"handoffs":handoffs,"route":route}))
 }
 
-fn claim(
-    state: &AppState,
-    db: &Connection,
-    id: &str,
-    now: i64,
-    action: &str,
-    change: &Value,
-) -> Result<(Value, Option<crate::host_prerequisites::RepairGuard>)> {
-    let row = one(db, "SELECT * FROM guide_changes WHERE id=?", [id])?
-        .ok_or_else(|| error(404, "Proposed change not found."))?;
-    let plan = data::json(&row["plan"])?;
-    if preview(&plan)? != *change || row["digest"] != crate::db::digest(&plan.to_string()) {
-        return Err(error(409, "Proposed change does not match."));
-    }
-    if row["status"] == "applying" {
-        return Err(error(409, "This change is already being applied."));
-    }
-    if row["status"] != "pending" || row["expires"].as_i64().is_none_or(|exp| exp <= now) {
-        return Err(error(409, "This change expired or was already reviewed."));
-    }
-    let repair_guard = if action == "apply" && plan.get("vulpPrerequisiteOperation").is_some() {
-        Some(
-            state
-                .turns
-                .repair_secrets
-                .try_start(id)
-                .ok_or_else(|| {
-                    error(
-                        409,
-                        "Another prerequisite installation is already running. Wait for it to finish before applying this one.",
-                    )
-                })?,
-        )
-    } else {
-        None
-    };
-    let status = if action == "apply" {
-        "applying"
-    } else {
-        "cancelled"
-    };
-    if db.execute(
-        "UPDATE guide_changes SET status=? WHERE id=? AND status='pending' AND expires>?",
-        params![status, id, now],
-    )? != 1
-    {
-        return Err(error(409, "This change expired or was already reviewed."));
-    }
-    Ok((plan, repair_guard))
-}
-
 pub fn handles(path: &str) -> bool {
     path.starts_with("/api/guide/changes/")
 }
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/guide/changes/{id}", any(crate::dispatch))
-}
-
-pub async fn local(state: &AppState, request: Request) -> Result<Response> {
-    let id = request
-        .uri()
-        .path()
-        .trim_start_matches("/api/guide/changes/")
-        .to_owned();
-    if request.method() != Method::POST || !uuid(&id) || request.uri().query().is_some() {
-        return Err(error(400, "Invalid change request."));
-    }
-    let headers = request.headers();
-    let remote = request
-        .extensions()
-        .get::<crate::auth::pairing::BrowserAccess>()
-        .cloned();
-    if headers.contains_key("authorization")
-        || !data::origin(state, headers)
-        || crate::text_header(headers, "sec-fetch-site") != Some("same-origin")
-        || crate::text_header(headers, "content-type").and_then(|v| v.split(';').next())
-            != Some("application/json")
-    {
-        return Err(error(403, "Review changes in Minarbot."));
-    }
-    let bytes = axum::body::to_bytes(request.into_body(), 64000)
-        .await
-        .map_err(|_| error(413, "Change request is too large."))?;
-    let body = crate::web::parse_json(&bytes).map_err(|_| error(400, "Invalid change request."))?;
-    let action = string(&body, "action");
-    if !closed(&body, &["action", "change"])
-        || !["apply", "cancel"].contains(&action)
-        || !body["change"].is_object()
-    {
-        return Err(error(400, "Invalid change request."));
-    }
-    let (plan, repair_guard) = {
-        let lock = state.database.lock().map_err(|_| Failure::storage())?;
-        if data::agents::hidden(&lock.connection, ID)? {
-            return Err(error(409, "Restore the guide before reviewing changes."));
-        }
-        let tool_name = string(&body["change"], "tool");
-        if (guide_infra::WRITES.contains(&tool_name)
-            || vulp_prerequisites::WRITES.contains(&tool_name))
-            && remote
-                .as_ref()
-                .map(|access| access.paired(&lock.connection, state.config.now()))
-                .transpose()?
-                == Some(false)
-        {
-            return Err(error(
-                403,
-                "Pair this browser before reviewing infrastructure changes.",
-            ));
-        }
-        claim(
-            state,
-            &lock.connection,
-            &id,
-            state.config.now(),
-            action,
-            &body["change"],
-        )?
-    };
-    if action == "cancel" {
-        vulp_prerequisites::cancel(state, &id);
-        return Ok(crate::json_response(200, json!({"status":"cancelled"})));
-    }
-    if plan.get("guideOperation").is_some()
-        || plan.get("vulpDiagnosticsOperation").is_some()
-        || plan.get("vulpPrerequisiteOperation").is_some()
-        || plan.get("vulpSettingsOperation").is_some()
-    {
-        let state = state.clone();
-        return crate::supervisor::spawn("guide action", async move {
-            let _repair_guard = repair_guard;
-            let result = if plan.get("vulpDiagnosticsOperation").is_some() {
-                vulp_diagnostics::apply(&state, &plan).await
-            } else if plan.get("vulpPrerequisiteOperation").is_some() {
-                vulp_prerequisites::apply(&state, &id, &plan).await
-            } else if plan.get("vulpSettingsOperation").is_some() {
-                vulp_settings::apply(&state, &id, &plan).await
-            } else {
-                guide_infra::apply(&state, &id, &plan).await
-            };
-            let status = record_apply(&state, &id, &result)?;
-            let mut result = result?;
-            result["status"] = json!(status);
-            Ok(crate::json_response(200, result))
-        })
-        .await
-        .map_err(|_| Failure::storage())?;
-    }
-    // An interrupted Apply remains consumed. Existing feature commands keep their own receipts.
-    let result = features::api(state, string(&plan, "path"), plan.get("body")).await;
-    let status = record_apply(state, &id, &result)?;
-    Ok(crate::json_response(
-        200,
-        json!({"status":status,"redirect_url":result?["redirect_url"]}),
-    ))
-}
-
-fn outcome_text(result: &Result<Value>) -> Option<String> {
-    let raw = match result {
-        Ok(value) => value["message"].as_str(),
-        Err(error) => Some(error.message.as_str()),
-    }?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    const MAX_OUTCOME_CHARS: usize = 2000;
-    if trimmed.chars().count() <= MAX_OUTCOME_CHARS {
-        Some(trimmed.to_owned())
-    } else {
-        Some(format!(
-            "{}…",
-            trimmed
-                .chars()
-                .take(MAX_OUTCOME_CHARS - 1)
-                .collect::<String>()
-        ))
-    }
-}
-
-fn record_apply(state: &AppState, id: &str, result: &Result<Value>) -> Result<&'static str> {
-    let status = match result {
-        Ok(_) => "applied",
-        Err(error) if error.status < 500 => "failed",
-        Err(_) => "unknown",
-    };
-    let lock = state.database.lock().map_err(|_| Failure::storage())?;
-    let outcome = outcome_text(result).and_then(|text| {
-        features::clean(state, &lock.connection, &json!(text))
-            .ok()
-            .and_then(|cleaned| cleaned.as_str().map(str::to_owned))
-            .or(Some(text))
-    });
-    lock.connection.execute(
-        "UPDATE guide_changes SET status=?, outcome=? WHERE id=?",
-        params![status, outcome, id],
-    )?;
-    Ok(status)
 }
 
 #[cfg(test)]
