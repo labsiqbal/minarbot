@@ -408,3 +408,59 @@ fn folded_steps_keep_their_place_before_the_next_step_with_a_segment() -> Result
     assert_eq!(groups, vec![vec!["a", "b", "c"], vec!["d"]]);
     Ok(())
 }
+
+#[test]
+fn rule_blocked_steps_label_as_blocked_by_rule_not_declined() -> Result<(), Box<dyn Error>> {
+    let mut blocked_turn = base_turn();
+    blocked_turn.activity = Activity {
+        harness: vec![serde_json::json!({
+            "id": "cmd-1",
+            "name": "commandExecution",
+            "summary": "Run rm -rf dist",
+            "state": "blocked",
+            "failed": 0
+        })],
+        stream: vec![Segment {
+            seq: 1,
+            id: "tool-cmd-1".into(),
+            kind: "tool".into(),
+            text: "commandExecution".into(),
+            state: Some("blocked".into()),
+            finished: 0,
+            started: None,
+            finished_at: None,
+        }],
+        ..Activity::default()
+    };
+    let blocks = build(&blocked_turn);
+    let TimelineBlock::Work(group) = &blocks[0] else {
+        return Err("expected work group".into());
+    };
+    assert_eq!(group.steps[0].state, Some("Blocked by rule"));
+    assert_eq!(
+        group_label(&blocked_turn, group, true, 0.0),
+        "Run rm -rf dist blocked by rule"
+    );
+
+    let mut declined_turn = base_turn();
+    declined_turn.activity = Activity {
+        harness: vec![serde_json::json!({
+            "id": "cmd-2",
+            "name": "commandExecution",
+            "summary": "Run mv files Trash",
+            "state": "declined",
+            "failed": 0
+        })],
+        ..Activity::default()
+    };
+    let declined_blocks = build(&declined_turn);
+    let TimelineBlock::Work(declined_group) = &declined_blocks[0] else {
+        return Err("expected declined work group".into());
+    };
+    assert_eq!(declined_group.steps[0].state, Some("Declined"));
+    assert_eq!(
+        group_label(&declined_turn, declined_group, true, 0.0),
+        "Run mv files Trash declined"
+    );
+    Ok(())
+}
