@@ -219,9 +219,13 @@ async fn remote_profiles_show_only_the_permissions_that_apply() -> Result<()> {
         page.find("textbox", "Message Aster").await?;
         page.click("button", "Edit profile").await?;
         page.click("tab", "Model").await?;
-        page.wait_text("The Chief of Staff has a read-only workspace")
+        page.find("combobox", "Permission access").await?;
+        page.wait_text("outside its workspace").await?;
+        page.select("Permission access", "Ask before sensitive actions")
             .await?;
-        page.gone("combobox", "Permission access").await?;
+        page.wait_text("Shows an approval prompt").await?;
+        page.select("Permission access", "Bypass all permissions (Default)")
+            .await?;
         capture(page, "remote-chief-profile").await?;
         Ok(())
     })

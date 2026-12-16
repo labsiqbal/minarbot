@@ -6,6 +6,7 @@ mod agent_create;
 mod backup_restore;
 mod backup_secrets;
 mod browser_smokes;
+mod chief_of_staff_approvals;
 mod cli;
 mod fx_agent_visibility;
 mod fx_agents;

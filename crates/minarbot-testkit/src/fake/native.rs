@@ -1023,15 +1023,13 @@ async fn claude_message(peer: &Shared, value: &Value) -> Result<()> {
             tokio::task::spawn_blocking(move || mcp::run_workspace_shell(&raw)).await??;
             peer.finish(true);
         }
-        Some(other) => {
-            let approval = peer.with(|state| state.approval_id.clone());
-            if !approval.is_empty() && other == approval {
-                let decision = &inner["hookSpecificOutput"]["permissionDecision"];
-                log(LOG, &json!({"decision": decision}));
-                peer.finish(*decision == "allow");
-            }
+        Some(other) if peer.with(|s| !s.approval_id.is_empty() && s.approval_id == other) => {
+            let out = &inner["hookSpecificOutput"];
+            let (d, r) = (&out["permissionDecision"], &out["permissionDecisionReason"]);
+            log(LOG, &json!({"decision": d, "reason": r}));
+            peer.finish(*d == "allow");
         }
-        None => {}
+        _ => {}
     }
     Ok(())
 }
