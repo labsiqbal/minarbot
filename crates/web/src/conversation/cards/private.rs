@@ -1,7 +1,6 @@
 //! The owner enters credentials here, never in a component data model, chat
 //! draft or retry buffer. Only read the controls when the owner submits.
 use super::*;
-use crate::shell::Machines;
 use leptos::html::Input;
 
 #[derive(Clone, Copy)]
@@ -21,31 +20,9 @@ impl Fields {
     }
 }
 
-fn target(chat: Chat) -> Memo<Result<String, &'static str>> {
-    let machines = use_context::<ReadSignal<Option<Result<Machines, String>>>>();
-    let remote = chat.machine();
-    Memo::new(move |_| {
-        let Some(id) = remote.as_deref() else {
-            return Ok("this device".to_owned());
-        };
-        let messages = machines.ok_or("Checking machine access…")?;
-        messages.with(|list| {
-            let list = list
-                .as_ref()
-                .ok_or("Checking machine access…")?
-                .as_ref()
-                .map_err(|_| "Couldn’t check machine access.")?;
-            let machine = list
-                .machines
-                .iter()
-                .find(|m| m.id == id && m.same_owner && m.agent_access)
-                .ok_or("Answer this private request on the agent’s own machine.")?;
-            if machine.status != "online" {
-                return Err("This machine is offline. Wait for it to reconnect.");
-            }
-            Ok(machine.name.clone())
-        })
-    })
+fn target(chat: Chat) -> Memo<Result<String, String>> {
+    let review = remote_review::access(chat);
+    Memo::new(move |_| review.with(remote_review::ReviewAccess::private_input_target))
 }
 
 pub(in crate::conversation) fn private_input(

@@ -27,6 +27,7 @@ mod queue;
 mod read_aloud;
 mod recording;
 mod remote;
+mod remote_review;
 mod results;
 mod rich_blocks;
 mod rooms;

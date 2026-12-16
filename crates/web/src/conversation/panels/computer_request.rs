@@ -135,12 +135,26 @@ pub(super) fn secure_request(
 }
 
 pub(in crate::conversation) fn computer_request(
+    chat: Chat,
     agent: String,
     name: String,
     wait: ComputerWait,
 ) -> impl IntoView {
     if !protocol::id(&agent) || !protocol::id(&wait.turn) {
         return ().into_any();
+    }
+    if chat.machine().is_some() {
+        let label = wait.label(&name, false);
+        let review = remote_review::access(chat);
+        return view! {
+            <div class="bs-root computer-request"><div class="k-card">
+                <p><strong>{label}</strong></p>
+                <p class="k-field__hint">
+                    {move || review.with(remote_review::ReviewAccess::computer_request_hint).unwrap_or_default()}
+                </p>
+            </div></div>
+        }
+        .into_any();
     }
     let controls = ComputerControl::new(&agent);
     let take = NodeRef::<leptos::html::Dialog>::new();

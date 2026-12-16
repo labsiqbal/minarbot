@@ -629,7 +629,7 @@ pub(super) fn turn_view(
                     {move || row.with(|turn| turn.activity.notices.clone()).into_iter().map(|notice| view! {
                         <div class="turn-meta agent-meta"><span class="turn-status is-attention"><i aria-hidden="true"></i>{notice}</span></div>
                     }).collect_view()}
-                    {move || computer_wait.get().map(|(wait, agent, name)| panels::computer_request(agent, name, wait))}
+                    {move || computer_wait.get().map(|(wait, agent, name)| panels::computer_request(chat, agent, name, wait))}
                     {panels::exchanges(chat, row)}
                     {message_actions::events(chat, row)}
                     {history::coordination(chat, row)}

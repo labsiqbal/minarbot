@@ -48,12 +48,20 @@ pub(super) struct Actions {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ReviewedBy {
+    machine: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Change {
     id: String,
     status: String,
     change: Value,
     #[serde(default)]
     message: Option<String>,
+    #[serde(default, rename = "reviewedBy")]
+    reviewed_by: Option<ReviewedBy>,
 }
 
 #[derive(Deserialize)]
@@ -75,11 +83,19 @@ fn from() -> String {
     )
 }
 
-fn screen(id: &str, origin: Option<&str>) -> Option<AnyView> {
+fn screen(id: &str, origin: Option<&str>, remote_machine: Option<&str>) -> Option<AnyView> {
     let catalog: HashMap<String, Screen> =
         serde_json::from_str(include_str!("../../assets/guide-screens.json")).ok()?;
     let Screen { title, path } = catalog.get(id)?;
-    let mut href = if path.starts_with("/settings/") {
+    let mut href = if let Some(machine) = remote_machine {
+        if !matches!(
+            id,
+            "settings.general" | "settings.providers" | "settings.machines" | "settings.usage"
+        ) {
+            return None;
+        }
+        settings::target_url(path, &from(), machine)
+    } else if path.starts_with("/settings/") {
         settings::section_url(path, &from())
     } else {
         path.clone()
@@ -223,7 +239,7 @@ fn install_command(install: Install, token: String, target: Value) -> impl IntoV
             }>{move || if copied.get() { "Copied" } else { "Copy command" }}</button></div>
             {kit::error(error)}
         </Show>
-        {screen("settings.machines", None)}
+        {screen("settings.machines", None, None)}
     }
 }
 
@@ -288,9 +304,10 @@ fn fields(values: &Value) -> impl Iterator<Item = (&String, &Value)> {
 fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
     let change = item.change;
     let key = StoredValue::new(item.id.clone());
-    let path = StoredValue::new(format!("/api/guide/changes/{}", item.id));
+    let path = StoredValue::new(chat.api(&format!("/api/guide/changes/{}", item.id)));
     let initial_status = StoredValue::new(item.status);
     let initial_message = StoredValue::new(item.message);
+    let initial_reviewer = StoredValue::new(item.reviewed_by);
     let current_change = Memo::new(move |_| {
         row.with(|turn| {
             turn.guide
@@ -313,6 +330,11 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         current_change
             .get()
             .map_or_else(|| initial_message.get_value(), |change| change.message)
+    });
+    let reviewed_by = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_reviewer.get_value(), |change| change.reviewed_by)
     });
     let tool = change["tool"].as_str().unwrap_or_default();
     let title = match tool {
@@ -386,10 +408,15 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
             }
         }
     });
-    // Changes to machine settings must be reviewed on the machine that
-    // proposed them. Agent access does not grant access to its settings.
-    let local = chat.machine().is_none();
-    let blocked = move || !local || chat.config.with_value(|config| config.archived) || busy();
+    let review_access = remote_review::access(chat);
+    let can_review = Memo::new(move |_| {
+        review_access.with(|access| tool.with_value(|name| access.can_review_guide_change(name)))
+    });
+    let blocked_hint = Memo::new(move |_| {
+        review_access.with(|access| tool.with_value(|name| access.guide_change_hint(name)))
+    });
+    let blocked =
+        move || !can_review.get() || chat.config.with_value(|config| config.archived) || busy();
     let review = move |action: &'static str| {
         if untrack(blocked) || untrack(shown) != "pending" {
             return;
@@ -468,16 +495,31 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
             </Show>
             {move || outcome.get().1.map(|message| view! { <kit::Alert tone="error">{message}</kit::Alert> })}
             {move || outcome.get().0.map(|message| view! { <p class="guide-change__outcome" role="status">{message}</p> })}
-            <Show when=move || local && shown() == "applied">
+            {move || (shown() != "pending").then(|| reviewed_by.get()).flatten().map(|by| view! {
+                <p class="k-field__hint">{format!("Reviewed from {}", by.name)}</p>
+            })}
+            <Show when=move || shown() == "applied">
                 {move || if let Some((install, token)) = command.get() {
                     install_command(install, token, target.get_value()).into_any()
-                } else { match tool.get_value().as_str() {
-                    "add_guide_machine" | "install_guide_vps" => screen("settings.machines", None),
-                    "configure_guide_remote_access" => target.with_value(|target| screen("settings.devices", target["origin"].as_str())),
-                    "setup_guide_computer" => screen("settings.computer", None),
-                    "install_guide_update" => screen("settings.updates", None),
-                    _ => None,
-                }.into_any() }}
+                } else {
+                    let access = review_access.get();
+                    if access.is_local() {
+                        match tool.get_value().as_str() {
+                            "add_guide_machine" | "install_guide_vps" => screen("settings.machines", None, None),
+                            "configure_guide_remote_access" => target.with_value(|target| screen("settings.devices", target["origin"].as_str(), None)),
+                            "setup_guide_computer" => screen("settings.computer", None, None),
+                            "install_guide_update" => screen("settings.updates", None, None),
+                            _ => None,
+                        }.into_any()
+                    } else if let Some(machine_id) = access.remote_owner_id() {
+                        match tool.get_value().as_str() {
+                            "install_guide_vps" => screen("settings.machines", None, Some(machine_id)),
+                            _ => None,
+                        }.into_any()
+                    } else {
+                        ().into_any()
+                    }
+                }}
             </Show>
             {move || link.get().map(|href| {
                 let link_text = if tool.get_value() == "propose_github_issue_report" {
@@ -487,10 +529,10 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                 };
                 view! { <a class="k-link" href=href target="_blank" rel="noopener noreferrer">{link_text}</a> }
             })}
-            <Show when=move || !local && shown() == "pending">
-                <p class="k-field__hint">"Review this change on the machine running the Chief of Staff."</p>
+            <Show when=move || !can_review.get() && shown() == "pending">
+                {move || blocked_hint.get().map(|hint| view! { <p class="k-field__hint">{hint}</p> })}
             </Show>
-            <Show when=move || local && shown() == "pending" && !is_applying()>
+            <Show when=move || can_review.get() && shown() == "pending" && !is_applying()>
                 <footer class="k-row-actions">
                     <kit::Button label=kit::text("Cancel") disabled=Signal::derive(blocked) on_click=move || review("cancel") />
                     <kit::Button label=kit::text("Apply") variant="primary" disabled=Signal::derive(blocked) on_click=move || review("apply") />
@@ -602,6 +644,7 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    let screen_access = remote_review::access(chat);
     view! {
         {move || route.get().map(|route| view! {
             <div class="vulp-route-note" role="status">
@@ -616,7 +659,16 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
         <For each=move || changes.get().into_iter().filter(|change| protocol::id(&change.id)) key=|change| change.id.clone()
             children=move |change| proposal(chat, row, change) />
         <div class="k-row-actions guide-screen-links" hidden=move || screens.with(Vec::is_empty)>
-            {move || chat.machine().is_none().then(|| screens.get().into_iter().filter_map(|id| screen(&id, None)).collect_view())}
+            {move || {
+                let access = screen_access.get();
+                if access.is_local() {
+                    Some(screens.get().into_iter().filter_map(|id| screen(&id, None, None)).collect_view())
+                } else {
+                    access.remote_owner_id().map(|machine_id| {
+                        screens.get().into_iter().filter_map(|id| screen(&id, None, Some(machine_id))).collect_view()
+                    })
+                }
+            }}
         </div>
     }
 }
