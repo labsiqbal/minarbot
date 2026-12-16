@@ -44,19 +44,33 @@ pub async fn request(
         .as_str()
         .filter(|s| s.len() <= 32768)
         .ok_or_else(|| error(400, "Invalid file content."))?;
-    if !binding.write
-        || !approve(
-            state,
-            string(turn, "id"),
-            "file",
-            None,
-            &format!("Write {path}"),
-            p,
-            token,
-        )
-        .await?
+    if !binding.write {
+        return Err(error(
+            403,
+            "Blocked by Minarbot rule (the owner was not asked): workspace is read-only.",
+        ));
+    }
+    match approve(
+        state,
+        string(turn, "id"),
+        "file",
+        None,
+        &format!("Write {path}"),
+        p,
+        token,
+    )
+    .await?
     {
-        return Err(error(403, "Workspace write was not allowed."));
+        ApprovalOutcome::Allowed => {}
+        ApprovalOutcome::DeclinedByOwner => {
+            return Err(error(403, "Workspace write was declined by the owner."));
+        }
+        ApprovalOutcome::BlockedByRule(reason) => {
+            return Err(error(
+                403,
+                format!("Blocked by Minarbot rule (the owner was not asked): {reason}"),
+            ));
+        }
     }
     let mut args = json!({"path":path,"text":content});
     let name = match crate::files::workspace::download(root, path) {

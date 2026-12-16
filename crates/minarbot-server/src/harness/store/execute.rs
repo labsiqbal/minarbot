@@ -95,6 +95,9 @@ pub(super) struct Stream {
     pub(super) claude_assistant_text: usize,
     /// Claude tool calls by ID: the tool name and, for Bash, its command.
     pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
+    /// Tool/item IDs blocked by a Minarbot rule (not declined by the owner),
+    /// mapped to the rule's explanation.
+    pub(super) rule_blocked: HashMap<String, &'static str>,
     /// Messages the owner sends into the running turn.
     pub(super) steering: steer::Steering,
     /// The tool calls an ACP engine made, each one more model call.
@@ -248,6 +251,7 @@ pub(super) async fn execute(
         claude_text_indices: Vec::new(),
         claude_assistant_text: 0,
         claude_tools: HashMap::new(),
+        rule_blocked: HashMap::new(),
         steering: steer::Steering::default(),
         tool_calls: 0,
         compacted: false,

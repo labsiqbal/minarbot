@@ -330,6 +330,7 @@ impl Snapshot {
                 | "failed"
                 | "declined"
                 | "denied"
+                | "blocked"
                 | "cancelled"
                 | "interrupted"
                 | "error"

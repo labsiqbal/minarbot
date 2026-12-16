@@ -418,6 +418,8 @@ pub async fn stop(state: &AppState) {
         let _ = task.await;
     }
 }
+pub use store::ApprovalOutcome;
+
 pub async fn approve(
     state: &AppState,
     turn: &str,
@@ -426,7 +428,7 @@ pub async fn approve(
     description: &str,
     input: &Value,
     token: &str,
-) -> Result<bool> {
+) -> Result<ApprovalOutcome> {
     store::approve(state, turn, kind, command, description, input, token).await
 }
 pub async fn approve_sandbox_command(
@@ -435,7 +437,7 @@ pub async fn approve_sandbox_command(
     command: &str,
     description: &str,
     input: &Value,
-) -> Result<bool> {
+) -> Result<ApprovalOutcome> {
     store::approve_sandbox_command(state, turn, command, description, input).await
 }
 

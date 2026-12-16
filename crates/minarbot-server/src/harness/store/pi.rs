@@ -1,7 +1,7 @@
 //! Pi over its RPC mode: launch arguments, persistent session binding, model
 //! selection, tool approvals and stream events.
 
-use super::approval::approve;
+use super::approval::{approve, ApprovalOutcome};
 use super::execute::{Flow, Stream, TurnContext};
 use super::prepare::Prepared;
 use crate::data::{error, string};
@@ -219,14 +219,16 @@ pub(super) async fn event(
         if judging {
             return Err(error(502, "Private completion attempted to use a tool."));
         }
-        let allow = if value["method"] == "confirm" && value["title"] == "Minarbot tool approval" {
+        let outcome = if value["method"] == "confirm" && value["title"] == "Minarbot tool approval"
+        {
             let args: Value =
                 serde_json::from_str(string(value, "message")).map_err(|_| process::stopped())?;
-            process
+            let tool_name = string(&args, "toolName").to_owned();
+            let outcome = process
                 .unless_gone(approve(
                     state,
                     string(turn, "id"),
-                    match string(&args, "toolName") {
+                    match tool_name.as_str() {
                         "bash" | "powershell" => "command",
                         "read" | "write" | "edit" | "grep" | "find" | "ls" => "file",
                         _ => "tool",
@@ -236,10 +238,17 @@ pub(super) async fn event(
                     &args,
                     token,
                 ))
-                .await??
+                .await??;
+            if let ApprovalOutcome::BlockedByRule(reason) = outcome {
+                stream
+                    .rule_blocked
+                    .insert(format!("pi:{tool_name}"), reason);
+            }
+            outcome
         } else {
-            false
+            ApprovalOutcome::DeclinedByOwner
         };
+        let allow = outcome.is_allowed();
         process
             .send(json!({
                 "type": "extension_ui_response",
@@ -297,21 +306,27 @@ pub(super) async fn event(
         }
         let is_end = value["type"] == "tool_execution_end";
         let is_error = value["isError"] == true;
+        let blocked = (is_end && is_error)
+            .then(|| stream.rule_blocked.remove(&format!("pi:{tool_name}")))
+            .flatten();
+        let is_blocked = blocked.is_some();
+        let (state_label, result) = if let Some(reason) = blocked {
+            ("blocked", json!({"blockedByRule": true, "reason": reason}))
+        } else if is_end {
+            (
+                if is_error { "failed" } else { "completed" },
+                value["result"].clone(),
+            )
+        } else {
+            ("running", value["result"].clone())
+        };
         stream.snapshot.tool_with_kind(
             tool_id,
             tool_name,
             step_kind,
-            if is_end {
-                if is_error {
-                    "failed"
-                } else {
-                    "completed"
-                }
-            } else {
-                "running"
-            },
+            state_label,
             &value["args"],
-            &value["result"],
+            &result,
         )?;
         if is_end {
             let command = if matches!(tool_name, "bash" | "powershell") {
@@ -326,16 +341,18 @@ pub(super) async fn event(
             } else {
                 None
             };
-            if let Some(command) = command {
-                let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                turns::harness::command(
-                    &guard.connection,
-                    string(turn, "id"),
-                    tool_id,
-                    &redact(&command, &ctx.secrets, false),
-                    Some(if is_error { 1 } else { 0 }),
-                    false,
-                )?;
+            if !is_blocked {
+                if let Some(command) = command {
+                    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+                    turns::harness::command(
+                        &guard.connection,
+                        string(turn, "id"),
+                        tool_id,
+                        &redact(&command, &ctx.secrets, false),
+                        Some(if is_error { 1 } else { 0 }),
+                        false,
+                    )?;
+                }
             }
         }
     }

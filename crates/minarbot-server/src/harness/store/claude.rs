@@ -1,7 +1,7 @@
 //! Claude Code over stream-json: launch arguments, startup, tool policy and
 //! stream events.
 
-use super::approval::{approve, inside};
+use super::approval::{approve, inside, ApprovalOutcome};
 use super::execute::{reminder, Flow, Stream, TurnContext};
 use super::prepare::Prepared;
 use super::sessions::{lost_session, SESSION_MISSING};
@@ -123,6 +123,7 @@ pub(super) fn args(
     let mut mcp =
         json!({"mcpServers":{"minarbot":{"type":"stdio","command":shim,"args":["--mcp-stdio"]}}});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut mcp);
+    let is_guide = ctx.turn["agent"] == crate::mcp::guide::ID;
     let shell = if crate::platform::LINUX_SANDBOX {
         CLAUDE_WORKSPACE_SHELL
     } else {
@@ -159,7 +160,13 @@ pub(super) fn args(
         // A background call replaces Claude Code's own system prompt, made
         // for tool use it does not have.
         if judging { "--system-prompt" } else { "--append-system-prompt" }.into(),
-        if judging {instructions.clone()} else {format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")},
+        if judging {
+            instructions.clone()
+        } else if is_guide {
+            format!("{instructions}\nDiscover tools needed for the task together; reuse loaded tools and their receipts.")
+        } else {
+            format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")
+        },
         "--mcp-config".into(),
         mcp.to_string(),
     ]);
@@ -313,6 +320,7 @@ async fn control_request(
             .or(req.get("input"))
             .cloned()
             .unwrap_or(json!({}));
+        let is_guide = turn["agent"] == crate::mcp::guide::ID;
         let worker_read_only = !binding.write
             && state
                 .database
@@ -327,12 +335,16 @@ async fn control_request(
             &args,
             workspace,
             binding.write,
-            crate::platform::LINUX_SANDBOX && !worker_read_only,
+            crate::platform::LINUX_SANDBOX && !worker_read_only && !is_guide,
         );
-        let allow = !judging
-            && match policy {
-                ClaudeTool::Allow => true,
-                ClaudeTool::UseWorkspaceShell => false,
+        let outcome = if judging {
+            ApprovalOutcome::BlockedByRule("Background completions cannot use tools.")
+        } else {
+            match policy {
+                ClaudeTool::Allow => ApprovalOutcome::Allowed,
+                ClaudeTool::UseWorkspaceShell => {
+                    ApprovalOutcome::BlockedByRule(CLAUDE_WORKSPACE_SHELL)
+                }
                 ClaudeTool::Approve(kind) => {
                     process
                         .unless_gone(approve(
@@ -346,14 +358,31 @@ async fn control_request(
                         ))
                         .await??
                 }
-            };
-        let reason = match policy {
-            ClaudeTool::UseWorkspaceShell => CLAUDE_WORKSPACE_SHELL,
-            _ if allow => "Allowed by Minarbot.",
-            _ if worker_read_only && name == "Bash" => {
-                "Read-only swarm workers cannot run shell commands; use Read, Glob, or Grep instead."
             }
-            _ => "Not allowed in Minarbot.",
+        };
+        let allow = outcome.is_allowed();
+        if let ApprovalOutcome::BlockedByRule(rule_reason) = outcome {
+            if !matches!(policy, ClaudeTool::UseWorkspaceShell) {
+                if let Some(tool_use_id) = input["tool_use_id"]
+                    .as_str()
+                    .or_else(|| req["tool_use_id"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    stream
+                        .rule_blocked
+                        .insert(tool_use_id.to_owned(), rule_reason);
+                }
+            }
+        }
+        let reason = match policy {
+            ClaudeTool::UseWorkspaceShell => CLAUDE_WORKSPACE_SHELL.to_owned(),
+            _ => match outcome {
+                ApprovalOutcome::Allowed => "Allowed by Minarbot.".to_owned(),
+                ApprovalOutcome::DeclinedByOwner => "Declined by the owner in Minarbot.".to_owned(),
+                ApprovalOutcome::BlockedByRule(rule_reason) => {
+                    format!("Blocked by Minarbot rule (the owner was not asked): {rule_reason}")
+                }
+            },
         };
         if req["subtype"] == "can_use_tool" {
             if allow {
@@ -504,30 +533,36 @@ fn tool_results(ctx: &TurnContext<'_>, stream: &mut Stream, value: &Value) -> Re
                 else {
                     continue;
                 };
+                let tool_use_id = string(block, "tool_use_id");
+                let blocked = stream.rule_blocked.remove(tool_use_id);
+                let is_blocked = blocked.is_some();
+                let (state_label, result) = match blocked {
+                    Some(reason) => ("blocked", json!({"blockedByRule": true, "reason": reason})),
+                    None if block["is_error"] == true => ("failed", block["content"].clone()),
+                    None => ("completed", block["content"].clone()),
+                };
                 stream.snapshot.tool_with_kind(
-                    string(block, "tool_use_id"),
+                    tool_use_id,
                     &name,
                     claude_step_kind(&name),
-                    if block["is_error"] == true {
-                        "failed"
-                    } else {
-                        "completed"
-                    },
+                    state_label,
                     &Value::Null,
-                    &block["content"],
+                    &result,
                 )?;
-                if let Some(command) =
-                    command.or_else(|| (name == "Read").then(|| "cat file".into()))
-                {
-                    let guard = state.database.lock().map_err(|_| Failure::storage())?;
-                    turns::harness::command(
-                        &guard.connection,
-                        string(turn, "id"),
-                        string(block, "tool_use_id"),
-                        &redact(&command, &ctx.secrets, false),
-                        Some(if block["is_error"] == true { 1 } else { 0 }),
-                        false,
-                    )?;
+                if !is_blocked {
+                    if let Some(command) =
+                        command.or_else(|| (name == "Read").then(|| "cat file".into()))
+                    {
+                        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+                        turns::harness::command(
+                            &guard.connection,
+                            string(turn, "id"),
+                            tool_use_id,
+                            &redact(&command, &ctx.secrets, false),
+                            Some(if block["is_error"] == true { 1 } else { 0 }),
+                            false,
+                        )?;
+                    }
                 }
             }
         }

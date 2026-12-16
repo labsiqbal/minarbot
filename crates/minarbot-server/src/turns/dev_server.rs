@@ -334,68 +334,74 @@ async fn run_start(
         tools::journal(&g.connection, turn, call, &unc)?;
     }
 
-    let result = if !super::shell::approve_dev_server(state, turn, cmd_str, args).await? {
-        json!({"error": "Dev server command approval denied.", "uncertain": true})
-    } else {
-        if pending(state) {
-            return Err(error(503, "Update trial is pending."));
+    let result = match super::shell::approve_dev_server(state, turn, cmd_str, args).await? {
+        crate::harness::ApprovalOutcome::DeclinedByOwner => {
+            json!({"error": "Dev server command approval denied.", "uncertain": true})
         }
-        terminate_entries(reserve_slot(state, agent, &handle, p.port)?).await;
-        let mut child = super::shell::spawn_dev_command(state, cmd_str, &actual_cwd, p.port)?;
-        let pid = child.id().ok_or_else(Failure::storage)?;
-        let logs = Arc::new(Mutex::new(VecDeque::with_capacity(4096)));
-        let mut readers = Vec::with_capacity(2);
-        if let Some(out) = child.stdout.take() {
-            readers.push(super::shell::spawn_log_reader(
-                out,
-                Arc::clone(&logs),
-                LOG_CAP_BYTES,
-            ));
+        crate::harness::ApprovalOutcome::BlockedByRule(reason) => {
+            json!({"error": format!("Blocked by Minarbot rule (the owner was not asked): {reason}"), "blockedByRule": true, "uncertain": false})
         }
-        if let Some(err) = child.stderr.take() {
-            readers.push(super::shell::spawn_log_reader(
-                err,
-                Arc::clone(&logs),
-                LOG_CAP_BYTES,
-            ));
-        }
-        let (exited, ready) = wait_startup(&mut child, p.port, p.wait_ms).await;
-        let log_tail = super::shell::tail_logs(&logs, p.tail);
-        let entry = ManagedServer {
-            agent: agent.to_owned(),
-            name: handle.clone(),
-            command: cmd_str.to_owned(),
-            cwd: cwd.to_owned(),
-            pid,
-            port: p.port,
-            child,
-            logs,
-            readers,
-        };
-        let (status, code) = if let Some(c) = exited {
-            drop(entry);
-            ("exited", json!(c))
-        } else {
+        crate::harness::ApprovalOutcome::Allowed => {
             if pending(state) {
-                terminate_entries(vec![entry]).await;
                 return Err(error(503, "Update trial is pending."));
             }
-            let old = {
-                let mut reg = lock_reg(state);
-                prune_exited(&mut reg.0);
-                let old = take_matching(&mut reg.0, |e| same_slot(e, agent, &handle, p.port));
-                reg.0.push(entry);
-                old
+            terminate_entries(reserve_slot(state, agent, &handle, p.port)?).await;
+            let mut child = super::shell::spawn_dev_command(state, cmd_str, &actual_cwd, p.port)?;
+            let pid = child.id().ok_or_else(Failure::storage)?;
+            let logs = Arc::new(Mutex::new(VecDeque::with_capacity(4096)));
+            let mut readers = Vec::with_capacity(2);
+            if let Some(out) = child.stdout.take() {
+                readers.push(super::shell::spawn_log_reader(
+                    out,
+                    Arc::clone(&logs),
+                    LOG_CAP_BYTES,
+                ));
+            }
+            if let Some(err) = child.stderr.take() {
+                readers.push(super::shell::spawn_log_reader(
+                    err,
+                    Arc::clone(&logs),
+                    LOG_CAP_BYTES,
+                ));
+            }
+            let (exited, ready) = wait_startup(&mut child, p.port, p.wait_ms).await;
+            let log_tail = super::shell::tail_logs(&logs, p.tail);
+            let entry = ManagedServer {
+                agent: agent.to_owned(),
+                name: handle.clone(),
+                command: cmd_str.to_owned(),
+                cwd: cwd.to_owned(),
+                pid,
+                port: p.port,
+                child,
+                logs,
+                readers,
             };
-            terminate_entries(old).await;
-            ("running", Value::Null)
-        };
-        let mut res = json!({"name": handle, "status": status, "exitCode": code, "pid": pid});
-        res["port"] = json!(p.port);
-        res["ready"] = json!(ready);
-        res["url"] = server_url(p.port);
-        res["logs"] = json!(log_tail);
-        res
+            let (status, code) = if let Some(c) = exited {
+                drop(entry);
+                ("exited", json!(c))
+            } else {
+                if pending(state) {
+                    terminate_entries(vec![entry]).await;
+                    return Err(error(503, "Update trial is pending."));
+                }
+                let old = {
+                    let mut reg = lock_reg(state);
+                    prune_exited(&mut reg.0);
+                    let old = take_matching(&mut reg.0, |e| same_slot(e, agent, &handle, p.port));
+                    reg.0.push(entry);
+                    old
+                };
+                terminate_entries(old).await;
+                ("running", Value::Null)
+            };
+            let mut res = json!({"name": handle, "status": status, "exitCode": code, "pid": pid});
+            res["port"] = json!(p.port);
+            res["ready"] = json!(ready);
+            res["url"] = server_url(p.port);
+            res["logs"] = json!(log_tail);
+            res
+        }
     };
 
     let g = state.database.lock().map_err(|_| Failure::storage())?;

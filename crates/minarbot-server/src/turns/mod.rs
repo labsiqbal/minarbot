@@ -36,7 +36,7 @@ mod queue;
 pub(crate) mod room;
 mod routing;
 mod running;
-mod shell;
+pub(crate) mod shell;
 mod shown_images;
 pub(crate) mod step_summary;
 #[cfg(test)]

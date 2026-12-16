@@ -614,3 +614,20 @@ fn eligibility_and_wake_allow_main_chat_and_secondary_conversations_only() {
         assert!(!can_route(&refused), "expected non-routable for {field}");
     }
 }
+
+#[test]
+fn chief_of_staff_instructions_match_direct_access_and_delegation() {
+    let prompt = instructions(&json!({
+        "agent": ID,
+        "channel": null,
+        "thread": null,
+        "parent": null,
+        "origin": null,
+        "workflow_run": null,
+    }));
+    assert!(prompt.contains("look at and act on this machine yourself"));
+    assert!(prompt.contains("hand project code and specialist execution to specialist agents"));
+    assert!(prompt.contains("Call only the workspace tools a request actually needs"));
+    assert!(!prompt.contains("for any command, file change, or network access"));
+    assert!(!prompt.contains("before answering or acting"));
+}

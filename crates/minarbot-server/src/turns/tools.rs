@@ -30,14 +30,6 @@ pub fn workspace(
     if let Some(binding) = crate::swarm::worker_workspace(db, turn)? {
         return Ok(Some(binding));
     }
-    if turn["agent"] == crate::mcp::guide::ID {
-        return Ok(Some(crate::config::WorkspaceConfig {
-            agent: crate::mcp::guide::ID.into(),
-            directory: data::agent_folders::ensure_managed(state, crate::mcp::guide::ID)?,
-            write: false,
-            managed: true,
-        }));
-    }
     if let Some(context) = project_context(db, turn)? {
         let project = string(&context, "project");
         let current = one(
