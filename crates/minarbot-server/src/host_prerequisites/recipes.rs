@@ -3,7 +3,8 @@
 
 use super::{
     BrowserCheck, BrowserStatus, BubblewrapCheck, BubblewrapStatus, BwrapProbe, ComputerCheck,
-    ComputerStatus, FixRecipe, HostEnv, HostReport, PackageManager, Platform, RecipeId,
+    ComputerStatus, FixRecipe, HostEnv, HostReport, PackageManager, PdfToolsCheck, PdfToolsStatus,
+    Platform, RecipeId,
 };
 
 /// Single source of truth for both the command displayed to the owner and the
@@ -45,6 +46,8 @@ const CHROMIUM_APT_SCRIPT: &str =
     "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y chromium";
 const BWRAP_APT_SCRIPT: &str =
     "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap";
+const POPPLER_APT_SCRIPT: &str =
+    "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y poppler-utils";
 
 pub(crate) fn recipe_exec(recipe: RecipeId) -> RecipeExec {
     match recipe {
@@ -91,6 +94,29 @@ pub(crate) fn recipe_exec(recipe: RecipeId) -> RecipeExec {
             program: "zypper",
             args: &["--non-interactive", "install", "bubblewrap"],
             privileged: true,
+        },
+        RecipeId::PopplerApt => RecipeExec::PrivilegedShell {
+            script: POPPLER_APT_SCRIPT,
+        },
+        RecipeId::PopplerDnf => RecipeExec::Direct {
+            program: "dnf",
+            args: &["install", "-y", "poppler-utils"],
+            privileged: true,
+        },
+        RecipeId::PopplerPacman => RecipeExec::Direct {
+            program: "pacman",
+            args: &["-S", "--needed", "--noconfirm", "poppler"],
+            privileged: true,
+        },
+        RecipeId::PopplerZypper => RecipeExec::Direct {
+            program: "zypper",
+            args: &["--non-interactive", "install", "poppler-tools"],
+            privileged: true,
+        },
+        RecipeId::PopplerBrew => RecipeExec::Direct {
+            program: "brew",
+            args: &["install", "poppler"],
+            privileged: false,
         },
     }
 }
@@ -348,6 +374,100 @@ fn bubblewrap_fix(env: &HostEnv) -> FixRecipe {
     }
 }
 
+fn pdftotext_fix(env: &HostEnv) -> FixRecipe {
+    let needs_sudo = !env.is_root;
+    let sudo_needs_password = needs_sudo && !env.sudo_noninteractive;
+    match env.platform {
+        Platform::Macos => {
+            if env.package_manager == Some(PackageManager::Brew) {
+                FixRecipe {
+                    summary: "Install Poppler (pdftotext) with Homebrew".into(),
+                    package: Some("poppler".into()),
+                    command: Some(RecipeId::PopplerBrew.command(env.is_root)),
+                    recipe_id: Some(RecipeId::PopplerBrew),
+                    needs_sudo: false,
+                    sudo_needs_password: false,
+                    can_apply: true,
+                    supported: true,
+                }
+            } else {
+                FixRecipe {
+                    summary: "Install Poppler so pdftotext is available (with Homebrew: brew install poppler).".into(),
+                    package: Some("poppler".into()),
+                    command: None,
+                    recipe_id: None,
+                    needs_sudo: false,
+                    sudo_needs_password: false,
+                    can_apply: false,
+                    supported: true,
+                }
+            }
+        }
+        Platform::Linux => match env.package_manager {
+            Some(PackageManager::Apt) => FixRecipe {
+                summary: "Install poppler-utils (apt)".into(),
+                package: Some("poppler-utils".into()),
+                command: Some(RecipeId::PopplerApt.command(env.is_root)),
+                recipe_id: Some(RecipeId::PopplerApt),
+                needs_sudo,
+                sudo_needs_password,
+                can_apply: can_run_sudo(env),
+                supported: true,
+            },
+            Some(PackageManager::Dnf) => FixRecipe {
+                summary: "Install poppler-utils (dnf)".into(),
+                package: Some("poppler-utils".into()),
+                command: Some(RecipeId::PopplerDnf.command(env.is_root)),
+                recipe_id: Some(RecipeId::PopplerDnf),
+                needs_sudo,
+                sudo_needs_password,
+                can_apply: can_run_sudo(env),
+                supported: true,
+            },
+            Some(PackageManager::Pacman) => FixRecipe {
+                summary: "Install poppler (pacman)".into(),
+                package: Some("poppler".into()),
+                command: Some(RecipeId::PopplerPacman.command(env.is_root)),
+                recipe_id: Some(RecipeId::PopplerPacman),
+                needs_sudo,
+                sudo_needs_password,
+                can_apply: can_run_sudo(env),
+                supported: true,
+            },
+            Some(PackageManager::Zypper) => FixRecipe {
+                summary: "Install poppler-tools (zypper)".into(),
+                package: Some("poppler-tools".into()),
+                command: Some(RecipeId::PopplerZypper.command(env.is_root)),
+                recipe_id: Some(RecipeId::PopplerZypper),
+                needs_sudo,
+                sudo_needs_password,
+                can_apply: can_run_sudo(env),
+                supported: true,
+            },
+            _ => FixRecipe {
+                summary: "Install Poppler (poppler-utils) with your system package manager so /usr/bin/pdftotext is available.".into(),
+                package: Some("poppler-utils".into()),
+                command: None,
+                recipe_id: None,
+                needs_sudo,
+                sudo_needs_password,
+                can_apply: false,
+                supported: true,
+            },
+        },
+        Platform::Other => FixRecipe {
+            summary: "Not supported on this platform.".into(),
+            package: None,
+            command: None,
+            recipe_id: None,
+            needs_sudo: false,
+            sudo_needs_password: false,
+            can_apply: false,
+            supported: false,
+        },
+    }
+}
+
 fn computer_fix(env: &HostEnv) -> FixRecipe {
     if env.platform != Platform::Linux {
         return FixRecipe {
@@ -439,14 +559,14 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
         .find(|candidate| candidate.html_preview_compatible(env.platform));
     let panel_candidate = html_candidate.or_else(|| env.browsers.first());
 
-    let browser_needed_for = if env.platform == Platform::Linux {
+    let browser_needed_for = if matches!(env.platform, Platform::Linux | Platform::Macos) {
         vec!["Browser panel", "agent browser tools", "html_preview"]
     } else {
         vec!["Browser panel", "agent browser tools"]
     };
 
     let browser = match (env.platform, html_candidate, panel_candidate) {
-        (Platform::Linux, Some(ok), _) => BrowserCheck {
+        (Platform::Linux | Platform::Macos, Some(ok), _) => BrowserCheck {
             status: BrowserStatus::Ok,
             detail: format!("Installed ({})", ok.path.display()),
             path: Some(ok.path.clone()),
@@ -465,11 +585,11 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
             needed_for: browser_needed_for,
             fix: Some(browser_fix(env)),
         },
-        (Platform::Macos, _, Some(ok)) => BrowserCheck {
+        (Platform::Macos, None, Some(ok)) => BrowserCheck {
             status: BrowserStatus::Ok,
             detail: format!("Installed ({})", ok.path.display()),
             path: Some(ok.path.clone()),
-            html_preview_path: None,
+            html_preview_path: Some(ok.canonical.clone()),
             needed_for: browser_needed_for,
             fix: None,
         },
@@ -491,7 +611,11 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
         },
     };
 
-    let bwrap_needed_for = vec!["Sandboxed agents", "html_preview", "Computer"];
+    let bwrap_needed_for = if env.platform == Platform::Linux {
+        vec!["Sandboxed agents", "html_preview", "Computer"]
+    } else {
+        vec!["Sandboxed agents", "Computer"]
+    };
     let bubblewrap = match env.bwrap {
         BwrapProbe::Ok => BubblewrapCheck {
             status: BubblewrapStatus::Ok,
@@ -516,6 +640,24 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
             detail: "Not supported on this platform".into(),
             needed_for: bwrap_needed_for,
             fix: Some(bubblewrap_fix(env)),
+        },
+    };
+
+    let pdftotext_needed_for = vec!["PDF text extraction"];
+    let pdftotext = match &env.pdftotext {
+        Some(path) => PdfToolsCheck {
+            status: PdfToolsStatus::Ok,
+            detail: format!("Installed ({})", path.display()),
+            path: Some(path.clone()),
+            needed_for: pdftotext_needed_for,
+            fix: None,
+        },
+        None => PdfToolsCheck {
+            status: PdfToolsStatus::Missing,
+            detail: "Not installed".into(),
+            path: None,
+            needed_for: pdftotext_needed_for,
+            fix: Some(pdftotext_fix(env)),
         },
     };
 
@@ -555,6 +697,8 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
         package_manager: env.package_manager,
         browser,
         bubblewrap,
+        seatbelt: env.seatbelt,
+        pdftotext,
         computer,
     }
 }

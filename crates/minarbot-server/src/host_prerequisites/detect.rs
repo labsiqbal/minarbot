@@ -26,6 +26,13 @@ const EXTRA_BROWSER_PATHS: &[&str] = &[
 ];
 
 const BWRAP: &str = "/usr/bin/bwrap";
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+const EXTRA_PDFTOTEXT_PATHS: &[&str] = &[
+    "/opt/homebrew/bin/pdftotext",
+    "/usr/local/bin/pdftotext",
+    "/opt/local/bin/pdftotext",
+];
 
 const COMPUTER_HOST_REQUIREMENTS: &[&[&str]] = &[
     &["bwrap"],
@@ -268,6 +275,29 @@ fn probe_bwrap(platform: Platform) -> BwrapProbe {
     }
 }
 
+pub(super) fn probe_seatbelt(platform: Platform) -> bool {
+    platform == Platform::Macos && is_executable_file(Path::new(SANDBOX_EXEC))
+}
+
+pub(super) fn discover_pdftotext(platform: Platform) -> Option<PathBuf> {
+    match platform {
+        Platform::Linux => {
+            let path = Path::new("/usr/bin/pdftotext");
+            is_executable_file(path).then(|| path.to_path_buf())
+        }
+        Platform::Macos => {
+            for candidate in EXTRA_PDFTOTEXT_PATHS {
+                let path = Path::new(candidate);
+                if is_executable_file(path) {
+                    return Some(path.to_path_buf());
+                }
+            }
+            path_program(&["pdftotext"])
+        }
+        Platform::Other => None,
+    }
+}
+
 fn probe_sudo_noninteractive(has_sudo: bool, is_root: bool) -> bool {
     if is_root {
         return true;
@@ -324,6 +354,8 @@ pub(super) fn probe_host() -> HostEnv {
     };
     let browsers = discover_browsers(platform);
     let bwrap = probe_bwrap(platform);
+    let seatbelt = probe_seatbelt(platform);
+    let pdftotext = discover_pdftotext(platform);
     let computer_missing_programs = missing_computer_programs(platform, &browsers);
 
     HostEnv {
@@ -339,6 +371,8 @@ pub(super) fn probe_host() -> HostEnv {
         sudo_noninteractive,
         browsers,
         bwrap,
+        seatbelt,
+        pdftotext,
         computer_missing_programs,
     }
 }

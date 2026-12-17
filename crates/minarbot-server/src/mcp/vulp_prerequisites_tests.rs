@@ -29,6 +29,8 @@ fn ubuntu_wsl_env(has_chrome: bool, bwrap: BwrapProbe, sudo_noninteractive: bool
             Vec::new()
         },
         bwrap,
+        seatbelt: false,
+        pdftotext: Some(PathBuf::from("/usr/bin/pdftotext")),
         computer_missing_programs: vec!["Xvnc".into()],
     }
 }
@@ -57,7 +59,8 @@ fn read_tool_returns_host_checks_and_paired_machines() -> Result<()> {
     let checks = value["host"]["checks"]
         .as_array()
         .ok_or_else(Failure::storage)?;
-    assert_eq!(checks.len(), 3);
+    assert_eq!(checks.len(), 4);
+    assert_eq!(value["host"]["pdftotext"]["status"], "ok");
     assert_eq!(value["pairedMachines"][0]["name"], "Mac Studio");
     assert!(value["pairedMachines"][0]["prerequisites"].is_null());
     Ok(())
@@ -216,6 +219,8 @@ fn rejects_unsupported_macos_bubblewrap_and_allows_macos_brew_chrome_without_sud
         sudo_noninteractive: true,
         browsers: Vec::new(),
         bwrap: BwrapProbe::Unsupported,
+        seatbelt: true,
+        pdftotext: None,
         computer_missing_programs: Vec::new(),
     });
     let bwrap_err = plan_with(&mac, "bubblewrap", None, |_, _| Ok(String::new()))
@@ -234,6 +239,14 @@ fn rejects_unsupported_macos_bubblewrap_and_allows_macos_brew_chrome_without_sud
         "brew install --cask google-chrome"
     );
     assert_eq!(plan["settings"]["requiresSudo"], false);
+
+    let (pdf_plan, pdf_staged) = plan_with(&mac, "pdftotext", None, |_, _| {
+        Err(error(500, "brew should not ask for sudo"))
+    })?;
+    assert!(pdf_staged.is_none());
+    assert_eq!(pdf_plan["recipe"], "poppler_brew");
+    assert_eq!(pdf_plan["settings"]["command"], "brew install poppler");
+    assert_eq!(pdf_plan["settings"]["requiresSudo"], false);
     Ok(())
 }
 

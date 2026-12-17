@@ -15,6 +15,8 @@ fn linux_ubuntu_wsl() -> HostEnv {
         sudo_noninteractive: false,
         browsers: Vec::new(),
         bwrap: BwrapProbe::Ok,
+        seatbelt: false,
+        pdftotext: Some(PathBuf::from("/usr/bin/pdftotext")),
         computer_missing_programs: vec!["Xvnc".into(), "google-chrome".into()],
     }
 }
@@ -144,8 +146,8 @@ fn bubblewrap_missing_reports_distro_package_and_command() -> crate::db::Result<
 }
 
 #[test]
-fn macos_reports_applications_chrome_ok_and_bwrap_and_computer_unsupported() -> crate::db::Result<()>
-{
+fn macos_reports_applications_chrome_ok_html_preview_ready_and_pdftotext_fix(
+) -> crate::db::Result<()> {
     let env = HostEnv {
         platform: Platform::Macos,
         arch: "aarch64".into(),
@@ -165,12 +167,28 @@ fn macos_reports_applications_chrome_ok_and_bwrap_and_computer_unsupported() -> 
             is_snap: false,
         }],
         bwrap: BwrapProbe::Unsupported,
+        seatbelt: true,
+        pdftotext: None,
         computer_missing_programs: Vec::new(),
     };
     let report = evaluate(&env);
     assert_eq!(report.browser.status, BrowserStatus::Ok);
     assert!(report.browser.fix.is_none());
-    assert!(report.browser.html_preview_path.is_none());
+    assert_eq!(
+        report.browser.html_preview_path.as_deref(),
+        Some(std::path::Path::new(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        ))
+    );
+    assert!(report.html_preview_problem().is_none());
+    assert_eq!(report.pdftotext.status, PdfToolsStatus::Missing);
+    let pdf_fix = report.pdftotext.fix.as_ref().ok_or("mac poppler fix")?;
+    assert_eq!(pdf_fix.recipe_id, Some(RecipeId::PopplerBrew));
+    assert_eq!(pdf_fix.command.as_deref(), Some("brew install poppler"));
+    assert!(report
+        .pdf_problem()
+        .as_deref()
+        .is_some_and(|m| m.contains("pdftotext") && m.contains("brew install poppler")));
     assert_eq!(report.bubblewrap.status, BubblewrapStatus::Unsupported);
     assert_eq!(
         report.bubblewrap.fix.as_ref().map(|f| f.supported),
@@ -182,11 +200,18 @@ fn macos_reports_applications_chrome_ok_and_bwrap_and_computer_unsupported() -> 
         Some(false)
     );
 
-    // macOS without Chrome offers Homebrew install.
+    // macOS without Chrome offers Homebrew install and reports missing browser for html_preview.
     let mut missing = env;
     missing.browsers.clear();
+    missing.pdftotext = Some(PathBuf::from("/opt/homebrew/bin/pdftotext"));
     let missing_report = evaluate(&missing);
     assert_eq!(missing_report.browser.status, BrowserStatus::Missing);
+    assert!(missing_report
+        .html_preview_problem()
+        .as_deref()
+        .is_some_and(|m| m.contains("Chrome or Chromium") && !m.contains("bubblewrap")));
+    assert_eq!(missing_report.pdftotext.status, PdfToolsStatus::Ok);
+    assert!(missing_report.pdf_problem().is_none());
     let fix = missing_report.browser.fix.as_ref().ok_or("mac fix")?;
     assert_eq!(fix.recipe_id, Some(RecipeId::ChromeBrew));
     assert_eq!(
@@ -280,7 +305,8 @@ fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
     assert_eq!(items[0]["status"], "ready");
     assert_eq!(items[1]["status"], "error");
 
-    // 4. macOS with Chrome in /Applications -> 0 alerts; bwrap and Computer are unsupported.
+    // 4. macOS with Chrome in /Applications and Seatbelt -> HTML preview ready, 0 alerts;
+    // bwrap and Computer remain unsupported.
     let mac = evaluate(&HostEnv {
         platform: Platform::Macos,
         arch: "aarch64".into(),
@@ -300,12 +326,11 @@ fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
             is_snap: false,
         }],
         bwrap: BwrapProbe::Unsupported,
+        seatbelt: true,
+        pdftotext: Some(PathBuf::from("/opt/homebrew/bin/pdftotext")),
         computer_missing_programs: Vec::new(),
     });
-    assert!(mac
-        .html_preview_problem()
-        .as_deref()
-        .is_some_and(|m| m.contains("not supported on this platform")));
+    assert!(mac.html_preview_problem().is_none());
     let (items, alerts) = mac.monitor_health(false, false);
     assert_eq!(alerts, 0);
     assert_eq!(items[0]["status"], "ready");

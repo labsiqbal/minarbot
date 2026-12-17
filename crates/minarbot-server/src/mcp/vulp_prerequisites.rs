@@ -12,7 +12,8 @@ use crate::{
     computer::machines,
     data::{error, string},
     host_prerequisites::{
-        self, BrowserStatus, BubblewrapStatus, FixRecipe, HostReport, RecipeId, RepairOutput,
+        self, BrowserStatus, BubblewrapStatus, FixRecipe, HostReport, PdfToolsStatus, RecipeId,
+        RepairOutput,
     },
     web::Failure,
     AppState,
@@ -30,17 +31,17 @@ pub(crate) fn declarations() -> Vec<Value> {
     vec![
         json!({
             "name": "read_host_prerequisites",
-            "description": "Check required host prerequisites (Chrome or Chromium, bubblewrap, Computer desktop programs) on this host and list paired machines. Returns each prerequisite's status, what it is needed for, and the exact distro-specific fix recipe.",
+            "description": "Check required host prerequisites (Chrome or Chromium, bubblewrap, pdftotext (Poppler), Computer desktop programs) on this host and list paired machines. Returns each prerequisite's status, what it is needed for, and the exact distro-specific fix recipe.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
         json!({
             "name": "repair_host_prerequisite",
-            "description": "Propose installing a missing or limited host prerequisite (browser or bubblewrap) as one Apply card showing the exact package and server-chosen command. Never runs a command written by the model. When read_host_prerequisites reports sudoNeedsPassword: true for the fix, call request_secret first (kind: \"secret\", reason, and the exact command from read_host_prerequisites) and pass the returned secretRef. Requires Apply in Minarbot before installing.",
+            "description": "Propose installing a missing or limited host prerequisite (browser, bubblewrap, or pdftotext) as one Apply card showing the exact package and server-chosen command. Never runs a command written by the model. When read_host_prerequisites reports sudoNeedsPassword: true for the fix, call request_secret first (kind: \"secret\", reason, and the exact command from read_host_prerequisites) and pass the returned secretRef. Requires Apply in Minarbot before installing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "requestId": uuid,
-                    "target": {"type": "string", "enum": ["browser", "bubblewrap"]},
+                    "target": {"type": "string", "enum": ["browser", "bubblewrap", "pdftotext"]},
                     "secretRef": secret_ref
                 },
                 "required": ["requestId", "target"],
@@ -135,7 +136,19 @@ fn select_fix<'a>(report: &'a HostReport, target: &str) -> Result<(&'static str,
                 Ok(("bubblewrap", fix))
             }
         },
-        _ => Err(error(400, "Choose browser or bubblewrap.")),
+        "pdftotext" => {
+            if report.pdftotext.status == PdfToolsStatus::Ok {
+                return Err(error(
+                    409,
+                    "pdftotext (Poppler) is already installed and ready on this host.",
+                ));
+            }
+            let fix = report.pdftotext.fix.as_ref().ok_or_else(|| {
+                error(409, "No pdftotext (Poppler) installation fix is available.")
+            })?;
+            Ok(("pdftotext (Poppler)", fix))
+        }
+        _ => Err(error(400, "Choose browser, bubblewrap, or pdftotext.")),
     }
 }
 
@@ -273,6 +286,10 @@ where
         "bubblewrap" => (
             after.bubblewrap.status == BubblewrapStatus::Ok,
             after.bubblewrap.detail.clone(),
+        ),
+        "pdftotext" => (
+            after.pdftotext.status == PdfToolsStatus::Ok,
+            after.pdftotext.detail.clone(),
         ),
         _ => return Err(Failure::storage()),
     };
