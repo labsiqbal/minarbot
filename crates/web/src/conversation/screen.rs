@@ -64,10 +64,6 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             generation,
             generation.get_untracked(),
             abort,
-            DispatchPoll {
-                busy: RwSignal::new(false),
-                retry: RwSignal::new((0.0, 0)),
-            },
         );
     });
     read_aloud::playback();

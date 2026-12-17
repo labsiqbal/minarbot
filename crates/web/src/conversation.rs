@@ -584,13 +584,6 @@ struct Chat {
     guide_ready: RwSignal<Option<bool>>,
 }
 
-/// The poll's dispatch request in flight and its retry time and count.
-#[derive(Clone, Copy)]
-struct DispatchPoll {
-    busy: RwSignal<bool>,
-    retry: RwSignal<(f64, u32)>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::Turn;

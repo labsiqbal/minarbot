@@ -84,7 +84,6 @@ pub(super) struct Reader {
     generation: RwSignal<u64>,
     epoch: u64,
     abort: StoredValue<Option<web_sys::AbortController>, LocalStorage>,
-    dispatch: DispatchPoll,
     reading: StoredValue<Reading>,
 }
 
@@ -98,7 +97,6 @@ pub(super) fn polling(
     generation: RwSignal<u64>,
     epoch: u64,
     abort: StoredValue<Option<web_sys::AbortController>, LocalStorage>,
-    dispatch: DispatchPoll,
 ) {
     let reader = Reader {
         chat,
@@ -107,7 +105,6 @@ pub(super) fn polling(
         generation,
         epoch,
         abort,
-        dispatch,
         reading: StoredValue::new(Reading::default()),
     };
     feed.reader.set_value(Some(reader));
@@ -202,34 +199,22 @@ impl Reader {
         Ok(rows)
     }
 
-    fn dispatch(self, signal: Option<web_sys::AbortSignal>) {
-        let DispatchPoll {
-            busy: dispatch_busy,
-            retry: dispatch_retry,
-        } = self.dispatch;
-        let (retry_at, dispatch_failures) = dispatch_retry.get_untracked();
-        if dispatch_busy.get_untracked() || js_sys::Date::now() < retry_at {
-            return;
-        }
-        dispatch_busy.set(true);
+    /// Reads the active runs after the turns page so `chat.active` is never
+    /// older than the page shown with it.
+    async fn dispatch(self, signal: Option<&web_sys::AbortSignal>) -> Result<bool, ()> {
         let path = format!("{}/dispatch", self.chat.base());
-        let chat = self.chat;
-        leptos::task::spawn_local(async move {
-            let result = get_with_signal::<Vec<Dispatch>>(&path, signal.as_ref()).await;
-            if self.current() {
-                dispatch_busy.set(false);
-                if let Ok(active) = result {
-                    dispatch_retry.set((0.0, 0));
-                    if chat.active.with_untracked(|old| *old != active) {
-                        chat.active.set(active);
-                    }
-                } else {
-                    let count = (dispatch_failures + 1).min(5);
-                    let delay = crate::connection_ui::backoff(1200, count);
-                    dispatch_retry.set((js_sys::Date::now() + delay as f64, count));
-                }
-            }
-        });
+        let result = get_with_signal::<Vec<Dispatch>>(&path, signal).await;
+        if !self.current() {
+            return Ok(false);
+        }
+        let Ok(active) = result else {
+            return Err(());
+        };
+        let running = !active.is_empty();
+        if self.chat.active.with_untracked(|old| *old != active) {
+            self.chat.active.set(active);
+        }
+        Ok(running)
     }
 
     /// One read of what the screen shows. `Ok(true)` while a turn works.
@@ -241,7 +226,7 @@ impl Reader {
         let signal = self
             .abort
             .with_value(|controller| controller.as_ref().map(web_sys::AbortController::signal));
-        self.dispatch(signal.clone());
+        let mut latest_ok = true;
         let result = if protocol::id(&focus) || before.is_some() {
             let path = if protocol::id(&focus) {
                 format!("{base}/turns?focus={focus}")
@@ -251,7 +236,7 @@ impl Reader {
             let page = get_with_signal::<Vec<Turn>>(&path, signal.as_ref()).await;
             if page.is_ok() && self.current() {
                 // The latest page still decides what is new and running.
-                let _ = self.latest(signal.as_ref()).await;
+                latest_ok = self.latest(signal.as_ref()).await.is_ok();
             }
             page
         } else {
@@ -310,7 +295,11 @@ impl Reader {
                     chat.turns.set(Some(rows));
                 }
                 chat.read_error.set(String::new());
-                Ok(working)
+                let active = self.dispatch(signal.as_ref()).await?;
+                if !latest_ok {
+                    return Err(());
+                }
+                Ok(working || active)
             }
             Err(error) => {
                 chat.read_error.set(error.message);
