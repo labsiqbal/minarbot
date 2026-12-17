@@ -422,6 +422,12 @@ pub(crate) fn codegraph_sandbox_policy(
 
     let mut policy = SandboxPolicy::new(NetworkPolicy::None)
         .read_system_macos()
+        // POSIX shell invoked by `git` subprocess helpers if needed.
+        .read_literal("/bin/sh")
+        // `/usr/bin/git` shim used by `minarbot-codegraph` scanning.
+        .read_subpath("/usr/bin")
+        // Apple CLT `libxcrun.dylib` and `git-core` required by `/usr/bin/git`.
+        .read_subpath("/Library/Developer/CommandLineTools")
         .read_literal(binary)
         .read_subpath(project_root)
         .write_subpath(scratch)

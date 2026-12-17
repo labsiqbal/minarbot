@@ -305,6 +305,20 @@ pub(crate) fn shell_sandbox_policy(
 
     let mut policy = SandboxPolicy::new(NetworkPolicy::None)
         .read_system_macos()
+        // POSIX shells and coreutils (`/bin/sh`, `/bin/bash`, `/bin/cat`, etc.).
+        .read_subpath("/bin")
+        // SIP-protected OS CLI tools (`git`, `python3`, `stat`, `grep`, `awk`, etc.).
+        .read_subpath("/usr/bin")
+        // OS helper binaries invoked by `/usr/bin` tools.
+        .read_subpath("/usr/libexec")
+        // Shared OS data (terminfo, locale tables).
+        .read_subpath("/usr/share")
+        // Apple CLT shims (`libxcrun.dylib`, `git`, `python3`, `make`, compilers).
+        .read_subpath("/Library/Developer/CommandLineTools")
+        // Timezone database for `date` and Python `datetime`/`zoneinfo`.
+        .read_subpath("/private/var/db/timezone")
+        // Existing-fd paths for shell process substitution `<(...)` and `/dev/std*`.
+        .write_subpath("/dev/fd")
         .write_subpath(scratch)
         .env("PATH", "/usr/bin:/bin");
     if writable {

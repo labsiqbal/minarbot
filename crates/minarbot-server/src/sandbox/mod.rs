@@ -101,19 +101,17 @@ impl ResourceLimits {
 }
 
 /// Additional macOS Seatbelt allowances for specific workloads (such as
-/// headless Chrome's local Mach IPC and ProcessSingleton Unix socket).
+/// headless Chrome's local Mach IPC and private scratch Unix sockets).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MacosExtras {
-    /// Allow Chromium's local Mach IPC, POSIX shared memory, and safe system
-    /// Mach services (fonts, CoreServices, WindowServer, CFPrefs — never DNS,
-    /// networkd, or Keychain).
+    /// Allow Chromium's minimal Mach IPC: registering/looking up the browser's
+    /// own MachPortRendezvousServer prefixes plus the two Apple Mach services
+    /// empirically required for headless startup (`launchservicesd` check-in
+    /// and `notification_center`). Never allows DNS, networkd, Keychain,
+    /// pasteboard, WindowServer, or POSIX shared memory.
     pub(crate) chrome_ipc: bool,
     /// Allow local Unix domain sockets only under these canonical subpaths.
     pub(crate) unix_socket_subpaths: Vec<PathBuf>,
-    /// Canonical `DARWIN_USER_TEMP_DIR` where Chrome/Chromium/Brave creates its
-    /// `com.google.Chrome.XXXXXX` ProcessSingleton directory. Restricted by
-    /// regex to only those browser singleton directory names.
-    pub(crate) chrome_darwin_temp_dir: Option<PathBuf>,
 }
 
 /// Complete specification of a sandbox boundary.

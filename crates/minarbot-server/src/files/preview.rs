@@ -284,6 +284,8 @@ pub(crate) fn pdf_sandbox_policy(
 
     let mut policy = SandboxPolicy::new(NetworkPolicy::None)
         .read_system_macos()
+        // POSIX shell required for the macOS `ulimit` wrapper (`ulimit ...; exec "$@"`).
+        .read_literal("/bin/sh")
         .read_literal(pdftotext)
         .write_subpath(scratch)
         .env("LANG", "C.UTF-8")

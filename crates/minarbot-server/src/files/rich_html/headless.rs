@@ -89,33 +89,39 @@ fn macos_app_bundle(browser: &Path) -> Option<PathBuf> {
 /// Security guarantees enforced on Linux (`bwrap`) and macOS (Seatbelt
 /// `sandbox-exec`):
 /// - No network access (no TCP, UDP, ICMP, or DNS). On macOS, Unix domain
-///   sockets are allowed only inside the private scratch directory and
-///   Chrome's own `com.google.Chrome.*` / `org.chromium.Chromium.*` /
-///   `com.brave.Browser.*` ProcessSingleton directory under
-///   `DARWIN_USER_TEMP_DIR`.
+///   sockets are allowed only inside the private scratch directory; `TMPDIR`
+///   and Chromium's `MAC_CHROMIUM_TMPDIR` are pointed at that short scratch
+///   directory so Chrome keeps its `com.google.Chrome.*` ProcessSingleton
+///   socket strictly inside the sandbox and cannot reach `DARWIN_USER_TEMP_DIR`
+///   or any other browser instance.
 /// - No read of the owner's home directory, credentials, Keychain, other
-///   agents' files, or Minarbot's data directory; only system libraries, the
-///   browser bundle/installation, and the private scratch directory are
-///   readable.
+///   agents' files, or Minarbot's data directory; only minimal system
+///   libraries, macOS ICU/langid data, system fonts, the browser
+///   bundle/installation, and the private scratch directory are readable.
 /// - No write outside the private scratch directory (Linux: private `--tmpfs
-///   /tmp`; macOS: private `TempDir` with `HOME`/`TMPDIR` pointed there, plus
-///   the scoped browser ProcessSingleton socket directory regex).
+///   /tmp`; macOS: private `TempDir` under `/tmp` with `HOME`/`TMPDIR`/
+///   `MAC_CHROMIUM_TMPDIR` pointed there).
 /// - On macOS, Seatbelt forbids nested `sandbox_init()`, so Chrome runs with
 ///   `--no-sandbox` and this outer Seatbelt policy carries the full isolation
-///   guarantee (with an explicit Mach service allowlist excluding DNS,
-///   networkd, Keychain, and pasteboard).
+///   guarantee (with an empirically minimized Mach allowlist excluding DNS,
+///   networkd, Keychain, WindowServer, pasteboard, and POSIX shared memory).
 /// - Time and output bounds: 15 s total timeout, 2 concurrent previews,
 ///   `MCP_PREVIEW_LIMIT` screenshot cap, and process-group kill on exit.
 pub(crate) fn html_preview_sandbox_policy(
     browser: &Path,
     scratch: &Path,
-    darwin_temp_dir: Option<PathBuf>,
 ) -> crate::sandbox::SandboxPolicy {
     use crate::sandbox::{LinuxMount, NetworkPolicy, SandboxPolicy};
 
     let mut policy = SandboxPolicy::new(NetworkPolicy::None)
         .read_system_macos()
-        .read_subpath("/private/var/db")
+        // POSIX shell required for the CDP pipe fd-duplication wrapper.
+        .read_literal("/bin/sh")
+        // macOS ICU and LanguageIdentifier tables read by Foundation/AppKit at Chrome startup.
+        .read_subpath("/usr/share/icu")
+        .read_subpath("/usr/share/langid")
+        // System-wide installed fonts for HTML text rendering (never `/Library` as a whole).
+        .read_subpath("/Library/Fonts")
         .write_subpath(scratch)
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8");
@@ -136,7 +142,6 @@ pub(crate) fn html_preview_sandbox_policy(
         .macos_extras
         .unix_socket_subpaths
         .push(scratch.to_path_buf());
-    policy.macos_extras.chrome_darwin_temp_dir = darwin_temp_dir;
 
     policy.linux_mounts = vec![
         LinuxMount::RoBind {
@@ -173,7 +178,11 @@ pub(crate) fn html_preview_sandbox_policy(
         policy = policy
             .cwd(scratch)
             .env("HOME", scratch_str.clone())
-            .env("TMPDIR", scratch_str);
+            .env("TMPDIR", scratch_str.clone())
+            // Chromium's `base::GetTempDir()` on macOS checks `MAC_CHROMIUM_TMPDIR`
+            // before `NSTemporaryDirectory()` (`DARWIN_USER_TEMP_DIR`), confining
+            // its `com.google.Chrome.*` ProcessSingleton socket to `scratch`.
+            .env("MAC_CHROMIUM_TMPDIR", scratch_str);
     } else {
         policy = policy.env("HOME", "/tmp");
     }
@@ -202,21 +211,27 @@ fn spawn_chrome() -> Result<(tempfile::TempDir, Chrome, crate::sandbox::SandboxC
         .to_str()
         .ok_or_else(|| error(503, UNAVAILABLE))?;
 
-    let scratch = tempfile::tempdir().map_err(|_| Failure::storage())?;
+    // On macOS, place the private scratch directory under `/tmp` with a short
+    // prefix so Chrome's `<scratch>/com.google.Chrome.XXXXXX/SingletonSocket`
+    // stays well below macOS's 104-byte Unix domain socket `sun_path` limit.
+    let scratch = if cfg!(target_os = "macos") {
+        tempfile::Builder::new()
+            .prefix("mb-")
+            .tempdir_in("/tmp")
+            .or_else(|_| tempfile::tempdir())
+            .map_err(|_| Failure::storage())?
+    } else {
+        tempfile::tempdir().map_err(|_| Failure::storage())?
+    };
     let scratch_path = crate::sandbox::canonical_path(scratch.path());
     let profile_dir = if cfg!(target_os = "macos") {
-        let dir = scratch_path.join("profile");
+        let dir = scratch_path.join("p");
         std::fs::create_dir_all(&dir).map_err(|_| Failure::storage())?;
         dir.to_string_lossy().into_owned()
     } else {
         "/tmp/profile".to_owned()
     };
-    let darwin_tmp = if cfg!(target_os = "macos") {
-        crate::sandbox::seatbelt::darwin_user_temp_dir()
-    } else {
-        None
-    };
-    let policy = html_preview_sandbox_policy(browser_path, &scratch_path, darwin_tmp);
+    let policy = html_preview_sandbox_policy(browser_path, &scratch_path);
     let mut command = policy
         .command("/bin/sh", &[])
         .map_err(|_| error(503, UNAVAILABLE))?;
