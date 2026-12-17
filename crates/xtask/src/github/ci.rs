@@ -449,9 +449,23 @@ fn sign_ci_report(
     let checksums: Checksums = serde_json::from_slice(&bytes)?;
     let plan = checksums.plan.clone().checked()?;
     let inputs = plan.inputs(version);
+    let android_names = android::release_names(version);
     let mut outputs = plan.outputs(version);
     if options.android.is_some() {
-        outputs.extend(android::release_names(version));
+        outputs.extend(android_names.iter().cloned());
+    } else {
+        let present_android: Vec<&str> = android_names
+            .iter()
+            .filter(|name| draft.assets.iter().any(|asset| &asset.name == *name))
+            .map(String::as_str)
+            .collect();
+        if !present_android.is_empty() {
+            return Err(format!(
+                "Draft {tag} holds Android assets from an earlier run ({}); publishing with --skip-android would still ship them. Rerun without --skip-android, or delete those assets from the draft.",
+                present_android.join(", ")
+            )
+            .into());
+        }
     }
     // Every CI file must be there. Anything else must be what an earlier,
     // interrupted signing of this draft uploaded; signing replaces it.

@@ -713,3 +713,81 @@ fn sign_ci_skip_android_allows_head_ahead_of_release_commit() -> Result<()> {
     assert!(!assets.join("Minarbot-1.2.0-android-arm64.apk").exists());
     Ok(())
 }
+
+#[test]
+fn sign_ci_skip_android_refuses_draft_with_existing_android_assets() -> Result<()> {
+    let fixture = SignFixture::new()?;
+    // Simulate an earlier --sign-ci run that uploaded the APK assets to the
+    // draft before being interrupted.
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )?;
+    fs::remove_file(fixture.state.path().join("gh.log"))?;
+
+    let error = sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: None,
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )
+    .err()
+    .ok_or("expected error when skipping Android on a draft with APK assets")?
+    .to_string();
+    assert!(
+        !error.contains("is missing CI assets or has unexpected assets"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Draft v1.2.0 holds Android assets from an earlier run"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Minarbot-1.2.0-android-arm64.apk"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Minarbot-1.2.0-android-arm64.apk.sha256"),
+        "{error}"
+    );
+    assert!(error.contains("Rerun without --skip-android"), "{error}");
+    assert!(
+        error.contains("delete those assets from the draft"),
+        "{error}"
+    );
+    let log = fixture.gh_log();
+    assert!(!log.contains("release upload"), "{log}");
+    assert!(!log.contains("release edit"), "{log}");
+
+    // Deleting those two assets from the draft lets --skip-android proceed.
+    let assets = fixture.state.path().join("assets");
+    fs::remove_file(assets.join("Minarbot-1.2.0-android-arm64.apk"))?;
+    fs::remove_file(assets.join("Minarbot-1.2.0-android-arm64.apk.sha256"))?;
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: None,
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )?;
+    Ok(())
+}
