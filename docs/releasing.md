@@ -21,6 +21,7 @@ The same run builds the desktop apps (AppImage and `.deb` for Linux x86_64, AppI
 | Runtime archives `minarbot-<version>-<platform>.tar.gz` | The release workflow, on each platform's runner; Linux on Ubuntu 22.04 | Listed with its size and SHA-256 in `latest.json`, which the maintainer's machine signs with the release Ed25519 key |
 | Desktop bundles `Minarbot-Tauri-*` | The release workflow; Windows from the Linux x86_64 runtime | The maintainer's machine, with the Tauri updater key: one `.sig` and one `tauri-latest-<platform>.json` feed per bundle |
 | Computer image `ghcr.io/labsiqbal/minarbot-computer` | The release draft job, from the Linux x86_64 server | Its digest is in `computer-image.json`, signed with the release key |
+| Android APK `Minarbot-<version>-android-arm64.apk` (and `.sha256`) | The maintainer's machine during `--sign-ci` (with local `google-services.json` when push is enabled) | The maintainer's machine, with the Android PKCS12 keystore; verified against the pinned certificate fingerprint and not listed in `latest.json` |
 | `ci-checksums.json` | The release draft job | Not signed; `--sign-ci` checks every downloaded file against it |
 
 `cargo xtask release` never publishes a build made on another machine. `--dry-run` rehearses a release from prebuilt local binaries, and `--no-github` installs a local-only release feed for testing. Without either, it stops and names the CI path.
@@ -51,7 +52,9 @@ Linux runtime and desktop builds run on **Ubuntu 22.04 (`GLIBC 2.35`)**, so they
    ```
    `--issues` names every shipped issue; the ancestry gate checks that the release commit holds each claimed branch. Signing reads `--signing-key`, `MINARBOT_RELEASE_SIGNING_KEY`, or `~/.config/minarbot-release/signing-ed25519.pem`. When the draft has desktop bundles, also set `MINARBOT_TAURI_UPDATER_PUBKEY`, `TAURI_SIGNING_PRIVATE_KEY` and, for a password-protected key, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; `tauri-cli` is installed in `target/tauri-cli` on first use.
 
-`--sign-ci` downloads the draft, checks that it holds exactly the runtimes and desktop bundles its run built, verifies each file's digest, commit and platform and the GLIBC gate, signs, and publishes the release as the latest. If it stops partway, rerun the same command: the CI files must still match, and the signed files are replaced. Edit the published notes on GitHub afterwards.
+   The same command builds, aligns, signs and verifies the ARM64 Android APK (`Minarbot-<version>-android-arm64.apk` and its `.sha256`), uploads both alongside the release, and appends the `## Android` download section to the release notes once. The APK stays on the maintainer's machine because the Android keystore and optional Firebase `mobile/tauri/gen/android/app/google-services.json` never leave it; the APK is not added to `latest.json`. Building the APK needs JDK 17, the Android SDK (`ANDROID_HOME`, default `~/Android/Sdk`) with platform `android-36`, build-tools (`zipalign`, `apksigner`, `aapt2`) and an NDK (`NDK_HOME` or the newest under `ANDROID_HOME/ndk`), plus `rustup target add aarch64-linux-android`. The signing files are read from `--android-keystore` / `MINARBOT_ANDROID_KEYSTORE` / `~/.config/minarbot-release/android/minarbot.p12` and `--android-keystore-pass` / `MINARBOT_ANDROID_KEYSTORE_PASS` / `~/.config/minarbot-release/android/keystore.pass` (regular files, mode `0600`). Before uploading, `--sign-ci` checks that `apksigner verify` passes with the pinned signer certificate SHA-256 (`f0b6df399f665b7d0e2d8f84982fa21cc9aeaacce171d44dacb26d8de26342af`), that `versionName` matches the release version, that the package is `com.minarbot.mobile`, and that the ABI is `arm64-v8a`. Pass `--skip-android` to publish without an APK (the skip is logged and leaves the `## Android` section out), or `--dry-run` to check everything and print the planned uploads without uploading or publishing.
+
+`--sign-ci` downloads the draft, checks that it holds exactly the runtimes and desktop bundles its run built, verifies each file's digest, commit and platform and the GLIBC gate, signs, builds and verifies the Android APK unless `--skip-android` is set, and publishes the release as the latest. If it stops partway, rerun the same command: the CI files must still match, and the signed files (including the APK) are replaced. Edit the published notes on GitHub afterwards.
 
 A pull request that changes the release path, and a manual workflow run from a branch, build the same release and run every draft check with `cargo xtask release --draft-ci <artifacts> --runtimes <platforms> --desktops <platforms|none> --dry-run`, which stops before the first upload. Only a tag run drafts a release.
 
@@ -65,8 +68,10 @@ A pull request that changes the release path, and a manual workflow run from a b
   When `MINARBOT_RELEASE_VERSION` is set, `xtask` stamps the staged `package.json` and `release.json` without dirtying the tracked Git checkout. Pass the same version to `cargo xtask desktop --unsigned --version "$MINARBOT_RELEASE_VERSION"`.
 - **Dry-run and smoke checks:**
   ```sh
+  cargo xtask android --release --version <version> --out "$(mktemp -d)"
+  cargo xtask release --sign-ci <version> --dry-run
   cargo xtask release --dry-run --releases "$(mktemp -d)" --notes "Dry run"
   cargo xtask install-smoke target/debug
   cargo xtask check-served <origin> --present <text> --expect-version <version>
   ```
-  `cargo xtask release --desktop --dry-run` also builds this machine's desktop bundles and signs them with a disposable key.
+  `cargo xtask android --release` builds, signs and verifies the release APK locally without publishing. `cargo xtask release --desktop --dry-run` also builds this machine's desktop bundles and signs them with a disposable key.
