@@ -552,6 +552,10 @@ pub(crate) fn keychain_failure_message(runtime: &str, detail: &str) -> String {
     } else if lower.contains("denied") || lower.contains("canceled") || lower.contains("cancelled")
     {
         "access to the macOS Keychain item was denied"
+    } else if lower.contains("oversized") {
+        "the macOS Keychain item exceeded the maximum credential size"
+    } else if lower.contains("empty") {
+        "the macOS Keychain item was empty"
     } else if lower.contains("could not be found") || lower.contains("not found") {
         "no macOS Keychain login item was found"
     } else {
@@ -584,16 +588,31 @@ fn has_env_auth(runtime: &str, env: &HashMap<String, String>) -> bool {
     }
 }
 
-/// Reads a generic-password secret from the macOS Keychain via
-/// `/usr/bin/security` with an explicit timeout. The secret travels only over
-/// stdout (never argv, never logged).
+/// Raw outcome of a host-side Keychain generic-password lookup via
+/// `/usr/bin/security`.
+#[derive(Debug)]
+pub(crate) enum KeychainRead {
+    Exited {
+        code: Option<i32>,
+        stdout: Vec<u8>,
+        stderr: String,
+    },
+    TimedOut,
+    Failed(&'static str),
+}
+
+fn is_keychain_item_not_found(code: Option<i32>, stderr: &str) -> bool {
+    if code == Some(44) {
+        return true;
+    }
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("could not be found") || lower.contains("errsecitemnotfound")
+}
+
+/// Runs `/usr/bin/security find-generic-password ... -w` with an explicit
+/// timeout. The secret travels only over stdout (never argv, never logged).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn read_keychain_secret(
-    runtime: &str,
-    service: &str,
-    account: Option<&str>,
-    timeout: Duration,
-) -> Result<Vec<u8>> {
+fn run_keychain_lookup(service: &str, account: Option<&str>, timeout: Duration) -> KeychainRead {
     let mut cmd = Command::new(SECURITY_BIN);
     cmd.args(["find-generic-password", "-s", service]);
     if let Some(account) = account {
@@ -604,36 +623,41 @@ fn read_keychain_secret(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| error(503, keychain_failure_message(runtime, "spawn failed")))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| error(503, keychain_failure_message(runtime, "no stdout")))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| error(503, keychain_failure_message(runtime, "no stderr")))?;
+    let Ok(mut child) = cmd.spawn() else {
+        return KeychainRead::Failed("spawn failed");
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        return KeychainRead::Failed("no stdout");
+    };
+    let Some(mut stderr) = child.stderr.take() else {
+        return KeychainRead::Failed("no stderr");
+    };
 
-    let out_handle = crate::supervisor::thread("keychain stdout", move || {
+    let Ok(out_handle) = crate::supervisor::thread("keychain stdout", move || {
         let mut bytes = Vec::new();
         let _ = stdout
             .by_ref()
             .take((MAX_CREDENTIAL_BYTES + 1) as u64)
             .read_to_end(&mut bytes);
         bytes
-    })
-    .map_err(|_| error(503, keychain_failure_message(runtime, "thread failed")))?;
-    let err_handle = crate::supervisor::thread("keychain stderr", move || {
+    }) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return KeychainRead::Failed("thread failed");
+    };
+    let Ok(err_handle) = crate::supervisor::thread("keychain stderr", move || {
         let mut bytes = Vec::new();
         let _ = stderr
             .by_ref()
             .take(MAX_KEYCHAIN_STDERR_BYTES as u64)
             .read_to_end(&mut bytes);
         bytes
-    })
-    .map_err(|_| error(503, keychain_failure_message(runtime, "thread failed")))?;
+    }) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = out_handle.join();
+        return KeychainRead::Failed("thread failed");
+    };
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -645,7 +669,7 @@ fn read_keychain_secret(
                     let _ = child.wait();
                     let _ = out_handle.join();
                     let _ = err_handle.join();
-                    return Err(error(503, keychain_failure_message(runtime, "timed out")));
+                    return KeychainRead::TimedOut;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -654,27 +678,83 @@ fn read_keychain_secret(
                 let _ = child.wait();
                 let _ = out_handle.join();
                 let _ = err_handle.join();
-                return Err(error(503, keychain_failure_message(runtime, "wait failed")));
+                return KeychainRead::Failed("wait failed");
             }
         }
     };
 
-    let mut out = out_handle.join().unwrap_or_default();
+    let out = out_handle.join().unwrap_or_default();
     let err = err_handle.join().unwrap_or_default();
-    if !status.success() {
-        let detail = String::from_utf8_lossy(&err);
-        return Err(error(503, keychain_failure_message(runtime, &detail)));
+    KeychainRead::Exited {
+        code: status.code(),
+        stdout: out,
+        stderr: String::from_utf8_lossy(&err).into_owned(),
     }
-    if out.len() > MAX_CREDENTIAL_BYTES {
-        return Err(error(503, keychain_failure_message(runtime, "oversized")));
+}
+
+/// Evaluates a Keychain lookup for `runtime` using `read` and, when a login
+/// item exists, writes it into `target` with mode `0600`.
+///
+/// A missing Keychain item is treated the same as a missing login file on
+/// Linux: nothing is staged and the turn proceeds so engines configured via
+/// other environment variables, Bedrock/Vertex, or custom providers still run.
+/// Errors where a login may exist but could not be read (locked Keychain,
+/// access denied/cancelled, timeout, oversized or empty output) still fail.
+pub(crate) fn stage_keychain_credential_with(
+    runtime: &str,
+    existing_env: &HashMap<String, String>,
+    source_home: Option<&Path>,
+    explicit_claude_config_dir: Option<&Path>,
+    target: &Path,
+    read: impl FnOnce(&str, Option<&str>) -> KeychainRead,
+) -> Result<()> {
+    if has_env_auth(runtime, existing_env) {
+        return Ok(());
     }
-    while matches!(out.last(), Some(b'\n' | b'\r')) {
-        out.pop();
+    let (service, account) = match runtime {
+        "claude" => (claude_keychain_service(explicit_claude_config_dir), None),
+        "codex" => {
+            let Some(codex_home) = source_home else {
+                return Ok(());
+            };
+            (
+                "Codex Auth".to_owned(),
+                Some(codex_keychain_account(codex_home)),
+            )
+        }
+        _ => return Ok(()),
+    };
+    let mut bytes = match read(&service, account.as_deref()) {
+        KeychainRead::TimedOut => {
+            return Err(error(503, keychain_failure_message(runtime, "timed out")));
+        }
+        KeychainRead::Failed(reason) => {
+            return Err(error(503, keychain_failure_message(runtime, reason)));
+        }
+        KeychainRead::Exited {
+            code,
+            stdout,
+            stderr,
+        } => {
+            if code != Some(0) {
+                if is_keychain_item_not_found(code, &stderr) {
+                    return Ok(());
+                }
+                return Err(error(503, keychain_failure_message(runtime, &stderr)));
+            }
+            if stdout.len() > MAX_CREDENTIAL_BYTES {
+                return Err(error(503, keychain_failure_message(runtime, "oversized")));
+            }
+            stdout
+        }
+    };
+    while matches!(bytes.last(), Some(b'\n' | b'\r')) {
+        bytes.pop();
     }
-    if out.is_empty() {
-        return Err(error(503, keychain_failure_message(runtime, "not found")));
+    if bytes.is_empty() {
+        return Err(error(503, keychain_failure_message(runtime, "empty")));
     }
-    Ok(out)
+    write_private(target, &bytes)
 }
 
 /// On macOS, when `claude` or `codex` has no plaintext credential file and no
@@ -688,21 +768,12 @@ pub(super) fn stage_keychain_credential_if_needed(
     explicit_claude_config_dir: Option<&Path>,
     target: &Path,
 ) -> Result<()> {
-    if has_env_auth(runtime, existing_env) {
-        return Ok(());
-    }
-    let bytes = match runtime {
-        "claude" => {
-            let service = claude_keychain_service(explicit_claude_config_dir);
-            read_keychain_secret("claude", &service, None, KEYCHAIN_TIMEOUT)?
-        }
-        "codex" => {
-            let codex_home = source_home
-                .ok_or_else(|| error(503, keychain_failure_message("codex", "not found")))?;
-            let account = codex_keychain_account(codex_home);
-            read_keychain_secret("codex", "Codex Auth", Some(&account), KEYCHAIN_TIMEOUT)?
-        }
-        _ => return Ok(()),
-    };
-    write_private(target, &bytes)
+    stage_keychain_credential_with(
+        runtime,
+        existing_env,
+        source_home,
+        explicit_claude_config_dir,
+        target,
+        |service, account| run_keychain_lookup(service, account, KEYCHAIN_TIMEOUT),
+    )
 }

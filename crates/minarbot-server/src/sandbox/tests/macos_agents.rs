@@ -204,8 +204,8 @@ print(json.dumps(out))
         String::from_utf8_lossy(&defaults_out.stdout)
     );
 
-    // 3. Keychain fallback returns an actionable error (and does not hang) when
-    // no credential file or Keychain entry exists for an isolated config dir.
+    // 3. Keychain fallback succeeds without staging a file (and does not hang)
+    // when no credential file or Keychain entry exists for an isolated config dir.
     let empty_claude = root.join("empty-claude-cfg");
     let empty_codex = root.join("empty-codex-cfg");
     fs::create_dir_all(&empty_claude)?;
@@ -215,19 +215,11 @@ print(json.dumps(out))
         "CLAUDE_CONFIG_DIR".into(),
         empty_claude.to_string_lossy().into_owned(),
     );
-    let claude_err = sandbox::prepare_home(&homes_root, "claude", &env_claude, "fp-k1".into())
-        .err()
-        .ok_or("expected missing claude keychain item to fail")?;
-    assert_eq!(claude_err.status, 503);
+    let claude_home = sandbox::prepare_home(&homes_root, "claude", &env_claude, "fp-k1".into())
+        .map_err(|e| e.message)?;
     assert!(
-        claude_err.message.contains("Claude Code"),
-        "{}",
-        claude_err.message
-    );
-    assert!(
-        claude_err.message.contains("claude login"),
-        "{}",
-        claude_err.message
+        !claude_home.path.join(".claude/.credentials.json").exists(),
+        "missing claude keychain item should stage no credential file"
     );
 
     let mut env_codex = HashMap::new();
@@ -235,17 +227,11 @@ print(json.dumps(out))
         "CODEX_HOME".into(),
         empty_codex.to_string_lossy().into_owned(),
     );
-    let codex_err = sandbox::prepare_home(&homes_root, "codex", &env_codex, "fp-k2".into())
-        .err()
-        .ok_or("expected missing codex keychain item to fail")?;
-    assert_eq!(codex_err.status, 503);
-    assert!(codex_err.message.contains("Codex"), "{}", codex_err.message);
+    let codex_home = sandbox::prepare_home(&homes_root, "codex", &env_codex, "fp-k2".into())
+        .map_err(|e| e.message)?;
     assert!(
-        codex_err
-            .message
-            .contains("cli_auth_credentials_store = \"file\""),
-        "{}",
-        codex_err.message
+        !codex_home.path.join(".codex/auth.json").exists(),
+        "missing codex keychain item should stage no credential file"
     );
 
     Ok(())
