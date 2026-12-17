@@ -435,6 +435,59 @@ fn macos_dev_tool_surface_and_path_filtering_exclude_secrets_and_unreadable_dirs
 }
 
 #[test]
+fn private_scratch_wipe_never_follows_symlinks_into_outside_files() -> crate::db::Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let outside = tempfile::tempdir()?;
+    let outside_file = outside.path().join("keep.txt");
+    let outside_sub = outside.path().join("subdir");
+    let outside_nested = outside_sub.join("nested.txt");
+    std::fs::create_dir(&outside_sub)?;
+    std::fs::write(&outside_file, "OUTSIDE_FILE_MUST_SURVIVE")?;
+    std::fs::set_permissions(&outside_file, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::write(&outside_nested, "OUTSIDE_NESTED_MUST_SURVIVE")?;
+
+    // 1. Symlink to an outside file and symlink to an outside directory inside
+    // `private`, alongside a read-only regular file inside `private`.
+    let readonly_staged;
+    {
+        let scratch = macos_tools::PrivateScratch::new(true)?;
+        let priv_dir = scratch.path().join("private");
+        std::fs::create_dir(&priv_dir)?;
+        symlink(&outside_file, priv_dir.join("escape-file"))?;
+        symlink(&outside_sub, priv_dir.join("escape-dir"))?;
+        readonly_staged = priv_dir.join("ro-secret");
+        std::fs::write(&readonly_staged, "READONLY_SECRET")?;
+        std::fs::set_permissions(&readonly_staged, std::fs::Permissions::from_mode(0o400))?;
+    }
+    assert!(!readonly_staged.exists());
+    assert_eq!(
+        std::fs::read_to_string(&outside_file)?,
+        "OUTSIDE_FILE_MUST_SURVIVE"
+    );
+    assert_eq!(
+        std::fs::metadata(&outside_file)?.permissions().mode() & 0o777,
+        0o644
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside_nested)?,
+        "OUTSIDE_NESTED_MUST_SURVIVE"
+    );
+
+    // 2. `private` itself replaced by a symlink to an outside directory must
+    // not be descended into or wiped.
+    {
+        let scratch = macos_tools::PrivateScratch::new(true)?;
+        symlink(&outside_sub, scratch.path().join("private"))?;
+    }
+    assert_eq!(
+        std::fs::read_to_string(&outside_nested)?,
+        "OUTSIDE_NESTED_MUST_SURVIVE"
+    );
+    Ok(())
+}
+
+#[test]
 fn seatbelt_local_tcp_ports_renders_exact_tcp_rules_without_ip_or_wildcards(
 ) -> crate::db::Result<()> {
     let two_endpoints = SandboxPolicy::new(NetworkPolicy::LocalTcpPorts {

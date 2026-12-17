@@ -3,11 +3,16 @@
 //! agents.
 
 use super::{canonical_path, PathRule};
+use rustix::fs::{self as rfs, AtFlags, Dir, FileType, Mode, OFlags};
 use std::{
     collections::{BTreeSet, HashMap},
-    fs::{self, OpenOptions},
+    ffi::{OsStr, OsString},
+    fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::OwnedFd,
+        unix::{ffi::OsStrExt, fs::PermissionsExt},
+    },
     path::{Path, PathBuf},
 };
 
@@ -322,50 +327,146 @@ impl PrivateScratch {
 impl Drop for PrivateScratch {
     fn drop(&mut self) {
         if self.wipe_private {
-            wipe_directory_contents(&self.dir.path().join("private"), 0);
+            wipe_private_dir(self.dir.path());
         }
     }
 }
 
-fn wipe_directory_contents(dir: &Path, depth: usize) {
+fn wipe_private_dir(scratch_root: &Path) {
+    let Ok(scratch_fd) = rfs::open(
+        scratch_root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return;
+    };
+    match rfs::openat(
+        &scratch_fd,
+        "private",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(private_fd) => {
+            wipe_dir_fd(&private_fd, 0);
+            drop(private_fd);
+            let _ = rfs::unlinkat(&scratch_fd, "private", AtFlags::REMOVEDIR);
+        }
+        Err(rustix::io::Errno::NOENT) => {}
+        Err(_) => {
+            // If `private` was replaced with a symlink or non-directory, remove
+            // only the entry itself without following or descending into it.
+            let _ = rfs::unlinkat(&scratch_fd, "private", AtFlags::empty());
+        }
+    }
+}
+
+fn wipe_dir_fd(dir: &OwnedFd, depth: usize) {
     if depth > 8 {
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
+    let _ = rfs::fchmod(dir, Mode::RWXU);
+    let entries: Vec<(OsString, FileType)> = {
+        let Ok(iter) = Dir::read_from(dir) else {
+            return;
         };
-        if meta.file_type().is_symlink() {
-            let _ = fs::remove_file(&path);
-        } else if meta.is_dir() {
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
-            wipe_directory_contents(&path, depth + 1);
-            let _ = fs::remove_dir(&path);
-        } else if meta.is_file() {
-            overwrite_and_remove_file(&path, meta.len());
+        let mut collected = Vec::new();
+        for entry in iter.flatten() {
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if name == "." || name == ".." {
+                continue;
+            }
+            let kind = if entry.file_type() == FileType::Unknown {
+                match rfs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(stat) => FileType::from_raw_mode(stat.st_mode),
+                    Err(_) => continue,
+                }
+            } else {
+                entry.file_type()
+            };
+            collected.push((name.to_owned(), kind));
+        }
+        collected
+    };
+
+    for (name, kind) in entries {
+        match kind {
+            FileType::Symlink => {
+                let _ = rfs::unlinkat(dir, name.as_os_str(), AtFlags::empty());
+            }
+            FileType::Directory => {
+                match rfs::openat(
+                    dir,
+                    name.as_os_str(),
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                ) {
+                    Ok(sub_fd) => {
+                        wipe_dir_fd(&sub_fd, depth + 1);
+                        drop(sub_fd);
+                        let _ = rfs::unlinkat(dir, name.as_os_str(), AtFlags::REMOVEDIR);
+                    }
+                    Err(_) => {
+                        // Never follow a symlink if the directory was swapped
+                        // between readdir and openat; remove only the entry.
+                        let _ = rfs::unlinkat(dir, name.as_os_str(), AtFlags::empty());
+                    }
+                }
+            }
+            FileType::RegularFile => {
+                overwrite_and_remove_file_at(dir, name.as_os_str());
+            }
+            _ => {
+                let _ = rfs::unlinkat(dir, name.as_os_str(), AtFlags::empty());
+            }
         }
     }
-    let _ = fs::remove_dir(dir);
 }
 
-fn overwrite_and_remove_file(path: &Path, len: u64) {
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-    if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
-        let zeros = [0u8; 4096];
-        let mut remaining = len as usize;
-        while remaining > 0 {
-            let chunk = remaining.min(zeros.len());
-            if file.write_all(&zeros[..chunk]).is_err() {
-                break;
+fn open_regular_for_overwrite(dir: &OwnedFd, name: &OsStr) -> Option<fs::File> {
+    let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let fd = match rfs::openat(dir, name, flags, Mode::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::ACCESS) => {
+            // Handle a read-only regular file (`0400`) via fd-based `fchmod`
+            // without ever following a symlink.
+            let ro = rfs::openat(
+                dir,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .ok()?;
+            let stat = rfs::fstat(&ro).ok()?;
+            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                return None;
             }
-            remaining -= chunk;
+            rfs::fchmod(&ro, Mode::RUSR | Mode::WUSR).ok()?;
+            drop(ro);
+            rfs::openat(dir, name, flags, Mode::empty()).ok()?
         }
-        let _ = file.sync_data();
-        let _ = file.set_len(0);
+        Err(_) => return None,
+    };
+    Some(fs::File::from(fd))
+}
+
+fn overwrite_and_remove_file_at(dir: &OwnedFd, name: &OsStr) {
+    if let Some(mut file) = open_regular_for_overwrite(dir, name) {
+        if let Ok(stat) = rfs::fstat(&file) {
+            if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+                let zeros = [0u8; 4096];
+                let mut remaining = u64::try_from(stat.st_size).unwrap_or(0);
+                while remaining > 0 {
+                    let chunk =
+                        usize::try_from(remaining.min(zeros.len() as u64)).unwrap_or(zeros.len());
+                    if file.write_all(&zeros[..chunk]).is_err() {
+                        break;
+                    }
+                    remaining -= chunk as u64;
+                }
+                let _ = file.sync_data();
+                let _ = file.set_len(0);
+            }
+        }
     }
-    let _ = fs::remove_file(path);
+    let _ = rfs::unlinkat(dir, name, AtFlags::empty());
 }
