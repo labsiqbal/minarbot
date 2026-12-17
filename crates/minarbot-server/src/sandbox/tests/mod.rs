@@ -1,12 +1,15 @@
+mod agents;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_agents;
 #[cfg(target_os = "macos")]
 mod macos_net;
 
 use super::*;
 use std::path::Path;
 
-fn assert_process_info_hardening(label: &str, sbpl: &str) -> crate::db::Result<()> {
+pub(super) fn assert_process_info_hardening(label: &str, sbpl: &str) -> crate::db::Result<()> {
     let lines: Vec<&str> = sbpl.lines().collect();
     let deny_proc_info = lines
         .iter()

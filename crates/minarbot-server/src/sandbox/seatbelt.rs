@@ -57,6 +57,14 @@ pub(crate) const CHROME_MACH_LOOKUP_SERVICES: &[&str] = &[
     "com.apple.system.notification_center",
 ];
 
+/// Exact Apple Mach `global-name` services Codex requires on macOS to
+/// synchronize managed preferences at startup (without `user-preference-read`).
+pub(crate) const CODEX_MACH_LOOKUP_SERVICES: &[&str] =
+    &["com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent"];
+
+/// Read-only POSIX shared-memory prefix paired with [`CODEX_MACH_LOOKUP_SERVICES`].
+pub(crate) const CODEX_SHM_READ_PREFIX: &str = "apple.cfprefs.";
+
 /// Escapes an arbitrary string for a Seatbelt TinyScheme string literal `"..."`.
 /// Rejects NUL and ASCII control characters other than `\n`, `\r`, `\t`.
 pub(crate) fn escape_string(raw: &str) -> Result<String, String> {
@@ -150,6 +158,18 @@ pub(crate) fn profile(policy: &SandboxPolicy) -> Result<String, String> {
         }
         lookup_block.push(')');
         lines.push(lookup_block);
+    }
+
+    if policy.macos_extras.codex_cfprefs {
+        let mut lookup_block = String::from("(allow mach-lookup");
+        for service in CODEX_MACH_LOOKUP_SERVICES {
+            lookup_block.push_str(&format!("\n  (global-name \"{service}\")"));
+        }
+        lookup_block.push(')');
+        lines.push(lookup_block);
+        lines.push(format!(
+            "(allow ipc-posix-shm-read-data\n  (ipc-posix-name-prefix \"{CODEX_SHM_READ_PREFIX}\"))"
+        ));
     }
 
     match &policy.network {

@@ -1,26 +1,30 @@
-//! Isolated home and Linux Bubblewrap (`bwrap`) boundary for agents configured
-//! with `isolationMode = "sandboxed"`: a private home, and namespaces of their
-//! own for the network, processes and IPC. The network reaches the public
-//! internet and the turn's Minarbot tools through the server
-//! ([`network`]), relayed inside by [`supervisor`].
+//! Isolated home and OS sandbox boundary for agents configured with
+//! `isolationMode = "sandboxed"`: Bubblewrap (`bwrap`) with user, mount,
+//! network, PID, and IPC namespaces on Linux, and Seatbelt (`sandbox-exec`)
+//! with per-turn loopback endpoints on macOS.
 
+pub(crate) mod macos;
 pub(crate) mod network;
 pub(crate) mod supervisor;
+#[cfg(test)]
+mod tests;
 
 use crate::data;
 use crate::harness::{config, store::Home, Result};
 use crate::web::Failure;
 use serde_json::json;
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
 use std::{
     collections::HashMap,
     fs::{self, DirBuilder, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const BWRAP: &str = "/usr/bin/bwrap";
 
 /// What Sandboxed mode lacks on this host: a short reason for the agent form
@@ -31,20 +35,24 @@ pub struct Missing {
     pub message: &'static str,
 }
 
-const NOT_LINUX: Missing = Missing {
-    reason: "Needs Linux",
-    message: "Sandboxed mode runs only on Linux, so this agent did not start. Switch it to Personal to run it here.",
+#[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
+const NOT_SUPPORTED: Missing = Missing {
+    reason: "Needs Linux or macOS",
+    message: "Sandboxed mode runs on Linux and macOS, so this agent did not start. Switch it to Personal to run it here.",
 };
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const NO_BWRAP: Missing = Missing {
     reason: "Needs bubblewrap",
     message: "Sandboxed mode needs bubblewrap, so this agent did not start. Install it (sudo apt install bubblewrap, or your system's bubblewrap package) and send the message again, or switch the agent to Personal.",
 };
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const NO_NAMESPACES: Missing = Missing {
     reason: "Host blocks bubblewrap",
     message: "Sandboxed mode needs bubblewrap to create user, network and process namespaces, which this host does not allow, so this agent did not start. Allow unprivileged user namespaces for bubblewrap and restart Minarbot, or switch the agent to Personal.",
 };
 
-/// The namespaces every Sandboxed agent gets.
+/// The namespaces every Sandboxed agent gets on Linux.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const UNSHARE: [&str; 5] = [
     "--unshare-user",
     "--unshare-pid",
@@ -53,12 +61,13 @@ const UNSHARE: [&str; 5] = [
     "--unshare-net",
 ];
 
-/// Why a Sandboxed agent cannot run on a host where `linux` says whether it
-/// is Linux, `installed` whether bubblewrap is there and `runs` whether it
-/// starts a sandbox with all of [`UNSHARE`].
-fn missing_on(linux: bool, installed: bool, runs: impl FnOnce() -> bool) -> Option<Missing> {
-    if !linux {
-        Some(NOT_LINUX)
+/// Why a Sandboxed agent cannot run on a Linux host where `supported` says
+/// whether the OS supports Sandboxed mode, `installed` whether bubblewrap is
+/// present, and `runs` whether it starts a sandbox with all of [`UNSHARE`].
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn missing_on(supported: bool, installed: bool, runs: impl FnOnce() -> bool) -> Option<Missing> {
+    if !supported {
+        Some(NOT_SUPPORTED)
     } else if !installed {
         Some(NO_BWRAP)
     } else if !runs() {
@@ -69,49 +78,50 @@ fn missing_on(linux: bool, installed: bool, runs: impl FnOnce() -> bool) -> Opti
 }
 
 /// What Sandboxed mode lacks on this host, or `None` where it runs.
-/// Once bubblewrap succeeds, the result is cached; if it was missing, re-probing
-/// picks up an installation done while the server is running.
+/// Once the host sandbox backend succeeds, the result is cached; if it was
+/// missing, re-probing picks up an installation done while the server runs.
 pub fn missing() -> Option<Missing> {
     static VERIFIED: AtomicBool = AtomicBool::new(false);
     if VERIFIED.load(Ordering::Acquire) {
         return None;
     }
-    let result = missing_on(
-        crate::platform::LINUX_SANDBOX,
-        Path::new(BWRAP).is_file(),
-        || {
-            let check = if Path::new("/usr/bin/true").is_file() {
-                "/usr/bin/true"
-            } else {
-                "/bin/true"
-            };
-            Command::new(BWRAP)
-                .arg("--die-with-parent")
-                .args(UNSHARE)
-                .args(["--ro-bind", "/", "/", "--", check])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        },
-    );
+    #[cfg(target_os = "linux")]
+    let result = missing_on(true, Path::new(BWRAP).is_file(), || {
+        let check = if Path::new("/usr/bin/true").is_file() {
+            "/usr/bin/true"
+        } else {
+            "/bin/true"
+        };
+        Command::new(BWRAP)
+            .arg("--die-with-parent")
+            .args(UNSHARE)
+            .args(["--ro-bind", "/", "/", "--", check])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    });
+    #[cfg(target_os = "macos")]
+    let result = macos::missing();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let result = Some(NOT_SUPPORTED);
+
     if result.is_none() {
         VERIFIED.store(true, Ordering::Release);
     }
     result
 }
 
-pub fn bwrap_available() -> bool {
+/// Whether Sandboxed agents can run on this host (`bwrap` on Linux, Seatbelt
+/// `sandbox-exec` on macOS).
+pub fn available() -> bool {
     missing().is_none()
 }
 
 /// The launch of a Sandboxed agent: its engine wrapped in the sandbox, or
 /// the refusal that says what the host lacks. It never runs unconfined.
-pub fn sandboxed_launch(
-    wrapped: Option<(PathBuf, Vec<String>)>,
-    missing: Option<Missing>,
-) -> Result<(PathBuf, Vec<String>)> {
+pub fn sandboxed_launch<T>(wrapped: Option<T>, missing: Option<Missing>) -> Result<T> {
     wrapped.ok_or_else(|| {
         Failure::new(
             503,
@@ -122,7 +132,7 @@ pub fn sandboxed_launch(
     })
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -132,15 +142,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes).map_err(|_| Failure::storage())
 }
 
-fn copy_credential_if_present(source: &Path, target: &Path) -> Result<()> {
+fn copy_credential_if_present(source: &Path, target: &Path) -> Result<bool> {
     if let Ok(meta) = fs::symlink_metadata(source) {
         if meta.is_file() && meta.len() <= 1024 * 1024 {
             if let Ok(bytes) = fs::read(source) {
                 write_private(target, &bytes)?;
+                return Ok(true);
             }
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Builds a private home directory for a sandboxed agent turn, copying only
@@ -183,6 +194,20 @@ pub fn prepare_home(
             .create(path.join(sub))
             .map_err(|_| Failure::storage())?;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let tmp_dir = path.join("tmp");
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&tmp_dir)
+            .map_err(|_| Failure::storage())?;
+        environment.insert("TMPDIR".into(), tmp_dir.to_string_lossy().into_owned());
+        environment.insert(
+            "CARGO_HOME".into(),
+            path.join(".cargo").to_string_lossy().into_owned(),
+        );
+    }
 
     let host_home = existing_env
         .get("HOME")
@@ -204,10 +229,25 @@ pub fn prepare_home(
                 .mode(0o700)
                 .create(codex.join("rules"))
                 .map_err(|_| Failure::storage())?;
-            if let Some(src) = source_home {
-                let cred = data::logins::credential_name("codex");
-                copy_credential_if_present(&src.join(cred), &codex.join(cred))?;
+            let cred = data::logins::credential_name("codex");
+            let target = codex.join(cred);
+            let copied = if let Some(src) = &source_home {
+                copy_credential_if_present(&src.join(cred), &target)?
+            } else {
+                false
+            };
+            #[cfg(target_os = "macos")]
+            if !copied {
+                macos::stage_keychain_credential_if_needed(
+                    "codex",
+                    existing_env,
+                    source_home.as_deref(),
+                    None,
+                    &target,
+                )?;
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = copied;
             write_private(&codex.join("config.toml"), data::logins::CODEX_CONFIG)?;
             let rules = [
                 "rm", "rmdir", "shred", "dd", "mkfs", "sudo", "su", "mount", "umount", "chmod",
@@ -221,20 +261,48 @@ pub fn prepare_home(
             environment.insert("CODEX_HOME".into(), codex.to_string_lossy().into_owned());
         }
         "claude" => {
-            let source_home = existing_env
+            let explicit_config_dir = existing_env
                 .get("CLAUDE_CONFIG_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("CLAUDE_CONFIG_DIR")
+                        .filter(|v| !v.is_empty())
+                        .map(PathBuf::from)
+                });
+            let source_home = explicit_config_dir
+                .clone()
                 .or_else(|| data::logins::device_folder("claude"));
             let claude = path.join(".claude");
             DirBuilder::new()
                 .mode(0o700)
                 .create(&claude)
                 .map_err(|_| Failure::storage())?;
-            if let Some(src) = source_home {
-                let cred = data::logins::credential_name("claude");
-                copy_credential_if_present(&src.join(cred), &claude.join(cred))?;
+            let cred = data::logins::credential_name("claude");
+            let target = claude.join(cred);
+            let copied = if let Some(src) = &source_home {
+                copy_credential_if_present(&src.join(cred), &target)?
+            } else {
+                false
+            };
+            #[cfg(target_os = "macos")]
+            {
+                environment.insert(
+                    "CLAUDE_CODE_TMPDIR".into(),
+                    path.join("tmp").to_string_lossy().into_owned(),
+                );
+                if !copied {
+                    macos::stage_keychain_credential_if_needed(
+                        "claude",
+                        existing_env,
+                        source_home.as_deref(),
+                        explicit_config_dir.as_deref(),
+                        &target,
+                    )?;
+                }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = copied;
             environment.insert(
                 "CLAUDE_CONFIG_DIR".into(),
                 claude.to_string_lossy().into_owned(),
@@ -514,9 +582,24 @@ fn build_wrap_args(
     Some(args)
 }
 
+/// A sandboxed command line ready to launch, plus an optional sanitized
+/// environment override (used on macOS where there is no in-sandbox supervisor).
+pub struct WrappedCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Option<HashMap<String, String>>,
+}
+
 /// The engine's command line under the sandbox, on `network`; `None` where
 /// the sandbox cannot be built.
+///
+/// On Linux this returns the `bwrap` command and keeps the caller's `env`
+/// (`None`). On macOS it returns `/usr/bin/sandbox-exec` and a sanitized
+/// environment (`Some(env)`) with filtered `PATH`, `TMPDIR`, `CARGO_HOME`, and
+/// any engine-specific temp directory overrides.
+#[allow(clippy::too_many_arguments)]
 pub fn wrap_command(
+    runtime: &str,
     executable: &Path,
     inner_args: &[String],
     workspace: &Path,
@@ -524,13 +607,15 @@ pub fn wrap_command(
     sandbox_home: &Path,
     env: &HashMap<String, String>,
     network: &network::Network,
-) -> Option<(PathBuf, Vec<String>)> {
-    if !bwrap_available() {
+    opencode_port: Option<u16>,
+) -> Option<WrappedCommand> {
+    if !available() {
         return None;
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = (
+        let (program, args, launch_env) = macos::wrap_command(
+            runtime,
             executable,
             inner_args,
             workspace,
@@ -538,11 +623,17 @@ pub fn wrap_command(
             sandbox_home,
             env,
             network,
-        );
-        None
+            opencode_port,
+        )?;
+        Some(WrappedCommand {
+            program,
+            args,
+            env: Some(launch_env),
+        })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
+        let _ = (runtime, opencode_port);
         let host_home = std::env::home_dir();
         let current_exe = std::env::current_exe().ok()?;
         let args = build_wrap_args(
@@ -556,237 +647,25 @@ pub fn wrap_command(
             &current_exe,
             &network.mounts(),
         )?;
-        Some((PathBuf::from(BWRAP), args))
+        Some(WrappedCommand {
+            program: PathBuf::from(BWRAP),
+            args,
+            env: None,
+        })
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_sandboxed_agent_never_runs_without_its_sandbox() {
-        let wrapped = (PathBuf::from(BWRAP), vec!["--".to_owned()]);
-        assert_eq!(
-            sandboxed_launch(Some(wrapped.clone()), None).ok(),
-            Some(wrapped)
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (
+            runtime,
+            executable,
+            inner_args,
+            workspace,
+            writable,
+            sandbox_home,
+            env,
+            network,
+            opencode_port,
         );
-        for missing in [NOT_LINUX, NO_BWRAP, NO_NAMESPACES] {
-            let refused = sandboxed_launch(None, Some(missing)).err();
-            assert_eq!(
-                refused.map(|failure| (failure.status, failure.message)),
-                Some((503, missing.message.to_owned()))
-            );
-        }
-        assert!(sandboxed_launch(None, None).is_err());
-    }
-
-    #[test]
-    fn the_refusal_names_what_the_host_lacks() {
-        assert_eq!(missing_on(false, true, || true), Some(NOT_LINUX));
-        assert_eq!(missing_on(true, false, || true), Some(NO_BWRAP));
-        assert_eq!(missing_on(true, true, || false), Some(NO_NAMESPACES));
-        assert_eq!(missing_on(true, true, || true), None);
-        assert!(NO_BWRAP.message.contains("apt install bubblewrap"));
-    }
-
-    #[test]
-    fn prepare_home_isolates_home_and_copies_only_auth_credentials(
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let temp =
-            std::env::temp_dir().join(format!("minarbot-sandbox-test-{}", uuid::Uuid::new_v4()));
-        let owner_codex = temp.join("owner-codex");
-        fs::create_dir_all(&owner_codex)?;
-        fs::write(owner_codex.join("auth.json"), r#"{"token":"ok"}"#)?;
-        fs::write(
-            owner_codex.join("AGENTS.md"),
-            "PERSONAL SECRET INSTRUCTIONS",
-        )?;
-
-        let homes_root = temp.join("homes");
-        fs::create_dir_all(&homes_root)?;
-        let mut env = HashMap::new();
-        env.insert(
-            "CODEX_HOME".into(),
-            owner_codex.to_string_lossy().into_owned(),
-        );
-
-        let isolated =
-            prepare_home(&homes_root, "codex", &env, "fp1".into()).map_err(|e| e.message)?;
-        let new_codex = PathBuf::from(
-            isolated
-                .environment
-                .get("CODEX_HOME")
-                .ok_or("missing CODEX_HOME")?,
-        );
-        assert!(new_codex.starts_with(&isolated.path));
-        assert!(new_codex.join("auth.json").is_file());
-        assert!(!new_codex.join("AGENTS.md").exists());
-
-        // Pi, OpenCode, and Qwen Code isolate credentials without copying personal prompts.
-        let owner_home = temp.join("owner-home");
-        let owner_pi = owner_home.join(".pi/agent");
-        let owner_oc_share = owner_home.join(".local/share/opencode");
-        let owner_oc_cfg = owner_home.join(".config/opencode");
-        let owner_qwen = owner_home.join(".qwen");
-        for dir in [&owner_pi, &owner_oc_share, &owner_oc_cfg, &owner_qwen] {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(owner_pi.join("auth.json"), "{}")?;
-        fs::write(owner_pi.join("models.json"), "{}")?;
-        fs::write(owner_pi.join("AGENTS.md"), "secret")?;
-        fs::write(owner_oc_share.join("auth.json"), "{}")?;
-        fs::write(owner_oc_cfg.join("opencode.json"), "{}")?;
-        fs::write(owner_oc_cfg.join("AGENTS.md"), "secret")?;
-        fs::write(owner_qwen.join("oauth_creds.json"), "{}")?;
-        fs::write(owner_qwen.join("settings.json"), "{}")?;
-        fs::write(owner_qwen.join("QWEN.md"), "secret")?;
-
-        let mut host_env = HashMap::new();
-        host_env.insert("HOME".into(), owner_home.to_string_lossy().into_owned());
-
-        let pi_iso =
-            prepare_home(&homes_root, "pi", &host_env, "fp-pi".into()).map_err(|e| e.message)?;
-        assert!(pi_iso.path.join(".pi/agent/auth.json").is_file());
-        assert!(pi_iso.path.join(".pi/agent/models.json").is_file());
-        assert!(!pi_iso.path.join(".pi/agent/AGENTS.md").exists());
-
-        let oc_iso = prepare_home(&homes_root, "opencode", &host_env, "fp-oc".into())
-            .map_err(|e| e.message)?;
-        assert!(oc_iso
-            .path
-            .join(".local/share/opencode/auth.json")
-            .is_file());
-        assert!(oc_iso.path.join(".config/opencode/opencode.json").is_file());
-        assert!(!oc_iso.path.join(".config/opencode/AGENTS.md").exists());
-
-        // Antigravity gets its sign-in, and nothing else of the owner's folder.
-        let owner_agy = owner_home.join(".gemini/antigravity-cli");
-        fs::create_dir_all(owner_agy.join("skills"))?;
-        fs::write(owner_agy.join("antigravity-oauth-token"), "{}")?;
-        fs::write(owner_home.join(".gemini/GEMINI.md"), "secret")?;
-        let agy_iso = prepare_home(&homes_root, "antigravity", &host_env, "fp-agy".into())
-            .map_err(|e| e.message)?;
-        let agy = agy_iso.path.join(".gemini/antigravity-cli");
-        assert!(agy.join("antigravity-oauth-token").is_file());
-        assert!(!agy.join("skills").exists());
-        assert!(!agy_iso.path.join(".gemini/GEMINI.md").exists());
-
-        let qw_iso =
-            prepare_home(&homes_root, "qwen", &host_env, "fp-qw".into()).map_err(|e| e.message)?;
-        assert!(qw_iso.path.join(".qwen/oauth_creds.json").is_file());
-        assert!(qw_iso.path.join(".qwen/settings.json").is_file());
-        assert!(!qw_iso.path.join(".qwen/QWEN.md").exists());
-
-        let _ = fs::remove_dir_all(&temp);
-        Ok(())
-    }
-
-    #[test]
-    fn wrap_args_skips_symlink_mount_in_ro_bin_and_binds_current_exe(
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-
-        let temp =
-            std::env::temp_dir().join(format!("minarbot-bwrap-test-{}", uuid::Uuid::new_v4()));
-        let fake_home = temp.join("home");
-        let local_bin = fake_home.join(".local/bin");
-        let version_dir = fake_home.join(".local/share/claude/versions");
-        let server_dir = fake_home.join(".local/share/minarbot/bin");
-        let workspace = temp.join("workspace");
-        let sandbox_home = temp.join("sandbox-home");
-        for dir in [
-            &local_bin,
-            &version_dir,
-            &server_dir,
-            &workspace,
-            &sandbox_home,
-        ] {
-            fs::create_dir_all(dir)?;
-        }
-        let target_cli = version_dir.join("2.1.99");
-        // The engine reports what it sees: its network interfaces and the
-        // first process of its process namespace.
-        fs::write(
-            &target_cli,
-            "#!/bin/sh\necho sandbox-ok $(grep -c : /proc/net/dev) $(cat /proc/1/comm)\n",
-        )?;
-        fs::set_permissions(&target_cli, fs::Permissions::from_mode(0o755))?;
-        let symlink_cli = local_bin.join("claude");
-        symlink(&target_cli, &symlink_cli)?;
-
-        // The supervisor runs the engine it is given.
-        let fake_server = server_dir.join("minarbot-server");
-        fs::write(&fake_server, "#!/bin/sh\nshift\nexec \"$@\"\n")?;
-        let socket = temp.join("proxy.sock");
-        fs::write(&socket, "")?;
-        fs::set_permissions(&fake_server, fs::Permissions::from_mode(0o755))?;
-
-        let args = build_wrap_args(
-            &symlink_cli,
-            &[],
-            &workspace,
-            true,
-            &sandbox_home,
-            &HashMap::new(),
-            Some(&fake_home),
-            &fake_server,
-            &[(socket.clone(), network::PROXY_SOCKET)],
-        )
-        .ok_or("expected wrap args")?;
-        for flag in UNSHARE {
-            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
-        }
-        let socket_str = socket.to_string_lossy().into_owned();
-        assert!(args
-            .windows(3)
-            .any(|w| w[0] == "--ro-bind" && w[1] == socket_str && w[2] == network::PROXY_SOCKET));
-        let command = &args[args
-            .iter()
-            .position(|arg| arg == "--")
-            .ok_or("no command")?
-            + 1..];
-        assert_eq!(command[1], supervisor::ARGUMENT);
-
-        let symlink_str = symlink_cli.to_string_lossy().into_owned();
-        let target_str = fs::canonicalize(&target_cli)?
-            .to_string_lossy()
-            .into_owned();
-        let server_str = fs::canonicalize(&fake_server)?
-            .to_string_lossy()
-            .into_owned();
-
-        // Must NOT bind-mount the symlink over the already read-only ~/.local/bin.
-        assert!(
-            !args
-                .windows(3)
-                .any(|w| (w[0] == "--ro-bind" || w[0] == "--ro-bind-try") && w[1] == symlink_str),
-            "unexpected bind over symlink inside ro dir: {args:?}"
-        );
-        // Must bind canonical target CLI and current_exe (minarbot-server).
-        assert!(args
-            .windows(3)
-            .any(|w| w[0] == "--ro-bind-try" && w[1] == target_str && w[2] == target_str));
-        assert!(args
-            .windows(3)
-            .any(|w| w[0] == "--ro-bind-try" && w[1] == server_str && w[2] == server_str));
-
-        // On Linux with bwrap available, verify actual execution succeeds with EXIT=0.
-        if bwrap_available() {
-            let output = Command::new(BWRAP).args(&args).output()?;
-            assert!(
-                output.status.success(),
-                "bwrap failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            // Only the loopback interface, and bubblewrap as process 1.
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout).trim(),
-                "sandbox-ok 1 bwrap"
-            );
-        }
-
-        let _ = fs::remove_dir_all(&temp);
-        Ok(())
+        None
     }
 }

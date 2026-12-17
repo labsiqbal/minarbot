@@ -123,6 +123,11 @@ pub(crate) struct MacosExtras {
     /// and `notification_center`). Never allows DNS, networkd, Keychain,
     /// pasteboard, WindowServer, or POSIX shared memory.
     pub(crate) chrome_ipc: bool,
+    /// Allow Codex's minimal CoreFoundation preference-daemon check-in on
+    /// macOS: Mach lookup for `com.apple.cfprefsd.daemon` and
+    /// `com.apple.cfprefsd.agent`, plus read-only POSIX shared memory for
+    /// `apple.cfprefs.` — without `user-preference-read`.
+    pub(crate) codex_cfprefs: bool,
     /// Allow local Unix domain sockets only under these canonical subpaths.
     pub(crate) unix_socket_subpaths: Vec<PathBuf>,
 }

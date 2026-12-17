@@ -38,7 +38,6 @@ pub(super) struct TurnContext<'a> {
     /// may use no tools.
     pub(super) judging: bool,
     /// The engine runs in a Sandboxed agent's sandbox.
-    #[allow(dead_code)]
     pub(super) sandboxed: bool,
     /// Minarbot origin reachable from inside the sandbox, when sandboxed.
     pub(super) sandbox_origin: Option<String>,
@@ -160,6 +159,11 @@ pub(super) async fn execute(
     } else {
         None
     };
+    let opencode_port = if ctx.sandboxed && cfg!(target_os = "macos") && ctx.runtime == "opencode" {
+        Some(crate::harness::sandbox::macos::reserve_loopback_port()?)
+    } else {
+        None
+    };
     let (args, _extension_home) = launch::args(
         &ctx,
         &prepared,
@@ -167,6 +171,7 @@ pub(super) async fn execute(
         launch.args,
         resolved_acp_args,
         launch.sandbox_home.as_deref(),
+        opencode_port,
     )?;
     let mut child = launch::spawn(
         &ctx,
@@ -175,7 +180,9 @@ pub(super) async fn execute(
         &launch.env,
         launch.sandbox_home.as_deref(),
         launch.sandbox_network,
+        opencode_port,
     )?;
+    let sandbox_shell_env = child.sandbox_shell_env.clone();
     let process = child.process.as_mut().ok_or_else(Failure::storage)?;
     if !ctx.judging {
         process.record_stderr(ctx.state, ctx.call, &ctx.secrets);
@@ -185,7 +192,14 @@ pub(super) async fn execute(
     // Whether the engine takes images beside the prompt text.
     let native = match ctx.runtime {
         "codex" => {
-            session = codex::start(&ctx, process, &mut seq, &prepared).await?;
+            session = codex::start(
+                &ctx,
+                process,
+                &mut seq,
+                &prepared,
+                sandbox_shell_env.as_ref(),
+            )
+            .await?;
             true
         }
         "claude" => {

@@ -328,7 +328,7 @@ pub fn inspect(
         .and_then(|agent| crate::data::agents::isolation::get(db, agent).ok())
         .unwrap_or(crate::data::agents::isolation::PERSONAL);
     let filesystem_sandbox = isolation_mode == crate::data::agents::isolation::SANDBOXED
-        && crate::harness::sandbox::bwrap_available();
+        && crate::harness::sandbox::available();
     Ok(crate::json_response(
         200,
         json!({
