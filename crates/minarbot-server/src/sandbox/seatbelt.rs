@@ -152,8 +152,35 @@ pub(crate) fn profile(policy: &SandboxPolicy) -> Result<String, String> {
         lines.push(lookup_block);
     }
 
-    match policy.network {
+    match &policy.network {
         NetworkPolicy::None => {}
+        NetworkPolicy::LocalTcpPorts {
+            outbound,
+            bind_inbound,
+        } => {
+            let outbound_ports: BTreeSet<u16> = outbound.iter().copied().collect();
+            if !outbound_ports.is_empty() {
+                let mut block = String::from("(allow network-outbound");
+                for port in &outbound_ports {
+                    block.push_str(&format!("\n  (remote tcp \"localhost:{port}\")"));
+                }
+                block.push(')');
+                lines.push(block);
+            }
+            let bind_ports: BTreeSet<u16> = bind_inbound.iter().copied().collect();
+            if !bind_ports.is_empty() {
+                let mut bind_block = String::from("(allow network-bind");
+                let mut inbound_block = String::from("(allow network-inbound");
+                for port in &bind_ports {
+                    bind_block.push_str(&format!("\n  (local tcp \"localhost:{port}\")"));
+                    inbound_block.push_str(&format!("\n  (local tcp \"localhost:{port}\")"));
+                }
+                bind_block.push(')');
+                inbound_block.push(')');
+                lines.push(bind_block);
+                lines.push(inbound_block);
+            }
+        }
     }
 
     for subpath in &policy.macos_extras.unix_socket_subpaths {

@@ -49,6 +49,18 @@ pub(crate) fn available() -> bool {
 pub(crate) enum NetworkPolicy {
     /// No TCP, UDP, ICMP, or DNS network access.
     None,
+    /// Loopback TCP allowlist for macOS Seatbelt Sandboxed agents.
+    ///
+    /// - `outbound`: exact `(remote tcp "localhost:PORT")` allowlist (never
+    ///   `remote ip`, never `localhost:*`, no UDP, no DNS).
+    /// - `bind_inbound`: exact `(local tcp "localhost:PORT")` bind and inbound
+    ///   allowlist (empty except when an engine requires a single reserved
+    ///   loopback port such as OpenCode's `--port`).
+    #[allow(dead_code)]
+    LocalTcpPorts {
+        outbound: Vec<u16>,
+        bind_inbound: Vec<u16>,
+    },
 }
 
 /// Filesystem path rule for Seatbelt profiles.

@@ -358,6 +358,7 @@ pub fn prepare_home(
     })
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn push_root_entry(args: &mut Vec<String>, entry: &str) {
     let path = Path::new(entry);
     let Ok(meta) = fs::symlink_metadata(path) else {
@@ -374,6 +375,7 @@ fn push_root_entry(args: &mut Vec<String>, entry: &str) {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn bind_executable(
     args: &mut Vec<String>,
     exe: &Path,
@@ -406,6 +408,7 @@ fn bind_executable(
 /// The engine's command line under the sandbox: `supervisor` (this server's
 /// binary) starts first in it and runs `executable` with `inner_args`.
 /// `sockets` are mounted read-only, each at its path inside.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 fn build_wrap_args(
     executable: &Path,
@@ -525,20 +528,36 @@ pub fn wrap_command(
     if !bwrap_available() {
         return None;
     }
-    let host_home = std::env::home_dir();
-    let current_exe = std::env::current_exe().ok()?;
-    let args = build_wrap_args(
-        executable,
-        inner_args,
-        workspace,
-        writable,
-        sandbox_home,
-        env,
-        host_home.as_deref(),
-        &current_exe,
-        &network.mounts(),
-    )?;
-    Some((PathBuf::from(BWRAP), args))
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (
+            executable,
+            inner_args,
+            workspace,
+            writable,
+            sandbox_home,
+            env,
+            network,
+        );
+        None
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let host_home = std::env::home_dir();
+        let current_exe = std::env::current_exe().ok()?;
+        let args = build_wrap_args(
+            executable,
+            inner_args,
+            workspace,
+            writable,
+            sandbox_home,
+            env,
+            host_home.as_deref(),
+            &current_exe,
+            &network.mounts(),
+        )?;
+        Some((PathBuf::from(BWRAP), args))
+    }
 }
 
 #[cfg(test)]

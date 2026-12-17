@@ -9,7 +9,9 @@ use tokio::process::Command;
 pub(crate) fn args(policy: &SandboxPolicy, program: &str, program_args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     match policy.network {
-        NetworkPolicy::None => out.push("--unshare-all".into()),
+        NetworkPolicy::None | NetworkPolicy::LocalTcpPorts { .. } => {
+            out.push("--unshare-all".into())
+        }
     }
     out.extend([
         "--die-with-parent".into(),

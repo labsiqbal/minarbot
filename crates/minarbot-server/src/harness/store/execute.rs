@@ -38,23 +38,32 @@ pub(super) struct TurnContext<'a> {
     /// may use no tools.
     pub(super) judging: bool,
     /// The engine runs in a Sandboxed agent's sandbox.
+    #[allow(dead_code)]
     pub(super) sandboxed: bool,
+    /// Minarbot origin reachable from inside the sandbox, when sandboxed.
+    pub(super) sandbox_origin: Option<String>,
 }
 
 impl TurnContext<'_> {
     /// Minarbot's MCP endpoint as the engine reaches it.
     pub(super) fn mcp_url(&self) -> String {
-        mcp_url(self.state, self.sandboxed)
+        let url = crate::mcp::url(self.state);
+        match &self.sandbox_origin {
+            Some(origin) => crate::harness::sandbox::network::inside_origin(origin, &url),
+            None => url,
+        }
     }
 }
 
 /// Minarbot's MCP endpoint as an engine reaches it, inside a sandbox or not.
-pub(super) fn mcp_url(state: &AppState, sandboxed: bool) -> String {
+pub(super) fn mcp_url(
+    state: &AppState,
+    network: Option<&crate::harness::sandbox::network::Network>,
+) -> String {
     let url = crate::mcp::url(state);
-    if sandboxed {
-        crate::harness::sandbox::network::inside(&url)
-    } else {
-        url
+    match network {
+        Some(network) => network.inside(&url),
+        None => url,
     }
 }
 
@@ -65,6 +74,7 @@ pub(super) struct Launch<'a> {
     pub(super) args: Option<Vec<String>>,
     pub(super) antigravity_account: crate::harness::antigravity::Account,
     pub(super) sandbox_home: Option<std::path::PathBuf>,
+    pub(super) sandbox_network: Option<crate::harness::sandbox::network::Network>,
 }
 
 /// Per-tool metadata tracked across ACP `tool_call` and `tool_call_update` events.
@@ -164,6 +174,7 @@ pub(super) async fn execute(
         &args,
         &launch.env,
         launch.sandbox_home.as_deref(),
+        launch.sandbox_network,
     )?;
     let process = child.process.as_mut().ok_or_else(Failure::storage)?;
     if !ctx.judging {

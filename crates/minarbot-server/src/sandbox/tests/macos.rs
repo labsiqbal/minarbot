@@ -662,7 +662,7 @@ async fn run_shell_can_use_cargo_bin_while_refusing_cargo_credentials() -> crate
     if !cargo_bin.is_dir() {
         return Ok(());
     }
-    let probe_cred = home_dir.join(".cargo/minarbot-test-credentials.toml");
+    let probe_cred = home_dir.join(".cargo/minarbot-probe-credentials.toml");
     fs::write(&probe_cred, "CARGO_CRED_SENTINEL")?;
     struct RemoveOnDrop(PathBuf);
     impl Drop for RemoveOnDrop {

@@ -94,6 +94,7 @@ pub(super) fn spawn<'a>(
     args: &[String],
     env: &HashMap<String, String>,
     sandbox_home: Option<&Path>,
+    sandbox_network: Option<crate::harness::sandbox::network::Network>,
 ) -> Result<TurnProcess<'a>> {
     let TurnContext {
         state,
@@ -107,18 +108,12 @@ pub(super) fn spawn<'a>(
     let turn_id = string(turn, "id");
     // A Sandboxed agent runs inside its sandbox, on its own network, or not
     // at all.
-    let (wrapped, network) = sandbox_home
-        .map(|home| {
-            use crate::harness::sandbox::{
-                missing, network::Network, sandboxed_launch, wrap_command,
-            };
-            // A host that cannot build the sandbox refuses before anything starts.
+    let (wrapped, network) = match (sandbox_home, sandbox_network) {
+        (Some(home), Some(network)) => {
+            use crate::harness::sandbox::{missing, sandboxed_launch, wrap_command};
             if let Some(missing) = missing() {
                 sandboxed_launch(None, Some(missing))?;
             }
-            let root =
-                config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
-            let network = Network::start(state, &root, turn_id, ctx.token)?;
             let wrapped = sandboxed_launch(
                 wrap_command(
                     executable,
@@ -131,10 +126,14 @@ pub(super) fn spawn<'a>(
                 ),
                 missing(),
             )?;
-            Ok::<_, Failure>((wrapped, network))
-        })
-        .transpose()?
-        .unzip();
+            (Some(wrapped), Some(network))
+        }
+        (Some(_), None) => {
+            crate::harness::sandbox::sandboxed_launch(None, crate::harness::sandbox::missing())?;
+            unreachable!()
+        }
+        (None, _) => (None, None),
+    };
     let (launch_bin, launch_args): (&Path, &[String]) = match &wrapped {
         Some((bin, wrapped_args)) => (bin.as_path(), wrapped_args.as_slice()),
         None => (executable, args),

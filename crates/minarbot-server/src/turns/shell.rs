@@ -675,7 +675,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
 }
 
 #[cfg(test)]
-pub(super) fn dev_test_state(
+pub(crate) fn dev_test_state(
     ws: std::path::PathBuf,
 ) -> crate::db::Result<(AppState, crate::harness::process::ProbeHome)> {
     let scratch = crate::harness::process::ProbeHome::new()?;

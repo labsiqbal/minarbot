@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_net;
 
 use super::*;
 use std::path::Path;
@@ -426,6 +428,38 @@ fn macos_dev_tool_surface_and_path_filtering_exclude_secrets_and_unreadable_dirs
         assert!(staged_file.is_file());
     }
     assert!(!staged_file.exists());
+    Ok(())
+}
+
+#[test]
+fn seatbelt_local_tcp_ports_renders_exact_tcp_rules_without_ip_or_wildcards(
+) -> crate::db::Result<()> {
+    let two_endpoints = SandboxPolicy::new(NetworkPolicy::LocalTcpPorts {
+        outbound: vec![49290, 49291],
+        bind_inbound: vec![],
+    });
+    let sbpl = seatbelt::profile(&two_endpoints)?;
+    assert_balanced_sexp(&sbpl)?;
+    assert_process_info_hardening("local-tcp-two", &sbpl)?;
+    assert!(sbpl.contains("(remote tcp \"localhost:49290\")"));
+    assert!(sbpl.contains("(remote tcp \"localhost:49291\")"));
+    assert!(!sbpl.contains("(remote ip "));
+    assert!(!sbpl.contains("localhost:*"));
+    assert!(!sbpl.contains("(allow network-bind"));
+    assert!(!sbpl.contains("(allow network-inbound"));
+    assert!(!sbpl.contains("mDNSResponder"));
+
+    let with_bind = SandboxPolicy::new(NetworkPolicy::LocalTcpPorts {
+        outbound: vec![49290, 49291, 49292],
+        bind_inbound: vec![49292],
+    });
+    let sbpl_bind = seatbelt::profile(&with_bind)?;
+    assert_balanced_sexp(&sbpl_bind)?;
+    assert!(sbpl_bind.contains("(allow network-bind\n  (local tcp \"localhost:49292\"))"));
+    assert!(sbpl_bind.contains("(allow network-inbound\n  (local tcp \"localhost:49292\"))"));
+    assert!(!sbpl_bind.contains("(local tcp \"localhost:49290\")"));
+    assert!(!sbpl_bind.contains("(remote ip "));
+    assert!(!sbpl_bind.contains("localhost:*"));
     Ok(())
 }
 

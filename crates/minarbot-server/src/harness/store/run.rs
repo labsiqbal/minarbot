@@ -234,12 +234,6 @@ pub async fn run_with_override(
         instance_args.as_deref().unwrap_or_default(),
         json!({"model": model, "phase": phase}),
     )?;
-    if let Some(meter) = &mut meter {
-        if sandboxed {
-            meter.url = crate::harness::sandbox::network::inside(&meter.url);
-        }
-        meter_environment(&mut env, meter, runtime);
-    }
     tool_budget(state, &profile, turn_id, &mut env)?;
     let (same_home, sandbox_home) = home_matches(
         state,
@@ -271,13 +265,43 @@ pub async fn run_with_override(
     };
     let call = start_call(state, &turn, turn_id, model, phase, runtime, memory)?;
     let (mut lease, token) = mcp_session(state, &turn, turn_id, judging).await?;
-    let session = (!judging).then(|| (token.as_str(), super::execute::mcp_url(state, sandboxed)));
+    let sandbox_network = if sandboxed {
+        use crate::harness::sandbox::{missing, network::Network, sandboxed_launch};
+        // A host that cannot build the sandbox refuses before anything starts.
+        if let Some(missing) = missing() {
+            sandboxed_launch(None, Some(missing))?;
+        }
+        let root = config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
+        Some(Network::start(state, &root, turn_id, &token)?)
+    } else {
+        None
+    };
+    if let Some(meter) = &mut meter {
+        if let Some(network) = &sandbox_network {
+            meter.url = network.inside(&meter.url);
+        }
+        meter_environment(&mut env, meter, runtime);
+    }
+    let mcp_endpoint = super::execute::mcp_url(state, sandbox_network.as_ref());
+    let session = (!judging).then_some((token.as_str(), mcp_endpoint));
     session_environment(state, &mut env, runtime, session, mise, &key)?;
+    // On macOS there is no in-sandbox supervisor, so apply the turn's proxy
+    // environment here — AFTER `meter_environment` — so `NO_PROXY` keeps the
+    // turn's Minarbot endpoint direct while everything else uses the proxy.
+    #[cfg(target_os = "macos")]
+    if let Some(network) = &sandbox_network {
+        for (k, v) in network.environment() {
+            env.insert(k.to_owned(), v);
+        }
+    }
     // A background Codex call runs in a home holding only the sign-in.
     let background_home = (judging && runtime == "codex")
         .then(|| super::background_home::codex(state, &mut env))
         .transpose()?;
     let secrets = turn_secrets(state, &token, meter.as_ref(), instance_id)?;
+    let sandbox_origin = sandbox_network
+        .as_ref()
+        .map(crate::harness::sandbox::network::Network::origin);
     let operation = |clock| {
         execute(
             TurnContext {
@@ -298,6 +322,7 @@ pub async fn run_with_override(
                 memory,
                 judging,
                 sandboxed,
+                sandbox_origin: sandbox_origin.clone(),
             },
             Launch {
                 executable: executable.as_deref(),
@@ -307,6 +332,7 @@ pub async fn run_with_override(
                     &instance_environment,
                 ),
                 sandbox_home: sandbox_home.clone(),
+                sandbox_network,
             },
             clock,
         )
