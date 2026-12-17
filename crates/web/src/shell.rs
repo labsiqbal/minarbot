@@ -57,6 +57,19 @@ pub(crate) fn machine_from_path(path: &str) -> Option<String> {
     crate::workspace_route::valid_id(machine).then(|| machine.to_ascii_lowercase())
 }
 
+fn can_create_conversation(path: &str, data: &Directory) -> bool {
+    if crate::workspace_route::is_vulp_path(path) {
+        return data.guide.as_ref().is_some_and(|guide| !guide.hidden);
+    }
+    path.strip_prefix("/agents/")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|id| {
+            data.agents
+                .iter()
+                .any(|agent| agent.id == id && !agent.hidden)
+        })
+}
+
 fn start_conversation() {
     if let Ok(event) = web_sys::Event::new("minarbot:new-conversation") {
         let _ = window().dispatch_event(&event);
@@ -297,7 +310,55 @@ fn without_link_targets(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{machine_from_path, plain_preview};
+    use super::{can_create_conversation, machine_from_path, plain_preview, Directory};
+
+    #[test]
+    fn conversation_creation_covers_chief_of_staff_and_visible_agents() -> Result<(), String> {
+        let vulp = crate::workspace_route::VULP_AGENT_ID;
+        let regular = "00000000-0000-4000-8000-000000000010";
+        let hidden = "00000000-0000-4000-8000-000000000011";
+        let thread = "00000000-0000-4000-8000-000000000099";
+        let directory: Directory = serde_json::from_value(serde_json::json!({
+            "agents": [
+                {"id": regular, "name": "Kira", "hidden": false},
+                {"id": hidden, "name": "Old", "hidden": true}
+            ],
+            "guide": {"id": vulp, "name": "Vulp", "hidden": false, "builtin": true}
+        }))
+        .map_err(|err| err.to_string())?;
+
+        for path in [
+            "/@vulp",
+            &format!("/@vulp/conversations/{thread}"),
+            "/vulp",
+            &format!("/vulp/conversations/{thread}"),
+            &format!("/agents/{vulp}"),
+            &format!("/agents/{vulp}/conversations/{thread}"),
+            &format!("/agents/{regular}"),
+            &format!("/agents/{regular}/conversations/{thread}"),
+        ] {
+            if !can_create_conversation(path, &directory) {
+                return Err(format!("expected New conversation enabled on {path}"));
+            }
+        }
+        for path in [
+            &format!("/agents/{hidden}"),
+            "/rooms/00000000-0000-4000-8000-000000000020",
+            "/projects/00000000-0000-4000-8000-000000000030",
+        ] {
+            if can_create_conversation(path, &directory) {
+                return Err(format!("expected New conversation disabled on {path}"));
+            }
+        }
+        let mut hidden_guide = directory;
+        if let Some(guide) = hidden_guide.guide.as_mut() {
+            guide.hidden = true;
+        }
+        if can_create_conversation("/@vulp", &hidden_guide) {
+            return Err("hidden Chief of Staff should not offer New conversation".into());
+        }
+        Ok(())
+    }
 
     #[test]
     fn preview_shows_link_labels_without_targets() {

@@ -61,8 +61,8 @@ prepare	src/tasks/admission.rs	12917c920179	INSERT INTO tasks(id,logical_turn,pr
 prepare	src/tasks/human.rs	f9390240ca9f	INSERT INTO tasks(id,logical_turn,predecessor_task,project,agent,initiator_account,home_de
 prepare	src/tasks/messages.rs	12917c920179	INSERT INTO tasks(id,logical_turn,project,agent,initiator_account,home_device,assignment_r
 prepare	src/tasks/recovery.rs	074ad200c8f7	SELECT owner_account FROM minarbot_backup_authority
-prepare	src/turns/verification.rs	1e457cdfe5f6	DROP TABLE verification_artifacts_old
-prepare	src/turns/verification.rs	526d4ffdea14	INSERT INTO verification_artifacts SELECT * FROM verification_artifacts_old
+prepare	src/turns/verification/mod.rs	1e457cdfe5f6	DROP TABLE verification_artifacts_old
+prepare	src/turns/verification/mod.rs	526d4ffdea14	INSERT INTO verification_artifacts SELECT * FROM verification_artifacts_old
 scan	src/computer/hub.rs	c1f0002f6f0b	SELECT t.turn_id,t.frame,t.state,l.thread,a.name,turns.text,turns.reply FROM hub_link_turn
 scan	src/data/agents.rs	600384ab1462	SELECT 1 FROM turns WHERE (agent=? OR recipient=?) AND(status IN('queued','running') OR pa
 scan	src/data/deletion.rs	09c8c3e0c324	UPDATE turns SET recipient=NULL WHERE recipient=?

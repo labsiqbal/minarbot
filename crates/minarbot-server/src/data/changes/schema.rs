@@ -235,6 +235,13 @@ pub fn turn_change_objects() -> Vec<(String, String)> {
             "turn_changes_turns_attention".to_owned(),
             "CREATE TRIGGER turn_changes_turns_attention AFTER UPDATE OF status,paused ON turns WHEN NEW.thread IS NOT NULL AND(NEW.status IS NOT OLD.status OR NEW.paused IS NOT OLD.paused) BEGIN INSERT INTO turn_touch SELECT r.turn FROM turns c JOIN agent_deliveries d ON d.turn=c.id JOIN agent_requests r ON r.id=d.request WHERE c.thread=NEW.thread; END".to_owned(),
         ),
+        // A Chief of Staff handoff card shows its target turn's live status,
+        // so status or pause transitions on the target turn touch the
+        // dispatching turn.
+        (
+            "turn_changes_turns_vulp_handoffs".to_owned(),
+            "CREATE TRIGGER turn_changes_turns_vulp_handoffs AFTER UPDATE OF status,paused ON turns WHEN NEW.status IS NOT OLD.status OR NEW.paused IS NOT OLD.paused BEGIN INSERT INTO turn_touch SELECT turn FROM vulp_handoffs WHERE target_turn=NEW.id; END".to_owned(),
+        ),
     ];
     for source in SOURCES {
         let table = source.table;

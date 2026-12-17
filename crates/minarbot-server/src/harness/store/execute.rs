@@ -67,6 +67,14 @@ pub(super) struct Launch<'a> {
     pub(super) sandbox_home: Option<std::path::PathBuf>,
 }
 
+/// Per-tool metadata tracked across ACP `tool_call` and `tool_call_update` events.
+#[derive(Default)]
+pub(super) struct AcpTool {
+    pub(super) kind: Option<String>,
+    pub(super) command: Option<String>,
+    pub(super) own_minarbot: bool,
+}
+
 /// The state of the harness stream across prompts.
 pub(super) struct Stream {
     /// The harness session or thread ID.
@@ -79,12 +87,17 @@ pub(super) struct Stream {
     /// The Codex thread total before the current prompt's first model call.
     pub(super) codex_start: Option<Usage>,
     pub(super) acp_segment: i64,
+    pub(super) acp_tools: HashMap<String, AcpTool>,
+    pub(super) pi_commands: HashMap<String, String>,
     pub(super) claude_message: String,
     pub(super) claude_message_seq: usize,
     pub(super) claude_text_indices: Vec<i64>,
     pub(super) claude_assistant_text: usize,
     /// Claude tool calls by ID: the tool name and, for Bash, its command.
     pub(super) claude_tools: HashMap<String, (String, Option<String>)>,
+    /// Tool/item IDs blocked by a Minarbot rule (not declined by the owner),
+    /// mapped to the rule's explanation.
+    pub(super) rule_blocked: HashMap<String, &'static str>,
     /// Messages the owner sends into the running turn.
     pub(super) steering: steer::Steering,
     /// The tool calls an ACP engine made, each one more model call.
@@ -231,11 +244,14 @@ pub(super) async fn execute(
         usage: None,
         codex_start: None,
         acp_segment: 0,
+        acp_tools: HashMap::new(),
+        pi_commands: HashMap::new(),
         claude_message: String::new(),
         claude_message_seq: 0,
         claude_text_indices: Vec::new(),
         claude_assistant_text: 0,
         claude_tools: HashMap::new(),
+        rule_blocked: HashMap::new(),
         steering: steer::Steering::default(),
         tool_calls: 0,
         compacted: false,
@@ -316,7 +332,7 @@ async fn prompts(
         };
         if pass == 0 {
             if let Some(reason) = reminder(state, turn, profile, phase)? {
-                stream.snapshot.mark_pass_boundary();
+                stream.snapshot.discard_unverified_reply()?;
                 prompt = reason;
                 images.clear();
                 // The session took the instructions with the first prompt.

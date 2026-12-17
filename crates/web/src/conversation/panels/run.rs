@@ -69,6 +69,7 @@ fn step_state(state: Option<&str>, run: &str) -> &'static str {
         "completed" | "done" | "received" | "succeeded" => "Completed",
         "failed" | "error" | "uncertain" => "Failed",
         "declined" | "denied" | "rejected" => "Declined",
+        "blocked" | "blocked_by_rule" => "Blocked by rule",
         "waiting" | "waiting_for_user" | "approval" | "paused" => "Waiting",
         "interrupted" | "aborted" => "Interrupted",
         "cancelled" | "canceled" | "closed" => "Stopped",

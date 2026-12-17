@@ -153,7 +153,7 @@ pub(crate) fn append_interactive_tools(
     if crate::files::rich_html::available(state, turn) {
         specs.extend(crate::files::components::specs());
         if guide::eligible(turn) {
-            specs.push(crate::computer::vault::requests::spec(false));
+            specs.push(crate::computer::vault::requests::guide_spec());
         }
     }
     Ok(())

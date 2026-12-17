@@ -128,6 +128,25 @@ impl Inputs {
         wrapper.push_str("exec /bin/sh -c \"$1\" >/dev/null 2>&1");
         Ok((wrapper, input))
     }
+
+    /// Consumes a single-use `"secret"` value bound to one exact command (for
+    /// example a fixed server-chosen host-repair sudo command).
+    pub(crate) fn take_command_secret(
+        &self,
+        agent: &str,
+        reference: &str,
+        command: &str,
+    ) -> Result<String> {
+        let mut items = self.0.lock();
+        if !items
+            .get(reference)
+            .is_some_and(|item| item.permits(agent, Some(command)))
+        {
+            return Err(expired());
+        }
+        let mut item = items.remove(reference).ok_or_else(expired)?;
+        item.fields.0.remove("value").ok_or_else(expired)
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +200,25 @@ mod tests {
         assert!(!wrapper.contains("dummy"));
         assert_eq!(raw, b"dummy $ ( ' \\ \n");
         assert!(inputs.shell("a", "current", command).is_err());
+
+        let cmd = "sudo sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap'";
+        inputs.install(
+            "sudo-ref".into(),
+            Item::new("guide", "", Some(cmd), Fields::single("pw-once".into())),
+        );
+        assert!(inputs
+            .take_command_secret("other", "sudo-ref", cmd)
+            .is_err());
+        assert!(inputs
+            .take_command_secret("guide", "sudo-ref", "sudo rm -rf /")
+            .is_err());
+        assert_eq!(
+            inputs.take_command_secret("guide", "sudo-ref", cmd)?,
+            "pw-once"
+        );
+        assert!(inputs
+            .take_command_secret("guide", "sudo-ref", cmd)
+            .is_err());
         Ok(())
     }
 }

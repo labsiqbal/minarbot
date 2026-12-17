@@ -98,6 +98,11 @@ pub(crate) const HUB_LINK: Limit = named(50);
 /// big the backup will be. Neither has a bound of its own.
 pub(crate) const BACKUP: Limit = named(120);
 
+/// Applying a Chief of Staff proposal card: prerequisite repair allows
+/// `INSTALL_TIMEOUT` (300 s, `host_prerequisites/repair.rs`), and remote VPS
+/// setup allows `SSH_INSTALL_TIMEOUT` (540 s, `mcp/guide_infra.rs`).
+pub(crate) const GUIDE_CHANGE: Limit = named(550);
+
 /// The limit for `method` on `path` with `query`, when the server takes long
 /// to answer it on purpose. A request forwarded to a paired machine gets the
 /// limit of the route it reaches there.
@@ -145,6 +150,7 @@ pub(crate) fn of(method: &str, path: &str, query: &str) -> Option<Limit> {
         ) => SEND,
         (true, ["api", "hub-link", ..]) => HUB_LINK,
         (_, ["api", "backup"]) => BACKUP,
+        (true, ["api", "guide", "changes", _]) => GUIDE_CHANGE,
         _ => return None,
     })
 }
@@ -215,6 +221,14 @@ mod tests {
             ("POST", "/api/backup", "", Some(BACKUP)),
             ("GET", "/api/backup", "", Some(BACKUP)),
             ("POST", "/api/backup/dismiss", "", None),
+            ("POST", "/api/guide/changes/c1", "", Some(GUIDE_CHANGE)),
+            ("GET", "/api/guide/changes/c1", "", None),
+            (
+                "POST",
+                "/api/machines/m1/forward/guide/changes/c1",
+                "",
+                Some(GUIDE_CHANGE),
+            ),
         ];
         for (method, path, query, expected) in cases {
             if of(method, path, query) != expected {

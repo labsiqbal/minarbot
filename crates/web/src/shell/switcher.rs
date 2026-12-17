@@ -216,14 +216,15 @@ fn items(data: &Data, icons: &Icons, threads: Vec<Thread>) -> Vec<Item> {
             }
         }
     }
-    let thread_link = |agent: &str, id: &str, name: String, detail: String| {
-        let path = format!("/agents/{agent}/conversations/{id}");
-        Item::link(name, "Conversations", detail, icons.message.clone(), path)
-    };
     let agent_name = |id: &str| {
         agents()
             .find(|agent| agent.id == id)
             .map(|agent| agent.name.clone())
+    };
+    let thread_link = |agent: &str, id: &str, name: String, detail: String| {
+        let base = crate::workspace_route::agent_path(agent, agent_name(agent).as_deref());
+        let path = format!("{base}/conversations/{id}");
+        Item::link(name, "Conversations", detail, icons.message.clone(), path)
     };
     let mut seen_threads = std::collections::HashSet::new();
     if let Some(Ok(projects)) = data.projects.get() {

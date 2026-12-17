@@ -128,7 +128,7 @@ pub(super) fn render_timeline_scoped(
                                                 let state = step.state;
                                                 let state_kind = match state {
                                                     Some("Failed" | "Declined") => "failed",
-                                                    Some("Waiting" | "Interrupted" | "Stopped") => "warn",
+                                                    Some("Waiting" | "Interrupted" | "Stopped" | "Blocked by rule") => "warn",
                                                     Some("Running") => "running",
                                                     _ => "ok",
                                                 };
@@ -141,7 +141,7 @@ pub(super) fn render_timeline_scoped(
                                                                 <span class="timeline-step__summary" title=full>{summary}</span>
                                                             }
                                                         })}
-                                                        {state.map(|state| if matches!(state, "Failed" | "Declined" | "Interrupted" | "Stopped") {
+                                                        {state.map(|state| if matches!(state, "Failed" | "Declined" | "Blocked by rule" | "Interrupted" | "Stopped") {
                                                             view! {
                                                                 <span class="timeline-step__state" data-state=state_kind>{format!(" {state}")}</span>
                                                             }.into_any()

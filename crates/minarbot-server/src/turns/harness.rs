@@ -27,7 +27,8 @@ pub fn reminder(db: &Connection, turn: &Value, profile: &Value) -> Result<Option
     if turn["agent"] == crate::mcp::guide::ID || super::profile::setup(db, turn)? {
         return Ok(None);
     }
-    Ok(verification::nudge(db,string(turn,"id"),turn,profile)?.then(||"One verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply.".into()))
+    Ok(verification::nudge(db, string(turn, "id"), turn, profile)?
+        .then(|| verification::REMINDER.into()))
 }
 pub fn peer(db: &Connection, turn: &str) -> Result<bool> {
     exists(db,"WITH RECURSIVE a(id,parent,origin) AS(SELECT id,parent,origin FROM turns WHERE id=? UNION SELECT t.id,t.parent,t.origin FROM turns t JOIN a ON a.parent=t.id) SELECT 1 FROM a WHERE origin LIKE 'peer:%'",[turn])
@@ -75,10 +76,19 @@ pub fn instructions(
             specs.push(json!({"function":{"name":name}}));
         }
     }
+    let browser_note =
+        crate::computer::panel_browser::unavailable_reason(state, db, string(turn, "agent"))?;
     // A coding CLI can bring the skills and MCP servers it has on this
     // machine; Minarbot's own tools still show things in the conversation.
     Ok(
-        execution::base_instructions(runtime, model, string(turn, "agent"), &specs)?.replace(
+        execution::base_instructions_with_browser_note(
+            runtime,
+            model,
+            string(turn, "agent"),
+            &specs,
+            browser_note.as_deref(),
+        )?
+        .replace(
             "Minarbot neither loads nor shows them there.",
             "Minarbot does not show them there, and other agents do not get them. Skills and MCP servers your CLI already has may also be available: use them when they fit, but show things in the conversation with Minarbot's tools.",
         ),
@@ -118,10 +128,9 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
             || (writable && string(&t["function"], "name") == "dev_server")
             || (turn["channel"].is_null() && string(&t["function"], "name") == "edit_profile")
             || (crate::files::rich_html::available(state, turn)
-                && matches!(
-                    string(&t["function"], "name"),
-                    "html_render" | "html_preview"
-                ))
+                && string(&t["function"], "name") == "html_render")
+            || (crate::files::rich_html::preview_available(state, turn)
+                && string(&t["function"], "name") == "html_preview")
     });
     for spec in &mut specs {
         if spec["function"]["name"] == "run_shell" {

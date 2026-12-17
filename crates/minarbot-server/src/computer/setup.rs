@@ -17,6 +17,7 @@ pub(super) enum Backend {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
+    Unavailable,
     NoRuntime,
     ImageMissing,
     Downloading,
@@ -65,8 +66,7 @@ fn craft_suite_detail(found: &[&str]) -> Option<String> {
 }
 
 fn applications_value(fixture_ready: bool) -> Value {
-    let browser_installed =
-        fixture_ready || program(&["google-chrome", "google-chrome-stable", "chromium"]).is_some();
+    let browser_installed = fixture_ready || crate::host_prerequisites::find_browser().is_some();
     let terminal_installed = fixture_ready || program(&["xfce4-terminal"]).is_some();
     let artcraft_installed = fixture_ready || program(&["artcraft", "artcraft-launcher"]).is_some();
     let artcraft_detail = if artcraft_installed {
@@ -123,6 +123,7 @@ struct Status {
 impl Status {
     fn value(&self, fixture_ready: bool) -> Value {
         let phase = match self.phase {
+            Phase::Unavailable => "unavailable",
             Phase::NoRuntime => "no_runtime",
             Phase::ImageMissing => "image_missing",
             Phase::Downloading => "downloading",
@@ -147,11 +148,20 @@ pub(super) struct Setup {
 }
 impl Setup {
     pub fn new(override_enabled: Option<bool>, fixture: bool) -> Self {
-        let supported = crate::platform::LINUX_SANDBOX;
+        Self::for_platform(crate::platform::LINUX_SANDBOX, override_enabled, fixture)
+    }
+
+    pub(crate) fn for_platform(
+        supported: bool,
+        override_enabled: Option<bool>,
+        fixture: bool,
+    ) -> Self {
         let disabled = !supported || override_enabled == Some(false);
         let ready = supported && fixture && override_enabled == Some(true);
         let status = Status {
-            phase: if disabled {
+            phase: if !supported {
+                Phase::Unavailable
+            } else if disabled {
                 Phase::Failed
             } else if ready {
                 Phase::Ready
@@ -242,7 +252,13 @@ const REQUIREMENTS: &[Requirement] = &[
 fn missing() -> Vec<&'static Requirement> {
     REQUIREMENTS
         .iter()
-        .filter(|item| program(item.programs).is_none())
+        .filter(|item| {
+            if item.programs.first() == Some(&"google-chrome") {
+                crate::host_prerequisites::html_preview_browser().is_none()
+            } else {
+                program(item.programs).is_none()
+            }
+        })
         .collect()
 }
 
@@ -446,6 +462,7 @@ mod tests {
             trial_pending: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         for (phase, name) in [
+            (Phase::Unavailable, "unavailable"),
             (Phase::NoRuntime, "no_runtime"),
             (Phase::ImageMissing, "image_missing"),
             (Phase::Downloading, "downloading"),
@@ -540,6 +557,16 @@ mod tests {
                     .into()
             )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_platform_reports_unavailable_instead_of_failed() -> Result<()> {
+        let setup = Setup::for_platform(false, None, false);
+        let value = setup.status()?;
+        assert_eq!(value["state"], "unavailable");
+        assert_eq!(value["canSetup"], false);
+        assert_eq!(value["message"], crate::platform::COMPUTER_UNAVAILABLE);
         Ok(())
     }
 }

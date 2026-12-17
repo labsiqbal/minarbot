@@ -137,6 +137,7 @@ fn step_state(state: Option<&str>, turn_status: &str) -> &'static str {
         "completed" | "done" | "received" | "succeeded" => "Completed",
         "failed" | "error" | "uncertain" => "Failed",
         "declined" | "denied" | "rejected" => "Declined",
+        "blocked" | "blocked_by_rule" => "Blocked by rule",
         "waiting" | "waiting_for_user" | "approval" | "paused" => "Waiting",
         "interrupted" | "aborted" => "Interrupted",
         "cancelled" | "canceled" | "closed" => "Stopped",
@@ -709,6 +710,7 @@ pub(super) fn group_label(turn: &Turn, group: &WorkGroup, is_last: bool, now: f6
             let verb = match group.steps[0].state {
                 Some("Failed") => "failed",
                 Some("Declined") => "declined",
+                Some("Blocked by rule") => "blocked by rule",
                 Some("Stopped") => "stopped",
                 Some("Interrupted") => "interrupted",
                 _ => "finished",

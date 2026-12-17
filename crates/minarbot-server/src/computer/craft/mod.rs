@@ -264,15 +264,27 @@ fn allowed_tool(name: &str) -> bool {
         && name != "core_person_ask"
 }
 
-fn approval_result(allowed: bool, input: &Value) -> Value {
-    if allowed {
-        json!({"behavior":"allow","updatedInput":input})
-    } else {
-        json!({"behavior":"deny","message":"Minarbot owner denied this action."})
+fn approval_result(outcome: crate::harness::ApprovalOutcome, input: &Value) -> Value {
+    match outcome {
+        crate::harness::ApprovalOutcome::Allowed => {
+            json!({"behavior":"allow","updatedInput":input})
+        }
+        crate::harness::ApprovalOutcome::DeclinedByOwner => {
+            json!({"behavior":"deny","message":"Minarbot owner denied this action."})
+        }
+        crate::harness::ApprovalOutcome::BlockedByRule(reason) => json!({
+            "behavior": "deny",
+            "message": format!("Blocked by Minarbot rule (the owner was not asked): {reason}")
+        }),
     }
 }
 
-async fn approval(state: &AppState, turn: &Value, name: &str, input: &Value) -> Result<bool> {
+async fn approval(
+    state: &AppState,
+    turn: &Value,
+    name: &str,
+    input: &Value,
+) -> Result<crate::harness::ApprovalOutcome> {
     let secrets = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         super::vault::redactions(state, &guard.connection)?
@@ -399,10 +411,20 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: &Value) -> 
             ));
         }
     }
-    if descriptor["annotations"]["destructiveHint"] == true
-        && !session::until_stopped(&entry, approval(state, turn, name, input)).await?
-    {
-        return Ok(json!({"isError":true,"error":"Craft Anything action denied."}));
+    if descriptor["annotations"]["destructiveHint"] == true {
+        match session::until_stopped(&entry, approval(state, turn, name, input)).await? {
+            crate::harness::ApprovalOutcome::Allowed => {}
+            crate::harness::ApprovalOutcome::DeclinedByOwner => {
+                return Ok(json!({"isError":true,"error":"Craft Anything action denied."}));
+            }
+            crate::harness::ApprovalOutcome::BlockedByRule(reason) => {
+                return Ok(json!({
+                    "isError": true,
+                    "blockedByRule": true,
+                    "error": format!("Blocked by Minarbot rule (the owner was not asked): {reason}")
+                }));
+            }
+        }
     }
     access(state, turn, deep)?;
     let result = session::until_stopped(&entry, session.call(name, input)).await;

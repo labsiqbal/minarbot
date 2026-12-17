@@ -534,15 +534,12 @@ pub(crate) fn WorkspaceShell(
     };
     let directory_ready = move || directory.with(|data| data.as_ref().is_some_and(Result::is_ok));
     let conversation_creation = Signal::derive(move || {
-        router.is_some_and(|router| router.kind().is_some_and(|kind| kind.is_conversation()))
-            && route_path()
-                .strip_prefix("/agents/")
-                .and_then(|path| path.split('/').next())
-                .is_some_and(|id| {
-                    directory.with(|result| {
-                        matches!(result, Some(Ok(data)) if data.agents.iter().any(|agent| agent.id == id && !agent.hidden))
-                    })
-                })
+        router.is_some_and(|router| router.kind().is_some_and(|kind| kind.is_conversation())) && {
+            let path = route_path();
+            directory.with(
+                |result| matches!(result, Some(Ok(data)) if can_create_conversation(&path, data)),
+            )
+        }
     });
     let plus = icons.plus.clone();
     let message_icon = icons.message.clone();

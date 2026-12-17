@@ -8,7 +8,7 @@ mod launch;
 mod tools;
 mod view;
 
-pub(crate) use tools::{extend_specs, run, strip_unavailable};
+pub(crate) use tools::{extend_specs, run, strip_unavailable, unavailable_reason};
 pub(super) use view::{handle, PREFIX};
 
 use super::{desktop_supervisor::browser::Browser, error, Result};

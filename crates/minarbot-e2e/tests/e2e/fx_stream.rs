@@ -341,14 +341,14 @@ async fn room_polling_retains_active_members_beyond_full_history_and_orders_pros
         .and_then(|items| items.last())
         .map(|item| item["seq"].clone())
         .unwrap_or(Value::Null);
-    // #87: one harness call holds every step, so the order is by ordinal
-    // within that call instead of by provider attempt.
+    // #87 / #276: one harness call holds every step ordered by ordinal, and a
+    // verification reminder discards the unverified draft (ordinal 2) so the
+    // final reply appears only once.
     ensure!(
         segments
             == vec![
                 json!([before["seq"], 0, "text", 0]),
                 json!([before["seq"], 1, "tool", 0]),
-                json!([draft["partial"]["seq"], 2, "text", 0]),
                 json!([last_seq, 3, "text", 1]),
             ],
         "segments {segments:?}"
@@ -358,7 +358,7 @@ async fn room_polling_retains_active_members_beyond_full_history_and_orders_pros
         .map(|(_, text)| text)
         .collect();
     ensure!(
-        work == ["Before tool.", "create_text_file", "Draft answer."],
+        work == ["Before tool.", "create_text_file"],
         "work {work:?}"
     );
     ensure!(

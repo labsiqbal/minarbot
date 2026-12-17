@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use topology::{topology_section, SelectedNode};
 
-pub(super) const MONITOR_ICON: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>"#;
+pub(super) const MONITOR_ICON: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>"#;
 
 const POLL_MS: u64 = 2500;
 
@@ -136,8 +136,21 @@ pub(super) struct MonitorSwarm {
 pub(super) struct MonitorHealth {
     pub(super) providers: Vec<MonitorProvider>,
     pub(super) machines: Vec<MonitorMachine>,
+    pub(super) prerequisites: Vec<MonitorPrerequisite>,
     pub(super) failed_turns: Vec<MonitorFailedTurn>,
     pub(super) alert_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct MonitorPrerequisite {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) status: String,
+    pub(super) detail: String,
+    pub(super) fix: Option<String>,
+    pub(super) fix_command: Option<String>,
+    pub(super) href: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -428,6 +441,31 @@ fn render_monitor(
                 </span>
             </div>
             <div class="vulp-mon-leds">
+                {health.prerequisites.iter().cloned().map(|p| {
+                    let cls = match p.status.as_str() {
+                        "ready" => "swarm-inline-tag is-success vulp-mon-led-link",
+                        "error" => "swarm-inline-tag is-danger vulp-mon-led-link",
+                        "warn" => "swarm-inline-tag is-warn vulp-mon-led-link",
+                        _ => "swarm-inline-tag vulp-mon-led-link",
+                    };
+                    let title = p.fix.clone().unwrap_or_else(|| p.detail.clone());
+                    let label = format!("{} · {}", p.name, p.detail);
+                    if let Some(href) = p.href {
+                        view! {
+                            <a class=cls href=href title=title>
+                                <span class="vulp-mon-led__dot"></span>
+                                <span>{label}</span>
+                            </a>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <span class=cls title=title>
+                                <span class="vulp-mon-led__dot"></span>
+                                <span>{label}</span>
+                            </span>
+                        }.into_any()
+                    }
+                }).collect_view()}
                 {health.providers.into_iter().map(|p| {
                     let cls = match p.status.as_str() {
                         "ready" => "swarm-inline-tag is-success vulp-mon-led-link",
@@ -455,6 +493,44 @@ fn render_monitor(
                     }
                 }).collect_view()}
             </div>
+            {(!health.prerequisites.iter().all(|p| !matches!(p.status.as_str(), "error" | "warn"))).then(|| {
+                let issues: Vec<MonitorPrerequisite> = health
+                    .prerequisites
+                    .into_iter()
+                    .filter(|p| matches!(p.status.as_str(), "error" | "warn"))
+                    .collect();
+                view! {
+                    <div class="vulp-mon-errors">
+                        {issues.into_iter().map(|p| {
+                            let tag_cls = if p.status == "error" {
+                                "swarm-inline-tag is-danger"
+                            } else {
+                                "swarm-inline-tag is-warn"
+                            };
+                            let fix_cmd = p.fix_command.filter(|s| !s.is_empty());
+                            let fix_note = if fix_cmd.is_none() {
+                                p.fix.filter(|s| !s.is_empty())
+                            } else {
+                                None
+                            };
+                            view! {
+                                <div class="vulp-mon-err-row is-prereq">
+                                    <div class="vulp-mon-err-row__head">
+                                        <span class=tag_cls>{p.name}</span>
+                                        <span class="vulp-mon-err-row__detail">{p.detail}</span>
+                                    </div>
+                                    {fix_cmd.map(|cmd| view! {
+                                        <code class="vulp-mon-err-row__cmd" dir="ltr">{cmd}</code>
+                                    })}
+                                    {fix_note.map(|note| view! {
+                                        <span class="vulp-mon-err-row__note">{note}</span>
+                                    })}
+                                </div>
+                            }
+                        }).collect_view()}
+                    </div>
+                }
+            })}
             {(!health.failed_turns.is_empty()).then(|| view! {
                 <div class="vulp-mon-errors">
                     {health.failed_turns.into_iter().map(|e| view! {

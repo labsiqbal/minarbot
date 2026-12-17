@@ -84,8 +84,22 @@ impl Snapshot {
     pub fn enable_tail_join(&mut self) {
         self.join_tail = true;
     }
-    pub fn mark_pass_boundary(&mut self) {
+    /// Drops the unverified trailing text segment(s) produced before a
+    /// verification reminder so the conversation shows only one final answer
+    /// after the check completes.
+    pub fn discard_unverified_reply(&mut self) -> Result<()> {
+        let tail = self.tail();
+        if tail < self.segments.len() {
+            for segment in self.segments.drain(tail..) {
+                self.removed
+                    .push(segment["ordinal"].as_i64().unwrap_or_default());
+            }
+            self.dirty.retain(|&idx| idx < self.segments.len());
+            self.fresh = false;
+            self.save()?;
+        }
         self.pass_floor = self.segments.len();
+        Ok(())
     }
     pub fn current(&self) -> &str {
         self.segments
@@ -249,6 +263,17 @@ impl Snapshot {
         arguments: &Value,
         result: &Value,
     ) -> Result<()> {
+        self.tool_with_kind(id, name, None, state, arguments, result)
+    }
+    pub fn tool_with_kind(
+        &mut self,
+        id: &str,
+        name: &str,
+        kind: Option<&str>,
+        state: &str,
+        arguments: &Value,
+        result: &Value,
+    ) -> Result<()> {
         if self.private {
             return Err(error(502, "Goal judge attempted to use a tool."));
         }
@@ -305,6 +330,7 @@ impl Snapshot {
                 | "failed"
                 | "declined"
                 | "denied"
+                | "blocked"
                 | "cancelled"
                 | "interrupted"
                 | "error"
@@ -322,11 +348,12 @@ impl Snapshot {
             let guard = self.state.database.lock().map_err(|_| Failure::storage())?;
             let db = &guard.connection;
             let now = crate::data::iso(db, self.state.config.now())?;
+            let kind = kind.map(str::trim).filter(|k| !k.is_empty());
             transaction(db, || {
                 db.execute(
-                    "INSERT INTO harness_steps(turn,id,name,state) VALUES(?,?,?,?)
-                     ON CONFLICT(turn,id) DO UPDATE SET name=excluded.name,state=excluded.state",
-                    rusqlite::params![self.turn, id, name, state],
+                    "INSERT INTO harness_steps(turn,id,name,state,kind) VALUES(?,?,?,?,?)
+                     ON CONFLICT(turn,id) DO UPDATE SET name=excluded.name,state=excluded.state,kind=coalesce(excluded.kind,kind)",
+                    rusqlite::params![self.turn, id, name, state, kind],
                 )?;
                 db.execute(
                     "INSERT INTO turn_step_diagnostics(turn,id,started,finished,arguments,result,failed) VALUES(?,?,?,?,?,?,?)

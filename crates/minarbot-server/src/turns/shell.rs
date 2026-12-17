@@ -98,9 +98,9 @@ pub(super) async fn approve_dev_server(
     turn: &Value,
     command: &str,
     args: &Value,
-) -> Result<bool> {
+) -> Result<crate::harness::ApprovalOutcome> {
     if bypass_permission(state, turn)? {
-        return Ok(true);
+        return Ok(crate::harness::ApprovalOutcome::Allowed);
     }
     crate::harness::approve_sandbox_command(
         state,
@@ -265,11 +265,11 @@ async fn approval(
     binding: &crate::config::WorkspaceConfig,
     command: &str,
     args: &Value,
-) -> Result<bool> {
+) -> Result<crate::harness::ApprovalOutcome> {
     if binding.write
         && (!COMMAND_REQUIRING_APPROVAL.is_match(command) || bypass_permission(state, turn)?)
     {
-        return Ok(true);
+        return Ok(crate::harness::ApprovalOutcome::Allowed);
     }
     crate::harness::approve_sandbox_command(
         state,
@@ -328,155 +328,161 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         tools::journal(&guard.connection, turn, call, &uncertain)?;
     }
-    let result = if !approval(state, turn, &binding, command, &args).await? {
-        json!({"error":"Shell command approval denied.","uncertain":true})
-    } else {
-        if pending(state) {
-            return Err(error(503, "Update trial is pending."));
+    let result = match approval(state, turn, &binding, command, &args).await? {
+        crate::harness::ApprovalOutcome::DeclinedByOwner => {
+            json!({"error":"Shell command approval denied.","uncertain":true})
         }
-        let (reader, writer) =
-            std::os::unix::net::UnixStream::pair().map_err(|_| Failure::storage())?;
-        reader
-            .set_nonblocking(true)
-            .map_err(|_| Failure::storage())?;
-        let mut output =
-            tokio::net::UnixStream::from_std(reader).map_err(|_| Failure::storage())?;
-        let stdout: std::os::fd::OwnedFd =
-            writer.try_clone().map_err(|_| Failure::storage())?.into();
-        let stderr: std::os::fd::OwnedFd = writer.into();
-        let mut sandbox = Command::new("/usr/bin/bwrap");
-        sandbox
-            .kill_on_drop(true)
-            .env_clear()
-            .args([
-                "--die-with-parent",
-                "--new-session",
-                "--unshare-all",
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--symlink",
-                "usr/bin",
-                "/bin",
-                "--symlink",
-                "usr/lib",
-                "/lib",
-                "--symlink",
-                "usr/lib64",
-                "/lib64",
-                "--proc",
-                "/proc",
-                "--dev",
-                "/dev",
-                "--tmpfs",
-                "/tmp",
-                "--dir",
-                "/home",
-                if binding.write { "--bind" } else { "--ro-bind" },
-            ])
-            .current_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-            .arg("/proc/self/cwd")
-            .arg("/workspace")
-            .args([
-                "--chdir",
-                &format!(
-                    "/workspace{}",
-                    if cwd.is_empty() {
-                        String::new()
-                    } else {
-                        format!("/{cwd}")
+        crate::harness::ApprovalOutcome::BlockedByRule(reason) => {
+            json!({"error":format!("Blocked by Minarbot rule (the owner was not asked): {reason}"),"blockedByRule":true,"uncertain":false})
+        }
+        crate::harness::ApprovalOutcome::Allowed => {
+            if pending(state) {
+                return Err(error(503, "Update trial is pending."));
+            }
+            let (reader, writer) =
+                std::os::unix::net::UnixStream::pair().map_err(|_| Failure::storage())?;
+            reader
+                .set_nonblocking(true)
+                .map_err(|_| Failure::storage())?;
+            let mut output =
+                tokio::net::UnixStream::from_std(reader).map_err(|_| Failure::storage())?;
+            let stdout: std::os::fd::OwnedFd =
+                writer.try_clone().map_err(|_| Failure::storage())?.into();
+            let stderr: std::os::fd::OwnedFd = writer.into();
+            let mut sandbox = Command::new("/usr/bin/bwrap");
+            sandbox
+                .kill_on_drop(true)
+                .env_clear()
+                .args([
+                    "--die-with-parent",
+                    "--new-session",
+                    "--unshare-all",
+                    "--ro-bind",
+                    "/usr",
+                    "/usr",
+                    "--symlink",
+                    "usr/bin",
+                    "/bin",
+                    "--symlink",
+                    "usr/lib",
+                    "/lib",
+                    "--symlink",
+                    "usr/lib64",
+                    "/lib64",
+                    "--proc",
+                    "/proc",
+                    "--dev",
+                    "/dev",
+                    "--tmpfs",
+                    "/tmp",
+                    "--dir",
+                    "/home",
+                    if binding.write { "--bind" } else { "--ro-bind" },
+                ])
+                .current_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
+                .arg("/proc/self/cwd")
+                .arg("/workspace")
+                .args([
+                    "--chdir",
+                    &format!(
+                        "/workspace{}",
+                        if cwd.is_empty() {
+                            String::new()
+                        } else {
+                            format!("/{cwd}")
+                        }
+                    ),
+                    "--clearenv",
+                    "--setenv",
+                    "PATH",
+                    "/usr/bin:/bin",
+                    "--setenv",
+                    "HOME",
+                    "/tmp",
+                    "--setenv",
+                    "TMPDIR",
+                    "/tmp",
+                    "/bin/sh",
+                ]);
+            let input = if private {
+                let (wrapper, input) = state.turns.private_inputs(string(turn, "id"))?.shell(
+                    string(turn, "agent"),
+                    string(&args, "secretRef"),
+                    command,
+                )?;
+                sandbox.args(["-c", &wrapper, "minarbot", command]);
+                input
+            } else {
+                sandbox.arg("-s");
+                format!("{command}\n").into_bytes()
+            };
+            let mut child = sandbox
+                .stdin(Stdio::piped())
+                .stdout(Stdio::from(stdout))
+                .stderr(Stdio::from(stderr))
+                .spawn()
+                .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+            // The command holds the output pipe's write ends; the read below
+            // ends only when every one of them is closed.
+            drop(sandbox);
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(&input).await.map_err(|_| {
+                    error(
+                        503,
+                        "Shell execution failed. Inspect workspace effects before retrying.",
+                    )
+                })?;
+            }
+            // What the command printed before a timeout stays in `bytes`.
+            let mut bytes = Vec::new();
+            let read = async {
+                let mut buf = [0; 8192];
+                loop {
+                    let n = output
+                        .read(&mut buf)
+                        .await
+                        .map_err(|_| Failure::storage())?;
+                    if n == 0 {
+                        return Ok::<_, Failure>(false);
                     }
-                ),
-                "--clearenv",
-                "--setenv",
-                "PATH",
-                "/usr/bin:/bin",
-                "--setenv",
-                "HOME",
-                "/tmp",
-                "--setenv",
-                "TMPDIR",
-                "/tmp",
-                "/bin/sh",
-            ]);
-        let input = if private {
-            let (wrapper, input) = state.turns.private_inputs(string(turn, "id"))?.shell(
-                string(turn, "agent"),
-                string(&args, "secretRef"),
-                command,
-            )?;
-            sandbox.args(["-c", &wrapper, "minarbot", command]);
-            input
-        } else {
-            sandbox.arg("-s");
-            format!("{command}\n").into_bytes()
-        };
-        let mut child = sandbox
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(stdout))
-            .stderr(Stdio::from(stderr))
-            .spawn()
-            .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
-        // The command holds the output pipe's write ends; the read below
-        // ends only when every one of them is closed.
-        drop(sandbox);
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(&input).await.map_err(|_| {
-                error(
-                    503,
-                    "Shell execution failed. Inspect workspace effects before retrying.",
-                )
-            })?;
-        }
-        // What the command printed before a timeout stays in `bytes`.
-        let mut bytes = Vec::new();
-        let read = async {
-            let mut buf = [0; 8192];
-            loop {
-                let n = output
-                    .read(&mut buf)
-                    .await
-                    .map_err(|_| Failure::storage())?;
-                if n == 0 {
-                    return Ok::<_, Failure>(false);
+                    if bytes.len() + n > 256 * 1024 {
+                        let remaining = (256 * 1024usize).saturating_sub(bytes.len() + 3);
+                        bytes.extend_from_slice(&buf[..remaining.min(n)]);
+                        return Ok(true);
+                    }
+                    bytes.extend_from_slice(&buf[..n]);
                 }
-                if bytes.len() + n > 256 * 1024 {
-                    let remaining = (256 * 1024usize).saturating_sub(bytes.len() + 3);
-                    bytes.extend_from_slice(&buf[..remaining.min(n)]);
-                    return Ok(true);
+            };
+            let (truncated, timed_out) = match tokio::time::timeout(
+                std::time::Duration::from_millis(timeout.as_u64().unwrap_or(15000)),
+                read,
+            )
+            .await
+            {
+                Ok(result) => {
+                    let truncated = result?;
+                    if truncated {
+                        let _ = child.kill().await;
+                    }
+                    (truncated, false)
                 }
-                bytes.extend_from_slice(&buf[..n]);
-            }
-        };
-        let (truncated, timed_out) = match tokio::time::timeout(
-            std::time::Duration::from_millis(timeout.as_u64().unwrap_or(15000)),
-            read,
-        )
-        .await
-        {
-            Ok(result) => {
-                let truncated = result?;
-                if truncated {
+                Err(_) => {
                     let _ = child.kill().await;
+                    (false, true)
                 }
-                (truncated, false)
+            };
+            let exit = child.wait().await.map_err(|_| Failure::storage())?;
+            let output = if private {
+                "Private command output hidden.".into()
+            } else {
+                String::from_utf8_lossy(&bytes)
+            };
+            let mut result = json!({"exitCode":exit.code(),"output":output,"timedOut":timed_out,"truncated":truncated});
+            if args["check"] == true {
+                result["check"] = json!(true);
             }
-            Err(_) => {
-                let _ = child.kill().await;
-                (false, true)
-            }
-        };
-        let exit = child.wait().await.map_err(|_| Failure::storage())?;
-        let output = if private {
-            "Private command output hidden.".into()
-        } else {
-            String::from_utf8_lossy(&bytes)
-        };
-        let mut result = json!({"exitCode":exit.code(),"output":output,"timedOut":timed_out,"truncated":truncated});
-        if args["check"] == true {
-            result["check"] = json!(true);
+            result
         }
-        result
     };
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     guard.connection.execute(
@@ -603,7 +609,7 @@ mod tests {
             managed: false,
         };
         let turn = json!({"id": "t-shell", "agent": "kira"});
-        let allowed = approval(
+        let outcome = approval(
             &state,
             &turn,
             &writable_binding,
@@ -612,7 +618,7 @@ mod tests {
         )
         .await
         .map_err(|e| e.message)?;
-        assert!(allowed);
+        assert_eq!(outcome, crate::harness::ApprovalOutcome::Allowed);
 
         let guard = state.database.lock().map_err(|_| "lock poisoned")?;
         let pending: i64 =

@@ -429,3 +429,74 @@ fn anonymous_text_keeps_streaming_into_one_segment_across_a_fold() -> crate::db:
     assert_eq!(rows.iter().filter(|row| row.2 == "text").count(), 2);
     Ok(())
 }
+
+#[test]
+fn discard_unverified_reply_drops_trailing_draft_and_keeps_earlier_commentary(
+) -> crate::db::Result<()> {
+    let (_scratch, state) = fixture()?;
+    let mut writer = Snapshot::new(&state, 1, "turn", Vec::new());
+    writer.enable_tail_join();
+    writer
+        .text("Opening app.rs.", Some("msg_1:text-0"), false)
+        .map_err(|e| e.message)?;
+    writer
+        .tool_with_kind(
+            "edit-1",
+            "Edit",
+            Some("edit"),
+            "completed",
+            &Value::Null,
+            &Value::Null,
+        )
+        .map_err(|e| e.message)?;
+    writer
+        .text("Unverified first answer.", Some("msg_2:text-0"), false)
+        .map_err(|e| e.message)?;
+    writer.save().map_err(|e| e.message)?;
+
+    writer.discard_unverified_reply().map_err(|e| e.message)?;
+
+    // The unverified draft is deleted from storage immediately.
+    let mid = stored(&state)?;
+    assert_eq!(mid.len(), 2);
+    assert_eq!(mid[0].3, "Opening app.rs.");
+    assert_eq!(mid[1].2, "tool");
+
+    // Pass 1 runs a check tool and emits the final verified answer.
+    writer
+        .tool_with_kind(
+            "check-1",
+            "Bash",
+            Some("execute"),
+            "completed",
+            &Value::Null,
+            &Value::Null,
+        )
+        .map_err(|e| e.message)?;
+    writer
+        .text("Verified answer.", Some("msg_3:text-0"), false)
+        .map_err(|e| e.message)?;
+    let reply = writer.finish().map_err(|e| e.message)?;
+    assert_eq!(reply, "Verified answer.");
+
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let rows = all(
+        &db.connection,
+        "SELECT kind,text,final FROM provider_stream_segments WHERE call=1 ORDER BY ordinal",
+        [],
+    )
+    .map_err(|e| e.message)?;
+    assert_eq!(
+        json!(rows),
+        json!([
+            {"kind":"text","text":"Opening app.rs.","final":0},
+            {"kind":"tool","text":"Edit","final":0},
+            {"kind":"tool","text":"Bash","final":0},
+            {"kind":"text","text":"Verified answer.","final":1}
+        ])
+    );
+    Ok(())
+}

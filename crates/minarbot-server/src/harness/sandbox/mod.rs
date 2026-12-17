@@ -18,7 +18,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::OnceLock,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 const BWRAP: &str = "/usr/bin/bwrap";
@@ -69,30 +69,37 @@ fn missing_on(linux: bool, installed: bool, runs: impl FnOnce() -> bool) -> Opti
 }
 
 /// What Sandboxed mode lacks on this host, or `None` where it runs.
+/// Once bubblewrap succeeds, the result is cached; if it was missing, re-probing
+/// picks up an installation done while the server is running.
 pub fn missing() -> Option<Missing> {
-    static MISSING: OnceLock<Option<Missing>> = OnceLock::new();
-    *MISSING.get_or_init(|| {
-        missing_on(
-            crate::platform::LINUX_SANDBOX,
-            Path::new(BWRAP).is_file(),
-            || {
-                let check = if Path::new("/usr/bin/true").is_file() {
-                    "/usr/bin/true"
-                } else {
-                    "/bin/true"
-                };
-                Command::new(BWRAP)
-                    .arg("--die-with-parent")
-                    .args(UNSHARE)
-                    .args(["--ro-bind", "/", "/", "--", check])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .is_ok_and(|status| status.success())
-            },
-        )
-    })
+    static VERIFIED: AtomicBool = AtomicBool::new(false);
+    if VERIFIED.load(Ordering::Acquire) {
+        return None;
+    }
+    let result = missing_on(
+        crate::platform::LINUX_SANDBOX,
+        Path::new(BWRAP).is_file(),
+        || {
+            let check = if Path::new("/usr/bin/true").is_file() {
+                "/usr/bin/true"
+            } else {
+                "/bin/true"
+            };
+            Command::new(BWRAP)
+                .arg("--die-with-parent")
+                .args(UNSHARE)
+                .args(["--ro-bind", "/", "/", "--", check])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        },
+    );
+    if result.is_none() {
+        VERIFIED.store(true, Ordering::Release);
+    }
+    result
 }
 
 pub fn bwrap_available() -> bool {

@@ -34,6 +34,24 @@ fn panel(state: &AppState, db: &Connection, agent: &str) -> Result<bool> {
         && find_browser().is_some())
 }
 
+/// When a local agent has Web access (and not Computer) but this host lacks a
+/// supported browser, returns the explanation and install hint so the agent
+/// knows browser checks are unavailable rather than silently missing tools.
+pub(crate) fn unavailable_reason(
+    state: &AppState,
+    db: &Connection,
+    agent: &str,
+) -> Result<Option<String>> {
+    if state.auth.is_some()
+        || computer(state, db, agent)?
+        || !crate::turns::web::access(db, agent)?.offered("web_fetch")
+        || find_browser().is_some()
+    {
+        return Ok(None);
+    }
+    Ok(crate::host_prerequisites::check_cached().browser_unavailable_note())
+}
+
 /// Adds the Computer and browser tools this turn's agent can use. With both
 /// Computer and the Browser panel, each browser tool takes `browser`.
 pub(crate) fn extend_specs(
@@ -138,10 +156,12 @@ pub(crate) async fn run(
         return control::action(state, agent, id, call, &args, outputs, actions).await;
     }
     if !panel {
-        return Err(error(
-            409,
-            "The Browser panel needs Web access for this agent and Chrome on this host.",
-        ));
+        let message = crate::host_prerequisites::check_cached()
+            .browser_unavailable_note()
+            .unwrap_or_else(|| {
+                "The Browser panel needs Web access for this agent and Chrome on this host.".into()
+            });
+        return Err(error(409, message));
     }
     let action = Action::parse(name, &args)?;
     panel_action(state, agent, id, call, action, (outputs, actions)).await

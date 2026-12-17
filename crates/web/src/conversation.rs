@@ -27,6 +27,7 @@ mod queue;
 mod read_aloud;
 mod recording;
 mod remote;
+mod remote_review;
 mod results;
 mod rich_blocks;
 mod rooms;
@@ -329,6 +330,8 @@ struct Turn {
     room: Option<Value>,
     #[serde(default, rename = "goalContinuation")]
     goal_continuation: bool,
+    #[serde(default, rename = "reviewContinuation")]
+    review_continuation: bool,
     history_page: Option<u8>,
     checkpoint: Option<Value>,
     #[serde(default)]
@@ -579,13 +582,6 @@ struct Chat {
     new_thread: RwSignal<bool>,
     guide_connection: RwSignal<bool>,
     guide_ready: RwSignal<Option<bool>>,
-}
-
-/// The poll's dispatch request in flight and its retry time and count.
-#[derive(Clone, Copy)]
-struct DispatchPoll {
-    busy: RwSignal<bool>,
-    retry: RwSignal<(f64, u32)>,
 }
 
 #[cfg(test)]

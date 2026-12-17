@@ -132,8 +132,17 @@ pub async fn generate(
             return Err(error(403, "Grant this agent the fal.ai secret in Vault."));
         }
     }
-    if !approval(state, turn, name, input).await? {
-        return Err(error(403, "Craft Anything asset generation denied."));
+    match approval(state, turn, name, input).await? {
+        crate::harness::ApprovalOutcome::Allowed => {}
+        crate::harness::ApprovalOutcome::DeclinedByOwner => {
+            return Err(error(403, "Craft Anything asset generation denied."));
+        }
+        crate::harness::ApprovalOutcome::BlockedByRule(reason) => {
+            return Err(error(
+                403,
+                format!("Blocked by Minarbot rule (the owner was not asked): {reason}"),
+            ));
+        }
     }
     let (slot, mut secret) = {
         let _changes = state.computer.craft.changes.lock().await;

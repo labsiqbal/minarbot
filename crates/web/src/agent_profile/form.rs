@@ -571,7 +571,6 @@ pub(super) fn agent_form(
     });
     let model_fields = model_section(ModelSectionProps {
         editing,
-        builtin,
         remote,
         locked,
         sandboxed,

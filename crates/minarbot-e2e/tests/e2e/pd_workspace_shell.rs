@@ -39,6 +39,9 @@ impl Shell {
         let (planned, seen) = (args.clone(), results.clone());
         model.respond(move |request| {
             let id = request.last_user_text();
+            if id.starts_with("One verification reminder") {
+                return Reply::text("Checked shell result.");
+            }
             let last = request.messages().last().cloned().unwrap_or(Value::Null);
             if last["role"] == "tool" {
                 let result = serde_json::from_str(last["content"].as_str().unwrap_or(""))

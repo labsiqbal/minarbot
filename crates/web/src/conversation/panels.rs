@@ -532,7 +532,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                 </div>
             </div>
         </aside>
-        {agent.filter(|agent| !agent.builtin).map(|agent| view! {
+        {agent.map(|agent| view! {
             {thread.map(|thread| controls::edit_dialog(agent, Some(thread), thread_settings))}
         })}
         </dialog>

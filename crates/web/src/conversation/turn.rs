@@ -456,7 +456,7 @@ pub(super) fn turn_view(
                 let _ = actions[next].focus();
             }>
             <div class="human-message" tabindex="-1" aria-label="Your message"
-                hidden=move || row.with(|turn| turn.goal_continuation || (turn.text.trim().is_empty() && turn.files.is_empty()))>
+                hidden=move || row.with(|turn| turn.goal_continuation || turn.review_continuation || (turn.text.trim().is_empty() && turn.files.is_empty()))>
                 <div class="human-bubble message-plain" hidden=move || prompt.with(|text| text.trim().is_empty())>{prompt}</div>
                 {move || row.with(|turn| turn.files.iter().filter(|file| !file.deleted).cloned().map(|file| attachment(file, base.clone())).collect_view())}
                 <div class="turn-meta human-meta">
@@ -629,7 +629,7 @@ pub(super) fn turn_view(
                     {move || row.with(|turn| turn.activity.notices.clone()).into_iter().map(|notice| view! {
                         <div class="turn-meta agent-meta"><span class="turn-status is-attention"><i aria-hidden="true"></i>{notice}</span></div>
                     }).collect_view()}
-                    {move || computer_wait.get().map(|(wait, agent, name)| panels::computer_request(agent, name, wait))}
+                    {move || computer_wait.get().map(|(wait, agent, name)| panels::computer_request(chat, agent, name, wait))}
                     {panels::exchanges(chat, row)}
                     {message_actions::events(chat, row)}
                     {history::coordination(chat, row)}

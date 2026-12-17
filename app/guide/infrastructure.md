@@ -34,6 +34,12 @@ Use `inspect_guide_remote_access` to check Tailscale sign-in, MagicDNS, and HTTP
 
 For users without Tailscale or a custom HTTPS reverse proxy, an optional **minarbot.com** relay can bridge mobile pairing, push notifications, and signed webhook deliveries without opening inbound ports, while keeping direct LAN and Tailscale access completely free without an account.
 
+## Host prerequisites
+
+Use `read_host_prerequisites` to check whether this host has a supported browser (Chrome or Chromium), `bubblewrap` for Linux sandboxing and HTML preview, and Computer desktop programs. Before dispatching work that relies on browser verification, HTML preview, or a sandboxed agent, check prerequisites first and offer `repair_host_prerequisite` when a needed piece is missing or limited (such as snap-only Chromium on Ubuntu/WSL).
+
+`repair_host_prerequisite` creates one Apply card showing the exact package and server-chosen install command. When the install needs a sudo password (`sudoNeedsPassword: true`), ask the owner privately through `request_secret` (never in chat and never saved to Vault) and pass the returned `secretRef`. After Apply, the prerequisite check runs again and reports the real result.
+
 ## Browser panel
 
 The Browser panel beside a chat shows web pages from a headless Chrome on the Minarbot host. Agents with **Web access** use it for pages that need no sign-in, such as checking a design, testing a web app from their `dev_server` or a quick look. Each agent gets its own tab with a fresh profile, which the user can watch and click in. It reaches public sites and the agent's own `dev_server` ports, not other local services, and closes after 10 minutes without use. Pages that need a sign-in, the Vault or private details belong in Computer; an agent with Computer chooses the browser for each action.

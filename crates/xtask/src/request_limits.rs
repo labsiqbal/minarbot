@@ -225,6 +225,22 @@ const WORK: &[Work] = &[
             4,
         )],
     ),
+    (
+        "GUIDE_CHANGE",
+        &[seconds(
+            "host_prerequisites/repair.rs",
+            "const INSTALL_TIMEOUT: Duration = Duration::from_secs(",
+            1,
+        )],
+    ),
+    (
+        "GUIDE_CHANGE",
+        &[seconds(
+            "mcp/guide_infra.rs",
+            "const SSH_INSTALL_TIMEOUT: Duration = Duration::from_secs(",
+            1,
+        )],
+    ),
 ];
 
 /// The digits right after the only `needle` in `text`.

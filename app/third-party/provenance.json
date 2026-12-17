@@ -126,7 +126,8 @@
         "createSelfVerification"
       ],
       "localPaths": [
-        "crates/minarbot-server/src/turns/verification.rs"
+        "crates/minarbot-server/src/turns/verification/mod.rs",
+        "crates/minarbot-server/src/turns/verification/commands.rs"
       ],
       "license": "MIT",
       "notice": "app/third-party/NOTICE",

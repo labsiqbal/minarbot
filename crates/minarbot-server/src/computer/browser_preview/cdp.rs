@@ -1,11 +1,8 @@
-use super::{
-    super::runtime::program,
-    types::{ViewportSize, VIEWPORT_H, VIEWPORT_W},
-};
+use super::types::{ViewportSize, VIEWPORT_H, VIEWPORT_W};
 use serde_json::{json, Value};
 use std::{
     fs,
-    os::unix::{fs::DirBuilderExt, fs::PermissionsExt, net::UnixStream as StdUnixStream},
+    os::unix::{fs::DirBuilderExt, net::UnixStream as StdUnixStream},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -70,30 +67,7 @@ impl ProfileDir {
 }
 
 pub(crate) fn find_browser() -> Option<PathBuf> {
-    if let Some(bin) = program(&[
-        "google-chrome",
-        "google-chrome-stable",
-        "chromium",
-        "chromium-browser",
-        "brave-browser",
-    ]) {
-        return Some(bin);
-    }
-    for candidate in [
-        "/snap/bin/chromium",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-    ] {
-        let path = Path::new(candidate);
-        if path
-            .metadata()
-            .is_ok_and(|stat| stat.is_file() && stat.permissions().mode() & 0o111 != 0)
-        {
-            return Some(path.to_path_buf());
-        }
-    }
-    None
+    crate::host_prerequisites::find_browser()
 }
 
 pub(super) struct CdpPipe {

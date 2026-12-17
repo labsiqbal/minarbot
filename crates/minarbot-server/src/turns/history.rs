@@ -204,7 +204,9 @@ fn inspect_step(mut row: Value, secrets: &[String]) -> Result<Value> {
         } else {
             result
         };
-        row["state"] = json!(if super::diagnostics::tool_failed(&result) {
+        row["state"] = json!(if result["blockedByRule"] == true {
+            "blocked"
+        } else if super::diagnostics::tool_failed(&result) {
             "failed"
         } else {
             result["status"].as_str().unwrap_or("completed")

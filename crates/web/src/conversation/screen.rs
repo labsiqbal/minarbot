@@ -64,18 +64,10 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             generation,
             generation.get_untracked(),
             abort,
-            DispatchPoll {
-                busy: RwSignal::new(false),
-                retry: RwSignal::new((0.0, 0)),
-            },
         );
     });
     read_aloud::playback();
-    if config
-        .agent
-        .as_ref()
-        .is_some_and(|agent| !agent.builtin && !agent.hidden)
-    {
+    if config.agent.as_ref().is_some_and(|agent| !agent.hidden) {
         let create = move || {
             chat.new_thread.set(true);
             chat.tab.set("chats");

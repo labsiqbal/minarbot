@@ -40,6 +40,13 @@ pub(super) const CHANGED_HEADER: &str = "x-minarbot-access-changed";
 pub(super) const ACCESS_OFF: &str =
     "Agent access is off. Turn it on for this machine in Settings > Machines on the paired machine.";
 
+/// A paired machine that sent a forwarded request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReviewMachine {
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+
 /// A forwarded request that the pairing gate treats as the local owner's.
 #[derive(Clone)]
 pub(crate) struct Forwarded(String);
@@ -49,8 +56,43 @@ impl Forwarded {
         &self.0
     }
 
-    pub(crate) fn owner_active(&self, db: &Connection, now: i64) -> Result<bool> {
-        Ok(self.active(db, now)? && super::owner::paired(db, &self.0)?)
+    /// Returns the paired machine identity when this forwarded request came
+    /// from a live, unrevoked owner-code pairing with both agent access and
+    /// owner settings scope.
+    pub(crate) fn owner_machine(&self, db: &Connection, now: i64) -> Result<Option<ReviewMachine>> {
+        let row = one(
+            db,
+            "SELECT m.environment_id, m.name
+             FROM paired_machines m
+             JOIN mcp_server_tokens t ON m.local_token_id = t.id
+             WHERE m.state = 'paired'
+               AND t.id = ?1
+               AND t.kind = 'peer'
+               AND t.revoked IS NULL
+               AND (t.expires IS NULL OR t.expires > ?2)
+               AND EXISTS(SELECT 1 FROM json_each(t.scopes) WHERE value = ?3)
+               AND EXISTS(SELECT 1 FROM json_each(t.scopes) WHERE value = ?4)",
+            params![self.0, now, AGENT_ACCESS_SCOPE, super::owner::SETTINGS],
+        )?;
+        Ok(row.map(|r| ReviewMachine {
+            id: text(&r, "environment_id").to_owned(),
+            name: text(&r, "name").to_owned(),
+        }))
+    }
+
+    /// Returns the paired machine identity for any live forwarded peer token
+    /// (including shared pairings without an owner code).
+    pub(crate) fn peer_machine(&self, db: &Connection) -> Result<Option<ReviewMachine>> {
+        let row = one(
+            db,
+            "SELECT environment_id, name FROM paired_machines
+             WHERE local_token_id = ? AND state = 'paired'",
+            [&self.0],
+        )?;
+        Ok(row.map(|r| ReviewMachine {
+            id: text(&r, "environment_id").to_owned(),
+            name: text(&r, "name").to_owned(),
+        }))
     }
 
     /// A stream can outlive the grant that opened it. Check again under the
@@ -412,6 +454,7 @@ pub(in crate::computer) async fn forward(
     // Agent changes show in the sidebar's roster at once, not at the next
     // health check.
     if response.status().is_success()
+        && path != "/api/secret-requests/respond"
         && (roster_change(&method_name, path) || settings && method_name == Method::POST)
     {
         let _ = super::health::check_machine(s, &paired, &client, RemoteRequest::Standard).await;

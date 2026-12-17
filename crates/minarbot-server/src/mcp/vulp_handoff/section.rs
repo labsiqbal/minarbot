@@ -149,7 +149,7 @@ pub(super) async fn dispatch(
             if let Some(existing) = existing_handoff_in_db(db, turn_id, request)? {
                 return Ok(json!({"status": "dispatched", "handoff": existing}));
             }
-            if guide::is_wake(turn) {
+            if guide::is_handoff_wake(turn) {
                 followup::check(db, turn, args)?;
             }
             // Record the dispatch and enqueue its recipient together, before
@@ -182,7 +182,9 @@ pub(super) async fn dispatch(
                     wake_on_complete: args["wakeOnComplete"] == true,
                 },
             )?;
-            if args["wakeOnComplete"] == true && guide::eligible(turn) {
+            if args["wakeOnComplete"] == true
+                && (guide::eligible(turn) || guide::is_review_wake(turn))
+            {
                 followup::register(
                     db,
                     string(&saved["handoff"], "id"),

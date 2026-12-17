@@ -1,26 +1,13 @@
+mod change_state;
+mod handoff;
+
 use super::*;
 use crate::{api, onboarding, settings, system::kit};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use change_state::{badge_label, progress_message, resolved_outcome};
+use handoff::{handoff_card, Handoff};
 use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
-struct Handoff {
-    id: String,
-    kind: String,
-    project: Option<String>,
-    project_name: String,
-    section: Option<String>,
-    section_name: String,
-    thread: Option<String>,
-    agent: String,
-    agent_name: String,
-    target_turn: String,
-    target_status: String,
-    summary: String,
-    url: String,
-}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -45,10 +32,20 @@ pub(super) struct Actions {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+struct ReviewedBy {
+    machine: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Change {
     id: String,
     status: String,
     change: Value,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default, rename = "reviewedBy")]
+    reviewed_by: Option<ReviewedBy>,
 }
 
 #[derive(Deserialize)]
@@ -70,11 +67,19 @@ fn from() -> String {
     )
 }
 
-fn screen(id: &str, origin: Option<&str>) -> Option<AnyView> {
+fn screen(id: &str, origin: Option<&str>, remote_machine: Option<&str>) -> Option<AnyView> {
     let catalog: HashMap<String, Screen> =
         serde_json::from_str(include_str!("../../assets/guide-screens.json")).ok()?;
     let Screen { title, path } = catalog.get(id)?;
-    let mut href = if path.starts_with("/settings/") {
+    let mut href = if let Some(machine) = remote_machine {
+        if !matches!(
+            id,
+            "settings.general" | "settings.providers" | "settings.machines" | "settings.usage"
+        ) {
+            return None;
+        }
+        settings::target_url(path, &from(), machine)
+    } else if path.starts_with("/settings/") {
         settings::section_url(path, &from())
     } else {
         path.clone()
@@ -218,7 +223,7 @@ fn install_command(install: Install, token: String, target: Value) -> impl IntoV
             }>{move || if copied.get() { "Copied" } else { "Copy command" }}</button></div>
             {kit::error(error)}
         </Show>
-        {screen("settings.machines", None)}
+        {screen("settings.machines", None, None)}
     }
 }
 
@@ -246,6 +251,12 @@ fn field(key: &str, value: &Value) -> (String, String) {
         "port" => "SSH port".into(),
         "servicePort" => "Minarbot port".into(),
         "restartRequired" => "Restart required".into(),
+        "prerequisite" => "Prerequisite".into(),
+        "platform" => "Platform".into(),
+        "package" => "Package".into(),
+        "command" => "Command".into(),
+        "requiresSudo" => "Requires sudo".into(),
+        "sudoPassword" => "Sudo password".into(),
         _ => key.chars().next().map_or_else(String::new, |first| {
             format!("{}{}", first.to_uppercase(), &key[first.len_utf8()..])
         }),
@@ -277,8 +288,11 @@ fn fields(values: &Value) -> impl Iterator<Item = (&String, &Value)> {
 fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
     let change = item.change;
     let key = StoredValue::new(item.id.clone());
-    let path = StoredValue::new(format!("/api/guide/changes/{}", item.id));
-    let current = Memo::new(move |_| {
+    let path = StoredValue::new(chat.api(&format!("/api/guide/changes/{}", item.id)));
+    let initial_status = StoredValue::new(item.status);
+    let initial_message = StoredValue::new(item.message);
+    let initial_reviewer = StoredValue::new(item.reviewed_by);
+    let current_change = Memo::new(move |_| {
         row.with(|turn| {
             turn.guide
                 .as_ref()
@@ -288,8 +302,23 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                         .iter()
                         .find(|change| change.id == key.get_value())
                 })
-                .map_or_else(|| item.status.clone(), |change| change.status.clone())
+                .cloned()
         })
+    });
+    let current = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_status.get_value(), |change| change.status)
+    });
+    let stored_message = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_message.get_value(), |change| change.message)
+    });
+    let reviewed_by = Memo::new(move |_| {
+        current_change
+            .get()
+            .map_or_else(|| initial_reviewer.get_value(), |change| change.reviewed_by)
     });
     let tool = change["tool"].as_str().unwrap_or_default();
     let title = match tool {
@@ -309,6 +338,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         "configure_guide_remote_access" => "Configure remote access",
         "setup_guide_computer" => "Set up Computer",
         "install_guide_update" => "Install update",
+        "repair_host_prerequisite" => "Install prerequisite",
         "propose_github_issue_report" => "File GitHub issue",
         "update_decision_settings" => "Update decision model",
         "update_background_model" => "Update background model",
@@ -335,26 +365,47 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
         )
         .collect::<Vec<_>>();
     let target = StoredValue::new(change["target"].clone());
+    let package = StoredValue::new(
+        change["settings"]["package"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    );
     let tool = StoredValue::new(tool.to_owned());
     let change = StoredValue::new(change);
     let refresh = use_context::<crate::shell::DirectoryRefresh>();
     let heading = NodeRef::<leptos::html::H3>::new();
-    let busy = RwSignal::new(false);
+    let pending_action = RwSignal::new(None::<&'static str>);
+    let busy = move || pending_action.get().is_some();
     let status = RwSignal::new(None::<String>);
     let shown = move || status.get().unwrap_or_else(|| current.get());
+    let is_applying = move || pending_action.get() == Some("apply") || shown() == "applying";
     let error = RwSignal::new(String::new());
     let notice = RwSignal::new(None::<String>);
     let link = RwSignal::new(None::<String>);
     let command = RwSignal::new(None::<(Install, String)>);
-    // Changes to machine settings must be reviewed on the machine that
-    // proposed them. Agent access does not grant access to its settings.
-    let local = chat.machine().is_none();
-    let blocked = move || !local || chat.config.with_value(|config| config.archived) || busy.get();
-    let review = move |action| {
+    Effect::new(move |_| {
+        if current.get() == "applied" && status.get_untracked().is_none() {
+            error.set(String::new());
+            if let Some(refresh) = refresh {
+                refresh.0.try_run(());
+            }
+        }
+    });
+    let review_access = remote_review::access(chat);
+    let can_review = Memo::new(move |_| {
+        review_access.with(|access| tool.with_value(|name| access.can_review_guide_change(name)))
+    });
+    let blocked_hint = Memo::new(move |_| {
+        review_access.with(|access| tool.with_value(|name| access.guide_change_hint(name)))
+    });
+    let blocked =
+        move || !can_review.get() || chat.config.with_value(|config| config.archived) || busy();
+    let review = move |action: &'static str| {
         if untrack(blocked) || untrack(shown) != "pending" {
             return;
         }
-        busy.set(true);
+        pending_action.set(Some(action));
         error.set(String::new());
         let endpoint = path.get_value();
         let body = json!({"action": action, "change": change.get_value()});
@@ -366,6 +417,7 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                             refresh.0.try_run(());
                         }
                     }
+                    error.try_set(String::new());
                     status.try_set(Some(receipt.status));
                     notice.try_set(receipt.message);
                     link.try_set(receipt.redirect_url.filter(|url| {
@@ -389,36 +441,69 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                     error.try_set(message);
                 }
             }
-            busy.try_set(false);
+            pending_action.try_set(None);
         });
     };
+    let outcome = Memo::new(move |_| {
+        let state = shown();
+        let local_notice = notice.get();
+        let local_error = error.get();
+        let stored = stored_message.get();
+        resolved_outcome(
+            &state,
+            local_notice.as_deref(),
+            &local_error,
+            stored.as_deref(),
+        )
+    });
     let heading_id = format!("guide-change-{}", key.get_value());
     view! {
         <article class="k-card guide-change" aria-labelledby=heading_id.clone()>
             <header class="guide-change__header">
                 <h3 id=heading_id.clone() tabindex="-1" node_ref=heading>{title}</h3>
-                <span role="status"><span class="k-badge" class:is-warn=move || shown() == "pending"
-                    class:is-neutral=move || shown() != "pending">
-                    {move || if busy.get() && shown() == "pending" { "Applying…".to_owned() } else { match shown().as_str() {
-                        "pending" => "Ready for review", "applied" => "Applied", "applying" => "Applying…",
-                        "cancelled" => "Cancelled", "expired" => "Expired", "failed" => "Failed",
-                        "unknown" => "Check settings to confirm", other => other,
-                    }.to_owned() }}
+                <span role="status"><span class="k-badge"
+                    class:is-brand=is_applying
+                    class:is-warn=move || !is_applying() && matches!(shown().as_str(), "pending" | "unknown")
+                    class:is-success=move || !is_applying() && shown() == "applied"
+                    class:is-error=move || !is_applying() && shown() == "failed"
+                    class:is-neutral=move || !is_applying() && !matches!(shown().as_str(), "pending" | "applied" | "failed" | "unknown")>
+                    {move || badge_label(&tool.get_value(), &shown(), is_applying())}
                 </span></span>
             </header>
             {(!fields.is_empty()).then(|| view! { <dl class="guide-change__fields">{fields.into_iter().map(|(key, value)| view! { <div><dt>{key}</dt><dd>{value}</dd></div> }).collect_view()}</dl> })}
-            {move || (!error.with(String::is_empty)).then(|| view! { <kit::Alert tone="error">{error}</kit::Alert> })}
-            {move || notice.get().map(|message| view! { <span role="status">{message}</span> })}
-            <Show when=move || local && shown() == "applied">
+            <Show when=is_applying>
+                <div class="guide-change__progress" role="status">
+                    <span class="guide-change__pulse" aria-hidden="true"></span>
+                    <span>{move || progress_message(&tool.get_value(), &package.get_value())}</span>
+                </div>
+            </Show>
+            {move || outcome.get().1.map(|message| view! { <kit::Alert tone="error">{message}</kit::Alert> })}
+            {move || outcome.get().0.map(|message| view! { <p class="guide-change__outcome" role="status">{message}</p> })}
+            {move || (shown() != "pending").then(|| reviewed_by.get()).flatten().map(|by| view! {
+                <p class="k-field__hint">{format!("Reviewed from {}", by.name)}</p>
+            })}
+            <Show when=move || shown() == "applied">
                 {move || if let Some((install, token)) = command.get() {
                     install_command(install, token, target.get_value()).into_any()
-                } else { match tool.get_value().as_str() {
-                    "add_guide_machine" | "install_guide_vps" => screen("settings.machines", None),
-                    "configure_guide_remote_access" => target.with_value(|target| screen("settings.devices", target["origin"].as_str())),
-                    "setup_guide_computer" => screen("settings.computer", None),
-                    "install_guide_update" => screen("settings.updates", None),
-                    _ => None,
-                }.into_any() }}
+                } else {
+                    let access = review_access.get();
+                    if access.is_local() {
+                        match tool.get_value().as_str() {
+                            "add_guide_machine" | "install_guide_vps" => screen("settings.machines", None, None),
+                            "configure_guide_remote_access" => target.with_value(|target| screen("settings.devices", target["origin"].as_str(), None)),
+                            "setup_guide_computer" => screen("settings.computer", None, None),
+                            "install_guide_update" => screen("settings.updates", None, None),
+                            _ => None,
+                        }.into_any()
+                    } else if let Some(machine_id) = access.remote_owner_id() {
+                        match tool.get_value().as_str() {
+                            "install_guide_vps" => screen("settings.machines", None, Some(machine_id)),
+                            _ => None,
+                        }.into_any()
+                    } else {
+                        ().into_any()
+                    }
+                }}
             </Show>
             {move || link.get().map(|href| {
                 let link_text = if tool.get_value() == "propose_github_issue_report" {
@@ -428,10 +513,10 @@ fn proposal(chat: Chat, row: RwSignal<Turn>, item: Change) -> impl IntoView {
                 };
                 view! { <a class="k-link" href=href target="_blank" rel="noopener noreferrer">{link_text}</a> }
             })}
-            <Show when=move || !local && shown() == "pending">
-                <p class="k-field__hint">"Review this change on the machine running the Chief of Staff."</p>
+            <Show when=move || !can_review.get() && shown() == "pending">
+                {move || blocked_hint.get().map(|hint| view! { <p class="k-field__hint">{hint}</p> })}
             </Show>
-            <Show when=move || local && shown() == "pending">
+            <Show when=move || can_review.get() && shown() == "pending" && !is_applying()>
                 <footer class="k-row-actions">
                     <kit::Button label=kit::text("Cancel") disabled=Signal::derive(blocked) on_click=move || review("cancel") />
                     <kit::Button label=kit::text("Apply") variant="primary" disabled=Signal::derive(blocked) on_click=move || review("apply") />
@@ -450,63 +535,6 @@ impl Actions {
                 .route
                 .as_ref()
                 .is_none_or(|route| route.summary.is_empty())
-    }
-}
-
-fn handoff_card(chat: Chat, handoff: Handoff) -> impl IntoView {
-    let href = chat.page(&handoff.url);
-    let can_open = !href.is_empty() && (chat.machine().is_none() || href != handoff.url);
-    let kind_label = match handoff.kind.as_str() {
-        "project_section" => "Project section",
-        "project_thread" => "Project thread",
-        _ => "Agent thread",
-    };
-    let status_label = match handoff.target_status.as_str() {
-        "running" => "Working",
-        "waiting" => "Needs you",
-        "done" => "Done",
-        "failed" => "Failed",
-        "cancelled" => "Cancelled",
-        _ => "Queued",
-    };
-    let warn = matches!(handoff.target_status.as_str(), "waiting" | "failed");
-    let target_title = match (
-        handoff.project_name.is_empty(),
-        handoff.section_name.is_empty(),
-        handoff.agent_name.is_empty(),
-    ) {
-        (false, false, false) => format!(
-            "{} / #{} → {}",
-            handoff.project_name, handoff.section_name, handoff.agent_name
-        ),
-        (false, false, true) => format!("{} / #{}", handoff.project_name, handoff.section_name),
-        (false, true, false) => format!("{} · {}", handoff.project_name, handoff.agent_name),
-        (_, _, false) => handoff.agent_name.clone(),
-        _ => kind_label.to_owned(),
-    };
-    let open_label = if handoff.project.is_some() {
-        "Open in Project →"
-    } else {
-        "Open thread →"
-    };
-    view! {
-        <article class="k-card vulp-handoff">
-            <header class="vulp-handoff__head">
-                <div class="vulp-handoff__title">
-                    <span class="k-badge is-neutral">{kind_label}</span>
-                    <strong>{target_title}</strong>
-                </div>
-                <span class="k-badge" class:is-warn=warn class:is-neutral=!warn>{status_label}</span>
-            </header>
-            {(!handoff.summary.is_empty()).then(|| view! {
-                <p class="vulp-handoff__summary">{handoff.summary}</p>
-            })}
-            {can_open.then(|| view! {
-                <footer class="vulp-handoff__foot">
-                    <a class="k-link" href=href>{open_label}</a>
-                </footer>
-            })}
-        </article>
     }
 }
 
@@ -543,6 +571,7 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    let screen_access = remote_review::access(chat);
     view! {
         {move || route.get().map(|route| view! {
             <div class="vulp-route-note" role="status">
@@ -553,11 +582,20 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             </div>
         })}
         <For each=move || handoffs.get() key=|handoff| handoff.id.clone()
-            children=move |handoff| handoff_card(chat, handoff) />
+            children=move |handoff| handoff_card(chat, row, handoff) />
         <For each=move || changes.get().into_iter().filter(|change| protocol::id(&change.id)) key=|change| change.id.clone()
             children=move |change| proposal(chat, row, change) />
         <div class="k-row-actions guide-screen-links" hidden=move || screens.with(Vec::is_empty)>
-            {move || chat.machine().is_none().then(|| screens.get().into_iter().filter_map(|id| screen(&id, None)).collect_view())}
+            {move || {
+                let access = screen_access.get();
+                if access.is_local() {
+                    Some(screens.get().into_iter().filter_map(|id| screen(&id, None, None)).collect_view())
+                } else {
+                    access.remote_owner_id().map(|machine_id| {
+                        screens.get().into_iter().filter_map(|id| screen(&id, None, Some(machine_id))).collect_view()
+                    })
+                }
+            }}
         </div>
     }
 }

@@ -119,10 +119,21 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         .map(|row| string(&row, "kind").to_owned())
         .unwrap_or_default();
         let vulp_direct = crate::mcp::guide::eligible(&turn);
+        let browser_note = if crate::mcp::guide::can_route(&turn) {
+            None
+        } else {
+            crate::computer::panel_browser::unavailable_reason(state, db, string(&turn, "agent"))?
+        };
         let mut system = if crate::mcp::guide::can_route(&turn) {
             crate::mcp::guide::instructions(&turn)
         } else {
-            base_instructions(&runtime, effective_model, string(&turn, "agent"), &tools)?
+            base_instructions_with_browser_note(
+                &runtime,
+                effective_model,
+                string(&turn, "agent"),
+                &tools,
+                browser_note.as_deref(),
+            )?
         };
         let instructions_bytes = system.len();
         // What belongs to this message alone. It goes beside the request on
@@ -132,6 +143,11 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         let mut notes = String::new();
         if vulp_direct {
             notes.push_str(&super::decisions::vulp_route_hint(db, id)?);
+            notes.push_str(&crate::mcp::guide::turn_review_hint(
+                db,
+                id,
+                state.config.now(),
+            )?);
         }
         if let Some(channel) = turn["channel"].as_str() {
             let room = one(
@@ -413,8 +429,15 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 && !crate::swarm::is_worker_turn(db, id)?
                 && super::verification::nudge(db, id, &turn, &profile)?
             {
-                messages.push(json!({"role":"system","content":"One verification reminder: no current check is recorded. Run one relevant check, compare it with the request, then finish. Reuse existing output; verify_result is optional. Keep tool mechanics out of the reply.","each_turn":true}));
-                db.execute("UPDATE provider_stream_segments SET final=0 WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",[id])?;
+                messages.push(json!({"role":"system","content":super::verification::REMINDER,"each_turn":true}));
+                db.execute(
+                    "DELETE FROM provider_stream_segments WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?) AND kind='text' AND final=1",
+                    [id],
+                )?;
+                db.execute(
+                    "UPDATE provider_streams SET text='' WHERE call=(SELECT max(seq) FROM provider_calls WHERE turn=?)",
+                    [id],
+                )?;
                 continue;
             }
         }
@@ -448,11 +471,22 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
         return Ok(());
     }
 }
+#[cfg(test)]
 pub(super) fn base_instructions(
     runtime: &str,
     model: &str,
     agent: &str,
     tools: &[Value],
+) -> Result<String> {
+    base_instructions_with_browser_note(runtime, model, agent, tools, None)
+}
+
+pub(super) fn base_instructions_with_browser_note(
+    runtime: &str,
+    model: &str,
+    agent: &str,
+    tools: &[Value],
+    browser_unavailable: Option<&str>,
 ) -> Result<String> {
     let v: Value =
         serde_json::from_str(include_str!("instructions.json")).map_err(|_| Failure::storage())?;
@@ -472,18 +506,26 @@ pub(super) fn base_instructions(
         offered("browser_screenshot"),
         offered("html_preview"),
     ) {
-        (true, _, _) => Some("Computer screenshots are available for visual checks."),
+        (true, _, _) => Some("Computer screenshots are available for visual checks.".to_owned()),
         (false, true, true) => Some(
-            "Use browser_screenshot for visual checks of web pages and html_preview for HTML replies.",
+            "Use browser_screenshot for visual checks of web pages and html_preview for HTML replies."
+                .to_owned(),
         ),
-        (false, true, false) => Some("Use browser_screenshot for visual checks of web pages."),
-        (false, false, true) => Some("Use html_preview for visual checks of HTML replies."),
-        (false, false, false) => None,
+        (false, true, false) => {
+            Some("Use browser_screenshot for visual checks of web pages.".to_owned())
+        }
+        (false, false, true) => Some(match browser_unavailable {
+            Some(note) => format!("Use html_preview for visual checks of HTML replies. {note}"),
+            None => "Use html_preview for visual checks of HTML replies.".to_owned(),
+        }),
+        (false, false, false) => browser_unavailable.map(|note| {
+            format!("Visual verification is unavailable this turn. {note} Use relevant nonvisual checks.")
+        }),
     };
     if let Some(visual) = visual {
         text = text.replace(
             "Visual verification is unavailable this turn. Use relevant nonvisual checks.",
-            visual,
+            &visual,
         );
     }
     for row in v["guidance"].as_array().ok_or_else(Failure::storage)? {
@@ -666,91 +708,5 @@ fn replay(state: &AppState, db: &Connection, turn: &str) -> Result<Vec<Value>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base_guidance_names_only_enabled_tools() -> Result<()> {
-        let text = base_instructions("provider", "fixture", "test-agent", &[])?;
-        for phrase in [
-            "Minarbot through the provider runtime, model fixture",
-            "Only the user's own messages",
-            "ordinary inline Markdown links",
-            "One relevant check per deliverable",
-            "Reuse check output already in context",
-            "verify_result is optional",
-            "Visual verification is unavailable this turn",
-            "request broader permissions solely to verify",
-        ] {
-            assert!(text.contains(phrase), "{phrase}");
-        }
-        let visual = base_instructions(
-            "claude",
-            "fixture",
-            "test-agent",
-            &[json!({"function":{"name":"computer_screenshot"}})],
-        )?;
-        assert!(visual.contains("Computer screenshots are available"));
-        assert!(!visual.contains("Visual verification is unavailable"));
-        let active_tools = ["open_file_in_panel", "run_shell", "search_memory"];
-        let active = base_instructions(
-            "codex",
-            "fixture",
-            "test-agent",
-            &active_tools.map(|name| json!({"function":{"name":name}})),
-        )?;
-        for name in active_tools {
-            assert!(!text.contains(name), "{name}");
-            assert!(active.contains(name), "{name}");
-        }
-        for name in [
-            "create_text_file",
-            "computer_",
-            "delegate_task",
-            "remember_memory",
-            "read_routine",
-            "workflow",
-        ] {
-            assert!(!text.contains(name), "{name}");
-            assert!(!active.contains(name), "{name}");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn base_instructions_explain_minarbot_and_where_the_owner_manages_extensions() -> Result<()> {
-        let text = base_instructions("claude", "fixture", "test-agent", &[])?;
-        for phrase in [
-            "Minarbot is the owner's self-hosted workspace for AI agents",
-            "a project section shared with teammates, or a routine run",
-            "Settings > Skills",
-            "Settings > MCP connections",
-            "Settings > Connected apps",
-            "Never install or configure these in the provider's own config",
-            "suggest asking Minarbot Guide",
-            "SKILL.md has YAML frontmatter",
-            "project sections included",
-            "optional bearer token",
-            "Local stdio servers need an HTTP bridge",
-        ] {
-            assert!(text.contains(phrase), "{phrase}");
-        }
-        assert!(!text.contains("Installed skill entries"));
-        let skills = base_instructions(
-            "claude",
-            "fixture",
-            "test-agent",
-            &[json!({"function":{"name":"list_skills"}})],
-        )?;
-        assert!(skills.contains("Installed skill entries"));
-        assert!(!text.contains("Call list_mcp_tools before call_mcp_tool"));
-        let mcp = base_instructions(
-            "claude",
-            "fixture",
-            "test-agent",
-            &[json!({"function":{"name":"list_mcp_tools"}})],
-        )?;
-        assert!(mcp.contains("Call list_mcp_tools before call_mcp_tool"));
-        Ok(())
-    }
-}
+#[path = "execution_tests.rs"]
+mod tests;

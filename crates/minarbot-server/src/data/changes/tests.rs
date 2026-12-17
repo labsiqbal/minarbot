@@ -530,3 +530,86 @@ fn a_second_start_changes_no_schema_and_an_earlier_trigger_is_replaced() -> Test
     .map_err(|failure| failure.message)?);
     Ok(())
 }
+
+#[test]
+fn handoff_target_turn_status_and_pause_changes_touch_dispatching_turn() -> TestResult {
+    let env = setup_seeded_board()?;
+    let guard = env.1.database.lock()?;
+    let db = &guard.connection;
+    crate::mcp::guide::initialize(db).map_err(|e| e.message)?;
+    initialize(db)?;
+    db.execute_batch(
+        "INSERT INTO threads(id,agent,name,deleted) VALUES('th-guide','00000000-0000-4000-8000-000000000005','Topic',0);
+         INSERT INTO turns(id,agent,thread,text,reply,status,created) VALUES
+           ('t-guide-direct','00000000-0000-4000-8000-000000000005',NULL,'Do it','Sent','done','2026-12-10T10:00Z'),
+           ('t-guide-thread','00000000-0000-4000-8000-000000000005','th-guide','Do it in thread','Sent','done','2026-12-10T10:01Z'),
+           ('t-target-1','kira',NULL,'Work 1',NULL,'queued','2026-12-10T10:00Z'),
+           ('t-target-2','kira',NULL,'Work 2',NULL,'queued','2026-12-10T10:01Z');
+         INSERT INTO vulp_handoffs(id,turn,request,kind,agent,agent_name,target_turn,summary,url,created) VALUES
+           ('h1','t-guide-direct','req-1','agent_thread','kira','Kira','t-target-1','Work 1','/agents/kira',1),
+           ('h2','t-guide-thread','req-2','agent_thread','kira','Kira','t-target-2','Work 2','/agents/kira',2);",
+    )?;
+    let direct_page = page(
+        &env,
+        db,
+        "agents",
+        "00000000-0000-4000-8000-000000000005",
+        "",
+    )?;
+    let mut direct_cursor = cursor(&direct_page);
+    let thread_page = page(&env, db, "threads", "th-guide", "")?;
+    let mut thread_cursor = cursor(&thread_page);
+
+    for (sql, expected_status) in [
+        (
+            "UPDATE turns SET status='running' WHERE id='t-target-1'",
+            "running",
+        ),
+        ("UPDATE turns SET paused=1 WHERE id='t-target-1'", "waiting"),
+        ("UPDATE turns SET paused=0 WHERE id='t-target-1'", "running"),
+        (
+            "UPDATE turns SET status='done' WHERE id='t-target-1'",
+            "done",
+        ),
+    ] {
+        db.execute(sql, [])?;
+        let delta = page(
+            &env,
+            db,
+            "agents",
+            "00000000-0000-4000-8000-000000000005",
+            &direct_cursor,
+        )?;
+        assert_eq!(ids(&delta, "turns"), ["t-guide-direct"]);
+        assert_eq!(
+            delta["turns"][0]["guide"]["handoffs"][0]["targetStatus"],
+            expected_status
+        );
+        direct_cursor = cursor(&delta);
+    }
+
+    for (sql, expected_status) in [
+        (
+            "UPDATE turns SET status='running' WHERE id='t-target-2'",
+            "running",
+        ),
+        (
+            "UPDATE turns SET status='failed' WHERE id='t-target-2'",
+            "failed",
+        ),
+        (
+            "UPDATE turns SET status='cancelled' WHERE id='t-target-2'",
+            "cancelled",
+        ),
+    ] {
+        db.execute(sql, [])?;
+        let delta = page(&env, db, "threads", "th-guide", &thread_cursor)?;
+        assert_eq!(ids(&delta, "turns"), ["t-guide-thread"]);
+        assert_eq!(
+            delta["turns"][0]["guide"]["handoffs"][0]["targetStatus"],
+            expected_status
+        );
+        thread_cursor = cursor(&delta);
+    }
+    Ok(())
+}

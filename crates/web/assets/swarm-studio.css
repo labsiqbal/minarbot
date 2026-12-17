@@ -88,6 +88,7 @@ button.swarm-accent-file:focus-visible {
 /* GOAL Card */
 .swarm-ov-goal {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 13px 14px;
   border-radius: 12px;
@@ -101,6 +102,7 @@ button.swarm-accent-file:focus-visible {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .swarm-ov-goal__meta {
   display: inline-flex;

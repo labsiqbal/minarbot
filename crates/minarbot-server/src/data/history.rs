@@ -251,6 +251,9 @@ fn decorate_page(
         )? {
             turn["goalContinuation"] = json!(true);
         }
+        if crate::mcp::guide::is_review_wake(turn) {
+            turn["reviewContinuation"] = json!(true);
+        }
         decorate(
             state,
             db,
@@ -641,9 +644,9 @@ fn activity(db: &Connection, id: &str) -> Result<Value> {
     )?;
     let has_diag = table(db, "turn_step_diagnostics")?;
     let mut tools = if has_diag {
-        rows(db,"flow_tool_calls","SELECT f.call_id AS id,json_extract(f.call,'$.function.name') AS name,json_extract(f.call,'$.function.arguments') AS arguments,coalesce(f.after_action,0) AS after_action,CASE WHEN json_valid(f.result) THEN (coalesce(json_type(f.result,'$.error'),'null') <> 'null' OR coalesce(json_extract(f.result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(f.result,'$.isError'),0)=1 OR coalesce(json_extract(f.result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed,s.started,s.finished FROM flow_tool_calls f LEFT JOIN turn_step_diagnostics s ON s.turn=f.turn AND s.id=f.call_id WHERE f.turn=? ORDER BY f.after_action,f.after_output,f.seq",[id])?
+        rows(db,"flow_tool_calls","SELECT f.call_id AS id,json_extract(f.call,'$.function.name') AS name,json_extract(f.call,'$.function.arguments') AS arguments,coalesce(f.after_action,0) AS after_action,CASE WHEN json_valid(f.result) AND coalesce(json_extract(f.result,'$.blockedByRule'),0)=1 THEN 'blocked' END AS state,CASE WHEN json_valid(f.result) AND coalesce(json_extract(f.result,'$.blockedByRule'),0)=1 THEN 0 WHEN json_valid(f.result) THEN (coalesce(json_type(f.result,'$.error'),'null') <> 'null' OR coalesce(json_extract(f.result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(f.result,'$.isError'),0)=1 OR coalesce(json_extract(f.result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed,s.started,s.finished FROM flow_tool_calls f LEFT JOIN turn_step_diagnostics s ON s.turn=f.turn AND s.id=f.call_id WHERE f.turn=? ORDER BY f.after_action,f.after_output,f.seq",[id])?
     } else {
-        rows(db,"flow_tool_calls","SELECT call_id AS id,json_extract(call,'$.function.name') AS name,json_extract(call,'$.function.arguments') AS arguments,coalesce(after_action,0) AS after_action,CASE WHEN json_valid(result) THEN (coalesce(json_type(result,'$.error'),'null') <> 'null' OR coalesce(json_extract(result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(result,'$.isError'),0)=1 OR coalesce(json_extract(result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed FROM flow_tool_calls WHERE turn=? ORDER BY after_action,after_output,seq",[id])?
+        rows(db,"flow_tool_calls","SELECT call_id AS id,json_extract(call,'$.function.name') AS name,json_extract(call,'$.function.arguments') AS arguments,coalesce(after_action,0) AS after_action,CASE WHEN json_valid(result) AND coalesce(json_extract(result,'$.blockedByRule'),0)=1 THEN 'blocked' END AS state,CASE WHEN json_valid(result) AND coalesce(json_extract(result,'$.blockedByRule'),0)=1 THEN 0 WHEN json_valid(result) THEN (coalesce(json_type(result,'$.error'),'null') <> 'null' OR coalesce(json_extract(result,'$.exitCode'),0) <> 0 OR coalesce(json_extract(result,'$.isError'),0)=1 OR coalesce(json_extract(result,'$.status'),'') IN('error','failed')) ELSE 0 END AS failed FROM flow_tool_calls WHERE turn=? ORDER BY after_action,after_output,seq",[id])?
     };
     if table(db, "files")? {
         tools.extend(rows(db,"generated_files","SELECT g.call_id AS id,json_extract(g.call,'$.function.name') AS name,'Created '||f.name AS title,coalesce(g.after_action,0) AS after_action,0 AS failed FROM generated_files g JOIN files f ON f.id=g.file WHERE g.turn=? ORDER BY g.seq",[id])?);

@@ -1,7 +1,7 @@
 //! Session setup, prompts, tool approvals and stream events over ACP for
 //! Antigravity, OpenCode and Qwen Code.
 
-use super::approval::approve;
+use super::approval::{approve, ApprovalOutcome};
 use super::execute::{Flow, Stream, TurnContext};
 use super::prepare::Prepared;
 use super::rpc::{response as rpc_response, rpc};
@@ -11,8 +11,8 @@ use crate::harness::{
     process::{self, Process},
     Result,
 };
-use crate::mcp::codegraph;
-use crate::web::Failure;
+use crate::mcp::{codegraph, secrets::redact};
+use crate::{turns, web::Failure};
 use serde_json::{json, Value};
 
 pub(in crate::harness) fn acp_args() -> Vec<String> {
@@ -338,7 +338,7 @@ pub(super) async fn event(
     }
     let p = &value["params"];
     if value.get("id").is_some() {
-        request(ctx, process, &stream.session, value).await?;
+        request(ctx, process, stream, value).await?;
         return Ok(Flow::Next);
     }
     if value["method"] != "session/update" || p["sessionId"] != stream.session {
@@ -357,15 +357,117 @@ pub(super) async fn event(
             stream.acp_segment += 1;
             stream.tool_calls += 1;
         }
-        stream.snapshot.tool(
-            string(update, "toolCallId"),
+        let tool_id = string(update, "toolCallId");
+        let raw_status = string(update, "status");
+        let entry = stream.acp_tools.entry(tool_id.to_owned()).or_default();
+        if acp_server_tool(update, "minarbot").is_some() {
+            entry.own_minarbot = true;
+        }
+        if let Some(kind) = acp_step_kind(update) {
+            entry.kind = Some(kind);
+        }
+        if let Some(cmd) = update["rawInput"]["command"]
+            .as_str()
+            .or_else(|| update["rawInput"]["CommandLine"].as_str())
+            .or_else(|| update["rawInput"]["cmd"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            entry.command = Some(cmd.to_owned());
+        }
+        let own_minarbot = entry.own_minarbot;
+        let effective_kind = (!own_minarbot).then(|| entry.kind.clone()).flatten();
+        let command = entry.command.clone();
+        let terminal = matches!(
+            raw_status,
+            "completed"
+                | "done"
+                | "failed"
+                | "declined"
+                | "denied"
+                | "cancelled"
+                | "rejected"
+                | "error"
+        );
+        let blocked = terminal
+            .then(|| stream.rule_blocked.remove(tool_id))
+            .flatten();
+        let is_blocked = blocked.is_some();
+        let (status, output) = if let Some(reason) = blocked {
+            ("blocked", json!({"blockedByRule": true, "reason": reason}))
+        } else {
+            (raw_status, update["rawOutput"].clone())
+        };
+        stream.snapshot.tool_with_kind(
+            tool_id,
             string(update, "title"),
-            string(update, "status"),
+            effective_kind.as_deref(),
+            status,
             &update["rawInput"],
-            &update["rawOutput"],
+            &output,
         )?;
+        if terminal {
+            stream.acp_tools.remove(tool_id);
+            if !is_blocked && !own_minarbot && effective_kind.as_deref() == Some("execute") {
+                if let Some(command) = command {
+                    let failed = matches!(
+                        status,
+                        "failed" | "declined" | "denied" | "cancelled" | "rejected" | "error"
+                    ) || crate::turns::diagnostics::tool_failed(&update["rawOutput"]);
+                    let guard = ctx.state.database.lock().map_err(|_| Failure::storage())?;
+                    turns::harness::command(
+                        &guard.connection,
+                        string(ctx.turn, "id"),
+                        tool_id,
+                        &redact(&command, &ctx.secrets, false),
+                        Some(if failed { 1 } else { 0 }),
+                        false,
+                    )?;
+                }
+            }
+        }
     }
     Ok(Flow::Next)
+}
+
+fn acp_step_kind(update: &Value) -> Option<String> {
+    if let Some(kind) = update["kind"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(kind.to_ascii_lowercase());
+    }
+    let raw_name = update["name"]
+        .as_str()
+        .or_else(|| update["_meta"]["toolName"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let lower = raw_name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "write"
+            | "edit"
+            | "multiedit"
+            | "patch"
+            | "apply_patch"
+            | "write_file"
+            | "edit_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "delete_file"
+            | "replace"
+    ) || lower.contains("apply_patch")
+    {
+        return Some("edit".into());
+    }
+    if matches!(
+        lower.as_str(),
+        "run_command" | "bash" | "shell" | "exec_command"
+    ) {
+        return Some("execute".into());
+    }
+    None
 }
 
 fn match_server_tool<'a>(raw: &'a str, server: &str) -> Option<&'a str> {
@@ -420,7 +522,7 @@ async fn own_tool(state: &crate::AppState, token: &str, call: &Value) -> bool {
 async fn request(
     ctx: &TurnContext<'_>,
     process: &mut Process,
-    session: &str,
+    stream: &mut Stream,
     value: &Value,
 ) -> Result<()> {
     let TurnContext {
@@ -432,6 +534,7 @@ async fn request(
         binding,
         ..
     } = *ctx;
+    let session = stream.session.clone();
     if judging {
         return Err(error(502, "Private completion attempted to use a tool."));
     }
@@ -453,8 +556,8 @@ async fn request(
             .await?;
         let reply = match result {
             Ok(v) => json!({"jsonrpc":"2.0","id":value["id"],"result":v}),
-            Err(_) => {
-                json!({"jsonrpc":"2.0","id":value["id"],"error":{"code":-32602,"message":"Request unavailable in this Minarbot session."}})
+            Err(failure) => {
+                json!({"jsonrpc":"2.0","id":value["id"],"error":{"code":-32602,"message":failure.message}})
             }
         };
         process.send(reply).await?;
@@ -470,8 +573,10 @@ async fn request(
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(&fallback_prompt);
-    let allow = own_tool(state, token, input).await
-        || process
+    let outcome = if own_tool(state, token, input).await {
+        ApprovalOutcome::Allowed
+    } else {
+        process
             .unless_gone(approve(
                 state,
                 string(turn, "id"),
@@ -486,7 +591,25 @@ async fn request(
                 input,
                 token,
             ))
-            .await??;
+            .await??
+    };
+    if let ApprovalOutcome::BlockedByRule(reason) = outcome {
+        if let Some(call_id) = input["toolCallId"].as_str().filter(|s| !s.is_empty()) {
+            stream.rule_blocked.insert(call_id.to_owned(), reason);
+        }
+        process
+            .send(json!({
+                "jsonrpc": "2.0",
+                "id": value["id"],
+                "error": {
+                    "code": -32000,
+                    "message": format!("Blocked by Minarbot rule (the owner was not asked): {reason}")
+                }
+            }))
+            .await?;
+        return Ok(());
+    }
+    let allow = outcome.is_allowed();
     let option = p["options"].as_array().and_then(|opts| {
         opts.iter()
             .find(|o| o["kind"] == if allow { "allow_once" } else { "reject_once" })

@@ -88,7 +88,96 @@ pub(super) fn run(peer: &Shared, text: &str) -> bool {
         }
         return true;
     }
+    if peer.mode == Mode::Claude && text.contains("Create a deliverable.") {
+        claude_deliverable_stop(peer);
+        return true;
+    }
+    if text.contains("OUTSIDE_READ") {
+        outside_read(peer);
+        return true;
+    }
+    if peer.mode == Mode::Claude && text.contains("HOST_BASH_NETWORK") {
+        claude_host_bash_network(peer);
+        return true;
+    }
     false
+}
+
+fn outside_read(peer: &Shared) {
+    let session = peer.session();
+    match peer.mode {
+        Mode::Codex => {
+            peer.notify(
+                "item/started",
+                json!({"item": command_item("shell", "cat /outside/note.txt", "inProgress", None)}),
+            );
+            later(peer, Duration::from_millis(50), |peer| peer.finish(true));
+        }
+        Mode::Claude => {
+            peer.with(|state| state.approval_id = "approval-native".into());
+            let callback = peer.with(|state| state.callback.clone());
+            peer.send(json!({
+                "type": "control_request", "request_id": "approval-native",
+                "request": {"subtype": "hook_callback", "callback_id": callback, "input": {
+                    "session_id": session, "transcript_path": "", "cwd": cwd(),
+                    "hook_event_name": "PreToolUse", "tool_name": "Read",
+                    "tool_input": {"file_path": "/outside/note.txt"},
+                    "tool_use_id": "shell",
+                }},
+            }));
+        }
+    }
+}
+
+fn claude_host_bash_network(peer: &Shared) {
+    peer.with(|state| state.approval_id = "approval-native".into());
+    let session = peer.session();
+    let callback = peer.with(|state| state.callback.clone());
+    peer.send(json!({
+        "type": "control_request", "request_id": "approval-native",
+        "request": {"subtype": "hook_callback", "callback_id": callback, "input": {
+            "session_id": session, "transcript_path": "", "cwd": cwd(),
+            "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "curl -s https://example.invalid/"},
+            "tool_use_id": "shell",
+        }},
+    }));
+}
+
+fn claude_deliverable_stop(peer: &Shared) {
+    let session = peer.session();
+    peer.send(json!({
+        "type": "assistant", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"id": "deliver-edit", "role": "assistant", "type": "message",
+            "content": [{"type": "tool_use", "id": "deliver-edit", "name": "Write",
+                "input": {"file_path": "deliverable.txt", "content": "draft"}}],
+            "model": "fake", "stop_reason": "tool_use", "stop_sequence": null,
+            "usage": {"input_tokens": 11, "output_tokens": 7}},
+    }));
+    peer.send(json!({
+        "type": "user", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"role": "user", "content": [{"type": "tool_result",
+            "tool_use_id": "deliver-edit", "content": "File saved.", "is_error": false}]},
+    }));
+    peer.send(json!({
+        "type": "assistant", "uuid": uuid(), "session_id": session,
+        "parent_tool_use_id": null,
+        "message": {"id": "deliver-draft", "role": "assistant", "type": "message",
+            "content": [{"type": "text", "text": "Draft answer before check."}],
+            "model": "fake", "stop_reason": "end_turn", "stop_sequence": null,
+            "usage": {"input_tokens": 11, "output_tokens": 7}},
+    }));
+    let callback = peer.with(|state| state.stop_callback.clone());
+    peer.send(json!({
+        "type": "control_request", "request_id": "sv-stop",
+        "request": {"subtype": "hook_callback", "callback_id": callback, "input": {
+            "session_id": session, "transcript_path": "", "cwd": cwd(),
+            "hook_event_name": "Stop", "stop_hook_active": false,
+            "last_assistant_message": "Draft answer before check.",
+        }},
+    }));
 }
 
 /// Asks the owner to approve a shell command.

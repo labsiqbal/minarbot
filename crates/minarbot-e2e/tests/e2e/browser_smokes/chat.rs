@@ -4,14 +4,19 @@ use super::*;
 
 mod agent_browser;
 mod any_text;
+mod chief_of_staff_approvals;
+mod chief_of_staff_conversations;
 mod computer;
+mod continue_after_apply;
 mod copy;
 mod drafts;
 mod find;
 mod frames;
+mod handoff_status;
 mod learning;
 mod links;
 mod markdown;
+mod monitor;
 mod notices;
 mod private_inputs;
 mod remote;
@@ -67,6 +72,43 @@ async fn chat_creates_an_agent_streams_a_reply_and_keeps_history() -> Result<()>
             faces.as_array().is_some_and(|faces| !faces.is_empty()
                 && faces.iter().all(|face| face == &json!([true, ""]))),
             "avatars: {faces}"
+        );
+        // Every visible tab in the right-panel header has a rendered SVG icon
+        // with non-zero dimensions (including the Chief of Staff Monitor tab).
+        let tab_icons = page
+            .evaluate(
+                "[...document.querySelectorAll('.right-panel__header [role=tab]')] \
+                 .filter(tab => !tab.hidden) \
+                 .map(tab => { \
+                   const svg = tab.querySelector('.appearance-icon > svg'); \
+                   const rect = svg ? svg.getBoundingClientRect() : null; \
+                   return [ \
+                     tab.getAttribute('title') || tab.textContent.trim(), \
+                     rect ? Math.round(rect.width) : 0, \
+                     rect ? Math.round(rect.height) : 0, \
+                   ]; \
+                 })",
+            )
+            .await?;
+        let tab_icons = tab_icons.as_array().ok_or("tab icons array")?;
+        ensure!(
+            tab_icons
+                .iter()
+                .any(|entry| entry.get(0) == Some(&json!("Monitor"))),
+            "expected Monitor tab in Chief of Staff panel header: {tab_icons:?}"
+        );
+        let first_size = tab_icons
+            .first()
+            .and_then(|entry| Some((entry.get(1)?.as_u64()?, entry.get(2)?.as_u64()?)))
+            .ok_or("missing panel tab icon")?;
+        ensure!(
+            first_size.0 > 0
+                && first_size.1 > 0
+                && tab_icons.iter().all(|entry| {
+                    entry.get(1).and_then(Value::as_u64) == Some(first_size.0)
+                        && entry.get(2).and_then(Value::as_u64) == Some(first_size.1)
+                }),
+            "every visible panel tab needs a matching non-zero icon: {tab_icons:?}"
         );
         let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
             .map(std::path::PathBuf::from)

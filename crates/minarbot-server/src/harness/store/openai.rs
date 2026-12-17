@@ -679,6 +679,7 @@ pub(super) async fn execute(
 
         if pass == 0 {
             if let Some(reason) = reminder(ctx.state, ctx.turn, ctx.profile, ctx.phase)? {
+                snapshot.discard_unverified_reply()?;
                 conversation.push(json!({"role": "user", "content": reason}));
                 continue;
             }

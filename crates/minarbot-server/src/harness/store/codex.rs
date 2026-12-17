@@ -1,6 +1,6 @@
 //! The Codex app server: thread setup, prompts, approvals and stream events.
 
-use super::approval::approve;
+use super::approval::{approve, ApprovalOutcome};
 use super::execute::{Flow, Stream, TurnContext};
 use super::prepare::Prepared;
 use super::rpc::{rejected, response, rpc};
@@ -167,7 +167,7 @@ pub(super) async fn event(
     let method = string(value, "method");
     let p = &value["params"];
     if value.get("id").is_some() && value.get("method").is_some() {
-        request(ctx, process, &stream.session, value).await?;
+        request(ctx, process, stream, value).await?;
         return Ok(Flow::Next);
     }
     if value.get("id").is_some() {
@@ -248,7 +248,7 @@ pub(super) async fn event(
 async fn request(
     ctx: &TurnContext<'_>,
     process: &mut Process,
-    session: &str,
+    stream: &mut Stream,
     value: &Value,
 ) -> Result<()> {
     let TurnContext {
@@ -258,6 +258,7 @@ async fn request(
         judging,
         ..
     } = *ctx;
+    let session = stream.session.clone();
     let method = string(value, "method");
     let p = &value["params"];
     if judging {
@@ -296,7 +297,7 @@ async fn request(
         } else {
             "command"
         };
-        let allow = process
+        let outcome = process
             .unless_gone(approve(
                 state,
                 string(turn, "id"),
@@ -307,6 +308,35 @@ async fn request(
                 token,
             ))
             .await??;
+        if let ApprovalOutcome::BlockedByRule(reason) = outcome {
+            if let Some(item_id) = p["itemId"].as_str().filter(|s| !s.is_empty()) {
+                stream.rule_blocked.insert(item_id.to_owned(), reason);
+            }
+            // Codex's approval response has no reason field and reports "decline"
+            // to the model as rejected by the user. Steer the active turn first so
+            // the model knows Minarbot's rule blocked the request, not the owner.
+            if !stream.steering.codex_turn.is_empty() {
+                stream.seq += 1;
+                process
+                    .send(json!({
+                        "jsonrpc": "2.0",
+                        "id": stream.seq,
+                        "method": "turn/steer",
+                        "params": {
+                            "threadId": session,
+                            "expectedTurnId": stream.steering.codex_turn,
+                            "input": [{
+                                "type": "text",
+                                "text": format!(
+                                    "Minarbot rule blocked that request (the owner was not asked and did not decline): {reason} Do not tell the owner they rejected or declined it."
+                                )
+                            }]
+                        }
+                    }))
+                    .await?;
+            }
+        }
+        let allow = outcome.is_allowed();
         if method.contains("permissions") {
             json!({"permissions":if allow{p["permissions"].clone()}else{json!({})},"scope":"turn"})
         } else {
@@ -347,12 +377,32 @@ fn tool_item(ctx: &TurnContext<'_>, stream: &mut Stream, method: &str, item: &Va
         }
         _ => Value::Null,
     };
-    let status = item["status"]
-        .as_str()
-        .unwrap_or(if completed { "completed" } else { "running" });
-    stream.snapshot.tool(
+    let blocked = completed
+        .then(|| stream.rule_blocked.remove(string(item, "id")))
+        .flatten();
+    let (status, result) = if let Some(reason) = blocked {
+        ("blocked", json!({"blockedByRule": true, "reason": reason}))
+    } else {
+        (
+            item["status"]
+                .as_str()
+                .unwrap_or(if completed { "completed" } else { "running" }),
+            result,
+        )
+    };
+    let step_name = item["tool"].as_str().unwrap_or(kind);
+    let step_kind = match kind {
+        "fileChange" => Some("edit"),
+        "commandExecution" => Some("execute"),
+        "webSearch" => Some("search"),
+        "imageView" => Some("read"),
+        _ if step_name.to_ascii_lowercase().contains("apply_patch") => Some("edit"),
+        _ => None,
+    };
+    stream.snapshot.tool_with_kind(
         string(item, "id"),
-        item["tool"].as_str().unwrap_or(kind),
+        step_name,
+        step_kind,
         status,
         &arguments,
         &result,

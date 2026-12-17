@@ -423,16 +423,19 @@ fn plan_batch(args: &Value) -> Result<Value> {
         if !BATCHABLE.contains(&tool) {
             return Err(error(400, format!("Unsupported batch step tool: {tool}")));
         }
-        let step_args = &step["args"];
+        let mut step_args = step["args"].clone();
         if !step_args.is_object() {
             return Err(error(400, "Each batch step args must be an object."));
         }
-        validate_step_ref(step_args, idx)?;
+        if let Some(obj) = step_args.as_object_mut() {
+            obj.remove("continueAfterApply");
+        }
+        validate_step_ref(&step_args, idx)?;
         let spec = specs
             .iter()
             .find(|spec| spec["name"] == tool)
             .ok_or_else(|| error(400, format!("Unknown batch step tool: {tool}")))?;
-        let mut check_args = replace_step_refs(step_args, &[], placeholder_uuid);
+        let mut check_args = replace_step_refs(&step_args, &[], placeholder_uuid);
         if let Some(obj) = check_args.as_object_mut() {
             obj.entry("requestId".to_owned())
                 .or_insert_with(|| json!(placeholder_uuid));
@@ -448,7 +451,7 @@ fn plan_batch(args: &Value) -> Result<Value> {
                 format!("Invalid arguments for batch step {} ({tool}).", idx + 1),
             ));
         }
-        summaries.push(step_detail(idx, tool, step_args));
+        summaries.push(step_detail(idx, tool, &step_args));
         planned_steps.push(json!({"tool": tool, "args": step_args}));
     }
 
@@ -520,8 +523,9 @@ pub(crate) async fn apply(state: &AppState, id: &str, plan: &Value) -> Result<Va
 async fn apply_batch(state: &AppState, batch_id: &str, plan: &Value) -> Result<Value> {
     let steps = plan["steps"].as_array().ok_or_else(Failure::storage)?;
     let mut outputs: Vec<Option<String>> = Vec::with_capacity(steps.len());
+    let mut step_results: Vec<Value> = Vec::with_capacity(steps.len());
 
-    for step in steps {
+    for (idx, step) in steps.iter().enumerate() {
         let tool = string(step, "tool");
         let step_id = ::uuid::Uuid::new_v4().to_string();
         let mut resolved = replace_step_refs(&step["args"], &outputs, &step_id);
@@ -572,12 +576,39 @@ async fn apply_batch(state: &AppState, batch_id: &str, plan: &Value) -> Result<V
                     None
                 }
             });
+        let mut step_summary = json!({
+            "step": idx + 1,
+            "tool": tool,
+        });
+        if let Some(id) = created_id.as_deref() {
+            step_summary["id"] = json!(id);
+        }
+        if let Some(name) = result["name"].as_str().filter(|s| !s.is_empty()) {
+            step_summary["name"] = json!(name);
+        }
+        if matches!(tool, "create_project" | "add_project_section") {
+            let sections: Vec<Value> = result["sections"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter_map(|section| {
+                    let sid = section["id"].as_str().filter(|v| !v.is_empty())?;
+                    Some(json!({"id": sid, "name": section["name"].as_str().unwrap_or("")}))
+                })
+                .collect();
+            if !sections.is_empty() {
+                step_summary["sections"] = json!(sections);
+            }
+        }
+        step_results.push(step_summary);
         outputs.push(created_id);
     }
 
     Ok(json!({
         "batchId": batch_id,
         "appliedSteps": steps.len(),
+        "stepResults": step_results,
         "message": format!("Applied all {} changes.", steps.len()),
     }))
 }

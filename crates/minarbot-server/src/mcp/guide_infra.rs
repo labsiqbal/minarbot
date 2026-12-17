@@ -32,6 +32,7 @@ pub const READS: &[&str] = &[
 const ORIGINS: &str = "MINARBOT_ALLOWED_ORIGINS";
 const ENV_FILE: &str = "MINARBOT_LAUNCHER_ENV_FILE";
 const ASKPASS_SOCKET: &str = "MINARBOT_GUIDE_ASKPASS_SOCKET";
+const SSH_INSTALL_TIMEOUT: Duration = Duration::from_secs(540);
 pub const ASKPASS_COMMAND: &str = "--guide-ssh-askpass";
 
 fn https_origin(value: &str) -> Result<String> {
@@ -667,7 +668,7 @@ impl SshFiles {
             .spawn()
             .ok()?;
         let mut stdin = child.stdin.take()?;
-        tokio::time::timeout(Duration::from_secs(540), async {
+        tokio::time::timeout(SSH_INSTALL_TIMEOUT, async {
             let send_input = async {
                 let _ = stdin.write_all(input).await;
                 drop(stdin);

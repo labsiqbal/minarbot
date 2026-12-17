@@ -390,11 +390,14 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         usage: None,
         codex_start: None,
         acp_segment: 0,
+        acp_tools: HashMap::new(),
+        pi_commands: HashMap::new(),
         claude_message: String::new(),
         claude_message_seq: 0,
         claude_text_indices: Vec::new(),
         claude_assistant_text: 0,
         claude_tools: HashMap::new(),
+        rule_blocked: HashMap::new(),
         steering: super::steer::Steering::default(),
         tool_calls: 0,
         compacted: false,
@@ -541,7 +544,7 @@ async fn swarm_worker_approval_fails_closed_without_blocking() -> crate::db::Res
         trial_pending: Arc::default(),
     };
 
-    let approved = tokio::time::timeout(
+    let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         super::approval::approve_sandbox_command(
             &state,
@@ -554,7 +557,10 @@ async fn swarm_worker_approval_fails_closed_without_blocking() -> crate::db::Res
     .await
     .map_err(|_| "approve_sandbox_command blocked on hidden swarm worker turn")?
     .map_err(|e| e.message)?;
-    assert!(!approved);
+    assert!(
+        matches!(outcome, super::approval::ApprovalOutcome::BlockedByRule(_)),
+        "expected BlockedByRule for hidden swarm worker, got {outcome:?}"
+    );
 
     let db = state
         .database
