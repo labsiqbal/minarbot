@@ -102,3 +102,33 @@ pub(super) fn exception_text(details: &Value) -> String {
         .unwrap_or("exception")
         .to_owned()
 }
+
+/// Checks that the tab recorded no page problems and did not show the client
+/// crash screen (`start.js` `fail(...)`).
+pub(super) async fn check_clean(browser: &super::Browser) -> crate::Result<()> {
+    let problems = browser.problems();
+    if !problems.is_empty() {
+        return Err(format!("page problems:\n  {}", problems.join("\n  ")).into());
+    }
+    if let Some(message) = browser.crash_screen().await? {
+        return Err(format!("crash screen shown: {message}").into());
+    }
+    Ok(())
+}
+
+impl super::Browser {
+    /// Returns the status text if the client's crash/failure screen is visible.
+    pub async fn crash_screen(&self) -> crate::Result<Option<String>> {
+        let value = self
+            .evaluate(
+                "(() => { \
+                    const el = document.querySelector('#appearance-fallback.is-stuck:not([hidden])'); \
+                    if (!el) return null; \
+                    return document.getElementById('appearance-startup')?.textContent?.trim() \
+                        || el.innerText.trim() || 'Minarbot stopped'; \
+                })()",
+            )
+            .await?;
+        Ok(value.as_str().map(str::to_owned))
+    }
+}
