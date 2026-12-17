@@ -26,7 +26,7 @@ In both modes, an agent gets better from its own work: what it learns becomes me
 
 Agents, projects and context follow the owner across every machine they control, and agents work together across them.
 The desktop and mobile apps are the way in; Minarbot does not connect to chat apps.
-Owners can run **Stable** and **Nightly** channels side-by-side on the same host with isolated data and secrets, so Minarbot can be used every day to develop and maintain Minarbot itself.
+Local preview builds run side-by-side with an installed Minarbot with isolated data, so Minarbot can be used every day to develop and maintain Minarbot itself.
 Setup happens in place and the interface explains itself through familiar patterns, not hint text.
 
 ### The owner chooses the brains
