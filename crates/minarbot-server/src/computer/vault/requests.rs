@@ -40,7 +40,7 @@ pub(crate) fn spec(shell: bool) -> Value {
     let mut description = "Ask the owner privately in this chat. Use login for username and password together, secret for one hidden value, code for a one-time code that cannot be saved. No Computer window or focused field is needed to ask. Wait for a decision. For browser sign-in, pass the returned secretRef as computer_fill_secret.entry on the requested origin, with one attempt per field during this task. A saved entry can be used later with its granted tools. Stop on decline or expiry.".to_owned();
     if shell {
         properties["command"] = json!({"type":"string","minLength":1,"maxLength":2000,
-            "description":"Only for a specific offline workspace command. Use /tmp/private/username and /tmp/private/password, or /tmp/private/value. The owner sees the command. Never copy, echo or persist these files."});
+            "description":"Only for a specific offline workspace command. Use $TMPDIR/private/username and $TMPDIR/private/password, or $TMPDIR/private/value. The owner sees the command. Never copy, echo or persist these files."});
         description.push_str(" For a workspace command, include command and then call run_shell with the exact command and secretRef from the workspace root. The files exist for that command only. Its output is hidden. No host credentials or network.");
     }
     let required = if shell {
@@ -218,7 +218,7 @@ pub(crate) async fn run(
                         "This chat can only request a password for a server-chosen host repair command.",
                     ));
                 }
-            } else if !crate::platform::LINUX_SANDBOX
+            } else if !crate::sandbox::SUPPORTED
                 || crate::turns::tools::workspace(state, db, turn)?.is_none()
             {
                 return Err(error(403, "This chat does not have a workspace shell."));

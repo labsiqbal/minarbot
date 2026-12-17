@@ -39,22 +39,30 @@ pub(super) struct TurnContext<'a> {
     pub(super) judging: bool,
     /// The engine runs in a Sandboxed agent's sandbox.
     pub(super) sandboxed: bool,
+    /// Minarbot origin reachable from inside the sandbox, when sandboxed.
+    pub(super) sandbox_origin: Option<String>,
 }
 
 impl TurnContext<'_> {
     /// Minarbot's MCP endpoint as the engine reaches it.
     pub(super) fn mcp_url(&self) -> String {
-        mcp_url(self.state, self.sandboxed)
+        let url = crate::mcp::url(self.state);
+        match &self.sandbox_origin {
+            Some(origin) => crate::harness::sandbox::network::inside_origin(origin, &url),
+            None => url,
+        }
     }
 }
 
 /// Minarbot's MCP endpoint as an engine reaches it, inside a sandbox or not.
-pub(super) fn mcp_url(state: &AppState, sandboxed: bool) -> String {
+pub(super) fn mcp_url(
+    state: &AppState,
+    network: Option<&crate::harness::sandbox::network::Network>,
+) -> String {
     let url = crate::mcp::url(state);
-    if sandboxed {
-        crate::harness::sandbox::network::inside(&url)
-    } else {
-        url
+    match network {
+        Some(network) => network.inside(&url),
+        None => url,
     }
 }
 
@@ -65,6 +73,7 @@ pub(super) struct Launch<'a> {
     pub(super) args: Option<Vec<String>>,
     pub(super) antigravity_account: crate::harness::antigravity::Account,
     pub(super) sandbox_home: Option<std::path::PathBuf>,
+    pub(super) sandbox_network: Option<crate::harness::sandbox::network::Network>,
 }
 
 /// Per-tool metadata tracked across ACP `tool_call` and `tool_call_update` events.
@@ -150,6 +159,11 @@ pub(super) async fn execute(
     } else {
         None
     };
+    let opencode_port = if ctx.sandboxed && cfg!(target_os = "macos") && ctx.runtime == "opencode" {
+        Some(crate::harness::sandbox::macos::reserve_loopback_port()?)
+    } else {
+        None
+    };
     let (args, _extension_home) = launch::args(
         &ctx,
         &prepared,
@@ -157,6 +171,7 @@ pub(super) async fn execute(
         launch.args,
         resolved_acp_args,
         launch.sandbox_home.as_deref(),
+        opencode_port,
     )?;
     let mut child = launch::spawn(
         &ctx,
@@ -164,7 +179,10 @@ pub(super) async fn execute(
         &args,
         &launch.env,
         launch.sandbox_home.as_deref(),
+        launch.sandbox_network,
+        opencode_port,
     )?;
+    let sandbox_shell_env = child.sandbox_shell_env.clone();
     let process = child.process.as_mut().ok_or_else(Failure::storage)?;
     if !ctx.judging {
         process.record_stderr(ctx.state, ctx.call, &ctx.secrets);
@@ -174,7 +192,14 @@ pub(super) async fn execute(
     // Whether the engine takes images beside the prompt text.
     let native = match ctx.runtime {
         "codex" => {
-            session = codex::start(&ctx, process, &mut seq, &prepared).await?;
+            session = codex::start(
+                &ctx,
+                process,
+                &mut seq,
+                &prepared,
+                sandbox_shell_env.as_ref(),
+            )
+            .await?;
             true
         }
         "claude" => {

@@ -10,6 +10,7 @@
 //! Designed so step 2 (Sandboxed agents) can build on the same policy type.
 
 pub(crate) mod bwrap;
+pub(crate) mod macos_tools;
 pub(crate) mod seatbelt;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,18 @@ pub(crate) fn available() -> bool {
 pub(crate) enum NetworkPolicy {
     /// No TCP, UDP, ICMP, or DNS network access.
     None,
+    /// Loopback TCP allowlist for macOS Seatbelt Sandboxed agents.
+    ///
+    /// - `outbound`: exact `(remote tcp "localhost:PORT")` allowlist (never
+    ///   `remote ip`, never `localhost:*`, no UDP, no DNS).
+    /// - `bind_inbound`: exact `(local tcp "localhost:PORT")` bind and inbound
+    ///   allowlist (empty except when an engine requires a single reserved
+    ///   loopback port such as OpenCode's `--port`).
+    #[allow(dead_code)]
+    LocalTcpPorts {
+        outbound: Vec<u16>,
+        bind_inbound: Vec<u16>,
+    },
 }
 
 /// Filesystem path rule for Seatbelt profiles.
@@ -110,6 +123,11 @@ pub(crate) struct MacosExtras {
     /// and `notification_center`). Never allows DNS, networkd, Keychain,
     /// pasteboard, WindowServer, or POSIX shared memory.
     pub(crate) chrome_ipc: bool,
+    /// Allow Codex's minimal CoreFoundation preference-daemon check-in on
+    /// macOS: Mach lookup for `com.apple.cfprefsd.daemon` and
+    /// `com.apple.cfprefsd.agent`, plus read-only POSIX shared memory for
+    /// `apple.cfprefs.` — without `user-preference-read`.
+    pub(crate) codex_cfprefs: bool,
     /// Allow local Unix domain sockets only under these canonical subpaths.
     pub(crate) unix_socket_subpaths: Vec<PathBuf>,
 }

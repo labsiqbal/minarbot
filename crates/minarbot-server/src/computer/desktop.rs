@@ -123,7 +123,7 @@ pub struct Manager {
     leases: Mutex<Option<Connection>>,
     desktops: Mutex<HashMap<String, Arc<Desktop>>>,
     lease_dir: PathBuf,
-    proxy_target: Option<proxy::TestTarget>,
+    pub(crate) proxy_target: Option<proxy::TestTarget>,
     proxy_path: OnceLock<PathBuf>,
     proxy_stop: watch::Sender<bool>,
     closing: AtomicBool,

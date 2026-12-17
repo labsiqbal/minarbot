@@ -603,7 +603,7 @@ pub(super) fn agent_form(
                 <div class="k-stack">
                     <Card>{blocked_switch_row("Sandboxed environment", sandboxed.into(), locked, sandbox_unavailable, Callback::new(move |value| { sandboxed.set(value); clear_error.run(()); }))}</Card>
                     <Show when=move || sandbox_unavailable.with(Option::is_none)>
-                        <p class="k-field__hint">"Runs commands in a Linux bwrap sandbox with an isolated $HOME directory, hiding personal host files."</p>
+                        <p class="k-field__hint">"Runs in a private home and OS sandbox, hiding personal files and confining network traffic. On macOS it is enforced with Seatbelt: file names and sizes outside the sandbox stay visible (contents do not), and local dev servers are not supported in Sandboxed mode."</p>
                     </Show>
                 </div>
             </Show>

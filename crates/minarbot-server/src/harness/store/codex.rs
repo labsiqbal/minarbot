@@ -46,12 +46,48 @@ pub(super) fn additional_context(text: &str) -> Value {
     Value::Object(context)
 }
 
+/// Codex thread-level sandbox mode. On macOS Sandboxed turns Minarbot's outer
+/// Seatbelt profile already confines the workspace (read-only or writable), so
+/// Codex must not attempt nested `sandbox-exec` (which fails with `rc=71`).
+pub(super) fn sandbox_mode(sandboxed: bool, macos: bool, write: bool) -> &'static str {
+    if sandboxed && macos {
+        "danger-full-access"
+    } else if write {
+        "workspace-write"
+    } else {
+        "read-only"
+    }
+}
+
+/// Codex turn-level `sandboxPolicy` matching [`sandbox_mode`].
+pub(super) fn turn_sandbox_policy(
+    sandboxed: bool,
+    macos: bool,
+    workspace: &std::path::Path,
+    write: bool,
+) -> Value {
+    if sandboxed && macos {
+        json!({"type": "dangerFullAccess"})
+    } else if write {
+        json!({
+            "type": "workspaceWrite",
+            "writableRoots": [workspace],
+            "networkAccess": false,
+            "excludeTmpdirEnvVar": true,
+            "excludeSlashTmp": true
+        })
+    } else {
+        json!({"type": "readOnly"})
+    }
+}
+
 /// Initializes Codex and starts or resumes its thread. Returns the thread ID.
 pub(super) async fn start(
     ctx: &TurnContext<'_>,
     process: &mut Process,
     seq: &mut i64,
     prepared: &Prepared,
+    sandbox_shell_env: Option<&HashMap<String, String>>,
 ) -> Result<String> {
     let TurnContext {
         state,
@@ -83,7 +119,30 @@ pub(super) async fn start(
             string(turn, "agent"),
         )?
     };
-    let mut params = json!({"cwd":workspace,"approvalPolicy":"on-request","sandbox":if binding.write{"workspace-write"}else{"read-only"},"config":{"mcp_servers":{"minarbot":{"url":mcp_url,"bearer_token_env_var":"MINARBOT_MCP_TOKEN","tool_timeout_sec":crate::files::components::FORM_WAIT_SECONDS+10}},"approvals_reviewer":"user","project_doc_max_bytes":0,"shell_environment_policy.inherit":"none","shell_environment_policy.set":{"PATH":crate::harness::path(state),"LANG":"C.UTF-8","HOME":workspace},"shell_environment_policy.exclude":["MINARBOT_PROVIDER_KEY","MINARBOT_MCP_TOKEN","ANTHROPIC_API_KEY"]}});
+    let sandbox = sandbox_mode(ctx.sandboxed, cfg!(target_os = "macos"), binding.write);
+    let mut params = json!({"cwd":workspace,"approvalPolicy":"on-request","sandbox":sandbox,"config":{"mcp_servers":{"minarbot":{"url":mcp_url,"bearer_token_env_var":"MINARBOT_MCP_TOKEN","tool_timeout_sec":crate::files::components::FORM_WAIT_SECONDS+10}},"approvals_reviewer":"user","project_doc_max_bytes":0,"shell_environment_policy.inherit":"none","shell_environment_policy.set":{"PATH":crate::harness::path(state),"LANG":"C.UTF-8","HOME":workspace},"shell_environment_policy.exclude":["MINARBOT_PROVIDER_KEY","MINARBOT_MCP_TOKEN","ANTHROPIC_API_KEY"]}});
+    if let Some(shell_env) = sandbox_shell_env {
+        for key in [
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "NODE_USE_ENV_PROXY",
+        ] {
+            if let Some(value) = shell_env.get(key) {
+                params["config"]["shell_environment_policy.set"][key] = json!(value);
+            }
+        }
+    }
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut params);
     if judging {
         params["approvalPolicy"] = json!("never");
@@ -148,7 +207,13 @@ pub(super) async fn prompt(
     let context = additional_context(instructions);
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(super::images::codex(images));
-    let result=rpc(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":if binding.write{json!({"type":"workspaceWrite","writableRoots":[workspace],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})}else{json!({"type":"readOnly"})}})).await?;
+    let sandbox_policy = turn_sandbox_policy(
+        ctx.sandboxed,
+        cfg!(target_os = "macos"),
+        workspace,
+        binding.write,
+    );
+    let result=rpc(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":sandbox_policy})).await?;
     let Some(id) = result["turn"]["id"].as_str() else {
         return Err(process::stopped());
     };
@@ -456,5 +521,34 @@ mod tests {
         assert_eq!(mcp_result(&structured), json!({"ok": true}));
         let plain = json!({"content": [{"type": "text", "text": "plain words"}]});
         assert_eq!(mcp_result(&plain), plain);
+    }
+
+    #[test]
+    fn codex_disables_nested_sandbox_only_for_macos_sandboxed_turns() {
+        let ws = std::path::Path::new("/tmp/workspace");
+        // macOS + Sandboxed -> outer Seatbelt carries read-only vs writable.
+        assert_eq!(sandbox_mode(true, true, true), "danger-full-access");
+        assert_eq!(sandbox_mode(true, true, false), "danger-full-access");
+        assert_eq!(
+            turn_sandbox_policy(true, true, ws, true),
+            json!({"type": "dangerFullAccess"})
+        );
+        assert_eq!(
+            turn_sandbox_policy(true, true, ws, false),
+            json!({"type": "dangerFullAccess"})
+        );
+        // Linux (sandboxed or personal) and macOS Personal keep Codex's own modes.
+        for (sandboxed, macos) in [(true, false), (false, false), (false, true)] {
+            assert_eq!(sandbox_mode(sandboxed, macos, true), "workspace-write");
+            assert_eq!(sandbox_mode(sandboxed, macos, false), "read-only");
+            assert_eq!(
+                turn_sandbox_policy(sandboxed, macos, ws, true)["type"],
+                json!("workspaceWrite")
+            );
+            assert_eq!(
+                turn_sandbox_policy(sandboxed, macos, ws, false),
+                json!({"type": "readOnly"})
+            );
+        }
     }
 }

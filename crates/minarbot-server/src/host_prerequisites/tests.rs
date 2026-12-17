@@ -331,6 +331,7 @@ fn html_preview_error_and_monitor_health_distinguish_browser_sandbox_and_macos(
         computer_missing_programs: Vec::new(),
     });
     assert!(mac.html_preview_problem().is_none());
+    assert_eq!(mac.bubblewrap.needed_for, vec!["Computer"]);
     let (items, alerts) = mac.monitor_health(false, false);
     assert_eq!(alerts, 0);
     assert_eq!(items[0]["status"], "ready");

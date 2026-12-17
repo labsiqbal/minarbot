@@ -132,7 +132,10 @@ pub(crate) fn html_preview_sandbox_policy(
         policy = policy.read_literal(browser);
         for prefix in ["/opt/homebrew", "/usr/local"] {
             if browser.starts_with(prefix) {
-                policy = policy.read_subpath(prefix);
+                for dir in crate::sandbox::macos_tools::package_prefix_read_paths(Path::new(prefix))
+                {
+                    policy = policy.read_subpath(dir);
+                }
             }
         }
     }

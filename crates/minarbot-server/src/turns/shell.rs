@@ -291,36 +291,43 @@ async fn approval(
 ///   when `writable` is true, the bound workspace directory. When `writable`
 ///   is false, the workspace is strictly read-only (`--ro-bind` on Linux;
 ///   read-only in Seatbelt on macOS).
-/// - Host environment is cleared (`PATH=/usr/bin:/bin`, `HOME`/`TMPDIR` set to
-///   private scratch). Time (`timeoutMs`, 100 ms – 60 s) and output (256 KiB)
-///   limits are enforced by the caller with process-group termination on
-///   timeout, truncation, or drop.
+/// - Host environment is cleared (`HOME`/`TMPDIR` set to private scratch; on
+///   macOS `PATH` contains only readable tool directories and `CARGO_HOME`
+///   points inside the scratch directory). Time (`timeoutMs`, 100 ms – 60 s)
+///   and output (256 KiB) limits are enforced by the caller with process-group
+///   termination on timeout, truncation, or drop.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn shell_sandbox_policy(
     workspace_root: &std::path::Path,
     cwd: &std::path::Path,
     writable: bool,
     scratch: &std::path::Path,
 ) -> crate::sandbox::SandboxPolicy {
+    let host_home = cfg!(target_os = "macos").then(std::env::home_dir).flatten();
+    let surface = crate::sandbox::macos_tools::host_dev_tool_surface(
+        host_home.as_deref(),
+        &std::collections::HashMap::new(),
+    );
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    shell_sandbox_policy_with_tools(workspace_root, cwd, writable, scratch, &inherited, &surface)
+}
+
+pub(crate) fn shell_sandbox_policy_with_tools(
+    workspace_root: &std::path::Path,
+    cwd: &std::path::Path,
+    writable: bool,
+    scratch: &std::path::Path,
+    hydrated_path: &str,
+    surface: &crate::sandbox::macos_tools::MacosToolSurface,
+) -> crate::sandbox::SandboxPolicy {
     use crate::sandbox::{LinuxMount, NetworkPolicy, SandboxPolicy};
 
     let mut policy = SandboxPolicy::new(NetworkPolicy::None)
         .read_system_macos()
-        // POSIX shells and coreutils (`/bin/sh`, `/bin/bash`, `/bin/cat`, etc.).
-        .read_subpath("/bin")
-        // SIP-protected OS CLI tools (`git`, `python3`, `stat`, `grep`, `awk`, etc.).
-        .read_subpath("/usr/bin")
-        // OS helper binaries invoked by `/usr/bin` tools.
-        .read_subpath("/usr/libexec")
-        // Shared OS data (terminfo, locale tables).
-        .read_subpath("/usr/share")
-        // Apple CLT shims (`libxcrun.dylib`, `git`, `python3`, `make`, compilers).
-        .read_subpath("/Library/Developer/CommandLineTools")
-        // Timezone database for `date` and Python `datetime`/`zoneinfo`.
-        .read_subpath("/private/var/db/timezone")
         // Existing-fd paths for shell process substitution `<(...)` and `/dev/std*`.
         .write_subpath("/dev/fd")
-        .write_subpath(scratch)
-        .env("PATH", "/usr/bin:/bin");
+        .write_subpath(scratch);
+    policy.read_paths.extend(surface.read_rules.clone());
     if writable {
         policy = policy.write_subpath(workspace_root);
     } else {
@@ -363,12 +370,26 @@ pub(crate) fn shell_sandbox_policy(
 
     if cfg!(target_os = "macos") {
         let scratch_str = scratch.to_string_lossy().into_owned();
+        let path_env =
+            crate::sandbox::macos_tools::sandbox_path(hydrated_path, &surface.read_roots, &[]);
         policy = policy
             .cwd(cwd)
+            .env("PATH", path_env)
             .env("HOME", scratch_str.clone())
-            .env("TMPDIR", scratch_str);
+            .env("TMPDIR", scratch_str)
+            .env(
+                "CARGO_HOME",
+                scratch.join(".cargo").to_string_lossy().into_owned(),
+            );
+        if let Some(rustup) = &surface.rustup_home {
+            policy = policy.env("RUSTUP_HOME", rustup.to_string_lossy().into_owned());
+        }
     } else {
-        policy = policy.cwd(cwd).env("HOME", "/tmp").env("TMPDIR", "/tmp");
+        policy = policy
+            .cwd(cwd)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", "/tmp")
+            .env("TMPDIR", "/tmp");
     }
     policy
 }
@@ -394,12 +415,6 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
     let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));
     let private = args.get("secretRef").is_some();
-    if private && !crate::platform::LINUX_SANDBOX {
-        return Err(error(
-            503,
-            "Private secret staging in shell requires a private /tmp mount.",
-        ));
-    }
     if !closed(
         &args,
         &["command", "check", "cwd", "timeoutMs", "secretRef"],
@@ -453,7 +468,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                 {
                     use std::os::fd::AsRawFd;
                     let _ = &actual_cwd;
-                    _scratch_guard = None::<tempfile::TempDir>;
+                    _scratch_guard = None::<crate::sandbox::macos_tools::PrivateScratch>;
                     let sandbox_cwd = std::path::PathBuf::from(format!(
                         "/workspace{}",
                         if cwd.is_empty() {
@@ -497,7 +512,8 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                     if !crate::sandbox::available() {
                         return Err(error(503, "Shell sandbox is unavailable."));
                     }
-                    let scratch = tempfile::tempdir().map_err(|_| Failure::storage())?;
+                    let scratch = crate::sandbox::macos_tools::PrivateScratch::new(private)
+                        .map_err(|_| Failure::storage())?;
                     let scratch_path = crate::sandbox::canonical_path(scratch.path());
                     let workspace_root = binding
                         .directory
@@ -510,29 +526,59 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                         .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
                     use std::os::unix::fs::MetadataExt;
                     let expected_inode = format!("{}:{}", meta.dev(), meta.ino());
-                    let policy = shell_sandbox_policy(
+                    let host_home = std::env::home_dir();
+                    let surface = crate::sandbox::macos_tools::host_dev_tool_surface(
+                        host_home.as_deref(),
+                        &state.config.harness.environment,
+                    );
+                    let policy = shell_sandbox_policy_with_tools(
                         &workspace_root,
                         &actual_cwd,
                         binding.write,
                         &scratch_path,
+                        &crate::harness::path(state),
+                        &surface,
                     );
-                    let sh_args = vec![
-                        "-c".to_owned(),
-                        r#"test "$(/usr/bin/stat -f %d:%i .)" = "$1" || exit 1; exec /bin/sh -s"#
-                            .to_owned(),
-                        "minarbot-shell".to_owned(),
-                        expected_inode,
-                    ];
+                    let (sh_args, input) = if private {
+                        let (wrapper, input) = state
+                            .turns
+                            .private_inputs(string(turn, "id"))?
+                            .shell(string(turn, "agent"), string(&args, "secretRef"), command)?;
+                        let guarded = format!(
+                            "test \"$(/usr/bin/stat -f %d:%i .)\" = \"$2\" || exit 1\n{wrapper}"
+                        );
+                        (
+                            vec![
+                                "-c".to_owned(),
+                                guarded,
+                                "minarbot-shell".to_owned(),
+                                command.to_owned(),
+                                expected_inode,
+                            ],
+                            input,
+                        )
+                    } else {
+                        (
+                            vec![
+                                "-c".to_owned(),
+                                r#"test "$(/usr/bin/stat -f %d:%i .)" = "$1" || exit 1; exec /bin/sh -s"#
+                                    .to_owned(),
+                                "minarbot-shell".to_owned(),
+                                expected_inode,
+                            ],
+                            format!("{command}\n").into_bytes(),
+                        )
+                    };
                     let sandbox = policy
                         .command("/bin/sh", &sh_args)
                         .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
                     _scratch_guard = Some(scratch);
-                    (sandbox, format!("{command}\n").into_bytes())
+                    (sandbox, input)
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 {
                     let _ = (&actual_cwd, &pinned);
-                    _scratch_guard = None::<tempfile::TempDir>;
+                    _scratch_guard = None::<crate::sandbox::macos_tools::PrivateScratch>;
                     return Err(error(503, "Shell sandbox is unavailable on this platform."));
                 }
             };
@@ -629,7 +675,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
 }
 
 #[cfg(test)]
-pub(super) fn dev_test_state(
+pub(crate) fn dev_test_state(
     ws: std::path::PathBuf,
 ) -> crate::db::Result<(AppState, crate::harness::process::ProbeHome)> {
     let scratch = crate::harness::process::ProbeHome::new()?;
@@ -664,92 +710,5 @@ pub(super) fn dev_test_state(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn checks_and_edits_stay_automatic_while_sensitive_commands_require_approval() {
-        for command in [
-            "node --test",
-            "npm test",
-            "npm run build",
-            "cat > hello.txt << EOF\nhello\nEOF",
-            "git diff",
-            "python3 clean_csv.py",
-        ] {
-            assert!(!COMMAND_REQUIRING_APPROVAL.is_match(command), "{command}");
-        }
-        for command in [
-            "rm -rf .",
-            "git push",
-            "git reset --hard",
-            "npm publish",
-            "curl https://example.test",
-            "cat ~/.ssh/id_rsa",
-            "printenv",
-            "sendmail someone@example.test",
-        ] {
-            assert!(COMMAND_REQUIRING_APPROVAL.is_match(command), "{command}");
-        }
-    }
-
-    #[tokio::test]
-    async fn bypass_mode_auto_approves_writable_sandbox_shell_without_inserting_approval_rows(
-    ) -> crate::db::Result<()> {
-        use std::sync::Arc;
-
-        let scratch = crate::harness::process::ProbeHome::new()?;
-        let workspace = scratch.0.join("work");
-        std::fs::create_dir(&workspace)?;
-        let mut config: crate::config::Config = serde_json::from_value(json!({
-            "database": scratch.0.join("shell-state.sqlite"),
-            "workspaces": [{"agent": "kira", "directory": workspace, "write": true}]
-        }))?;
-        config.harness.test_mode = false;
-        let database = crate::db::open(&config.database, false, 0)?;
-        crate::turns::initialize_canonical(&database.connection).map_err(|e| e.message)?;
-        crate::data::agents::swarm::initialize(&database.connection)?;
-        crate::swarm::initialize(&database.connection)?;
-        database.connection.execute_batch(
-            "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
-             INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
-                 VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');
-             INSERT INTO turns(id,agent,text,status,created) VALUES('t-shell','kira','Run','running','');",
-        )?;
-        let state = AppState {
-            computer: Arc::new(crate::computer::Manager::new(&config)?),
-            config: Arc::new(config),
-            database: Arc::new(crate::db::Shared::new(database)),
-            origin: "http://127.0.0.1".into(),
-            auth: None,
-            events: crate::events::Hub::new(),
-            turns: super::Runtime::default(),
-            trial_pending: Arc::default(),
-        };
-        let writable_binding = crate::config::WorkspaceConfig {
-            agent: "kira".into(),
-            directory: workspace,
-            write: true,
-            managed: false,
-        };
-        let turn = json!({"id": "t-shell", "agent": "kira"});
-        let outcome = approval(
-            &state,
-            &turn,
-            &writable_binding,
-            "chmod +x build.sh && git checkout -b feature/synth",
-            &json!({"command": "chmod +x build.sh && git checkout -b feature/synth"}),
-        )
-        .await
-        .map_err(|e| e.message)?;
-        assert_eq!(outcome, crate::harness::ApprovalOutcome::Allowed);
-
-        let guard = state.database.lock().map_err(|_| "lock poisoned")?;
-        let pending: i64 =
-            guard
-                .connection
-                .query_row("SELECT COUNT(*) FROM harness_approvals", [], |r| r.get(0))?;
-        assert_eq!(pending, 0);
-        Ok(())
-    }
-}
+#[path = "shell_tests.rs"]
+mod tests;

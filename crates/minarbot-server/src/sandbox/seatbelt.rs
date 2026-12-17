@@ -57,6 +57,14 @@ pub(crate) const CHROME_MACH_LOOKUP_SERVICES: &[&str] = &[
     "com.apple.system.notification_center",
 ];
 
+/// Exact Apple Mach `global-name` services Codex requires on macOS to
+/// synchronize managed preferences at startup (without `user-preference-read`).
+pub(crate) const CODEX_MACH_LOOKUP_SERVICES: &[&str] =
+    &["com.apple.cfprefsd.daemon", "com.apple.cfprefsd.agent"];
+
+/// Read-only POSIX shared-memory prefix paired with [`CODEX_MACH_LOOKUP_SERVICES`].
+pub(crate) const CODEX_SHM_READ_PREFIX: &str = "apple.cfprefs.";
+
 /// Escapes an arbitrary string for a Seatbelt TinyScheme string literal `"..."`.
 /// Rejects NUL and ASCII control characters other than `\n`, `\r`, `\t`.
 pub(crate) fn escape_string(raw: &str) -> Result<String, String> {
@@ -116,9 +124,15 @@ pub(crate) fn profile(policy: &SandboxPolicy) -> Result<String, String> {
         "(version 1)".to_owned(),
         "(deny default)".to_owned(),
         "(allow process-exec process-fork)".to_owned(),
+        // Seatbelt's `(deny default)` does not block `process-info*`, and
+        // `(allow sysctl-read)` permits `kern.procargs`/`kern.procargs2` on
+        // same-UID processes outside the sandbox. Deny both explicitly so
+        // sandboxed processes cannot list host PIDs or read outside argv/env.
+        "(deny process-info*)".to_owned(),
         "(allow process-info* (target same-sandbox))".to_owned(),
         "(allow signal (target same-sandbox))".to_owned(),
         "(allow sysctl-read)".to_owned(),
+        "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))".to_owned(),
         "(allow file-read-metadata)".to_owned(),
         "(allow file-map-executable)".to_owned(),
     ];
@@ -146,8 +160,47 @@ pub(crate) fn profile(policy: &SandboxPolicy) -> Result<String, String> {
         lines.push(lookup_block);
     }
 
-    match policy.network {
+    if policy.macos_extras.codex_cfprefs {
+        let mut lookup_block = String::from("(allow mach-lookup");
+        for service in CODEX_MACH_LOOKUP_SERVICES {
+            lookup_block.push_str(&format!("\n  (global-name \"{service}\")"));
+        }
+        lookup_block.push(')');
+        lines.push(lookup_block);
+        lines.push(format!(
+            "(allow ipc-posix-shm-read-data\n  (ipc-posix-name-prefix \"{CODEX_SHM_READ_PREFIX}\"))"
+        ));
+    }
+
+    match &policy.network {
         NetworkPolicy::None => {}
+        NetworkPolicy::LocalTcpPorts {
+            outbound,
+            bind_inbound,
+        } => {
+            let outbound_ports: BTreeSet<u16> = outbound.iter().copied().collect();
+            if !outbound_ports.is_empty() {
+                let mut block = String::from("(allow network-outbound");
+                for port in &outbound_ports {
+                    block.push_str(&format!("\n  (remote tcp \"localhost:{port}\")"));
+                }
+                block.push(')');
+                lines.push(block);
+            }
+            let bind_ports: BTreeSet<u16> = bind_inbound.iter().copied().collect();
+            if !bind_ports.is_empty() {
+                let mut bind_block = String::from("(allow network-bind");
+                let mut inbound_block = String::from("(allow network-inbound");
+                for port in &bind_ports {
+                    bind_block.push_str(&format!("\n  (local tcp \"localhost:{port}\")"));
+                    inbound_block.push_str(&format!("\n  (local tcp \"localhost:{port}\")"));
+                }
+                bind_block.push(')');
+                inbound_block.push(')');
+                lines.push(bind_block);
+                lines.push(inbound_block);
+            }
+        }
     }
 
     for subpath in &policy.macos_extras.unix_socket_subpaths {

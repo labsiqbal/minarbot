@@ -613,6 +613,8 @@ pub(crate) fn evaluate(env: &HostEnv) -> HostReport {
 
     let bwrap_needed_for = if env.platform == Platform::Linux {
         vec!["Sandboxed agents", "html_preview", "Computer"]
+    } else if env.platform == Platform::Macos {
+        vec!["Computer"]
     } else {
         vec!["Sandboxed agents", "Computer"]
     };

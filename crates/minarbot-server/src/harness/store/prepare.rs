@@ -72,6 +72,14 @@ fn instructions(ctx: &TurnContext<'_>, native_model: &str) -> Result<String> {
     Ok(instructions)
 }
 
+/// Whether a harness turn may mount the built-in CodeGraph stdio MCP server.
+///
+/// On macOS, CodeGraph itself runs inside Seatbelt; nested `sandbox-exec`
+/// fails inside a Sandboxed agent turn, so CodeGraph is omitted there.
+pub(super) fn codegraph_eligible(phase: &str, runtime: &str, sandboxed: bool, macos: bool) -> bool {
+    phase == "answer" && runtime != "pi" && !(sandboxed && macos)
+}
+
 /// The CodeGraph server for an answer in a project workspace. A server that
 /// fails to start is logged and left out.
 async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Server>> {
@@ -82,7 +90,8 @@ async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Ser
         phase,
         ..
     } = *ctx;
-    let codegraph = if phase != "answer" || runtime == "pi" {
+    let codegraph = if !codegraph_eligible(phase, runtime, ctx.sandboxed, cfg!(target_os = "macos"))
+    {
         None
     } else {
         let project = {

@@ -22,6 +22,7 @@ pub(super) fn args(
     launch_args: Option<Vec<String>>,
     resolved_acp_args: Option<Vec<String>>,
     sandbox_home: Option<&Path>,
+    opencode_port: Option<u16>,
 ) -> Result<(Vec<String>, Option<ProbeHome>)> {
     let (mut args, extension_home) = match ctx.runtime {
         "codex" => (vec!["app-server".into()], None),
@@ -41,6 +42,16 @@ pub(super) fn args(
     });
     if let Some(extra) = launch_args {
         args.extend(extra);
+    }
+    if ctx.runtime == "opencode" {
+        if let Some(port) = opencode_port {
+            if !args
+                .iter()
+                .any(|arg| arg == "--port" || arg.starts_with("--port="))
+            {
+                args.extend(["--port".into(), port.to_string()]);
+            }
+        }
     }
     if ctx.runtime == "qwen" && !prepared.native_model.is_empty() && !has_custom_model {
         args.extend(["--model".into(), prepared.native_model.clone()]);
@@ -67,6 +78,9 @@ pub(super) struct TurnProcess<'a> {
     pub(super) process: Option<Process>,
     /// Sent to cancel the harness session when the turn stops early.
     pub(super) notification: Option<Value>,
+    /// Sanitized environment applied to a macOS Sandboxed engine, reused by
+    /// Codex's `shell_environment_policy.set`.
+    pub(super) sandbox_shell_env: Option<HashMap<String, String>>,
     config: &'a config::Config,
     turn: &'a str,
 }
@@ -94,6 +108,8 @@ pub(super) fn spawn<'a>(
     args: &[String],
     env: &HashMap<String, String>,
     sandbox_home: Option<&Path>,
+    sandbox_network: Option<crate::harness::sandbox::network::Network>,
+    opencode_port: Option<u16>,
 ) -> Result<TurnProcess<'a>> {
     let TurnContext {
         state,
@@ -107,20 +123,15 @@ pub(super) fn spawn<'a>(
     let turn_id = string(turn, "id");
     // A Sandboxed agent runs inside its sandbox, on its own network, or not
     // at all.
-    let (wrapped, network) = sandbox_home
-        .map(|home| {
-            use crate::harness::sandbox::{
-                missing, network::Network, sandboxed_launch, wrap_command,
-            };
-            // A host that cannot build the sandbox refuses before anything starts.
+    let (wrapped, sandbox_shell_env, network) = match (sandbox_home, sandbox_network) {
+        (Some(home), Some(network)) => {
+            use crate::harness::sandbox::{missing, sandboxed_launch, wrap_command};
             if let Some(missing) = missing() {
-                sandboxed_launch(None, Some(missing))?;
+                sandboxed_launch::<()>(None, Some(missing))?;
             }
-            let root =
-                config::homes_root(&state.config.database).map_err(|_| Failure::storage())?;
-            let network = Network::start(state, &root, turn_id, ctx.token)?;
             let wrapped = sandboxed_launch(
                 wrap_command(
+                    ctx.runtime,
                     executable,
                     args,
                     workspace,
@@ -128,19 +139,32 @@ pub(super) fn spawn<'a>(
                     home,
                     env,
                     &network,
+                    opencode_port,
                 ),
                 missing(),
             )?;
-            Ok::<_, Failure>((wrapped, network))
-        })
-        .transpose()?
-        .unzip();
+            (
+                Some((wrapped.program, wrapped.args)),
+                wrapped.env,
+                Some(network),
+            )
+        }
+        (Some(_), None) => {
+            crate::harness::sandbox::sandboxed_launch::<()>(
+                None,
+                crate::harness::sandbox::missing(),
+            )?;
+            unreachable!()
+        }
+        (None, _) => (None, None, None),
+    };
     let (launch_bin, launch_args): (&Path, &[String]) = match &wrapped {
         Some((bin, wrapped_args)) => (bin.as_path(), wrapped_args.as_slice()),
         None => (executable, args),
     };
+    let effective_env = sandbox_shell_env.as_ref().unwrap_or(env);
     let launch = || {
-        let mut process = Process::launch(launch_bin, launch_args, workspace, env)?;
+        let mut process = Process::launch(launch_bin, launch_args, workspace, effective_env)?;
         process.network = network;
         Ok(process)
     };
@@ -156,6 +180,7 @@ pub(super) fn spawn<'a>(
             }
         }),
         notification: None,
+        sandbox_shell_env,
         config: &state.config.harness,
         turn: turn_id,
     })

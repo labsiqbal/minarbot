@@ -189,7 +189,10 @@ pub(in crate::conversation) fn private_input(
                     <p>{reason}</p>
                 </div>
                 {command.map(|cmd| {
-                    let note = if cmd.contains("/tmp/private/") {
+                    let note = if cmd.contains("/tmp/private/")
+                        || cmd.contains("$TMPDIR/private/")
+                        || cmd.contains("${TMPDIR}/private/")
+                    {
                         "This command can read and copy the details from temporary files. Only approve a command you trust."
                     } else {
                         "This fixed install command will use your password once and never save it. Only approve a command you trust."

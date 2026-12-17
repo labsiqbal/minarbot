@@ -270,7 +270,11 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         {
             return Err(error(
                 403,
-                "Sandboxed agents run servers inside their sandbox, where only they reach them; dev_server is for Personal agents.",
+                if cfg!(target_os = "macos") {
+                    "Sandboxed agents on macOS cannot run dev_server (which runs outside the sandbox) or bind local network ports. Switch the agent to Personal to run local dev servers."
+                } else {
+                    "Sandboxed agents run servers inside their sandbox, where only they reach them; dev_server is for Personal agents."
+                },
             ));
         }
         let b = tools::workspace(state, &g.connection, turn)?
@@ -561,7 +565,9 @@ mod tests {
     /// block the async worker it runs on.
     #[tokio::test]
     async fn stopping_from_the_scheduler_leaves_the_worker_free() -> crate::db::Result<()> {
-        let tmp = std::env::temp_dir().join(format!("minarbot-devstop-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::sandbox::canonical_path(
+            &std::env::temp_dir().join(format!("minarbot-devstop-{}", uuid::Uuid::new_v4())),
+        );
         let (state, _scratch) = super::super::shell::dev_test_state(tmp.clone())?;
         let command = "trap 'echo stopped > stopped.txt; exit 0' TERM; echo READY; while true; do sleep 0.02; done";
         ok(
@@ -622,7 +628,9 @@ mod tests {
             )
         };
         let (port, dp) = (free()?, free()?);
-        let tmp = std::env::temp_dir().join(format!("minarbot-devsrv-{}", uuid::Uuid::new_v4()));
+        let tmp = crate::sandbox::canonical_path(
+            &std::env::temp_dir().join(format!("minarbot-devsrv-{}", uuid::Uuid::new_v4())),
+        );
         let (state, _scratch) = super::super::shell::dev_test_state(tmp.clone())?;
         std::fs::write(tmp.join("hello.txt"), "MINARBOT_DEV_SERVER_OK")?;
 

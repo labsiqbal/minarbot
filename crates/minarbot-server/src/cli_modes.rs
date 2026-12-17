@@ -61,7 +61,7 @@ pub(crate) async fn try_async_subcommand() -> Option<db::Result<()>> {
             computer::desktop_supervisor::run().await
         }),
         crate::harness::sandbox::supervisor::ARGUMENT => Some(if !platform::LINUX_SANDBOX {
-            Err("Sandboxed agents run only on Linux.".into())
+            Err("The Linux sandbox supervisor runs only on Linux.".into())
         } else {
             crate::harness::sandbox::supervisor::run().await
         }),
