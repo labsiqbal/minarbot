@@ -111,10 +111,16 @@ pub(crate) struct AgentPolicyInput<'a> {
 ///    are denied. Agents cannot bind arbitrary localhost ports, so local dev
 ///    servers inside the sandbox fail with `EPERM`. For OpenCode's one
 ///    `(local tcp "localhost:PORT")` bind rule, Seatbelt still permits
-///    `bind("0.0.0.0", PORT)` on that single port.
+///    `bind("0.0.0.0", PORT)` on that single port. A connect to the turn's own
+///    loopback endpoints can also, rarely, be refused once by Seatbelt and
+///    succeed on retry.
 /// 3. **No PID namespace:** Processes share host PID numbering, so
 ///    `RLIMIT_NPROC` is omitted (it applies UID-wide) and cleanup relies on
-///    process-group signaling instead of PID-1 reaping. Explicit
+///    process-group signaling (`run_shell`) and parent-tree polling
+///    (`process_guard`) instead of PID-1 reaping. A child that starts its own
+///    session (`setsid`) in `run_shell` — or detaches and loses its parent
+///    between scans during an agent turn — can survive after the call or turn
+///    ends, though it stays confined by the same Seatbelt profile. Explicit
 ///    `(deny process-info*)` and `(deny sysctl-read (sysctl-name-prefix "kern.proc"))`
 ///    still block listing, inspecting, reading argv/env of, or signaling
 ///    processes outside the sandbox.

@@ -74,7 +74,7 @@ async fn two_sandbox_networks_isolate_endpoints_block_udp_dns_and_close_on_drop(
         build_network_probe_policy(net_a.proxy_port(), net_a.minarbot_port(), &scratch_a_path);
 
     let probe = format!(
-        r#"import errno, http.client, socket
+        r#"import errno, http.client, socket, time
 
 def try_tcp(host, port):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -86,10 +86,24 @@ def try_tcp(host, port):
     except OSError as e:
         return f"ERR:{{e.errno}}"
 
+def connect_allowed(port):
+    # macOS Seatbelt can rarely emit a one-shot EPERM on an allowlisted
+    # loopback connect; retry allowed endpoints briefly while refused connects
+    # stay single attempts.
+    for attempt in range(5):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(3)
+        try:
+            s.connect(("127.0.0.1", port))
+            return s
+        except PermissionError:
+            s.close()
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+
 def http_req(port, method, path, headers=None, body=None):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(3)
-    s.connect(("127.0.0.1", port))
+    s = connect_allowed(port)
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     c.sock = s
     c.request(method, path, body=body, headers=headers or {{}})
@@ -203,30 +217,46 @@ print(
     );
 
     // 7. HTTPS through A's proxy verifies TLS using `/private/etc/ssl` without Keychain.
-    let mut curl_cmd = seatbelt::build_command(
-        &policy_a,
-        "/usr/bin/curl",
-        &[
-            "-sS".into(),
-            "-v".into(),
-            "-o".into(),
-            "/dev/null".into(),
-            "--max-time".into(),
-            "8".into(),
-            "https://api.anthropic.com".into(),
-        ],
-    )
-    .map_err(|e| format!("curl build_command failed: {e}"))?;
-    let curl_out = tokio::time::timeout(Duration::from_secs(12), curl_cmd.output())
-        .await
-        .map_err(|_| "curl HTTPS probe timed out")??;
-    let curl_combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&curl_out.stdout),
-        String::from_utf8_lossy(&curl_out.stderr)
-    );
+    // Retry only a one-shot Seatbelt EPERM on the connect to A's allowlisted proxy port.
+    let mut curl_ok = false;
+    let mut curl_combined = String::new();
+    for attempt in 0..5 {
+        let mut curl_cmd = seatbelt::build_command(
+            &policy_a,
+            "/usr/bin/curl",
+            &[
+                "-sS".into(),
+                "-v".into(),
+                "-o".into(),
+                "/dev/null".into(),
+                "--max-time".into(),
+                "8".into(),
+                "https://api.anthropic.com".into(),
+            ],
+        )
+        .map_err(|e| format!("curl build_command failed: {e}"))?;
+        let curl_out = tokio::time::timeout(Duration::from_secs(12), curl_cmd.output())
+            .await
+            .map_err(|_| "curl HTTPS probe timed out")??;
+        curl_combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&curl_out.stdout),
+            String::from_utf8_lossy(&curl_out.stderr)
+        );
+        if curl_out.status.success() && curl_combined.contains("SSL certificate verify ok") {
+            curl_ok = true;
+            break;
+        }
+        let refused_allowed_connect = curl_out.status.code() == Some(7)
+            && (curl_combined.contains("Operation not permitted")
+                || curl_combined.contains("Permission denied"));
+        if !refused_allowed_connect || attempt == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(
-        curl_out.status.success() && curl_combined.contains("SSL certificate verify ok"),
+        curl_ok,
         "HTTPS via proxy failed TLS verification: {curl_combined}"
     );
 
