@@ -28,6 +28,7 @@ mod push;
 mod restore;
 mod restore_cli;
 mod restore_fence;
+mod sandbox;
 mod script_cli;
 mod shared_data_worker;
 mod skill_directory;
