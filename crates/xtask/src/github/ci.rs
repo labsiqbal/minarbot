@@ -420,7 +420,18 @@ fn sign_ci_report(
         draft.target_commitish.clone(),
         draft.body.clone(),
     )?;
-    git(root, &["merge-base", "--is-ancestor", &info.commit, "HEAD"])?;
+    if options.android.is_some() {
+        let head = git(root, &["rev-parse", "HEAD"])?;
+        if head != info.commit {
+            return Err(format!(
+                "Cannot build the Android APK for {tag} from HEAD {head}; the release commit is {}. Check out {tag} (`git checkout {tag}`) or pass --skip-android.",
+                info.commit
+            )
+            .into());
+        }
+    } else {
+        git(root, &["merge-base", "--is-ancestor", &info.commit, "HEAD"])?;
+    }
     let package: Value = serde_json::from_str(&git(
         root,
         &["show", &format!("{}:app/package.json", info.commit)],
@@ -515,6 +526,7 @@ fn sign_ci_report(
         signed.extend(IMAGE_SIGNED.map(str::to_owned));
     }
     let updated_notes = if let Some(android_config) = &options.android {
+        check_head(root, &info.commit)?;
         let android_assets = (hooks.build_android)(root, directory, version, android_config)?;
         signed.extend(android_assets);
         Some(android::append_android_notes(&draft.body, version))
@@ -525,7 +537,11 @@ fn sign_ci_report(
         .into_iter()
         .map(|name| Asset::read(directory.join(name)))
         .collect::<Result<Vec<_>>>()?;
-    check_clean(root)?;
+    if options.android.is_some() {
+        check_head(root, &info.commit)?;
+    } else {
+        check_clean(root)?;
+    }
     if options.dry_run {
         let upload_names: Vec<&str> = signed.iter().map(|asset| asset.name.as_str()).collect();
         report.push(format!(

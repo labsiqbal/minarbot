@@ -434,6 +434,25 @@ esac
     fn gh_log(&self) -> String {
         fs::read_to_string(self.state.path().join("gh.log")).unwrap_or_default()
     }
+
+    fn commit_ahead(&self, filename: &str, message: &str) -> Result<String> {
+        let root = self.build.root.path();
+        fs::write(root.join(filename), message)?;
+        git(root, &["add", filename])?;
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        )?;
+        git(root, &["rev-parse", "HEAD"])
+    }
 }
 
 #[test]
@@ -585,5 +604,112 @@ fn sign_ci_fails_before_touching_github_when_android_keystore_is_missing() -> Re
         "gh must not be called when Android prerequisites fail: {}",
         fixture.gh_log()
     );
+    Ok(())
+}
+
+#[test]
+fn sign_ci_refuses_android_build_when_head_is_ahead_of_release_commit() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUILD_CALLED: AtomicBool = AtomicBool::new(false);
+    BUILD_CALLED.store(false, Ordering::SeqCst);
+
+    let fixture = SignFixture::new()?;
+    let release_commit = fixture.build.info.commit.clone();
+    let ahead_commit = fixture.commit_ahead("later.txt", "Post-release commit")?;
+    assert_ne!(ahead_commit, release_commit);
+
+    let mut hooks = fixture.hooks();
+    hooks.build_android = |_, _, _, _| {
+        BUILD_CALLED.store(true, Ordering::SeqCst);
+        Err("build_android must not run when HEAD differs from the release commit".into())
+    };
+    let error = sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: false,
+        },
+        hooks,
+    )
+    .err()
+    .ok_or("expected HEAD mismatch error")?
+    .to_string();
+    assert!(error.contains(&ahead_commit), "{error}");
+    assert!(error.contains(&release_commit), "{error}");
+    assert!(error.contains("v1.2.0"), "{error}");
+    assert!(error.contains("--skip-android"), "{error}");
+    assert!(
+        !BUILD_CALLED.load(Ordering::SeqCst),
+        "Android build hook must not run when HEAD differs from the release commit"
+    );
+    let log = fixture.gh_log();
+    assert!(!log.contains("release download"), "{log}");
+    assert!(!log.contains("release upload"), "{log}");
+    assert!(!log.contains("release edit"), "{log}");
+
+    // Checking out the release commit lets the Android build and upload succeed.
+    git(
+        fixture.build.root.path(),
+        &["checkout", "-q", "--detach", &release_commit],
+    )?;
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )?;
+    assert!(fixture
+        .state
+        .path()
+        .join("assets/Minarbot-1.2.0-android-arm64.apk")
+        .is_file());
+    Ok(())
+}
+
+#[test]
+fn sign_ci_skip_android_allows_head_ahead_of_release_commit() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUILD_CALLED: AtomicBool = AtomicBool::new(false);
+    BUILD_CALLED.store(false, Ordering::SeqCst);
+
+    let fixture = SignFixture::new()?;
+    let release_commit = fixture.build.info.commit.clone();
+    let ahead_commit = fixture.commit_ahead("later.txt", "Post-release commit")?;
+    assert_ne!(ahead_commit, release_commit);
+
+    let mut hooks = fixture.hooks();
+    hooks.build_android = |_, _, _, _| {
+        BUILD_CALLED.store(true, Ordering::SeqCst);
+        Err("build_android must not run with --skip-android".into())
+    };
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: None,
+            dry_run: false,
+        },
+        hooks,
+    )?;
+    assert!(
+        !BUILD_CALLED.load(Ordering::SeqCst),
+        "Android build hook must not run with --skip-android"
+    );
+    let assets = fixture.state.path().join("assets");
+    assert!(assets.join("latest.json").is_file());
+    assert!(!assets.join("Minarbot-1.2.0-android-arm64.apk").exists());
     Ok(())
 }
