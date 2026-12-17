@@ -141,8 +141,8 @@ The update that first installs a version able to go back is carried out by the v
 | **Linux `x86_64`** | Server via `install.sh`; desktop `.deb` and `.AppImage` | Supported | Built on Ubuntu 22.04 (`GLIBC 2.35`): runs on Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Arch/Omarchy, Fedora |
 | **Windows 11 `x64`** | WSL 2 installer (`install.ps1`); desktop `.exe` installer | Supported | Runs the Linux `x86_64` server inside WSL 2 Ubuntu |
 | **Linux `aarch64`** | Server via `install.sh`; desktop `.AppImage` | Supported | Same Linux support as `x86_64` |
-| **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
-| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Sandboxed agents and Computer require Linux |
+| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Sandboxed agents and Computer require Linux |
 
 The release workflow builds every release for each platform above, and the desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest).
 
