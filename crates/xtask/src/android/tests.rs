@@ -399,3 +399,22 @@ native-code: 'arm64-v8a'
 
     Ok(())
 }
+
+#[test]
+fn android_release_notes_section_is_added_once() {
+    let base = "Minarbot v0.37.0\n\n- Improved phone flow.\n";
+    let once = append_android_notes(base, "0.37.0");
+    assert!(once.contains("## Android\n\n[Download the signed APK for ARM64 phones](https://github.com/labsiqbal/minarbot/releases/download/v0.37.0/Minarbot-0.37.0-android-arm64.apk) running Android 8.0 or later."));
+    assert_eq!(once.matches("## Android").count(), 1);
+
+    // Rerunning does not duplicate the section.
+    let twice = append_android_notes(&once, "0.37.0");
+    assert_eq!(twice, once);
+
+    // Notes that already contain a custom ## Android section are left intact.
+    let custom = "Notes\n\n## Android\n\nCustom text.\n";
+    assert_eq!(append_android_notes(custom, "0.37.0"), custom);
+
+    // Empty notes still produce a clean section with no leading blank lines.
+    assert!(append_android_notes("", "0.37.0").starts_with("## Android\n"));
+}

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::{ffi::OsStr, process::Stdio};
 
 mod ci;
-pub use ci::{draft_ci, sign_ci, Plan};
+pub use ci::{draft_ci, sign_ci, Plan, SignCiOptions, SignHooks};
 #[cfg(test)]
 mod fixtures;
 mod runtime;
@@ -128,8 +128,8 @@ pub fn publish_image(
     Ok(digest)
 }
 
-fn gh(directory: &Path, args: &[&str]) -> Result<String> {
-    output(Command::new("gh").current_dir(directory).args(args))
+fn gh(program: &Path, directory: &Path, args: &[&str]) -> Result<String> {
+    output(Command::new(program).current_dir(directory).args(args))
 }
 
 #[derive(Deserialize)]
@@ -146,9 +146,10 @@ struct Reference {
     object: Target,
 }
 
-fn tag_target(root: &Path, tag: &str) -> Result<Option<Target>> {
+fn tag_target(program: &Path, root: &Path, tag: &str) -> Result<Option<Target>> {
     let endpoint = format!("repos/{REPOSITORY}/git");
     let refs: Vec<Reference> = serde_json::from_str(&gh(
+        program,
         root,
         &["api", &format!("{endpoint}/matching-refs/tags/{tag}")],
     )?)?;
@@ -161,6 +162,7 @@ fn tag_target(root: &Path, tag: &str) -> Result<Option<Target>> {
     let mut target = reference.object;
     while target.kind == "tag" {
         target = serde_json::from_str(&gh(
+            program,
             root,
             &[
                 "api",
@@ -194,9 +196,9 @@ struct Release {
     target_commitish: String,
 }
 
-fn remote(root: &Path, tag: &str) -> Result<Option<Release>> {
+fn remote(program: &Path, root: &Path, tag: &str) -> Result<Option<Release>> {
     let fields = "assets,body,isDraft,targetCommitish";
-    let result = Command::new("gh")
+    let result = Command::new(program)
         .current_dir(root)
         .args(["release", "view", tag, "-R", REPOSITORY, "--json", fields])
         .env_remove("MINARBOT_GHCR_TOKEN")
@@ -278,6 +280,7 @@ fn check_assets<'a>(
 }
 
 fn upload_pending(
+    program: &Path,
     root: &Path,
     tag: &str,
     directory: &Path,
@@ -286,6 +289,7 @@ fn upload_pending(
     for (asset, starter) in &pending {
         if *starter {
             gh(
+                program,
                 root,
                 &[
                     "release",
@@ -300,7 +304,7 @@ fn upload_pending(
         }
     }
     if !pending.is_empty() {
-        let mut command = Command::new("gh");
+        let mut command = Command::new(program);
         command
             .current_dir(directory)
             .args(["release", "upload", tag, "-R", REPOSITORY]);

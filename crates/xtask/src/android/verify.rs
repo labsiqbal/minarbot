@@ -1,6 +1,6 @@
 //! Verification and release-notes helpers for signed Minarbot Android APKs.
 
-use super::{abi, PACKAGE_NAME};
+use super::{abi, apk_name, PACKAGE_NAME, REPOSITORY};
 use crate::{output, Result};
 use std::{path::Path, process::Command};
 
@@ -180,4 +180,28 @@ fn single_quoted_tokens(text: &str) -> Vec<String> {
         rest = after_close;
     }
     tokens
+}
+
+/// The `## Android` section appended to a GitHub release's notes.
+pub fn android_notes_section(version: &str) -> String {
+    let asset = apk_name(version);
+    let url = format!("https://github.com/{REPOSITORY}/releases/download/v{version}/{asset}");
+    format!(
+        "## Android\n\n[Download the signed APK for ARM64 phones]({url}) running Android 8.0 or later.\n"
+    )
+}
+
+/// Appends the `## Android` section to `body` once. Rerunning on notes that
+/// already contain a `## Android` heading returns them unchanged.
+pub fn append_android_notes(body: &str, version: &str) -> String {
+    if body.lines().any(|line| line.trim() == "## Android") {
+        return body.to_owned();
+    }
+    let section = android_notes_section(version);
+    let trimmed = body.trim_end();
+    if trimmed.is_empty() {
+        section
+    } else {
+        format!("{trimmed}\n\n{section}")
+    }
 }

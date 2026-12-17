@@ -14,6 +14,39 @@ const CHECKSUMS: &str = "ci-checksums.json";
 /// update feeds: repository root, directory, version, platforms.
 pub type DesktopSigner = fn(&Path, &Path, &str, &[&str]) -> Result<()>;
 
+/// Builds, signs and verifies the release Android APK and its `.sha256` into
+/// `directory`: repository root, output directory, version, signing config.
+pub type AndroidBuilder = fn(&Path, &Path, &str, &android::SigningConfig) -> Result<[String; 2]>;
+
+/// Local signing and GitHub CLI hooks for `--sign-ci`.
+pub struct SignHooks {
+    pub gh: PathBuf,
+    pub sign_desktop: DesktopSigner,
+    pub check_android: fn(&android::SigningConfig) -> Result<()>,
+    pub build_android: AndroidBuilder,
+}
+
+impl SignHooks {
+    pub fn production() -> Self {
+        Self {
+            gh: PathBuf::from("gh"),
+            sign_desktop: desktop::sign_bundles,
+            check_android: android::check_release_prerequisites,
+            build_android: android::build_and_sign_release,
+        }
+    }
+}
+
+/// Inputs for `--sign-ci`.
+pub struct SignCiOptions<'a> {
+    pub version: &'a str,
+    pub issues: &'a [u64],
+    pub key: &'a Path,
+    pub public_key: &'a [u8],
+    pub android: Option<android::SigningConfig>,
+    pub dry_run: bool,
+}
+
 /// What one Stable run was asked to build, as the release workflow passes it.
 /// Stable needs every runtime; desktop bundles come only from runs that were
 /// given the updater public key.
@@ -212,6 +245,7 @@ fn verify_build(directory: &Path, info: &Identity, plan: &Plan) -> Result<(Vec<A
 }
 
 fn check_draft(
+    program: &Path,
     root: &Path,
     tag: &str,
     release: Option<Release>,
@@ -229,7 +263,7 @@ fn check_draft(
                 info.commit
             )
         })?;
-    if tag_target(root, tag)?
+    if tag_target(program, root, tag)?
         .is_some_and(|target| target.kind != "commit" || target.sha != info.commit)
     {
         return Err(format!("GitHub tag {tag} points at a different commit.").into());
@@ -284,8 +318,10 @@ pub fn draft_ci(
     };
     files::durable(&directory.join(CHECKSUMS), &serde_json::to_vec(&checksums)?)?;
     assets.push(Asset::read(directory.join(CHECKSUMS))?);
-    if remote(root, &tag)?.is_none() {
+    let gh_bin = Path::new("gh");
+    if remote(gh_bin, root, &tag)?.is_none() {
         gh(
+            gh_bin,
             root,
             &[
                 "release",
@@ -303,8 +339,9 @@ pub fn draft_ci(
             ],
         )?;
     }
-    let draft = check_draft(root, &tag, remote(root, &tag)?, &info)?;
+    let draft = check_draft(gh_bin, root, &tag, remote(gh_bin, root, &tag)?, &info)?;
     upload_pending(
+        gh_bin,
         root,
         &tag,
         directory,
@@ -317,8 +354,14 @@ pub fn draft_ci(
     Ok(())
 }
 
-fn download(root: &Path, tag: &str, directory: &Path, names: &[&str]) -> Result<()> {
-    let mut command = Command::new("gh");
+fn download(
+    program: &Path,
+    root: &Path,
+    tag: &str,
+    directory: &Path,
+    names: &[&str],
+) -> Result<()> {
+    let mut command = Command::new(program);
     command
         .current_dir(root)
         .args(["release", "download", tag, "-R", REPOSITORY, "--dir"])
@@ -338,21 +381,37 @@ fn uploaded(release: &Release, asset: &Asset) -> bool {
 }
 
 /// `--sign-ci`: checks the CI draft of `version` against the plan its run
-/// recorded, signs its desktop bundles and its feed on this machine, and
-/// publishes it as the latest Stable release.
-pub fn sign_ci(
+/// recorded, signs its desktop bundles and its feed on this machine, builds
+/// and signs the Android release APK unless `--skip-android` was passed, and
+/// publishes the release as the latest Stable release (or prints the planned
+/// uploads and stops on `--dry-run`).
+pub fn sign_ci(root: &Path, options: SignCiOptions<'_>, hooks: SignHooks) -> Result<()> {
+    for line in sign_ci_report(root, options, hooks)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+fn sign_ci_report(
     root: &Path,
-    version: &str,
-    issues: &[u64],
-    key: &Path,
-    public_key: &[u8],
-    sign_desktop: DesktopSigner,
-) -> Result<()> {
+    options: SignCiOptions<'_>,
+    hooks: SignHooks,
+) -> Result<Vec<String>> {
+    let version = options.version;
     if !release::valid_version(version) {
         return Err("Pass --sign-ci the release version, without v.".into());
     }
+    let mut report = Vec::new();
+    if let Some(android_config) = &options.android {
+        (hooks.check_android)(android_config)?;
+    } else {
+        let skipped = "Android APK: skipped (--skip-android).".to_owned();
+        eprintln!("Warning: {skipped}");
+        report.push(skipped);
+    }
+    let gh_bin = hooks.gh.as_path();
     let tag = format!("v{version}");
-    let draft = remote(root, &tag)?
+    let draft = remote(gh_bin, root, &tag)?
         .filter(|release| release.is_draft)
         .ok_or_else(|| format!("Expected a draft release for {tag}."))?;
     let info = release::ci_identity(
@@ -369,17 +428,20 @@ pub fn sign_ci(
     if package["version"] != version {
         return Err("Draft version does not match the release commit.".into());
     }
-    let draft = check_draft(root, &tag, Some(draft), &info)?;
-    release::shipped(root, issues, &info.commit)?;
-    let signer = Signer::read(key, public_key)?;
+    let draft = check_draft(gh_bin, root, &tag, Some(draft), &info)?;
+    release::shipped(root, options.issues, &info.commit)?;
+    let signer = Signer::read(options.key, options.public_key)?;
     let stage = scratch("minarbot-ci-sign-")?;
     let directory = stage.path();
-    download(root, &tag, directory, &[CHECKSUMS])?;
+    download(gh_bin, root, &tag, directory, &[CHECKSUMS])?;
     let bytes = fs::read(directory.join(CHECKSUMS))?;
     let checksums: Checksums = serde_json::from_slice(&bytes)?;
     let plan = checksums.plan.clone().checked()?;
     let inputs = plan.inputs(version);
-    let outputs = plan.outputs(version);
+    let mut outputs = plan.outputs(version);
+    if options.android.is_some() {
+        outputs.extend(android::release_names(version));
+    }
     // Every CI file must be there. Anything else must be what an earlier,
     // interrupted signing of this draft uploaded; signing replaces it.
     if draft.assets.iter().any(|asset| {
@@ -402,6 +464,7 @@ pub fn sign_ci(
         .into());
     }
     download(
+        gh_bin,
         root,
         &tag,
         directory,
@@ -430,9 +493,11 @@ pub fn sign_ci(
     }
     let platforms = plan.platforms();
     if !platforms.is_empty() {
-        sign_desktop(root, directory, version, &platforms)?;
+        (hooks.sign_desktop)(root, directory, version, &platforms)?;
         verify_ci_tauri(directory, version, &platforms)?;
     }
+    // latest.json covers runtimes and desktop bundles only; the Android APK is
+    // not part of the in-app update feed.
     let names = ci_names(version, &plan.targets(), &platforms);
     let (_, summary) = ci_assets(directory, &names)?;
     let mut manifest = ci_manifest(&info, &names[0], summary)?;
@@ -449,12 +514,47 @@ pub fn sign_ci(
         signed_pair(directory, IMAGE_SIGNED, &manifest, &signer, false)?;
         signed.extend(IMAGE_SIGNED.map(str::to_owned));
     }
+    let updated_notes = if let Some(android_config) = &options.android {
+        let android_assets = (hooks.build_android)(root, directory, version, android_config)?;
+        signed.extend(android_assets);
+        Some(android::append_android_notes(&draft.body, version))
+    } else {
+        None
+    };
     let signed = signed
         .into_iter()
         .map(|name| Asset::read(directory.join(name)))
         .collect::<Result<Vec<_>>>()?;
     check_clean(root)?;
-    let latest = check_draft(root, &tag, remote(root, &tag)?, &info)?;
+    if options.dry_run {
+        let upload_names: Vec<&str> = signed.iter().map(|asset| asset.name.as_str()).collect();
+        report.push(format!(
+            "Planned uploads for {tag}: {}",
+            upload_names.join(", ")
+        ));
+        match &updated_notes {
+            Some(notes) if notes != &draft.body => {
+                report.push(format!(
+                    "Release notes for {tag}: would append ## Android section."
+                ));
+            }
+            Some(_) => {
+                report.push(format!(
+                    "Release notes for {tag}: already include ## Android section."
+                ));
+            }
+            None => {
+                report.push(format!(
+                    "Release notes for {tag}: unchanged (Android skipped via --skip-android)."
+                ));
+            }
+        }
+        report.push(format!(
+            "Dry run for {tag}: every check passed; nothing was uploaded or published."
+        ));
+        return Ok(report);
+    }
+    let latest = check_draft(gh_bin, root, &tag, remote(gh_bin, root, &tag)?, &info)?;
     if built.iter().any(|asset| !uploaded(&latest, asset)) {
         return Err("Draft changed during signing.".into());
     }
@@ -468,24 +568,28 @@ pub fn sign_ci(
             )
         })
         .collect();
-    upload_pending(root, &tag, directory, pending)?;
-    let ready = check_draft(root, &tag, remote(root, &tag)?, &info)?;
+    upload_pending(gh_bin, root, &tag, directory, pending)?;
+    let ready = check_draft(gh_bin, root, &tag, remote(gh_bin, root, &tag)?, &info)?;
     let all: Vec<Asset> = built.into_iter().chain(signed).collect();
     if !check_assets(&tag, &ready, &all, true)?.is_empty() {
         return Err("Draft changed during signing.".into());
     }
-    gh(
-        root,
-        &[
-            "release",
-            "edit",
-            &tag,
-            "-R",
-            REPOSITORY,
-            "--draft=false",
-            "--latest",
-        ],
-    )?;
-    println!("Signed and published {tag} to {REPOSITORY}");
-    Ok(())
+    let mut edit = Command::new(gh_bin);
+    edit.current_dir(root).args([
+        "release",
+        "edit",
+        &tag,
+        "-R",
+        REPOSITORY,
+        "--draft=false",
+        "--latest",
+    ]);
+    if let Some(notes) = updated_notes.filter(|notes| notes != &draft.body) {
+        let notes_file = directory.join(".release-notes.md");
+        files::durable(&notes_file, notes.as_bytes())?;
+        edit.arg("--notes-file").arg(&notes_file);
+    }
+    output(&mut edit)?;
+    report.push(format!("Signed and published {tag} to {REPOSITORY}"));
+    Ok(report)
 }

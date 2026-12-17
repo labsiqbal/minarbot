@@ -11,7 +11,7 @@ use std::{ffi::OsString, fs::OpenOptions, io, os::unix::fs::OpenOptionsExt};
 mod tests;
 mod verify;
 
-pub use verify::SIGNER_CERT_SHA256;
+pub use verify::{append_android_notes, SIGNER_CERT_SHA256};
 
 const USAGE: &str = "cargo xtask android [--target aarch64|armv7|i686|x86_64] | \
                      cargo xtask android --release [--version <x.y.z>] [--out <dir>] [--keystore <path>] [--keystore-pass <path>]";
@@ -234,6 +234,13 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Checks every prerequisite required to build, sign and verify a release APK
+/// on this host, before any build or GitHub write starts.
+pub fn check_release_prerequisites(config: &SigningConfig) -> Result<()> {
+    resolve_release_toolchain(&HostEnv::from_process(), config)?;
+    Ok(())
+}
+
 /// Builds, zipaligns, signs and verifies the ARM64 release APK for `version`,
 /// writing `Minarbot-<version>-android-arm64.apk` and its `.sha256` into
 /// `out_dir` only after every check succeeds.
@@ -407,10 +414,6 @@ fn run_tauri_android(
 }
 
 fn resolve_release_toolchain(host: &HostEnv, config: &SigningConfig) -> Result<ReleaseToolchain> {
-    let (sdk, ndk) = resolve_sdk_and_ndk(host)?;
-    let build_tools = newest_build_tools(&sdk)?;
-    check_java(host)?;
-    check_rust_target(host, "aarch64-linux-android")?;
     check_signing_file(
         "Android signing keystore",
         &config.keystore,
@@ -423,6 +426,10 @@ fn resolve_release_toolchain(host: &HostEnv, config: &SigningConfig) -> Result<R
         &config.password_source,
         true,
     )?;
+    let (sdk, ndk) = resolve_sdk_and_ndk(host)?;
+    let build_tools = newest_build_tools(&sdk)?;
+    check_java(host)?;
+    check_rust_target(host, "aarch64-linux-android")?;
     Ok(ReleaseToolchain {
         sdk,
         ndk,

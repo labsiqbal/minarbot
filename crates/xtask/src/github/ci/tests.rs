@@ -246,9 +246,344 @@ fn draft_options_are_explicit() -> Result<()> {
             "none",
             "--no-github",
         ],
+        vec!["--dry-run", "--releases", &directory, "--skip-android"],
     ] {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         assert!(release::command(build.root.path(), &args, &[]).is_err());
     }
+    Ok(())
+}
+
+/// Fixture for end-to-end `--sign-ci` tests using a local fake `gh` binary.
+struct SignFixture {
+    build: Build,
+    state: tempfile::TempDir,
+    gh: PathBuf,
+    key_path: PathBuf,
+    public_key: Vec<u8>,
+}
+
+impl SignFixture {
+    fn new() -> Result<Self> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ring::{
+            rand::SystemRandom,
+            signature::{Ed25519KeyPair, KeyPair},
+        };
+
+        let build = Build::new()?;
+        let plan = Plan::parse(&TARGETS.join(","), "none")?;
+        let (_, summary) = verify_build(build.directory.path(), &build.info, &plan)?;
+        let checksums = Checksums {
+            identity: build.info.clone(),
+            assets: summary,
+            plan,
+            computer_image: None,
+        };
+        fs::write(build.path(CHECKSUMS), serde_json::to_vec(&checksums)?)?;
+
+        let state = scratch("ci-sign-state-")?;
+        let assets_dir = state.path().join("assets");
+        fs::create_dir_all(&assets_dir)?;
+        for entry in fs::read_dir(build.directory.path())? {
+            let entry = entry?;
+            fs::copy(entry.path(), assets_dir.join(entry.file_name()))?;
+        }
+        fs::write(state.path().join("commit"), &build.info.commit)?;
+        fs::write(
+            state.path().join("body.json"),
+            serde_json::to_string(&build.info.notes)?,
+        )?;
+
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
+            .map_err(|_| "failed to generate fixture ed25519 key")?;
+        let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+            .map_err(|_| "failed to parse fixture ed25519 key")?;
+        let public_key = key_pair.public_key().as_ref().to_vec();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(pkcs8.as_ref())
+        );
+        let key_path = state.path().join("signing-ed25519.pem");
+        durable(&key_path, pem.as_bytes(), 0o600)?;
+
+        let gh = state.path().join("fake-gh");
+        let script = format!(
+            r#"#!/bin/sh
+set -eu
+STATE="{state}"
+LOG="$STATE/gh.log"
+echo "$*" >> "$LOG"
+hash_file() {{
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}}
+case "$1" in
+  api)
+    echo '[]'
+    ;;
+  release)
+    sub="$2"
+    shift 2
+    case "$sub" in
+      view)
+        COMMIT=$(cat "$STATE/commit")
+        BODY=$(cat "$STATE/body.json")
+        printf '{{"isDraft":true,"targetCommitish":"%s","body":%s,"assets":[' "$COMMIT" "$BODY"
+        first=1
+        for f in "$STATE/assets/"*; do
+          [ -f "$f" ] || continue
+          name=$(basename "$f")
+          digest=$(hash_file "$f")
+          [ "$first" -eq 1 ] || printf ','
+          first=0
+          printf '{{"name":"%s","state":"uploaded","digest":"sha256:%s"}}' "$name" "$digest"
+        done
+        printf ']}}\n'
+        ;;
+      download)
+        shift 3 # <tag> -R <repo>
+        dir=""
+        patterns=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --dir) dir="$2"; shift 2 ;;
+            --pattern) patterns="$patterns $2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        for p in $patterns; do
+          cp -- "$STATE/assets/$p" "$dir/$p"
+        done
+        ;;
+      upload)
+        shift 3 # <tag> -R <repo>
+        for f in "$@"; do
+          cp -- "$f" "$STATE/assets/$(basename "$f")"
+        done
+        ;;
+      delete-asset)
+        shift 3 # <tag> -R <repo>
+        rm -- "$STATE/assets/$1"
+        ;;
+      edit)
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --notes-file) cp -- "$2" "$STATE/published-notes.md"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        ;;
+      *)
+        echo "unexpected release subcommand: $sub" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  *)
+    echo "unexpected gh command: $1" >&2
+    exit 2
+    ;;
+esac
+"#,
+            state = state.path().display()
+        );
+        durable(&gh, script.as_bytes(), 0o755)?;
+        Ok(Self {
+            build,
+            state,
+            gh,
+            key_path,
+            public_key,
+        })
+    }
+
+    fn dummy_android_config(&self) -> android::SigningConfig {
+        android::SigningConfig {
+            keystore: self.state.path().join("minarbot.p12"),
+            keystore_source: "fixture".into(),
+            password_file: self.state.path().join("keystore.pass"),
+            password_source: "fixture".into(),
+        }
+    }
+
+    fn hooks(&self) -> SignHooks {
+        SignHooks {
+            gh: self.gh.clone(),
+            sign_desktop: |_, _, _, _| Ok(()),
+            check_android: |_| Ok(()),
+            build_android: |_, out_dir, version, _| {
+                let [apk, sha] = android::release_names(version);
+                let bytes = b"fake-signed-arm64-apk";
+                durable(&out_dir.join(&apk), bytes, 0o644)?;
+                let hash = sha256(&out_dir.join(&apk))?;
+                durable(
+                    &out_dir.join(&sha),
+                    format!("{hash}  {apk}\n").as_bytes(),
+                    0o644,
+                )?;
+                Ok([apk, sha])
+            },
+        }
+    }
+
+    fn gh_log(&self) -> String {
+        fs::read_to_string(self.state.path().join("gh.log")).unwrap_or_default()
+    }
+}
+
+#[test]
+fn sign_ci_dry_run_shows_android_apk_and_skip_flag_without_uploading() -> Result<()> {
+    let fixture = SignFixture::new()?;
+    let lines = sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: true,
+        },
+        fixture.hooks(),
+    )?;
+    let output = lines.join("\n");
+    assert!(
+        output.contains("Minarbot-1.2.0-android-arm64.apk"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Minarbot-1.2.0-android-arm64.apk.sha256"),
+        "{output}"
+    );
+    assert!(output.contains("would append ## Android"), "{output}");
+    let log = fixture.gh_log();
+    assert!(!log.contains("release upload"), "{log}");
+    assert!(!log.contains("release edit"), "{log}");
+
+    let skipped = sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: None,
+            dry_run: true,
+        },
+        fixture.hooks(),
+    )?;
+    let skipped_out = skipped.join("\n");
+    assert!(
+        skipped_out.contains("Android APK: skipped (--skip-android)"),
+        "{skipped_out}"
+    );
+    assert!(
+        !skipped_out.contains("Minarbot-1.2.0-android-arm64.apk"),
+        "{skipped_out}"
+    );
+    let log = fixture.gh_log();
+    assert!(!log.contains("release upload"), "{log}");
+    assert!(!log.contains("release edit"), "{log}");
+    Ok(())
+}
+
+#[test]
+fn sign_ci_uploads_apk_updates_notes_once_and_keeps_latest_json_unchanged() -> Result<()> {
+    let fixture = SignFixture::new()?;
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )?;
+    let assets = fixture.state.path().join("assets");
+    assert!(assets.join("Minarbot-1.2.0-android-arm64.apk").is_file());
+    assert!(assets
+        .join("Minarbot-1.2.0-android-arm64.apk.sha256")
+        .is_file());
+    let latest: Value = serde_json::from_slice(&fs::read(assets.join("latest.json"))?)?;
+    assert!(
+        latest["assets"]
+            .get("Minarbot-1.2.0-android-arm64.apk")
+            .is_none(),
+        "APK must not enter latest.json: {latest}"
+    );
+    let notes = fs::read_to_string(fixture.state.path().join("published-notes.md"))?;
+    assert_eq!(notes.matches("## Android").count(), 1, "{notes}");
+    assert!(
+        notes.contains("https://github.com/labsiqbal/minarbot/releases/download/v1.2.0/Minarbot-1.2.0-android-arm64.apk"),
+        "{notes}"
+    );
+
+    // Rerunning on a draft that already has the uploaded APK and .sha256
+    // succeeds and keeps ## Android written once.
+    sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(fixture.dummy_android_config()),
+            dry_run: false,
+        },
+        fixture.hooks(),
+    )?;
+    let notes_after_rerun = fs::read_to_string(fixture.state.path().join("published-notes.md"))?;
+    assert_eq!(
+        notes_after_rerun.matches("## Android").count(),
+        1,
+        "{notes_after_rerun}"
+    );
+    Ok(())
+}
+
+#[test]
+fn sign_ci_fails_before_touching_github_when_android_keystore_is_missing() -> Result<()> {
+    let fixture = SignFixture::new()?;
+    let missing = android::SigningConfig {
+        keystore: fixture.state.path().join("missing-minarbot.p12"),
+        keystore_source: "from --android-keystore".into(),
+        password_file: fixture.state.path().join("missing-keystore.pass"),
+        password_source: "from --android-keystore-pass".into(),
+    };
+    let mut hooks = fixture.hooks();
+    hooks.check_android = android::check_release_prerequisites;
+    let error = sign_ci_report(
+        fixture.build.root.path(),
+        SignCiOptions {
+            version: VERSION,
+            issues: &[],
+            key: &fixture.key_path,
+            public_key: &fixture.public_key,
+            android: Some(missing),
+            dry_run: false,
+        },
+        hooks,
+    )
+    .err()
+    .ok_or("expected missing keystore error")?
+    .to_string();
+    assert!(
+        error.contains("Android signing keystore not found"),
+        "{error}"
+    );
+    assert!(error.contains("missing-minarbot.p12"), "{error}");
+    assert!(
+        fixture.gh_log().is_empty(),
+        "gh must not be called when Android prerequisites fail: {}",
+        fixture.gh_log()
+    );
     Ok(())
 }
