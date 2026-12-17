@@ -595,7 +595,7 @@ pub(super) fn model_section(props: ModelSectionProps) -> impl IntoView {
                         </div>
                         <p class="k-field__hint agent-swarm-scope">
                             {move || if sandboxed.get() {
-                                "Subagents inherit this agent's Sandboxed (bwrap) isolation and workspace permissions."
+                                "Subagents inherit this agent's Sandboxed isolation and workspace permissions."
                             } else {
                                 "Subagents inherit this agent's workspace and project read/edit permissions."
                             }}

@@ -69,10 +69,10 @@ Organize agents with scoped permissions into multi-agent projects, split big tas
       Compose multi-step pipelines with parallel branches, conditions, human approvals, and version history in the visual graph editor—or ask any agent in chat to create and update workflows via MCP.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/assets/agent-isolation.png" alt="Sandboxed Linux Environment and Per-Agent Computer" width="100%" />
+      <img src="docs/assets/agent-isolation.png" alt="Sandboxed Environment and Per-Agent Computer" width="100%" />
       <br /><br />
       <strong>4 · Personal by Default, Sandboxed on Demand</strong><br />
-      Reuse your signed-in CLI and local toolchain in <strong>Personal</strong> mode, or switch untrusted tasks into a Linux <code>bwrap</code> <strong>Sandboxed</strong> environment with an optional isolated Xfce + Google Chrome VNC <strong>Computer</strong>.
+      Reuse your signed-in CLI and local toolchain in <strong>Personal</strong> mode, or switch untrusted tasks into a <strong>Sandboxed</strong> environment (Linux <code>bwrap</code> or macOS Seatbelt) with an optional Linux isolated Xfce + Google Chrome VNC <strong>Computer</strong>.
     </td>
   </tr>
 </table>
@@ -141,8 +141,8 @@ The update that first installs a version able to go back is carried out by the v
 | **Linux `x86_64`** | Server via `install.sh`; desktop `.deb` and `.AppImage` | Supported | Built on Ubuntu 22.04 (`GLIBC 2.35`): runs on Ubuntu 22.04+, Debian 12+, Linux Mint 21+, Arch/Omarchy, Fedora |
 | **Windows 11 `x64`** | WSL 2 installer (`install.ps1`); desktop `.exe` installer | Supported | Runs the Linux `x86_64` server inside WSL 2 Ubuntu |
 | **Linux `aarch64`** | Server via `install.sh`; desktop `.AppImage` | Supported | Same Linux support as `x86_64` |
-| **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Sandboxed agents and Computer require Linux |
-| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Sandboxed agents and Computer require Linux |
+| **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Sandboxed agents, PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Computer requires Linux |
+| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Sandboxed agents, PDF text, HTML preview, CodeGraph, and workspace shell run in Seatbelt; Computer requires Linux |
 
 The release workflow builds every release for each platform above, and the desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest).
 
