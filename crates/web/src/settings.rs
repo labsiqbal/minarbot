@@ -154,23 +154,13 @@ pub fn overlay(config: Config, section: Memo<Option<SettingsRoute>>) -> impl Int
     // The section stays put while Settings closes.
     let route = RwSignal::new(section.get_untracked().unwrap_or(SettingsRoute::General));
     let picker = machine::Picker::new();
-    let initial_nightly = document().title().ends_with("Minarbot Nightly");
-    let nightly_channel = use_context::<crate::system::updates::IsNightly>();
     Effect::new(move |_| {
         if let Some(next) = section.get() {
             if route.get_untracked() != next {
                 confirm.set(None);
                 route.set(next);
             }
-            let brand = if initial_nightly
-                || nightly_channel.is_some_and(|channel| channel.0.get())
-                || document().title().ends_with("Minarbot Nightly")
-            {
-                "Minarbot Nightly"
-            } else {
-                "Minarbot"
-            };
-            document().set_title(&format!("{} · {brand}", next.title()));
+            document().set_title(&format!("{} · Minarbot", next.title()));
         }
     });
     // A page under Settings gets its title back when Settings closes.

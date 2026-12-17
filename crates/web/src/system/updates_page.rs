@@ -66,14 +66,11 @@ fn view(page: Page) -> impl IntoView {
             let running = status.running_turns;
             let commit = if status.current.id == "development" { "Development".into() } else { status.current.commit.chars().take(8).collect::<String>() };
             let no_offer = offers.is_empty();
-            let is_nightly_channel = status.channel == "nightly";
-            let channel_label = if is_nightly_channel { "Nightly" } else { "Stable" };
-            let channel_tone = if is_nightly_channel { "brand" } else { "neutral" };
             view! {
               {status.github_error.clone().map(|error| view! { <Alert tone="warn">{error}</Alert> })}
               <Section title="This device"><Card>
                 <Row leading=icons().monitor title=text("Current version") meta=content(move || commit.into_view())
-                  trailing=content(move || view! { {badge(channel_tone, channel_label)} {badge("neutral", status.current.version)} }) />
+                  trailing=content(move || view! { {badge("neutral", status.current.version)} }) />
                 {status.previous.filter(|_| status.launcher_available).map(|previous| view! {
                   <Row title=text("Previous version") trailing=content(move || view! { {badge("neutral", previous.version.clone())}
                     {status.can_return.then(|| updates_return::go_back(previous.version, disabled, command_issue, going_back))} }) />

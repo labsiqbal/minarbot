@@ -105,8 +105,6 @@ struct Screen {
 #[serde(rename_all = "camelCase")]
 struct Install {
     source: String,
-    #[serde(default)]
-    channel: String,
     expires_at: f64,
 }
 
@@ -146,13 +144,8 @@ fn install_command(install: Install, token: String, target: Value) -> impl IntoV
     let name = target["name"].as_str().unwrap_or_default();
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     let command = format!(
-        "curl -fsSL {} | sh -s --{} --source {} --token {} --name {}{}",
+        "curl -fsSL {} | sh -s -- --source {} --token {} --name {}{}",
         quote(&format!("{}/api/install/script", install.source)),
-        if install.channel == "nightly" {
-            " --channel nightly"
-        } else {
-            ""
-        },
         quote(&install.source),
         quote(&token),
         quote(name),

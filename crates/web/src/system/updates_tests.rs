@@ -48,7 +48,6 @@ fn fan_out_precedes_local_and_recovers_progress() -> Result<(), String> {
 #[test]
 fn unmanaged_local_target_reports_launcher_unavailable() -> Result<(), String> {
     let status: Status = serde_json::from_value(json!({
-        "channel": "nightly",
         "current": { "id": "development", "version": "0.28.0", "notes": "", "created": "", "commit": "" },
         "launcherAvailable": false,
         "runningTurns": 0

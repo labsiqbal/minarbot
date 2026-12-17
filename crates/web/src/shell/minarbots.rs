@@ -1,5 +1,5 @@
 //! The sidebar's Minarbot menu: the Minarbots this one can reach on its
-//! tailnet (Stable, Nightly and Preview on each machine), to open another.
+//! tailnet (Stable and Preview on each machine), to open another.
 
 use super::*;
 use crate::connection_ui::Icon;
@@ -29,9 +29,7 @@ fn in_phone_app() -> bool {
     js_sys::Reflect::has(&window(), &"MinarbotBars".into()).unwrap_or(false)
 }
 
-pub(super) fn minarbot_menu(
-    is_nightly: impl Fn() -> bool + Send + Sync + Copy + 'static,
-) -> impl IntoView {
+pub(super) fn minarbot_menu() -> impl IntoView {
     let menu = NodeRef::<leptos::html::Details>::new();
     let found = RwSignal::new(None::<Result<Vec<Installation>, String>>);
     let load = move || {
@@ -53,7 +51,6 @@ pub(super) fn minarbot_menu(
         <details class="sidebar-minarbots" node_ref=menu on:toggle=toggled>
             <summary class="sidebar-minarbots__trigger" aria-label="Switch Minarbot" title="Switch Minarbot">
                 <span class="sidebar__bots-label">"Minarbot"</span>
-                <span class="k-badge" hidden=move || !is_nightly()>"NIGHTLY"</span>
                 <Icon name="chevron-down" />
             </summary>
             <div class="k-pop k-menu sidebar-minarbots__menu">
