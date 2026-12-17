@@ -166,7 +166,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         specs.extend(crate::files::components::specs());
         if crate::computer::vault::requests::available(db, turn)? {
             specs.push(crate::computer::vault::requests::spec(
-                bound && crate::platform::LINUX_SANDBOX,
+                bound && crate::sandbox::SUPPORTED,
             ));
         }
     }

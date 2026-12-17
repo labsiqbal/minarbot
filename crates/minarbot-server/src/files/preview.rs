@@ -298,10 +298,15 @@ pub(crate) fn pdf_sandbox_policy(
         });
 
     // On macOS, Poppler installed via Homebrew or MacPorts loads dylibs and
-    // encoding tables from its package prefix.
+    // encoding tables from safe subdirectories of its package prefix (never
+    // `etc` or `var`).
     for prefix in ["/opt/homebrew", "/usr/local", "/opt/local"] {
         if pdftotext.starts_with(prefix) {
-            policy = policy.read_subpath(prefix);
+            for dir in
+                crate::sandbox::macos_tools::package_prefix_read_paths(std::path::Path::new(prefix))
+            {
+                policy = policy.read_subpath(dir);
+            }
         }
     }
     if let Some(bin_dir) = pdftotext.parent() {

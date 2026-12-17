@@ -101,9 +101,10 @@ impl Inputs {
     }
 
     /// The caller passes only the fixed wrapper and public command to exec.
-    /// Field values arrive over stdin and become files inside the sandbox's
-    /// private tmpfs. Neither the host workspace nor argv stages them.
-    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+    /// Field values arrive over stdin and become mode-0600 files inside
+    /// `$TMPDIR/private/` (mode 0700), which resolves to `/tmp/private/` inside
+    /// Linux's private tmpfs and to the per-call scratch directory on macOS.
+    /// Neither the host workspace nor argv stages them.
     pub(crate) fn shell(
         &self,
         agent: &str,
@@ -118,16 +119,34 @@ impl Inputs {
             return Err(expired());
         }
         let item = items.remove(reference).ok_or_else(expired)?;
-        let mut wrapper = String::from("set -e\numask 077\nmkdir /tmp/private\n");
+        let mut wrapper = String::from(
+            "set -e\numask 077\npriv=\"${TMPDIR:-/tmp}/private\"\nmkdir -m 0700 \"$priv\"\n",
+        );
         let mut input = Vec::new();
         // Labels are fixed by Fields. Validation rules out line breaks.
         for (field, value) in item.fields.iter() {
-            wrapper.push_str(&format!("IFS= read -r secret\nprintf '%s' \"$secret\" > /tmp/private/{field}\nunset secret\n"));
+            wrapper.push_str(&format!(
+                "IFS= read -r secret\nprintf '%s' \"$secret\" > \"$priv/{field}\"\nunset secret\n"
+            ));
             input.extend_from_slice(value.as_bytes());
             input.push(b'\n');
         }
         wrapper.push_str("exec /bin/sh -c \"$1\" >/dev/null 2>&1");
         Ok((wrapper, input))
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn install_single_for_command(
+        &self,
+        reference: String,
+        agent: &str,
+        command: &str,
+        value: String,
+    ) {
+        self.install(
+            reference,
+            Item::new(agent, "", Some(command), Fields::single(value)),
+        );
     }
 
     /// Consumes a single-use `"secret"` value bound to one exact command (for
@@ -199,6 +218,9 @@ mod tests {
         assert!(inputs.shell("a", "current", "ls").is_err());
         let (wrapper, raw) = inputs.shell("a", "current", command)?;
         assert!(!wrapper.contains("dummy"));
+        assert!(wrapper.contains("${TMPDIR:-/tmp}/private"));
+        assert!(wrapper.contains("umask 077"));
+        assert!(wrapper.contains("mkdir -m 0700"));
         assert_eq!(raw, b"dummy $ ( ' \\ \n");
         assert!(inputs.shell("a", "current", command).is_err());
 

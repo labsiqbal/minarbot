@@ -453,16 +453,7 @@ fn build_wrap_args(
         if home.is_dir() {
             let h = home.to_str()?;
             args.extend(["--tmpfs".into(), h.into()]);
-            for tool_rel in [
-                ".cargo/bin",
-                ".rustup",
-                ".local/share/mise",
-                ".local/bin",
-                ".opencode/bin",
-                ".bun",
-                ".npm-global",
-                ".volta",
-            ] {
+            for tool_rel in crate::sandbox::macos_tools::USER_TOOLCHAIN_DIRS {
                 let candidate = home.join(tool_rel);
                 if candidate.exists() {
                     if let Some(c) = candidate.to_str() {

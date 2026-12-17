@@ -10,6 +10,7 @@
 //! Designed so step 2 (Sandboxed agents) can build on the same policy type.
 
 pub(crate) mod bwrap;
+pub(crate) mod macos_tools;
 pub(crate) mod seatbelt;
 #[cfg(test)]
 mod tests;

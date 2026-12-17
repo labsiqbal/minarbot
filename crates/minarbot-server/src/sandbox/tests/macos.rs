@@ -557,3 +557,145 @@ async fn html_preview_denies_sibling_chrome_unix_socket_and_writes() -> crate::d
 
     Ok(())
 }
+
+#[tokio::test]
+async fn run_shell_secret_ref_stages_0600_blocks_sibling_sandbox_and_cleans_up(
+) -> crate::db::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::AsyncWriteExt;
+
+    let ws = tempfile::tempdir()?;
+    let ws_path = canonical_path(ws.path());
+    let scratch_a = macos_tools::PrivateScratch::new(true)?;
+    let scratch_a_path = canonical_path(scratch_a.path());
+    let staged_value_path = scratch_a_path.join("private/value");
+
+    let secret = "MINARBOT_STAGED_SECRET_55123";
+    let ready_marker = ws_path.join("staged_ready");
+    let mode_marker = ws_path.join("staged_mode");
+    let hold_command = format!(
+        "stat -f %Lp \"$TMPDIR/private\" \"$TMPDIR/private/value\" > '{}' && \
+         grep -q '^{secret}$' \"$TMPDIR/private/value\" && \
+         printf ok > '{}' && sleep 5",
+        mode_marker.display(),
+        ready_marker.display()
+    );
+
+    let inputs = crate::computer::vault::requests::Inputs::default();
+    let reference = format!("once:{}", uuid::Uuid::new_v4());
+    inputs.install_single_for_command(reference.clone(), "agent-a", &hold_command, secret.into());
+    let (wrapper, stdin_bytes) = inputs
+        .shell("agent-a", &reference, &hold_command)
+        .map_err(|e| e.message)?;
+    assert!(!wrapper.contains(secret), "secret must never enter argv");
+
+    let policy_a =
+        crate::turns::shell::shell_sandbox_policy(&ws_path, &ws_path, true, &scratch_a_path);
+    let mut cmd_a = seatbelt::build_command(
+        &policy_a,
+        "/bin/sh",
+        &[
+            "-c".into(),
+            wrapper,
+            "minarbot-shell".into(),
+            hold_command.clone(),
+        ],
+    )
+    .map_err(|e| format!("build_command A failed: {e}"))?;
+    cmd_a
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child_a = SandboxChild(cmd_a.spawn()?);
+    if let Some(mut stdin) = child_a.0.stdin.take() {
+        stdin.write_all(&stdin_bytes).await?;
+    }
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !ready_marker.exists() {
+        if tokio::time::Instant::now() >= deadline {
+            return Err("sandbox A never staged secret".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    let modes = fs::read_to_string(&mode_marker)?;
+    assert_eq!(modes.lines().collect::<Vec<_>>(), vec!["700", "600"]);
+    let file_mode = fs::metadata(&staged_value_path)?.permissions().mode() & 0o777;
+    assert_eq!(file_mode, 0o600);
+
+    // Sibling sandbox B MUST be denied reading A's staged secret file.
+    let scratch_b = macos_tools::PrivateScratch::new(false)?;
+    let scratch_b_path = canonical_path(scratch_b.path());
+    let policy_b =
+        crate::turns::shell::shell_sandbox_policy(&ws_path, &ws_path, false, &scratch_b_path);
+    let (ok_b, out_b) = run_in_policy(
+        &policy_b,
+        &format!(
+            "IFS= read -r line < '{}' && printf '%s\\n' \"$line\"",
+            staged_value_path.display()
+        ),
+    )
+    .await?;
+    assert!(
+        !ok_b && !out_b.contains(secret),
+        "sibling sandbox unexpectedly read staged secret: {out_b}"
+    );
+
+    // Simulate timeout: kill process group and drop PrivateScratch; staged file must be gone.
+    child_a.kill_group();
+    let _ = child_a.0.wait().await;
+    drop(child_a);
+    drop(scratch_a);
+    assert!(
+        !staged_value_path.exists() && !scratch_a_path.exists(),
+        "staged secret survived timeout/drop cleanup"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_shell_can_use_cargo_bin_while_refusing_cargo_credentials() -> crate::db::Result<()> {
+    let home = std::env::var_os("HOME").ok_or("HOME missing")?;
+    let home_dir = canonical_path(Path::new(&home));
+    let cargo_bin = home_dir.join(".cargo/bin");
+    if !cargo_bin.is_dir() {
+        return Ok(());
+    }
+    let probe_cred = home_dir.join(".cargo/minarbot-test-credentials.toml");
+    fs::write(&probe_cred, "CARGO_CRED_SENTINEL")?;
+    struct RemoveOnDrop(PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+    let _guard = RemoveOnDrop(probe_cred.clone());
+
+    let ws = tempfile::tempdir()?;
+    let ws_path = canonical_path(ws.path());
+    let scratch = macos_tools::PrivateScratch::new(false)?;
+    let scratch_path = canonical_path(scratch.path());
+    let policy =
+        crate::turns::shell::shell_sandbox_policy(&ws_path, &ws_path, false, &scratch_path);
+
+    let (ok, out) = run_in_policy(
+        &policy,
+        &format!(
+            "IFS= read -r line < '{}' && printf '%s\\n' \"$line\"",
+            probe_cred.display()
+        ),
+    )
+    .await?;
+    assert!(
+        !ok && !out.contains("CARGO_CRED_SENTINEL"),
+        "~/.cargo root file must not be readable: {out}"
+    );
+
+    let (ok, out) = run_in_policy(&policy, "printf '%s' \"$CARGO_HOME\"").await?;
+    assert!(
+        ok && out.contains(&scratch_path.join(".cargo").to_string_lossy().into_owned()),
+        "CARGO_HOME must point inside private scratch: {out}"
+    );
+    Ok(())
+}

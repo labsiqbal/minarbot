@@ -61,7 +61,11 @@ fn seatbelt_profile_for_all_four_policies_matches_security_contract() -> crate::
     assert_balanced_sexp(&pdf_sbpl)?;
     assert!(pdf_sbpl.starts_with("(version 1)\n(deny default)"));
     assert!(pdf_sbpl.contains("(literal \"/opt/homebrew/bin/pdftotext\")"));
-    assert!(pdf_sbpl.contains("(subpath \"/opt/homebrew\")"));
+    assert!(pdf_sbpl.contains("(subpath \"/opt/homebrew/Cellar\")"));
+    assert!(pdf_sbpl.contains("(subpath \"/opt/homebrew/lib\")"));
+    assert!(!pdf_sbpl.contains("(subpath \"/opt/homebrew\")"));
+    assert!(!pdf_sbpl.contains("/opt/homebrew/etc"));
+    assert!(!pdf_sbpl.contains("/opt/homebrew/var"));
     assert!(pdf_sbpl.contains("(subpath \"/private/tmp/pdf-scratch\")"));
     assert!(!pdf_sbpl.contains("(allow network-"));
     assert!(!pdf_sbpl.contains("(allow mach-lookup"));
@@ -231,10 +235,17 @@ fn seatbelt_profile_for_all_four_policies_matches_security_contract() -> crate::
 #[test]
 fn pdf_policy_covers_homebrew_cellar_and_user_local_prefix() -> crate::db::Result<()> {
     // Homebrew Apple Silicon symlink resolves into /opt/homebrew/Cellar/...
+    // Safe subdirectories are granted without exposing /opt/homebrew root, etc, or var.
     let cellar_bin = Path::new("/opt/homebrew/Cellar/poppler/25.03.0/bin/pdftotext");
     let brew = crate::files::preview::pdf_sandbox_policy(cellar_bin, Path::new("/private/tmp/s"));
     let brew_sbpl = seatbelt::profile(&brew)?;
-    assert!(brew_sbpl.contains("(subpath \"/opt/homebrew\")"));
+    assert!(brew_sbpl.contains("(subpath \"/opt/homebrew/Cellar\")"));
+    assert!(brew_sbpl.contains("(subpath \"/opt/homebrew/lib\")"));
+    assert!(brew_sbpl.contains("(subpath \"/opt/homebrew/opt\")"));
+    assert!(brew_sbpl.contains("(subpath \"/opt/homebrew/share\")"));
+    assert!(!brew_sbpl.contains("(subpath \"/opt/homebrew\")"));
+    assert!(!brew_sbpl.contains("/opt/homebrew/etc"));
+    assert!(!brew_sbpl.contains("/opt/homebrew/var"));
     assert!(brew_sbpl.contains("(literal \"/opt/homebrew/Cellar/poppler/25.03.0/bin/pdftotext\")"));
     assert!(!brew_sbpl.contains("/Library"));
 
@@ -305,6 +316,116 @@ fn seatbelt_escapes_hostile_paths_without_breaking_sexp_structure() -> crate::db
 
     let nul = SandboxPolicy::new(NetworkPolicy::None).read_subpath("/tmp/bad\0nul");
     assert!(seatbelt::profile(&nul).is_err());
+    Ok(())
+}
+
+#[test]
+fn macos_dev_tool_surface_and_path_filtering_exclude_secrets_and_unreadable_dirs(
+) -> crate::db::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = canonical_path(temp.path());
+    let home = root.join("alice");
+    let brew = root.join("homebrew");
+    let xcode_dev = root.join("Applications/Xcode.app/Contents/Developer");
+
+    for dir in [
+        home.join(".cargo/bin"),
+        home.join(".rustup"),
+        home.join(".local/bin"),
+        home.join(".ssh"),
+        home.join("private-bin"),
+        brew.join("bin"),
+        brew.join("Cellar"),
+        brew.join("lib"),
+        brew.join("etc"),
+        brew.join("var"),
+        xcode_dev.clone(),
+    ] {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(home.join(".cargo/credentials.toml"), "token = 'secret'")?;
+    std::fs::write(brew.join("etc/redis.conf"), "requirepass secret")?;
+
+    let surface = macos_tools::dev_tool_surface(
+        Some(&home),
+        &std::collections::HashMap::new(),
+        Some(&xcode_dev),
+        &[brew.as_path()],
+    );
+    let policy = crate::turns::shell::shell_sandbox_policy_with_tools(
+        &root.join("ws"),
+        &root.join("ws"),
+        false,
+        &root.join("scratch"),
+        "",
+        &surface,
+    );
+    let sbpl = seatbelt::profile(&policy)?;
+    assert_balanced_sexp(&sbpl)?;
+
+    // Allowed tool locations
+    assert!(sbpl.contains(&format!(
+        "(subpath \"{}\")",
+        home.join(".cargo/bin").display()
+    )));
+    assert!(sbpl.contains(&format!("(subpath \"{}\")", home.join(".rustup").display())));
+    assert!(sbpl.contains(&format!("(subpath \"{}\")", brew.join("bin").display())));
+    assert!(sbpl.contains(&format!("(subpath \"{}\")", brew.join("Cellar").display())));
+    assert!(sbpl.contains(&format!("(subpath \"{}\")", brew.join("lib").display())));
+    assert!(sbpl.contains(&format!(
+        "(subpath \"{}\")",
+        root.join("Applications/Xcode.app").display()
+    )));
+    assert_eq!(
+        surface.rustup_home.as_deref(),
+        Some(home.join(".rustup").as_path())
+    );
+
+    // Forbidden parent / secret directories
+    for forbidden in [
+        format!("(subpath \"{}\")", home.display()),
+        format!("(subpath \"{}\")", home.join(".cargo").display()),
+        format!("(subpath \"{}\")", home.join(".ssh").display()),
+        format!("(subpath \"{}\")", brew.display()),
+        format!("(subpath \"{}\")", brew.join("etc").display()),
+        format!("(subpath \"{}\")", brew.join("var").display()),
+        format!("(subpath \"{}\")", root.join("Applications").display()),
+    ] {
+        assert!(
+            !sbpl.contains(&forbidden),
+            "dev tool surface must not grant {forbidden}:\n{sbpl}"
+        );
+    }
+
+    // PATH filters out unreadable directories and keeps readable ones.
+    let raw_path = format!(
+        "{}:{}:{}:{}:relative/bin:/usr/bin:/bin",
+        home.join("private-bin").display(),
+        brew.join("etc").display(),
+        brew.join("bin").display(),
+        home.join(".cargo/bin").display(),
+    );
+    let filtered = macos_tools::sandbox_path(&raw_path, &surface.read_roots, &[]);
+    let entries: Vec<&str> = filtered.split(':').collect();
+    assert!(entries.contains(&brew.join("bin").to_str().ok_or("brew bin")?));
+    assert!(entries.contains(&home.join(".cargo/bin").to_str().ok_or("cargo bin")?));
+    assert!(entries.contains(&"/usr/bin"));
+    assert!(entries.contains(&"/bin"));
+    assert!(!entries.iter().any(|e| e.contains("private-bin")));
+    assert!(!entries.iter().any(|e| e.ends_with("/etc")));
+    assert!(!entries.contains(&"relative/bin"));
+
+    // PrivateScratch removes staged private files on drop.
+    let staged_file;
+    {
+        let scratch = macos_tools::PrivateScratch::new(true)?;
+        let priv_dir = scratch.path().join("private");
+        std::fs::create_dir(&priv_dir)?;
+        staged_file = priv_dir.join("value");
+        std::fs::write(&staged_file, "SECRET_TO_WIPE")?;
+        assert!(staged_file.is_file());
+    }
+    assert!(!staged_file.exists());
     Ok(())
 }
 
