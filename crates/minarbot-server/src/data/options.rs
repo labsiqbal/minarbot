@@ -62,8 +62,6 @@ pub struct Options {
     #[serde(default)]
     pub test_data_keyring: bool,
     #[serde(skip)]
-    pub channel: minarbot_launcher::channel::Channel,
-    #[serde(skip)]
     pub data_dir: Option<PathBuf>,
     #[serde(skip)]
     stored: Arc<Mutex<HashMap<String, String>>>,
@@ -88,7 +86,7 @@ pub(crate) fn unavailable(mail: bool) -> Failure {
 impl Options {
     pub(crate) fn service(&self, name: &str, mail: bool) -> Result<String> {
         if name.starts_with("vault-aead/") {
-            return Ok(self.channel.vault_keyring_service().into());
+            return Ok(minarbot_launcher::VAULT_KEYRING_SERVICE.into());
         }
         let installation = self
             .installation_id
@@ -96,7 +94,7 @@ impl Options {
             .ok_or_else(|| unavailable(mail))?;
         Ok(format!(
             "{}/{installation}{}",
-            self.channel.server_keyring_prefix(),
+            minarbot_launcher::SERVER_KEYRING_PREFIX,
             if name.starts_with("routine-webhook/") {
                 "/routine-webhooks"
             } else {

@@ -162,12 +162,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Writes the keys of an opened bundle into `folder`, beside the database file
-/// named `database`, for the Vault service of this host's `channel`.
+/// named `database`.
 pub fn install(
     bundle: &[u8],
     folder: &Path,
     database: &std::ffi::OsStr,
-    channel: minarbot_launcher::channel::Channel,
 ) -> crate::db::Result<Installed> {
     let bundle: Value =
         serde_json::from_slice(bundle).map_err(|_| "The backup's keys are damaged.")?;
@@ -193,7 +192,12 @@ pub fn install(
         bundle["vault"]["name"].as_str(),
         bundle["vault"]["value"].as_str(),
     ) {
-        crate::local_keyring::write(folder, channel.vault_keyring_service(), name, value)?;
+        crate::local_keyring::write(
+            folder,
+            minarbot_launcher::VAULT_KEYRING_SERVICE,
+            name,
+            value,
+        )?;
         installed.vault = true;
     }
     if let (Some(installation), Some(entries)) = (

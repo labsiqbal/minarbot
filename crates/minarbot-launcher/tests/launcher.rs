@@ -67,6 +67,8 @@ async fn config_rejects_invalid_shapes_and_untrusted_files() -> Result<()> {
         ("envFile", Value::Null),
         ("port", json!(0)),
         ("port", json!(1.5)),
+        ("channel", json!(123)),
+        ("channel", json!("unknown")),
         ("trialTimeoutMs", json!(499)),
         ("trialTimeoutMs", json!(1800001)),
         ("probationMs", json!(60_000)),
@@ -582,5 +584,33 @@ fn version_flag_prints_the_version_the_update_check_reads() -> Result<()> {
     );
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    Ok(())
+}
+
+/// An install written by 0.36.0 carries `"channel": "stable"` in `launcher.json`
+/// and may start with `MINARBOT_CHANNEL=stable` in its environment.
+#[tokio::test]
+async fn starts_from_0_36_0_launcher_json_and_stable_channel_env() -> Result<()> {
+    let mut f = Fixture::new(false)?;
+    let first = f.first()?;
+    f.settings = json!({
+        "channel": "stable",
+        "dataDir": f.data,
+        "releasesDir": f.releases,
+        "envFile": f.env,
+        "port": f.port,
+    });
+    f.save()?;
+    let running = f
+        .launcher(BIN)
+        .env("MINARBOT_CHANNEL", "stable")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let ready = f.ready(&first.version).await?;
+    assert_eq!(ready["env"]["PORT"], f.port.to_string());
+    assert!(terminate(running, Signal::SIGTERM).await?.success());
     Ok(())
 }

@@ -20,7 +20,6 @@ pub const SUPPORTED_OPTIONS: &[&str] = &[
     "testKeyring",
     "testDataKeyring",
     "testRemotePairing",
-    "channel",
     "updates",
     "desktop",
     "machines",

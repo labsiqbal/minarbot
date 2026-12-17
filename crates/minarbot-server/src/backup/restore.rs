@@ -223,12 +223,7 @@ pub fn archive(
         extract(&root, &mut entry, &name, kind, mode, &link)?;
     }
     let installed = match &bundle {
-        Some(bundle) => keys::install(
-            bundle,
-            &staging.0,
-            target_name,
-            minarbot_launcher::channel::Channel::from_env()?,
-        )?,
+        Some(bundle) => keys::install(bundle, &staging.0, target_name)?,
         None => keys::Installed::default(),
     };
     let connection = Connection::open(&staged)?;

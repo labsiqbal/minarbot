@@ -1,6 +1,5 @@
 use super::*;
 use crate::data::options::Options;
-use minarbot_launcher::channel::Channel;
 use std::{cell::RefCell, collections::HashMap};
 
 type TestResult = crate::db::Result<()>;
@@ -19,26 +18,26 @@ impl Drop for Folder {
     }
 }
 
-fn options(folder: &Path, channel: Channel) -> Options {
+fn options(folder: &Path) -> Options {
     let mut options = Options::default();
     options.data_dir = Some(folder.to_owned());
-    options.channel = channel;
     options
 }
 
 /// The Vault key is written to the system keyring where there is one, read
 /// back from it for the backup, and put in the restored folder's own keyring
 /// store, where a host whose system keyring lacks it reads it.
-fn carries_a_system_keyring_key<R, W>(read: R, write: W) -> TestResult
+fn carries_a_system_keyring_key<R, W, D>(read: R, write: W, remove: D) -> TestResult
 where
     R: Fn(&str, &str) -> keyring::Result<Option<String>>,
     W: Fn(&str, &str, &str) -> keyring::Result<()>,
+    D: Fn(&str, &str) -> keyring::Result<()>,
 {
     let source = Folder::new("keyring-source")?;
     let restored = Folder::new("keyring-restored")?;
     let name = format!("vault-aead/{}", uuid::Uuid::new_v4());
     let value = B64.encode([7u8; 32]);
-    let taken = options(&source.0, Channel::Stable);
+    let taken = options(&source.0);
     taken
         .write_with_system(&name, &value, false, &write)
         .map_err(|failure| failure.message)?;
@@ -52,19 +51,19 @@ where
         return Err(format!("the backup read {read_back:?}").into());
     }
     let bundle = json!({"files": {}, "vault": {"name": name, "value": value}, "hub": null});
-    // The restored host runs another channel, whose Vault service the system
-    // keyring has no entry for: like a different computer.
+    // Remove the key from the system keyring before restoring so the restored
+    // host sees an empty system keyring, like a different computer.
+    remove(minarbot_launcher::VAULT_KEYRING_SERVICE, &name)?;
     let installed = install(
         bundle.to_string().as_bytes(),
         &restored.0,
         std::ffi::OsStr::new("state.sqlite"),
-        Channel::Nightly,
     )?;
     if !installed.vault {
         return Err("the Vault key was not installed".into());
     }
-    let host = options(&restored.0, Channel::Nightly);
-    if read(Channel::Nightly.vault_keyring_service(), &name)?.is_some() {
+    let host = options(&restored.0);
+    if read(minarbot_launcher::VAULT_KEYRING_SERVICE, &name)?.is_some() {
         return Err("the restore wrote to the system keyring".into());
     }
     let found = host
@@ -85,6 +84,10 @@ fn a_key_from_a_system_keyring_is_restored_into_the_data_folder() -> TestResult 
             system
                 .borrow_mut()
                 .insert((service.into(), name.into()), value.into());
+            Ok(())
+        },
+        |service, name| {
+            system.borrow_mut().remove(&(service.into(), name.into()));
             Ok(())
         },
     )
@@ -109,15 +112,18 @@ fn a_key_from_a_real_system_keyring_is_restored_into_the_data_folder() -> TestRe
         return Err("Run this only inside a private keyring session.".into());
     }
     let written = RefCell::new(Vec::new());
-    let result =
-        carries_a_system_keyring_key(crate::system_keyring::read, |service, name, value| {
+    let result = carries_a_system_keyring_key(
+        crate::system_keyring::read,
+        |service, name, value| {
             written
                 .borrow_mut()
                 .push((service.to_owned(), name.to_owned()));
             crate::system_keyring::write(service, name, value)
-        });
+        },
+        crate::system_keyring::remove,
+    );
     for (service, name) in written.into_inner() {
-        crate::system_keyring::remove(&service, &name)?;
+        let _ = crate::system_keyring::remove(&service, &name);
     }
     result
 }

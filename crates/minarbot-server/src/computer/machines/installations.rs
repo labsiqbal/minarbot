@@ -1,4 +1,4 @@
-//! The Minarbots the owner can switch to: Stable, Nightly and Preview on this
+//! The Minarbots the owner can switch to: Stable and Preview on this
 //! machine and on the online machines of its tailnet. Each one is found through
 //! its public `/api/environment`, so a phone connected to one Minarbot can open
 //! the others without typing an address.
@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, time::Duration};
 
 /// The ports Minarbot installs listen on: HTTPS Serve's default, Stable,
-/// Nightly and the development preview (`cargo xtask preview`).
-const PORTS: [Option<u16>; 4] = [None, Some(4317), Some(4318), Some(4327)];
+/// and the development preview (`cargo xtask preview`).
+const PORTS: [Option<u16>; 3] = [None, Some(4317), Some(4327)];
 /// Online tailnet machines probed at most, beside this one.
 const MACHINES: usize = 12;
 
@@ -25,7 +25,7 @@ pub(super) struct Installation {
     pub id: String,
     /// The machine's name.
     pub name: String,
-    /// Stable, Nightly or Preview, with the port when one machine has two.
+    /// Stable or Preview, with the port when one machine has two.
     pub label: String,
     pub version: Option<String>,
     pub origin: String,
@@ -33,13 +33,9 @@ pub(super) struct Installation {
     pub current: bool,
 }
 
-/// Names an install for the owner. Nightly builds carry it in their version;
-/// Stable listens on 4317 or behind HTTPS Serve's default port; any other port
-/// is a preview build.
-pub(super) fn label(version: Option<&str>, origin: &str) -> &'static str {
-    if version.is_some_and(|version| version.contains("-nightly")) {
-        return "Nightly";
-    }
+/// Names an install for the owner. Stable listens on 4317 or behind HTTPS
+/// Serve's default port; any other port is a preview build.
+pub(super) fn label(origin: &str) -> &'static str {
     match url::Url::parse(origin).ok().map(|url| url.port()) {
         Some(None | Some(4317)) => "Stable",
         _ => "Preview",
@@ -60,7 +56,7 @@ pub(super) async fn installations(state: &AppState) -> crate::computer::Result<V
         Installation {
             id: own_id.clone(),
             name: text(&own, "name").to_owned(),
-            label: label(version.as_deref(), &origin).to_owned(),
+            label: label(&origin).to_owned(),
             version,
             origin,
             current: true,
@@ -134,7 +130,7 @@ async fn probe(hosts: &[String]) -> Vec<Installation> {
         .map(|(id, name, version, origin)| Installation {
             id,
             name,
-            label: label(version.as_deref(), &origin).to_owned(),
+            label: label(&origin).to_owned(),
             version,
             origin,
             current: false,
@@ -142,12 +138,11 @@ async fn probe(hosts: &[String]) -> Vec<Installation> {
         .collect()
 }
 
-/// Machine by machine, by name; on each, Stable, Nightly, then Preview.
+/// Machine by machine, by name; on each, Stable then Preview.
 pub(super) fn sort(installations: &mut [Installation]) {
     let rank = |label: &str| match label {
         "Stable" => 0,
-        "Nightly" => 1,
-        _ => 2,
+        _ => 1,
     };
     installations.sort_by(|a, b| {
         (a.name.to_ascii_lowercase(), rank(&a.label), &a.origin).cmp(&(
@@ -192,21 +187,12 @@ mod tests {
     }
 
     #[test]
-    fn installs_are_named_by_version_and_port() {
+    fn installs_are_named_by_port() {
         let nuc = "https://nuc.example.ts.net";
-        assert_eq!(label(Some("0.33.3"), &format!("{nuc}:4317")), "Stable");
-        assert_eq!(label(Some("0.33.3"), nuc), "Stable");
-        assert_eq!(
-            label(Some("0.33.3-nightly.20261212.74"), &format!("{nuc}:4318")),
-            "Nightly"
-        );
-        // A nightly build stays Nightly on any port.
-        assert_eq!(
-            label(Some("0.33.3-nightly.1"), &format!("{nuc}:4317")),
-            "Nightly"
-        );
-        assert_eq!(label(Some("0.33.3"), &format!("{nuc}:4327")), "Preview");
-        assert_eq!(label(None, &format!("{nuc}:4400")), "Preview");
+        assert_eq!(label(&format!("{nuc}:4317")), "Stable");
+        assert_eq!(label(nuc), "Stable");
+        assert_eq!(label(&format!("{nuc}:4327")), "Preview");
+        assert_eq!(label(&format!("{nuc}:4400")), "Preview");
     }
 
     #[test]
@@ -233,7 +219,6 @@ mod tests {
         let mut list = vec![
             install("omarchy", "Stable", "https://omarchy:4317"),
             install("LINC", "Preview", "https://nuc:4327"),
-            install("LINC", "Nightly", "https://nuc:4318"),
             install("LINC", "Stable", "https://nuc:4317"),
         ];
         sort(&mut list);
@@ -245,7 +230,6 @@ mod tests {
             order,
             [
                 "https://nuc:4317",
-                "https://nuc:4318",
                 "https://nuc:4327",
                 "https://omarchy:4317"
             ]

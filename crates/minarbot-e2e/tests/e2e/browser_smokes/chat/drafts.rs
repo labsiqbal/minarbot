@@ -33,13 +33,11 @@ async fn drafts_survive_reload_and_return_only_to_their_installation() -> Result
     let port = listener.local_addr()?.port();
     drop(listener);
     browser::smoke("draft-installations", async |page: &Browser| {
-        for (index, (directory, channel, name)) in [
-            ("one", "stable", "Pipit"),
-            ("one", "nightly", "Bangau"),
-            ("two", "stable", "Kenari"),
-            ("one", "stable", "Pipit"),
-            ("one", "nightly", "Bangau"),
-            ("two", "stable", "Kenari"),
+        for (index, (directory, name)) in [
+            ("one", "Pipit"),
+            ("two", "Kenari"),
+            ("one", "Pipit"),
+            ("two", "Kenari"),
         ].into_iter().enumerate() {
             let home = home.join(directory);
             std::fs::create_dir_all(&home)?;
@@ -48,7 +46,6 @@ async fn drafts_survive_reload_and_return_only_to_their_installation() -> Result
                 .env("HOME", &home)
                 .env("PATH", format!("{}:/usr/bin:/bin", peers.display()))
                 .env("PORT", port.to_string())
-                .env("MINARBOT_CHANNEL", channel)
                 .current_dir(&home)
                 .stdout(Stdio::null())
                 .stderr(Stdio::from(std::fs::File::create(home.join(format!("{index}.log")))?))
@@ -60,7 +57,7 @@ async fn drafts_survive_reload_and_return_only_to_their_installation() -> Result
             if index == 0 {
                 page.evaluate("sessionStorage.setItem('minarbot:draft:00000000-0000-4000-8000-000000000005', 'unclaimed')").await?;
             }
-            if index < 3 {
+            if index < 2 {
                 until("provider state", || async {
                     let text = page.text().await?;
                     Ok((text.contains("Not authenticated") || text.contains("Authenticated ·") || text.contains("Signed in")).then_some(()))
@@ -82,9 +79,9 @@ async fn drafts_survive_reload_and_return_only_to_their_installation() -> Result
                 if step > 0 { page.reload().await?; }
                 let composer = page.find("textbox", &label).await?;
                 let text = page.on(composer, "function(){return this.value}").await?;
-                let expected = if index >= 3 || step == 2 { name } else { "" };
-                ensure!(text == expected, "{channel} {name}, reload {step}: {text}");
-                if step == 1 && index < 3 {
+                let expected = if index >= 2 || step == 2 { name } else { "" };
+                ensure!(text == expected, "{directory} {name}, reload {step}: {text}");
+                if step == 1 && index < 2 {
                     page.fill_element(composer, name).await?;
                 }
             }

@@ -1,5 +1,5 @@
 //! What a Minarbot binary says about itself with `--version`: the version the
-//! update check compares, and the channel and commit of the release it came in.
+//! update check compares, and the commit of the release it came in.
 //!
 //! An installed binary lives at `<release>/bin/<name>`, beside the release's
 //! `package.json` and `release.json`. A binary built from source has neither and
@@ -44,12 +44,7 @@ pub fn line(name: &str, executable: &Path) -> String {
     else {
         return format!("{name} {version}");
     };
-    let channel = if version.contains("-nightly.") {
-        "nightly"
-    } else {
-        "stable"
-    };
-    format!("{name} {version} ({channel}, commit {})", &commit[..12])
+    format!("{name} {version} (commit {})", &commit[..12])
 }
 
 /// The `--version` line of the running binary `name`.
@@ -65,30 +60,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_names_the_release_its_channel_and_commit() -> crate::Result<()> {
+    fn version_names_the_release_and_commit() -> crate::Result<()> {
         let release = std::env::temp_dir().join(format!("minarbot-about-{}", uuid::Uuid::new_v4()));
         let binary = release.join("bin/minarbot-server");
         std::fs::create_dir_all(release.join("bin"))?;
         let built = format!("minarbot-server {}", built_version());
         assert_eq!(line("minarbot-server", &binary), built);
         let commit = "0123456789abcdef0123456789abcdef01234567";
-        for (version, channel) in [("1.2.3", "stable"), ("1.2.4-nightly.20261215.3", "nightly")] {
-            std::fs::write(
-                release.join("package.json"),
-                serde_json::json!({"version": version}).to_string(),
-            )?;
-            std::fs::write(
-                release.join("release.json"),
-                serde_json::json!({"id": format!("{version}-01234567"), "version": version,
-                    "commit": commit})
-                .to_string(),
-            )?;
-            assert_eq!(version_of(&binary), version);
-            assert_eq!(
-                line("minarbot-server", &binary),
-                format!("minarbot-server {version} ({channel}, commit 0123456789ab)")
-            );
-        }
+        let version = "1.2.3";
+        std::fs::write(
+            release.join("package.json"),
+            serde_json::json!({"version": version}).to_string(),
+        )?;
+        std::fs::write(
+            release.join("release.json"),
+            serde_json::json!({"id": format!("{version}-01234567"), "version": version,
+                "commit": commit})
+            .to_string(),
+        )?;
+        assert_eq!(version_of(&binary), version);
+        assert_eq!(
+            line("minarbot-server", &binary),
+            format!("minarbot-server {version} (commit 0123456789ab)")
+        );
         std::fs::remove_dir_all(&release)?;
         Ok(())
     }
