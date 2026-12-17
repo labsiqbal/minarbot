@@ -82,21 +82,25 @@ pub(super) fn device_switcher(
                             </button>
                             {paired.into_iter().map(|machine| {
                                 let id = machine.id.clone();
-                                let check_id = StoredValue::new(id.clone());
+                                let active_id = id.clone();
+                                let aria_id = id.clone();
                                 let click_id = id;
                                 let is_online = machine.status == "online";
                                 let status_text = machine_status(&machine.status);
                                 let title = format!("{} · {status_text}", machine.name);
                                 let name = machine.name;
                                 let active = move || {
-                                    selected_device.with(|d| {
-                                        check_id.with_value(|id| matches!(d, DeviceFilter::Remote(m) if m == id))
-                                    })
+                                    selected_device.with(|d| matches!(d, DeviceFilter::Remote(m) if m == &active_id))
+                                };
+                                let aria_pressed = move || {
+                                    selected_device
+                                        .with(|d| matches!(d, DeviceFilter::Remote(m) if m == &aria_id))
+                                        .to_string()
                                 };
                                 view! {
                                     <button type="button" class="device-pill" class:is-active=active
                                         title=title
-                                        aria-pressed=move || active().to_string()
+                                        aria-pressed=aria_pressed
                                         on:click=move |_| select_device(DeviceFilter::Remote(click_id.clone()))>
                                         <span class=if is_online { "device-pill__dot is-online" } else { "device-pill__dot is-offline" } aria-hidden="true"></span>
                                         <span class="device-pill__label">{name}</span>
@@ -269,18 +273,19 @@ pub(super) fn vulp_nav_item(
             crate::mascot::face(&name)
         };
         let local = machine.is_none();
-        let selected_path = href.clone();
-        let is_selected = Signal::derive(move || {
+        let is_vulp_selected = move |selected_path: &str| {
             let path = route_path();
             if local {
                 crate::workspace_route::is_vulp_path(&path)
             } else {
                 path == selected_path
                     || path
-                        .strip_prefix(&selected_path)
+                        .strip_prefix(selected_path)
                         .is_some_and(|rest| rest.starts_with('/'))
             }
-        });
+        };
+        let row_path = href.clone();
+        let link_path = href.clone();
         let status_dot = move || {
             if !local {
                 return None;
@@ -312,10 +317,10 @@ pub(super) fn vulp_nav_item(
         });
         Some(view! {
             <div class="sidebar__vulp">
-                <div class="sidebar__vulp-row" class:is-selected=is_selected>
+                <div class="sidebar__vulp-row" class:is-selected=move || is_vulp_selected(&row_path)>
                     <a class="sidebar__vulp-link"
                         href=href
-                        aria-current=move || is_selected.get().then_some("page")
+                        aria-current=move || is_vulp_selected(&link_path).then_some("page")
                         on:click=move |_| on_navigate()>
                         <span class="sidebar__vulp-avatar" aria-hidden="true">{avatar_view}</span>
                         <span class="sidebar__vulp-inline">
