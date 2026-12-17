@@ -141,6 +141,9 @@ pub(crate) struct AgentPolicyInput<'a> {
 ///    is configured.
 /// 8. **Hardcoded `/tmp` writes:** Without a private `/tmp` mount, tools that
 ///    ignore `TMPDIR` and write directly to `/tmp/...` fail with `EPERM`.
+/// 9. **No CodeGraph in macOS Sandboxed turns:** CodeGraph runs in its own
+///    Seatbelt sandbox and macOS rejects nested `sandbox-exec`, so CodeGraph
+///    is omitted from Sandboxed turns on macOS.
 pub(crate) fn build_agent_policy(input: &AgentPolicyInput<'_>) -> (SandboxPolicy, String) {
     let mut outbound = vec![input.proxy_port, input.minarbot_port];
     let mut bind_inbound = Vec::new();

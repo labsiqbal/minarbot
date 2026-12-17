@@ -1,4 +1,4 @@
-use super::{render, unseen};
+use super::{codegraph_eligible, render, unseen};
 use crate::harness::store::sessions::key;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -100,5 +100,48 @@ fn content_in_parts_goes_as_its_text() -> TestResult {
         render(&json!({"role": "user", "content": "Hi"})),
         "user: Hi"
     );
+    Ok(())
+}
+
+#[test]
+fn macos_sandboxed_turns_omit_codegraph_from_eligibility_and_engine_configs() -> TestResult {
+    for runtime in ["claude", "codex", "antigravity", "opencode", "qwen"] {
+        assert!(
+            !codegraph_eligible("answer", runtime, true, true),
+            "{runtime}"
+        );
+        assert!(
+            codegraph_eligible("answer", runtime, true, false),
+            "{runtime}"
+        );
+        assert!(
+            codegraph_eligible("answer", runtime, false, true),
+            "{runtime}"
+        );
+        assert!(
+            !codegraph_eligible("judge", runtime, false, false),
+            "{runtime}"
+        );
+    }
+    assert!(!codegraph_eligible("answer", "pi", false, false));
+
+    let mut claude = json!({"mcpServers": {"minarbot": {"type": "stdio"}}});
+    crate::mcp::codegraph::Server::configure(None, "claude", &mut claude);
+    assert!(claude["mcpServers"].get("codegraph").is_none());
+
+    let mut codex =
+        json!({"config": {"mcp_servers": {"minarbot": {"url": "http://127.0.0.1/mcp"}}}});
+    crate::mcp::codegraph::Server::configure(None, "codex", &mut codex);
+    assert!(codex["config"]["mcp_servers"].get("codegraph").is_none());
+
+    for runtime in ["antigravity", "opencode", "qwen"] {
+        let mut acp = json!({"mcpServers": [{"name": "minarbot"}]});
+        crate::mcp::codegraph::Server::configure(None, runtime, &mut acp);
+        let servers = acp["mcpServers"].as_array().ok_or("mcpServers array")?;
+        assert!(
+            servers.iter().all(|s| s["name"] != "codegraph"),
+            "{runtime}: {acp}"
+        );
+    }
     Ok(())
 }
