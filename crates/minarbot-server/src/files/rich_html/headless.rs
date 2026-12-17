@@ -181,6 +181,14 @@ pub(crate) fn html_preview_sandbox_policy(
 }
 
 async fn run(html: &str, width: u64, appearance: &str) -> Result<Value> {
+    let (_scratch, mut chrome, mut child) = spawn_chrome()?;
+    let result = capture_page(&mut chrome, html, width, appearance).await;
+    child.kill_group();
+    let _ = child.0.kill().await;
+    result
+}
+
+fn spawn_chrome() -> Result<(tempfile::TempDir, Chrome, crate::sandbox::SandboxChild)> {
     let report = crate::host_prerequisites::check_fresh();
     if let Some(problem) = report.html_preview_problem() {
         return Err(error(503, problem));
@@ -213,8 +221,7 @@ async fn run(html: &str, width: u64, appearance: &str) -> Result<Value> {
         .command("/bin/sh", &[])
         .map_err(|_| error(503, UNAVAILABLE))?;
     command.stderr(Stdio::null());
-    let mut chrome =
-        Chrome::configure(&mut command, browser).map_err(|_| error(503, UNAVAILABLE))?;
+    let chrome = Chrome::configure(&mut command, browser).map_err(|_| error(503, UNAVAILABLE))?;
     command.args([
         "--headless",
         &format!("--user-data-dir={profile_dir}"),
@@ -231,17 +238,13 @@ async fn run(html: &str, width: u64, appearance: &str) -> Result<Value> {
         // profile carries the full filesystem, Mach, and network isolation.
         command.arg("--no-sandbox");
     }
-    let mut child = crate::sandbox::SandboxChild(
+    let child = crate::sandbox::SandboxChild(
         command
             .arg("about:blank")
             .spawn()
             .map_err(|_| error(503, UNAVAILABLE))?,
     );
-
-    let result = capture_page(&mut chrome, html, width, appearance).await;
-    child.kill_group();
-    let _ = child.0.kill().await;
-    result
+    Ok((scratch, chrome, child))
 }
 
 async fn capture_page(
