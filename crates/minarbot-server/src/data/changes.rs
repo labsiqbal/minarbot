@@ -62,19 +62,29 @@ pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Whether the table a trigger is on exists here.
+/// Whether the table a trigger is on (and any optional table it queries)
+/// exists here.
 fn applies(db: &Connection, sql: &str) -> rusqlite::Result<bool> {
+    let exists = |name: &str| -> rusqlite::Result<bool> {
+        Ok(db
+            .query_row(
+                "SELECT 1 FROM sqlite_schema WHERE name=? AND type IN('table','view')",
+                [name],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    };
     let Some(table) = schema::trigger_table(sql) else {
         return Ok(true);
     };
-    Ok(db
-        .query_row(
-            "SELECT 1 FROM sqlite_schema WHERE name=? AND type IN('table','view')",
-            [table],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+    if !exists(table)? {
+        return Ok(false);
+    }
+    if sql.contains("FROM vulp_handoffs") && !exists("vulp_handoffs")? {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// How `turn_changes` names the conversation of a page.

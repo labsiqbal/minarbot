@@ -1,29 +1,13 @@
 mod change_state;
+mod handoff;
 
 use super::*;
 use crate::{api, onboarding, settings, system::kit};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use change_state::{badge_label, progress_message, resolved_outcome};
+use handoff::{handoff_card, Handoff};
 use serde_json::{json, Map};
 use wasm_bindgen_futures::JsFuture;
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, rename_all = "camelCase")]
-struct Handoff {
-    id: String,
-    kind: String,
-    project: Option<String>,
-    project_name: String,
-    section: Option<String>,
-    section_name: String,
-    thread: Option<String>,
-    agent: String,
-    agent_name: String,
-    target_turn: String,
-    target_status: String,
-    summary: String,
-    url: String,
-}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -554,63 +538,6 @@ impl Actions {
     }
 }
 
-fn handoff_card(chat: Chat, handoff: Handoff) -> impl IntoView {
-    let href = chat.page(&handoff.url);
-    let can_open = !href.is_empty() && (chat.machine().is_none() || href != handoff.url);
-    let kind_label = match handoff.kind.as_str() {
-        "project_section" => "Project section",
-        "project_thread" => "Project thread",
-        _ => "Agent thread",
-    };
-    let status_label = match handoff.target_status.as_str() {
-        "running" => "Working",
-        "waiting" => "Needs you",
-        "done" => "Done",
-        "failed" => "Failed",
-        "cancelled" => "Cancelled",
-        _ => "Queued",
-    };
-    let warn = matches!(handoff.target_status.as_str(), "waiting" | "failed");
-    let target_title = match (
-        handoff.project_name.is_empty(),
-        handoff.section_name.is_empty(),
-        handoff.agent_name.is_empty(),
-    ) {
-        (false, false, false) => format!(
-            "{} / #{} → {}",
-            handoff.project_name, handoff.section_name, handoff.agent_name
-        ),
-        (false, false, true) => format!("{} / #{}", handoff.project_name, handoff.section_name),
-        (false, true, false) => format!("{} · {}", handoff.project_name, handoff.agent_name),
-        (_, _, false) => handoff.agent_name.clone(),
-        _ => kind_label.to_owned(),
-    };
-    let open_label = if handoff.project.is_some() {
-        "Open in Project →"
-    } else {
-        "Open thread →"
-    };
-    view! {
-        <article class="k-card vulp-handoff">
-            <header class="vulp-handoff__head">
-                <div class="vulp-handoff__title">
-                    <span class="k-badge is-neutral">{kind_label}</span>
-                    <strong>{target_title}</strong>
-                </div>
-                <span class="k-badge" class:is-warn=warn class:is-neutral=!warn>{status_label}</span>
-            </header>
-            {(!handoff.summary.is_empty()).then(|| view! {
-                <p class="vulp-handoff__summary">{handoff.summary}</p>
-            })}
-            {can_open.then(|| view! {
-                <footer class="vulp-handoff__foot">
-                    <a class="k-link" href=href>{open_label}</a>
-                </footer>
-            })}
-        </article>
-    }
-}
-
 pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
     let changes = Memo::new(move |_| {
         row.with(|turn| {
@@ -655,7 +582,7 @@ pub(super) fn actions(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             </div>
         })}
         <For each=move || handoffs.get() key=|handoff| handoff.id.clone()
-            children=move |handoff| handoff_card(chat, handoff) />
+            children=move |handoff| handoff_card(chat, row, handoff) />
         <For each=move || changes.get().into_iter().filter(|change| protocol::id(&change.id)) key=|change| change.id.clone()
             children=move |change| proposal(chat, row, change) />
         <div class="k-row-actions guide-screen-links" hidden=move || screens.with(Vec::is_empty)>
