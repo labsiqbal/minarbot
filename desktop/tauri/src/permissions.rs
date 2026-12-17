@@ -1,45 +1,14 @@
 use crate::connection::Result;
-use tauri::{AppHandle, Manager, WebviewWindow};
+#[cfg(target_os = "linux")]
+use tauri::{Manager, WebviewWindow};
 use url::Url;
 
-pub const NIGHTLY_IDENTIFIER: &str = "com.minarbot.desktop.nightly";
-pub const STABLE_PORT: u16 = 4317;
-pub const NIGHTLY_PORT: u16 = 4318;
-
-pub fn is_nightly(app: &AppHandle) -> bool {
-    is_nightly_id(&app.config().identifier)
-}
-
-pub fn is_nightly_id(identifier: &str) -> bool {
-    identifier == NIGHTLY_IDENTIFIER
-}
-
-pub fn app_name(app: &AppHandle) -> &'static str {
-    if is_nightly(app) {
-        "Minarbot Nightly"
-    } else {
-        "Minarbot"
-    }
-}
-
-pub const fn default_port(nightly: bool) -> u16 {
-    if nightly {
-        NIGHTLY_PORT
-    } else {
-        STABLE_PORT
-    }
-}
+pub const APP_NAME: &str = "Minarbot";
+pub const DEFAULT_PORT: u16 = 4317;
 
 #[cfg(target_os = "linux")]
-pub fn init_linux_wm_class(nightly: bool) {
-    // Match `StartupWMClass` in minarbot-nightly.desktop so Wayland/Hyprland
-    // keeps Stable and Nightly windows visually separated.
-    if nightly {
-        webkit2gtk::glib::set_prgname(Some("minarbot-nightly"));
-        webkit2gtk::glib::set_application_name("Minarbot Nightly");
-    } else {
-        webkit2gtk::glib::set_application_name("Minarbot");
-    }
+pub fn init_linux_app_name() {
+    webkit2gtk::glib::set_application_name(APP_NAME);
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -80,7 +49,6 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
         UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebViewExt,
     };
     let view = window.clone();
-    let app_title = app_name(window.app_handle());
     window.with_webview(move |native| {
         let webview = native.inner();
         if let Some(settings) = webview.settings() {
@@ -93,7 +61,7 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
                 .is_some()
             {
                 (
-                    format!("{app_title} notifications"),
+                    format!("{APP_NAME} notifications"),
                     "Allow this server to send notifications?".to_owned(),
                 )
             } else if let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() {
@@ -112,7 +80,7 @@ pub fn linux_permissions(window: &WebviewWindow, configured: Url) -> Result<()> 
                     return true;
                 }
                 (
-                    format!("{app_title} microphone"),
+                    format!("{APP_NAME} microphone"),
                     format!(
                         "Allow {} to use your microphone for dictation and live conversations?",
                         configured.origin().ascii_serialization()
@@ -245,7 +213,7 @@ mod tests {
     #[test]
     fn permission_denies_a_missing_or_changed_server_without_waiting() -> Result<()> {
         let server = crate::connection::origin("https://server.example:4317")?;
-        let other = Url::parse("https://server.example:4318/")?;
+        let other = Url::parse("https://server.example:4399/")?;
         for current in [None, Some(&other)] {
             for focused in [false, true] {
                 assert_eq!(
@@ -267,14 +235,5 @@ mod tests {
         assert!(!audio_only(true, false, true));
         assert!(!audio_only(false, false, true));
         Ok(())
-    }
-
-    #[test]
-    fn distinguishes_nightly_identifier_and_ports() {
-        assert!(!is_nightly_id("com.minarbot.desktop.tauri"));
-        assert!(!is_nightly_id("com.minarbot.desktop"));
-        assert!(is_nightly_id("com.minarbot.desktop.nightly"));
-        assert_eq!(default_port(false), 4317);
-        assert_eq!(default_port(true), 4318);
     }
 }

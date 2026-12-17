@@ -710,17 +710,17 @@ mod tests {
 
     #[test]
     fn only_marked_menu_links_switch_minarbot() -> Result<()> {
-        let target = Url::parse("https://nuc.example.ts.net:4318/#minarbot-switch")?;
+        let target = Url::parse("https://nuc.example.ts.net:4327/#minarbot-switch")?;
         assert_eq!(
             switch_target(&target).map(String::from),
-            Some("https://nuc.example.ts.net:4318/".into())
+            Some("https://nuc.example.ts.net:4327/".into())
         );
         for other in [
-            "https://nuc.example.ts.net:4318/",
-            "https://nuc.example.ts.net:4318/#other",
-            "https://nuc.example.ts.net:4318/agents#minarbot-switch",
-            "https://nuc.example.ts.net:4318/?next=x#minarbot-switch",
-            "http://nuc.example.ts.net:4318/#minarbot-switch",
+            "https://nuc.example.ts.net:4327/",
+            "https://nuc.example.ts.net:4327/#other",
+            "https://nuc.example.ts.net:4327/agents#minarbot-switch",
+            "https://nuc.example.ts.net:4327/?next=x#minarbot-switch",
+            "http://nuc.example.ts.net:4327/#minarbot-switch",
         ] {
             assert!(switch_target(&Url::parse(other)?).is_none(), "{other}");
         }

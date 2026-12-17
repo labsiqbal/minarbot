@@ -23,7 +23,7 @@ mod tests {
         assert!(!trusted(None, Some(&server), true));
         assert!(!trusted(Some(&page), None, true));
         for address in [
-            "https://server.example:4318/",
+            "https://server.example:4399/",
             "http://server.example:4317/",
             "https://other.example/",
             "about:blank",
