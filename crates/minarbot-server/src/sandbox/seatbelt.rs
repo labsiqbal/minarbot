@@ -116,9 +116,15 @@ pub(crate) fn profile(policy: &SandboxPolicy) -> Result<String, String> {
         "(version 1)".to_owned(),
         "(deny default)".to_owned(),
         "(allow process-exec process-fork)".to_owned(),
+        // Seatbelt's `(deny default)` does not block `process-info*`, and
+        // `(allow sysctl-read)` permits `kern.procargs`/`kern.procargs2` on
+        // same-UID processes outside the sandbox. Deny both explicitly so
+        // sandboxed processes cannot list host PIDs or read outside argv/env.
+        "(deny process-info*)".to_owned(),
         "(allow process-info* (target same-sandbox))".to_owned(),
         "(allow signal (target same-sandbox))".to_owned(),
         "(allow sysctl-read)".to_owned(),
+        "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))".to_owned(),
         "(allow file-read-metadata)".to_owned(),
         "(allow file-map-executable)".to_owned(),
     ];
