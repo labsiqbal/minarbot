@@ -100,8 +100,10 @@ fn configuration_follows_project_access() -> db::Result<()> {
         } else if cfg!(target_os = "macos") {
             let db_path = fs::canonicalize(&project.cache)?.join("codegraph.db");
             let root_path = fs::canonicalize(&root)?;
+            assert!(args[1].as_str().is_some_and(
+                |script| script.contains("sandbox-exec") && script.contains("codegraph")
+            ));
             assert!(args.ends_with(&[
-                json!("codegraph"),
                 json!("stdio"),
                 json!(root_path.to_string_lossy().as_ref()),
                 json!(db_path.to_string_lossy().as_ref()),

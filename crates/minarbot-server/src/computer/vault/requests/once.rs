@@ -103,6 +103,7 @@ impl Inputs {
     /// The caller passes only the fixed wrapper and public command to exec.
     /// Field values arrive over stdin and become files inside the sandbox's
     /// private tmpfs. Neither the host workspace nor argv stages them.
+    #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
     pub(crate) fn shell(
         &self,
         agent: &str,

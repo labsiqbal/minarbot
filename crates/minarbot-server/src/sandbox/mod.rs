@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(target_os = "linux")]
 pub(crate) const BWRAP: &str = "/usr/bin/bwrap";
 pub(crate) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 

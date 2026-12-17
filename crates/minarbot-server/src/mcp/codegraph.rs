@@ -12,7 +12,9 @@ use tokio::{process::Command, sync::Mutex};
 
 const SHELL: &str = "/bin/sh";
 const CACHE: &str = "codegraph-v1";
+#[cfg(any(target_os = "linux", test))]
 const DATABASE: &str = "/index/codegraph.db";
+#[cfg(target_os = "linux")]
 const SYNC_DATABASE: &str = "/index/codegraph.sync.db";
 const STATUS: &str = "status.json";
 const PROJECT: &str = "/workspace";
