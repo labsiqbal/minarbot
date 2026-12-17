@@ -12,7 +12,7 @@ pub struct Metrics {
     cached: Option<Value>,
     started: Option<Instant>,
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 fn memory(text: &str, key: &str) -> Option<u64> {
     text.lines().find_map(|line| {
         line.strip_prefix(key)?

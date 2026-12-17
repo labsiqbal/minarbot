@@ -124,7 +124,7 @@ pub(super) fn args(
         json!({"mcpServers":{"minarbot":{"type":"stdio","command":shim,"args":["--mcp-stdio"]}}});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut mcp);
     let is_guide = ctx.turn["agent"] == crate::mcp::guide::ID;
-    let shell = if crate::platform::LINUX_SANDBOX {
+    let shell = if crate::sandbox::SUPPORTED {
         CLAUDE_WORKSPACE_SHELL
     } else {
         "Use Minarbot file tools for workspace tasks."
@@ -335,7 +335,7 @@ async fn control_request(
             &args,
             workspace,
             binding.write,
-            crate::platform::LINUX_SANDBOX && !worker_read_only && !is_guide,
+            crate::sandbox::SUPPORTED && !worker_read_only && !is_guide,
         );
         let outcome = if judging {
             ApprovalOutcome::BlockedByRule("Background completions cannot use tools.")

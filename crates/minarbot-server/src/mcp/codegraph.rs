@@ -3,10 +3,7 @@ use crate::{files::workspace::open_directory, turns};
 use std::{
     fs::{self, DirBuilder, File},
     io::{BufRead, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt},
-    },
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, SystemTime},
@@ -14,9 +11,10 @@ use std::{
 use tokio::{process::Command, sync::Mutex};
 
 const SHELL: &str = "/bin/sh";
-const BWRAP: &str = "/usr/bin/bwrap";
 const CACHE: &str = "codegraph-v1";
+#[cfg(any(target_os = "linux", test))]
 const DATABASE: &str = "/index/codegraph.db";
+#[cfg(target_os = "linux")]
 const SYNC_DATABASE: &str = "/index/codegraph.sync.db";
 const STATUS: &str = "status.json";
 const PROJECT: &str = "/workspace";
@@ -41,7 +39,7 @@ fn unavailable() -> Failure {
 }
 
 pub fn available() -> bool {
-    crate::platform::LINUX_SANDBOX && Path::new(BWRAP).is_file()
+    crate::sandbox::available()
 }
 
 fn executable() -> Option<PathBuf> {
@@ -78,8 +76,10 @@ pub fn project(state: &AppState, db: &Connection, turn: &Value) -> Result<Option
 
 pub struct Server {
     args: Vec<String>,
-    // Keep the mount sources pinned until the harness or bridge exits.
+    // Keep the mount sources and private macOS scratch directory pinned until
+    // the harness or bridge exits.
     _mounts: [File; 2],
+    _scratch: Option<tempfile::TempDir>,
 }
 
 impl Project {
@@ -163,46 +163,139 @@ impl Project {
             .current_dir("/")
             .env_clear()
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        let result = tokio::time::timeout(Duration::from_secs(90), command.output())
+        crate::sandbox::isolate_process_group(&mut command);
+        let mut child = crate::sandbox::SandboxChild(command.spawn().map_err(|_| unavailable())?);
+        let stdout = child.0.stdout.take().ok_or_else(unavailable)?;
+        let work = async {
+            use tokio::io::AsyncReadExt;
+            let mut out = Vec::new();
+            stdout
+                .take(2049)
+                .read_to_end(&mut out)
+                .await
+                .map_err(|_| unavailable())?;
+            let status = child.0.wait().await.map_err(|_| unavailable())?;
+            if !status.success() || out.len() > 2048 {
+                return Err(unavailable());
+            }
+            serde_json::from_slice(&out).map_err(|_| unavailable())
+        };
+        let result = tokio::time::timeout(Duration::from_secs(90), work)
             .await
-            .map_err(|_| unavailable())?
             .map_err(|_| unavailable())?;
-        if !result.status.success() || result.stdout.len() > 2048 {
-            return Err(unavailable());
+        if result.is_err() {
+            child.kill_group();
+            let _ = child.0.kill().await;
         }
-        serde_json::from_slice(&result.stdout).map_err(|_| unavailable())
+        result
     }
 
     fn launch(&self, mode: &str) -> Result<Server> {
-        let root = open_directory(&self.directory).map_err(|_| unavailable())?;
-        let index = open_directory(&self.cache).map_err(|_| unavailable())?;
-        let binary = executable().ok_or_else(unavailable)?;
-        // Pass only pinned directories and fixed argv through the shell.
-        let mut args = vec![
-            "-c".into(),
-            r#"exec 3<"$1" 4<"$2" || exit; shift 2; exec "$@""#.into(),
-            "minarbot-codegraph".into(),
-            fd_path(&root),
-            fd_path(&index),
-            BWRAP.into(),
-        ];
-        let target = if mode == "sync" {
-            SYNC_DATABASE
-        } else {
-            DATABASE
-        };
-        args.extend(sandbox(&binary, mode == "sync")?);
-        args.extend(["codegraph", mode, PROJECT, target].map(str::to_owned));
-        Ok(Server {
-            args,
-            _mounts: [root, index],
-        })
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            let root = open_directory(&self.directory).map_err(|_| unavailable())?;
+            let index = open_directory(&self.cache).map_err(|_| unavailable())?;
+            let binary = executable().ok_or_else(unavailable)?;
+            let policy = codegraph_sandbox_policy(
+                &binary,
+                &self.directory,
+                &self.cache,
+                Path::new("/tmp"),
+                mode == "sync",
+            );
+            // Pass only pinned directories and fixed argv through the shell.
+            let mut args = vec![
+                "-c".into(),
+                r#"exec 3<"$1" 4<"$2" || exit; shift 2; exec "$@""#.into(),
+                "minarbot-codegraph".into(),
+                format!("/proc/{}/fd/{}", std::process::id(), root.as_raw_fd()),
+                format!("/proc/{}/fd/{}", std::process::id(), index.as_raw_fd()),
+                crate::sandbox::BWRAP.into(),
+            ];
+            let target = if mode == "sync" {
+                SYNC_DATABASE
+            } else {
+                DATABASE
+            };
+            args.extend(crate::sandbox::bwrap::args(
+                &policy,
+                "/opt/minarbot-server",
+                &["codegraph", mode, PROJECT, target].map(str::to_owned),
+            ));
+            Ok(Server {
+                args,
+                _mounts: [root, index],
+                _scratch: None,
+            })
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let canonical_root = fs::canonicalize(&self.directory).map_err(|_| unavailable())?;
+            let canonical_cache = fs::canonicalize(&self.cache).map_err(|_| unavailable())?;
+            let root = open_directory(&canonical_root).map_err(|_| unavailable())?;
+            let index = open_directory(&canonical_cache).map_err(|_| unavailable())?;
+            let binary = executable().ok_or_else(unavailable)?;
+            let scratch = tempfile::tempdir().map_err(|_| unavailable())?;
+            let scratch_path = crate::sandbox::canonical_path(scratch.path());
+            let policy = codegraph_sandbox_policy(
+                &binary,
+                &canonical_root,
+                &canonical_cache,
+                &scratch_path,
+                mode == "sync",
+            );
+            let sbpl = crate::sandbox::seatbelt::profile(&policy).map_err(|_| unavailable())?;
+            let db_name = if mode == "sync" {
+                "codegraph.sync.db"
+            } else {
+                "codegraph.db"
+            };
+            let target = canonical_cache.join(db_name);
+            let root_meta = root.metadata().map_err(|_| unavailable())?;
+            let expected_inode = format!("{}:{}", root_meta.dev(), root_meta.ino());
+            let root_str = canonical_root.to_str().ok_or_else(unavailable)?;
+            let scratch_str = scratch_path.to_str().ok_or_else(unavailable)?;
+            let binary_str = binary.to_str().ok_or_else(unavailable)?;
+            let target_str = target.to_str().ok_or_else(unavailable)?;
+            // Pin the working directory inode after chdir, clear inherited env,
+            // and exec inside Seatbelt.
+            let args = vec![
+                "-c".into(),
+                r#"cd "$1" && test "$(/usr/bin/stat -f %d:%i .)" = "$2" || exit 1; shift 2; exec /usr/bin/env -i HOME="$1" TMPDIR="$1" PATH=/usr/bin:/bin LANG=C.UTF-8 RAYON_NUM_THREADS=2 /usr/bin/sandbox-exec -p "$2" "$3" codegraph "$4" "$5" "$6""#.into(),
+                "minarbot-codegraph".into(),
+                root_str.to_owned(),
+                expected_inode,
+                scratch_str.to_owned(),
+                sbpl,
+                binary_str.to_owned(),
+                mode.to_owned(),
+                root_str.to_owned(),
+                target_str.to_owned(),
+            ];
+            Ok(Server {
+                args,
+                _mounts: [root, index],
+                _scratch: Some(scratch),
+            })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = mode;
+            Err(unavailable())
+        }
     }
 
     fn status(&self) -> Option<Value> {
-        let cache = open_directory(&self.cache).ok()?;
+        let cache_path = if cfg!(target_os = "macos") {
+            fs::canonicalize(&self.cache).ok()?
+        } else {
+            self.cache.clone()
+        };
+        let cache = open_directory(&cache_path).ok()?;
         let file = crate::operator_file::file_at(&cache, STATUS.as_ref()).ok()?;
         let bytes = crate::operator_file::bounded_read(file, 1024).ok()?;
         serde_json::from_slice(&bytes).ok()
@@ -300,73 +393,112 @@ pub async fn run(state: AppState) {
     }
 }
 
-fn fd_path(file: &File) -> String {
-    format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd())
-}
+/// Builds the sandbox policy for CodeGraph indexing (`write = true`) and
+/// read-only stdio MCP queries (`write = false`).
+///
+/// Security guarantees enforced on Linux (`bwrap`) and macOS (Seatbelt
+/// `sandbox-exec`):
+/// - No network access (no TCP, UDP, ICMP, or DNS).
+/// - No read of the owner's home directory, credentials, other agents' files,
+///   or Minarbot's database/data directory beyond this project's own CodeGraph
+///   cache directory. The `minarbot-server` executable is granted as a literal
+///   file read so hosting the binary under `$HOME` never exposes `$HOME`.
+/// - The bound project directory is strictly read-only in both `sync` and
+///   `stdio` modes.
+/// - No write outside the private scratch directory (`HOME`/`TMPDIR`) and,
+///   during `sync` only, this project's CodeGraph cache directory; in `stdio`
+///   mode the cache directory is strictly read-only.
+/// - Environment is cleared (`HOME`/`TMPDIR` private, `PATH=/usr/bin:/bin`,
+///   `LANG=C.UTF-8`, `RAYON_NUM_THREADS=2`); `sync` is bounded to 90 s and
+///   kills its process group on timeout or error.
+pub(crate) fn codegraph_sandbox_policy(
+    binary: &Path,
+    project_root: &Path,
+    cache_dir: &Path,
+    scratch: &Path,
+    write_index: bool,
+) -> crate::sandbox::SandboxPolicy {
+    use crate::sandbox::{LinuxMount, NetworkPolicy, SandboxPolicy};
 
-fn sandbox(binary: &Path, write: bool) -> Result<Vec<String>> {
-    let mut args = [
-        "--unshare-all",
-        "--die-with-parent",
-        "--new-session",
-        "--ro-bind",
-        "/usr/lib",
-        "/usr/lib",
-        "--ro-bind-try",
-        "/usr/lib64",
-        "/usr/lib64",
-        "--symlink",
-        "usr/bin",
-        "/bin",
-        "--symlink",
-        "usr/lib",
-        "/lib",
-        "--symlink",
-        "usr/lib64",
-        "/lib64",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--ro-bind-fd",
-        "3",
-        PROJECT,
-        if write { "--bind-fd" } else { "--ro-bind-fd" },
-        "4",
-        "/index",
-        "--proc",
-        "/proc",
-        "--chdir",
-        PROJECT,
-        "--clearenv",
-        "--setenv",
-        "HOME",
-        "/tmp",
-        "--setenv",
-        "PATH",
-        "/usr/bin:/bin",
-        "--setenv",
-        "LANG",
-        "C.UTF-8",
-        "--setenv",
-        "RAYON_NUM_THREADS",
-        "2",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    args.extend(["--ro-bind-try", "/usr/bin/git", "/usr/bin/git"].map(str::to_owned));
-    let source = binary.to_str().ok_or_else(unavailable)?;
-    args.extend(
-        [
-            "--ro-bind",
-            source,
-            "/opt/minarbot-server",
-            "--",
-            "/opt/minarbot-server",
-        ]
-        .map(str::to_owned),
-    );
-    Ok(args)
+    let mut policy = SandboxPolicy::new(NetworkPolicy::None)
+        .read_system_macos()
+        // POSIX shell invoked by `git` subprocess helpers if needed.
+        .read_literal("/bin/sh")
+        // `/usr/bin/git` shim used by `minarbot-codegraph` scanning.
+        .read_subpath("/usr/bin")
+        // Apple CLT `libxcrun.dylib` and `git-core` required by `/usr/bin/git`.
+        .read_subpath("/Library/Developer/CommandLineTools")
+        .read_literal(binary)
+        .read_subpath(project_root)
+        .write_subpath(scratch)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("RAYON_NUM_THREADS", "2");
+    if write_index {
+        policy = policy.write_subpath(cache_dir);
+    } else {
+        policy = policy.read_subpath(cache_dir);
+    }
+
+    policy.linux_mounts = vec![
+        LinuxMount::RoBind {
+            source: "/usr/lib".into(),
+            dest: "/usr/lib".into(),
+        },
+        LinuxMount::RoBindTry {
+            source: "/usr/lib64".into(),
+            dest: "/usr/lib64".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/bin".into(),
+            link: "/bin".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/lib".into(),
+            link: "/lib".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/lib64".into(),
+            link: "/lib64".into(),
+        },
+        LinuxMount::Dev("/dev".into()),
+        LinuxMount::Tmpfs("/tmp".into()),
+        LinuxMount::RoBindFd {
+            fd: 3,
+            dest: PROJECT.into(),
+        },
+        if write_index {
+            LinuxMount::BindFd {
+                fd: 4,
+                dest: "/index".into(),
+            }
+        } else {
+            LinuxMount::RoBindFd {
+                fd: 4,
+                dest: "/index".into(),
+            }
+        },
+        LinuxMount::Proc("/proc".into()),
+        LinuxMount::RoBindTry {
+            source: "/usr/bin/git".into(),
+            dest: "/usr/bin/git".into(),
+        },
+        LinuxMount::RoBind {
+            source: binary.to_path_buf(),
+            dest: "/opt/minarbot-server".into(),
+        },
+    ];
+
+    if cfg!(target_os = "macos") {
+        let scratch_str = scratch.to_string_lossy().into_owned();
+        policy = policy
+            .cwd(project_root)
+            .env("HOME", scratch_str.clone())
+            .env("TMPDIR", scratch_str);
+    } else {
+        policy = policy.cwd(PROJECT).env("HOME", "/tmp");
+    }
+    policy
 }
 
 impl Server {

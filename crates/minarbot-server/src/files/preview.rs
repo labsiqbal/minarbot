@@ -223,93 +223,185 @@ async fn pdf_with(
     ))
 }
 pub async fn extract_pdf(bytes: &[u8]) -> Result<String> {
-    if !crate::platform::LINUX_SANDBOX {
-        return Err(error(503, "PDF sandbox is unavailable on this platform."));
-    }
-    extract_pdf_with(std::path::Path::new("/usr/bin/bwrap"), bytes).await
-}
-
-struct PdfChild(tokio::process::Child);
-impl PdfChild {
-    fn kill_group(&self) {
-        if let Some(pid) = self
-            .0
-            .id()
-            .and_then(|pid| rustix::process::Pid::from_raw(pid as i32))
-        {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-    }
-}
-impl Drop for PdfChild {
-    fn drop(&mut self) {
-        self.kill_group();
-    }
-}
-
-async fn extract_pdf_with(launcher: &std::path::Path, bytes: &[u8]) -> Result<String> {
-    use std::{os::unix::process::CommandExt, process::Stdio};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     if !bytes.starts_with(b"%PDF-") || bytes.len() > 10 * 1024 * 1024 {
         return Err(error(415, "PDF is invalid or exceeds 10 MiB."));
     }
-    let mut command = tokio::process::Command::new(launcher);
+    if !crate::sandbox::SUPPORTED {
+        return Err(error(503, "PDF sandbox is unavailable on this platform."));
+    }
+    let Some(pdftotext) = crate::host_prerequisites::find_pdftotext() else {
+        let problem = crate::host_prerequisites::check_fresh()
+            .pdf_problem()
+            .unwrap_or_else(|| {
+                "PDF text extraction requires pdftotext (Poppler), which is not installed on this host."
+                    .into()
+            });
+        return Err(error(503, problem));
+    };
+    #[cfg(target_os = "macos")]
+    {
+        if !crate::sandbox::available() {
+            return Err(error(
+                503,
+                "PDF text extraction requires macOS Seatbelt (/usr/bin/sandbox-exec), which is not available on this host.",
+            ));
+        }
+        return extract_pdf_with_command(&crate::sandbox::canonical_path(&pdftotext), None, bytes)
+            .await;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = pdftotext;
+        extract_pdf_with(std::path::Path::new(crate::sandbox::BWRAP), bytes).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pdftotext;
+        Err(error(503, "PDF sandbox is unavailable on this platform."))
+    }
+}
+
+/// Builds the sandbox policy for PDF text extraction (`pdftotext`).
+///
+/// Security guarantees enforced on Linux (`bwrap` + `prlimit`) and macOS
+/// (Seatbelt `sandbox-exec` + `ulimit`):
+/// - No network access (no TCP, UDP, ICMP, or DNS).
+/// - No read of the owner's home directory, credentials, other agents' files,
+///   or Minarbot's data directory; only system libraries, `pdftotext` (and its
+///   package prefix on macOS), and its empty private scratch directory are
+///   readable.
+/// - No write outside its private scratch directory (`/tmp` tmpfs on Linux;
+///   a fresh per-call `TempDir` with `HOME`/`TMPDIR` pointed there on macOS).
+/// - Resource limits: 3 s CPU, 10 MiB file size, 64 open files, 5 s wall
+///   timeout, 256 KiB output limit, plus 256 MiB address space and 16
+///   processes on Linux (`RLIMIT_AS` is unsupported on macOS and
+///   `RLIMIT_NPROC` is per-UID rather than per-PID-namespace).
+pub(crate) fn pdf_sandbox_policy(
+    pdftotext: &std::path::Path,
+    scratch: &std::path::Path,
+) -> crate::sandbox::SandboxPolicy {
+    use crate::sandbox::{LinuxMount, NetworkPolicy, ResourceLimits, SandboxPolicy};
+
+    let mut policy = SandboxPolicy::new(NetworkPolicy::None)
+        .read_system_macos()
+        // POSIX shell required for the macOS `ulimit` wrapper (`ulimit ...; exec "$@"`).
+        .read_literal("/bin/sh")
+        .read_literal(pdftotext)
+        .write_subpath(scratch)
+        .env("LANG", "C.UTF-8")
+        .limits(ResourceLimits {
+            address_space_bytes: Some(268_435_456),
+            cpu_seconds: Some(3),
+            file_size_bytes: Some(10_485_760),
+            nofile: Some(64),
+            nproc: Some(16),
+        });
+
+    // On macOS, Poppler installed via Homebrew or MacPorts loads dylibs and
+    // encoding tables from its package prefix.
+    for prefix in ["/opt/homebrew", "/usr/local", "/opt/local"] {
+        if pdftotext.starts_with(prefix) {
+            policy = policy.read_subpath(prefix);
+        }
+    }
+    if let Some(bin_dir) = pdftotext.parent() {
+        if bin_dir.file_name().is_some_and(|n| n == "bin") {
+            if let Some(prefix) = bin_dir.parent() {
+                for sub in ["lib", "share"] {
+                    let candidate = prefix.join(sub);
+                    if candidate.is_dir() {
+                        policy = policy.read_subpath(candidate);
+                    }
+                }
+            }
+        }
+    }
+
+    policy.linux_mounts = vec![
+        LinuxMount::RoBind {
+            source: "/usr/bin/pdftotext".into(),
+            dest: "/usr/bin/pdftotext".into(),
+        },
+        LinuxMount::RoBind {
+            source: "/usr/bin/prlimit".into(),
+            dest: "/usr/bin/prlimit".into(),
+        },
+        LinuxMount::RoBind {
+            source: "/usr/lib".into(),
+            dest: "/usr/lib".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/lib".into(),
+            link: "/lib".into(),
+        },
+        LinuxMount::RoBind {
+            source: "/lib64".into(),
+            dest: "/lib64".into(),
+        },
+        LinuxMount::Dev("/dev".into()),
+        LinuxMount::Tmpfs("/tmp".into()),
+    ];
+
+    if cfg!(target_os = "macos") {
+        let scratch_str = scratch.to_string_lossy().into_owned();
+        policy = policy
+            .cwd(scratch)
+            .env("HOME", scratch_str.clone())
+            .env("TMPDIR", scratch_str);
+    } else {
+        policy = policy.cwd("/tmp");
+    }
+    policy
+}
+
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+async fn extract_pdf_with(launcher: &std::path::Path, bytes: &[u8]) -> Result<String> {
+    if !bytes.starts_with(b"%PDF-") || bytes.len() > 10 * 1024 * 1024 {
+        return Err(error(415, "PDF is invalid or exceeds 10 MiB."));
+    }
+    extract_pdf_with_command(
+        std::path::Path::new("/usr/bin/pdftotext"),
+        Some(launcher),
+        bytes,
+    )
+    .await
+}
+
+async fn extract_pdf_with_command(
+    pdftotext: &std::path::Path,
+    linux_launcher: Option<&std::path::Path>,
+    bytes: &[u8],
+) -> Result<String> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let scratch = tempfile::tempdir().map_err(|_| Failure::storage())?;
+    let scratch_path = crate::sandbox::canonical_path(scratch.path());
+    let policy = pdf_sandbox_policy(pdftotext, &scratch_path);
+    let program = pdftotext.to_str().ok_or_else(Failure::storage)?;
+    let args = ["-enc", "UTF-8", "-eol", "unix", "-nopgbrk", "-", "-"].map(str::to_owned);
+    let mut command = match linux_launcher {
+        Some(launcher) => crate::sandbox::bwrap::build_command(launcher, &policy, program, &args),
+        None => policy.command(program, &args).map_err(|_| {
+            error(
+                503,
+                "PDF sandbox is unavailable. Check the host sandbox and Poppler.",
+            )
+        })?,
+    };
     command
-        .args([
-            "--unshare-all",
-            "--die-with-parent",
-            "--new-session",
-            "--clearenv",
-            "--ro-bind",
-            "/usr/bin/pdftotext",
-            "/usr/bin/pdftotext",
-            "--ro-bind",
-            "/usr/bin/prlimit",
-            "/usr/bin/prlimit",
-            "--ro-bind",
-            "/usr/lib",
-            "/usr/lib",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--ro-bind",
-            "/lib64",
-            "/lib64",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--chdir",
-            "/tmp",
-            "--setenv",
-            "LANG",
-            "C.UTF-8",
-            "/usr/bin/prlimit",
-            "--as=268435456",
-            "--cpu=3",
-            "--fsize=10485760",
-            "--nofile=64",
-            "--nproc=16",
-            "/usr/bin/pdftotext",
-            "-enc",
-            "UTF-8",
-            "-eol",
-            "unix",
-            "-nopgbrk",
-            "-",
-            "-",
-        ])
-        .env_clear()
         .env("LANG", "C.UTF-8")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    command.as_std_mut().process_group(0);
-    let mut child = PdfChild(command.spawn().map_err(|_| {
+        .stderr(Stdio::piped());
+    let mut child = crate::sandbox::SandboxChild(command.spawn().map_err(|_| {
         error(
             503,
-            "PDF sandbox is unavailable. Check Bubblewrap and Poppler on the host.",
+            if cfg!(target_os = "linux") {
+                "PDF sandbox is unavailable. Check Bubblewrap and Poppler on the host."
+            } else {
+                "PDF sandbox is unavailable. Check Seatbelt and Poppler on the host."
+            },
         )
     })?);
     let mut stdin = child.0.stdin.take().ok_or_else(Failure::storage)?;
@@ -350,8 +442,18 @@ async fn extract_pdf_with(launcher: &std::path::Path, bytes: &[u8]) -> Result<St
         let status = child.0.wait().await.map_err(|_| Failure::storage())?;
         if !status.success() {
             return Err(
-                if err.starts_with(b"bwrap:") || err.starts_with(b"prlimit:") {
-                    error(503,"PDF sandbox is unavailable. Check Bubblewrap, Poppler, and host resource limits, then try again.")
+                if err.starts_with(b"bwrap:")
+                    || err.starts_with(b"prlimit:")
+                    || err.starts_with(b"sandbox-exec:")
+                {
+                    error(
+                        503,
+                        if cfg!(target_os = "linux") {
+                            "PDF sandbox is unavailable. Check Bubblewrap, Poppler, and host resource limits, then try again."
+                        } else {
+                            "PDF sandbox is unavailable. Check Seatbelt, Poppler, and host resource limits, then try again."
+                        },
+                    )
                 } else {
                     error(
                         415,

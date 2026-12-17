@@ -132,7 +132,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
             private && super::messaging::allowed(db, string(turn, "id")).unwrap_or(false)
         }
         name if PRIVATE_TOOLS.contains(&name) => private,
-        "run_shell" => bound && crate::platform::LINUX_SANDBOX,
+        "run_shell" => bound && crate::sandbox::SUPPORTED,
         "dev_server" => writable && cfg!(unix) && !sandboxed,
         "git_status"
         | "git_diff"
@@ -247,7 +247,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         return Ok(result);
     }
     if name == "html_preview" {
-        let result = crate::files::rich_html::preview(state, turn, &args)
+        let result = Box::pin(crate::files::rich_html::preview(state, turn, &args))
             .await
             .unwrap_or_else(|failure| json!({"error":failure.message,"status":failure.status}));
         let mut summary = result.clone();
@@ -271,7 +271,8 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
                 .filter(|file| file.bytes.starts_with(b"%PDF-"))
         };
         if let Some(file) = file {
-            let response = crate::files::preview::pdf(state, &file.meta, &file.bytes).await?;
+            let response =
+                Box::pin(crate::files::preview::pdf(state, &file.meta, &file.bytes)).await?;
             let bytes = axum::body::to_bytes(response.into_body(), 512 * 1024)
                 .await
                 .map_err(|_| Failure::storage())?;
@@ -320,7 +321,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
         return crate::computer::craft::run(state, turn, call, &args).await;
     }
     if name == "run_shell" {
-        return super::shell::run(state, turn, call, args).await;
+        return Box::pin(super::shell::run(state, turn, call, args)).await;
     }
     if name == "dev_server" {
         return super::dev_server::run(state, turn, call, args).await;

@@ -1,5 +1,7 @@
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 mod headless;
+#[cfg(test)]
+pub(crate) use headless::html_preview_sandbox_policy;
 
 use super::*;
 use axum::{http::HeaderValue, response::IntoResponse};
@@ -27,7 +29,7 @@ pub fn available(state: &AppState, turn: &Value) -> bool {
 }
 
 pub fn preview_available(state: &AppState, turn: &Value) -> bool {
-    crate::platform::LINUX_SANDBOX && available(state, turn)
+    crate::sandbox::SUPPORTED && available(state, turn)
 }
 
 fn source(state: &AppState, db: &Connection, turn: &Value, args: &Value) -> Result<String> {
@@ -229,10 +231,10 @@ pub fn sandboxed_document(html: String, policy: &str) -> Result<Response> {
 }
 
 pub async fn preview(state: &AppState, turn: &Value, args: &Value) -> Result<Value> {
-    if !crate::platform::LINUX_SANDBOX {
+    if !crate::sandbox::SUPPORTED {
         return Err(error(
             503,
-            "HTML preview is not supported on this platform because it requires a Linux bubblewrap sandbox.",
+            "HTML preview is not supported on this platform.",
         ));
     }
     if !available(state, turn) {

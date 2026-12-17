@@ -220,8 +220,9 @@ pub async fn approve(
     .await
 }
 
-/// Approves a workspace `run_shell` command that will execute inside the Linux
-/// `bwrap` sandbox (mounted `--ro-bind` for read-only bindings).
+/// Approves a workspace `run_shell` command that will execute inside the host
+/// sandbox (mounted `--ro-bind` on Linux or denied writes on macOS for
+/// read-only bindings).
 pub async fn approve_sandbox_command(
     state: &AppState,
     turn_id: &str,
@@ -282,7 +283,7 @@ async fn approve_inner(
                 .ok_or_else(|| error(403, "Shell requires a workspace."))?;
             if !binding.write
                 && turns::harness::restricted(db, &turn)?
-                && !(sandboxed && crate::platform::LINUX_SANDBOX)
+                && !(sandboxed && crate::sandbox::SUPPORTED)
             {
                 return Ok(ApprovalOutcome::BlockedByRule(
                     "This agent has read-only access to the project workspace.",

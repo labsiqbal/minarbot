@@ -90,10 +90,15 @@ pub(crate) enum RecipeId {
     BwrapDnf,
     BwrapPacman,
     BwrapZypper,
+    PopplerApt,
+    PopplerDnf,
+    PopplerPacman,
+    PopplerZypper,
+    PopplerBrew,
 }
 
 impl RecipeId {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::ChromeDebApt,
         Self::ChromiumApt,
         Self::ChromiumDnf,
@@ -104,6 +109,11 @@ impl RecipeId {
         Self::BwrapDnf,
         Self::BwrapPacman,
         Self::BwrapZypper,
+        Self::PopplerApt,
+        Self::PopplerDnf,
+        Self::PopplerPacman,
+        Self::PopplerZypper,
+        Self::PopplerBrew,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -118,6 +128,11 @@ impl RecipeId {
             Self::BwrapDnf => "bwrap_dnf",
             Self::BwrapPacman => "bwrap_pacman",
             Self::BwrapZypper => "bwrap_zypper",
+            Self::PopplerApt => "poppler_apt",
+            Self::PopplerDnf => "poppler_dnf",
+            Self::PopplerPacman => "poppler_pacman",
+            Self::PopplerZypper => "poppler_zypper",
+            Self::PopplerBrew => "poppler_brew",
         }
     }
 
@@ -133,6 +148,11 @@ impl RecipeId {
             "bwrap_dnf" => Some(Self::BwrapDnf),
             "bwrap_pacman" => Some(Self::BwrapPacman),
             "bwrap_zypper" => Some(Self::BwrapZypper),
+            "poppler_apt" => Some(Self::PopplerApt),
+            "poppler_dnf" => Some(Self::PopplerDnf),
+            "poppler_pacman" => Some(Self::PopplerPacman),
+            "poppler_zypper" => Some(Self::PopplerZypper),
+            "poppler_brew" => Some(Self::PopplerBrew),
             _ => None,
         }
     }
@@ -159,10 +179,15 @@ pub(crate) struct BrowserCandidate {
 
 impl BrowserCandidate {
     pub(crate) fn html_preview_compatible(&self, platform: Platform) -> bool {
-        platform == Platform::Linux
-            && !self.is_snap
-            && (self.canonical.starts_with("/usr")
-                || self.canonical.starts_with("/opt/google/chrome"))
+        match platform {
+            Platform::Linux => {
+                !self.is_snap
+                    && (self.canonical.starts_with("/usr")
+                        || self.canonical.starts_with("/opt/google/chrome"))
+            }
+            Platform::Macos => true,
+            Platform::Other => false,
+        }
     }
 }
 
@@ -188,6 +213,8 @@ pub(crate) struct HostEnv {
     pub(crate) sudo_noninteractive: bool,
     pub(crate) browsers: Vec<BrowserCandidate>,
     pub(crate) bwrap: BwrapProbe,
+    pub(crate) seatbelt: bool,
+    pub(crate) pdftotext: Option<PathBuf>,
     pub(crate) computer_missing_programs: Vec<String>,
 }
 
@@ -225,6 +252,22 @@ impl BubblewrapStatus {
             Self::Missing => "missing",
             Self::Blocked => "blocked",
             Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PdfToolsStatus {
+    Ok,
+    Missing,
+}
+
+impl PdfToolsStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Missing => "missing",
         }
     }
 }
@@ -279,6 +322,15 @@ pub(crate) struct BubblewrapCheck {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PdfToolsCheck {
+    pub(crate) status: PdfToolsStatus,
+    pub(crate) detail: String,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) needed_for: Vec<&'static str>,
+    pub(crate) fix: Option<FixRecipe>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComputerCheck {
     pub(crate) status: ComputerStatus,
     pub(crate) detail: String,
@@ -297,6 +349,8 @@ pub(crate) struct HostReport {
     pub(crate) package_manager: Option<PackageManager>,
     pub(crate) browser: BrowserCheck,
     pub(crate) bubblewrap: BubblewrapCheck,
+    pub(crate) seatbelt: bool,
+    pub(crate) pdftotext: PdfToolsCheck,
     pub(crate) computer: ComputerCheck,
 }
 
@@ -331,6 +385,15 @@ impl HostReport {
                     "fix": self.bubblewrap.fix,
                 },
                 {
+                    "id": "pdftotext",
+                    "name": "pdftotext (Poppler)",
+                    "status": self.pdftotext.status.as_str(),
+                    "detail": self.pdftotext.detail,
+                    "path": self.pdftotext.path.as_ref().map(|p| p.display().to_string()),
+                    "neededFor": self.pdftotext.needed_for,
+                    "fix": self.pdftotext.fix,
+                },
+                {
                     "id": "computer",
                     "name": "Computer desktop programs",
                     "status": self.computer.status.as_str(),
@@ -354,6 +417,13 @@ impl HostReport {
                 "neededFor": self.bubblewrap.needed_for,
                 "fix": self.bubblewrap.fix,
             },
+            "pdftotext": {
+                "status": self.pdftotext.status.as_str(),
+                "detail": self.pdftotext.detail,
+                "path": self.pdftotext.path.as_ref().map(|p| p.display().to_string()),
+                "neededFor": self.pdftotext.needed_for,
+                "fix": self.pdftotext.fix,
+            },
             "computer": {
                 "status": self.computer.status.as_str(),
                 "detail": self.computer.detail,
@@ -365,13 +435,27 @@ impl HostReport {
     }
 
     /// Concise error explaining why `html_preview` cannot run on this host.
-    /// Returns `None` when both browser and bubblewrap are ready for it.
+    /// Returns `None` when both browser and sandbox are ready for it.
     pub(crate) fn html_preview_problem(&self) -> Option<String> {
+        if self.platform == Platform::Macos {
+            return match (self.browser.status == BrowserStatus::Missing, self.seatbelt) {
+                (true, false) => Some(format!(
+                    "HTML preview requires Chrome or Chromium and macOS Seatbelt (/usr/bin/sandbox-exec).{}",
+                    hint_suffix(self.browser.fix.as_ref())
+                )),
+                (true, true) => Some(format!(
+                    "HTML preview requires Chrome or Chromium, which is not installed on this host.{}",
+                    hint_suffix(self.browser.fix.as_ref())
+                )),
+                (false, false) => Some(
+                    "HTML preview requires macOS Seatbelt (/usr/bin/sandbox-exec), which is not available on this host."
+                        .into(),
+                ),
+                (false, true) => None,
+            };
+        }
         if self.platform != Platform::Linux {
-            return Some(
-                "HTML preview is not supported on this platform because it requires a Linux bubblewrap sandbox."
-                    .into(),
-            );
+            return Some("HTML preview is not supported on this platform.".into());
         }
         let browser_missing = self.browser.status == BrowserStatus::Missing;
         let browser_limited = self.browser.status == BrowserStatus::NotUsableForHtmlPreview;
@@ -412,6 +496,50 @@ impl HostReport {
                     .into(),
             ),
             (false, false, false, false) => None,
+        }
+    }
+
+    /// Concise error explaining why sandboxed PDF text extraction cannot run
+    /// on this host. Returns `None` when both `pdftotext` and the host sandbox
+    /// are ready.
+    pub(crate) fn pdf_problem(&self) -> Option<String> {
+        let missing_pdf = self.pdftotext.status == PdfToolsStatus::Missing;
+        match self.platform {
+            Platform::Linux => {
+                let bwrap_missing = self.bubblewrap.status == BubblewrapStatus::Missing;
+                let bwrap_blocked = self.bubblewrap.status == BubblewrapStatus::Blocked;
+                match (missing_pdf, bwrap_missing, bwrap_blocked) {
+                    (true, true, _) => Some(format!(
+                        "PDF text extraction requires pdftotext (Poppler) and bubblewrap, and neither is installed on this host.{}",
+                        hint_suffix(self.pdftotext.fix.as_ref())
+                    )),
+                    (true, _, _) => Some(format!(
+                        "PDF text extraction requires pdftotext (Poppler), which is not installed on this host.{}",
+                        hint_suffix(self.pdftotext.fix.as_ref())
+                    )),
+                    (false, true, _) => Some(format!(
+                        "PDF text extraction requires bubblewrap (/usr/bin/bwrap), which is not installed on this host.{}",
+                        hint_suffix(self.bubblewrap.fix.as_ref())
+                    )),
+                    (false, false, true) => Some(
+                        "PDF text extraction requires bubblewrap to create unprivileged user namespaces, which this host blocks."
+                            .into(),
+                    ),
+                    (false, false, false) => None,
+                }
+            }
+            Platform::Macos => match (missing_pdf, self.seatbelt) {
+                (_, false) => Some(
+                    "PDF text extraction requires macOS Seatbelt (/usr/bin/sandbox-exec), which is not available on this host."
+                        .into(),
+                ),
+                (true, true) => Some(format!(
+                    "PDF text extraction requires pdftotext (Poppler), which is not installed on this host.{}",
+                    hint_suffix(self.pdftotext.fix.as_ref())
+                )),
+                (false, true) => None,
+            },
+            Platform::Other => Some("PDF sandbox is unavailable on this platform.".into()),
         }
     }
 
@@ -609,18 +737,23 @@ pub(crate) fn find_browser() -> Option<PathBuf> {
         .map(|candidate| candidate.path.clone())
 }
 
-/// Unified browser binary lookup for sandboxed `html_preview` on Linux.
-/// Returns the canonical path under `/usr` or `/opt/google/chrome`, rejecting
-/// snap wrappers and non-Linux hosts.
+/// Unified browser binary lookup for sandboxed `html_preview`.
 pub(crate) fn html_preview_browser() -> Option<PathBuf> {
     let platform = detect::current_platform();
-    if platform != Platform::Linux {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
         return None;
     }
     detect::discover_browsers(platform)
         .into_iter()
         .find(|candidate| candidate.html_preview_compatible(platform))
         .map(|candidate| candidate.canonical)
+}
+
+/// Discovers the `pdftotext` binary on the current host (looking in `/usr/bin`
+/// on Linux, and `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, and
+/// `PATH` on macOS).
+pub(crate) fn find_pdftotext() -> Option<PathBuf> {
+    detect::discover_pdftotext(detect::current_platform())
 }
 
 /// Runs the prerequisite check at server start and logs any missing or limited

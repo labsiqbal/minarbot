@@ -50,6 +50,36 @@ fn document(text: &str, pages: usize) -> TestResult<Vec<u8>> {
 
 #[tokio::test]
 async fn sandboxed_pdf_extraction_validates_content_and_bounds_output() -> TestResult<()> {
+    // Invalid header and oversized inputs are always rejected before launching pdftotext.
+    for bytes in [
+        b"not pdf".to_vec(),
+        [b"%PDF-".as_slice(), &vec![0; 10 * 1024 * 1024]].concat(),
+    ] {
+        assert_eq!(
+            extract_pdf(&bytes)
+                .await
+                .err()
+                .ok_or("unreadable input")?
+                .status,
+            415
+        );
+    }
+
+    if cfg!(target_os = "macos") && crate::host_prerequisites::find_pdftotext().is_none() {
+        let missing = extract_pdf(&document("LOCAL_PDF_CONTENT", 1)?)
+            .await
+            .err()
+            .ok_or("expected missing pdftotext error")?;
+        assert_eq!(missing.status, 503);
+        assert!(
+            missing.message.contains("pdftotext")
+                && missing.message.to_ascii_lowercase().contains("poppler"),
+            "unexpected missing pdftotext message: {}",
+            missing.message
+        );
+        return Ok(());
+    }
+
     assert_eq!(
         extract_pdf(&document("LOCAL_PDF_CONTENT", 1)?)
             .await
@@ -57,12 +87,7 @@ async fn sandboxed_pdf_extraction_validates_content_and_bounds_output() -> TestR
             .trim(),
         "LOCAL_PDF_CONTENT"
     );
-    for bytes in [
-        b"not pdf".to_vec(),
-        b"%PDF-1.4 broken".to_vec(),
-        document("", 1)?,
-        [b"%PDF-".as_slice(), &vec![0; 10 * 1024 * 1024]].concat(),
-    ] {
+    for bytes in [b"%PDF-1.4 broken".to_vec(), document("", 1)?] {
         assert_eq!(
             extract_pdf(&bytes)
                 .await
@@ -139,17 +164,32 @@ async fn pdf_cancellation_terminates_launcher_and_descendants_with_open_pipes() 
     pending.abort();
     assert!(pending.await.is_err_and(|e| e.is_cancelled()));
     tokio::time::timeout(Duration::from_secs(3), async {
-        while pids.iter().any(|pid| {
-            fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|line| {
-                line.rsplit_once(") ")
-                    .is_some_and(|(_, fields)| !fields.starts_with('Z'))
-            })
-        }) {
+        while pids.iter().any(|pid| pid_running(*pid)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn pid_running(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|line| {
+        line.rsplit_once(") ")
+            .is_some_and(|(_, fields)| !fields.starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn pid_running(pid: u32) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "state="])
+        .output()
+        .is_ok_and(|out| {
+            let state = String::from_utf8_lossy(&out.stdout);
+            let trimmed = state.trim();
+            !trimmed.is_empty() && !trimmed.starts_with('Z')
+        })
 }
 
 #[tokio::test]

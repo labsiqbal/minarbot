@@ -13,9 +13,9 @@ deduplicates unchanged source spans it has already returned.
 
 Minarbot indexes enabled project folders when attached and refreshes the
 selected folder before a project turn. The toggle starts on for new projects.
-The server mounts the workspace read-only in bubblewrap and keeps the index
-under its data directory. Codex, Claude Code, ACP, and API turns share this
-engine.
+The server isolates the workspace read-only in a process sandbox (bubblewrap on
+Linux, Seatbelt on macOS) and keeps the index under its data directory. Codex,
+Claude Code, ACP, and API turns share this engine.
 
 Git supplies tracked paths and unignored worktree files. Outside Git, the
 walker applies local `.gitignore` rules. Both paths exclude dependency,
