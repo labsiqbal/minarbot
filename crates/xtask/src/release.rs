@@ -521,12 +521,15 @@ const SWITCHES: &[&str] = &[
     "--no-image",
     "--dry-run",
     "--local-gates",
+    "--skip-android",
 ];
 const VALUES: &[&str] = &[
     "--releases",
     "--notes",
     "--issues",
     "--signing-key",
+    "--android-keystore",
+    "--android-keystore-pass",
     "--github-only",
     "--pack-ci",
     "--draft-ci",
@@ -564,7 +567,17 @@ pub(super) fn command_with_desktop(
             "--draft-ci",
             &["--notes", "--runtimes", "--desktops", "--dry-run"][..],
         ),
-        ("--sign-ci", &["--signing-key", "--issues"][..]),
+        (
+            "--sign-ci",
+            &[
+                "--signing-key",
+                "--issues",
+                "--skip-android",
+                "--android-keystore",
+                "--android-keystore-pass",
+                "--dry-run",
+            ][..],
+        ),
     ] {
         if let Some(value) = flags.get(mode) {
             if flags
@@ -599,13 +612,29 @@ pub(super) fn command_with_desktop(
                 }
                 _ => {
                     check_clean(root)?;
+                    let android = if flags.contains_key("--skip-android") {
+                        None
+                    } else {
+                        Some(android::SigningConfig::resolve(
+                            flags
+                                .get("--android-keystore")
+                                .map(|v| ("--android-keystore", v.as_str())),
+                            flags
+                                .get("--android-keystore-pass")
+                                .map(|v| ("--android-keystore-pass", v.as_str())),
+                        )?)
+                    };
                     github::sign_ci(
                         root,
-                        value,
-                        &parse_issues(flags.get("--issues"))?,
-                        &key,
-                        public_key,
-                        desktop::sign_bundles,
+                        github::SignCiOptions {
+                            version: value,
+                            issues: &parse_issues(flags.get("--issues"))?,
+                            key: &key,
+                            public_key,
+                            android,
+                            dry_run: flags.contains_key("--dry-run"),
+                        },
+                        github::SignHooks::production(),
                     )
                 }
             };
@@ -629,6 +658,15 @@ pub(super) fn command_with_desktop(
             }
             return changed::run_gate(root, since);
         }
+    }
+    if flags.contains_key("--skip-android")
+        || flags.contains_key("--android-keystore")
+        || flags.contains_key("--android-keystore-pass")
+    {
+        return Err(
+            "--skip-android, --android-keystore, and --android-keystore-pass apply only to --sign-ci."
+                .into(),
+        );
     }
     if flags.contains_key("--github-only")
         || !(dry_run || allow_dirty || flags.contains_key("--no-github"))

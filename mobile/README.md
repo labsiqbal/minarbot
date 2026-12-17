@@ -50,6 +50,21 @@ ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/<version> \
   ../../target/tauri-cli/bin/cargo-tauri android build --debug --apk --ci --target x86_64
 ```
 
+## Build a signed release APK
+
+`cargo xtask release --sign-ci <version>` builds and signs the release APK automatically when finishing a release (pass `--skip-android` to publish without Android; skipping is never silent). To build and check the release APK on its own without publishing:
+
+```sh
+cargo xtask android --release --version <version> --out <dir>
+```
+
+It needs the same prerequisites as a debug build — JDK 17, Android SDK (`ANDROID_HOME`, default `~/Android/Sdk`) with platform `android-36`, build-tools (`zipalign`, `apksigner`, `aapt2`), NDK (`NDK_HOME` or newest under `ANDROID_HOME/ndk`), and `rustup target add aarch64-linux-android` — plus the release keystore and its password file (both regular files, mode `0600`):
+
+- Keystore: `--keystore`, `MINARBOT_ANDROID_KEYSTORE`, or `~/.config/minarbot-release/android/minarbot.p12`
+- Password file: `--keystore-pass`, `MINARBOT_ANDROID_KEYSTORE_PASS`, or `~/.config/minarbot-release/android/keystore.pass`
+
+With `mobile/tauri/gen/android/app/google-services.json` present on the machine, the APK includes Firebase push; without it, the build still succeeds without push. Before writing `Minarbot-<version>-android-arm64.apk` and `Minarbot-<version>-android-arm64.apk.sha256` into `<dir>`, the command verifies the signature, checks that the signer certificate SHA-256 matches the pinned `CN=Minarbot Android` fingerprint so phones can upgrade in place, and confirms package `com.minarbot.mobile`, `versionName`, and the `arm64-v8a` ABI. On a shared host, run it through `~/.cache/minarbot-cargo-slot.sh` (raise `MINARBOT_SLOT_MEMORY` if Gradle needs more than the default 8G).
+
 ### Try it on an emulator
 
 ```sh
