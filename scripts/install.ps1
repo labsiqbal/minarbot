@@ -13,7 +13,11 @@ param(
     [string]$Tag
 )
 $ErrorActionPreference = 'Stop'
-$port = if ($Channel -eq 'nightly') { 4318 } else { 4317 }
+if ($Channel -eq 'nightly') {
+    [Console]::Error.WriteLine('The Nightly channel was retired. Run the installer without -Channel to install Minarbot.')
+    exit 1
+}
+$port = 4317
 $origin = "http://127.0.0.1:$port"
 $installerUrl = 'https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.sh'
 
@@ -64,7 +68,7 @@ try {
         Invoke-WebRequest -Uri $installerUrl -UseBasicParsing -OutFile $tempPath
         $InstallerPath = $tempPath
     }
-    $wslArguments = @('-d', $Distro, '--exec', 'sh', (Convert-ToWslPath $InstallerPath), '--wsl', '--no-open', '--channel', $Channel)
+    $wslArguments = @('-d', $Distro, '--exec', 'sh', (Convert-ToWslPath $InstallerPath), '--wsl', '--no-open')
     if ($ArchivePath) { $wslArguments += @('--archive', (Convert-ToWslPath $ArchivePath), '--tag', $Tag) }
     if ($ArchiveSha256) { $wslArguments += @('--archive-sha256', $ArchiveSha256) }
     if ($Source) { $wslArguments += @('--source', $Source, '--token', $Token) }

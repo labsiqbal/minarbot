@@ -79,14 +79,9 @@ pub fn bundle_name(version: &str, platform: &str) -> String {
     bundle
 }
 
-/// Where a published bundle is downloaded from: the Nightly release, or the
-/// Stable release tagged with its version.
+/// Where a published bundle is downloaded from: the release tagged with its version.
 fn release_url(version: &str, artifact: &str) -> String {
-    if version.contains("-nightly.") {
-        format!("{GITHUB}/download/nightly/{artifact}")
-    } else {
-        format!("{GITHUB}/download/v{version}/{artifact}")
-    }
+    format!("{GITHUB}/download/v{version}/{artifact}")
 }
 
 pub fn bundle_platforms(platform: &str) -> impl Iterator<Item = &str> {
@@ -344,17 +339,10 @@ fn build_tauri(
         None if unsigned => None,
         None => Some(signing_key()?),
     };
-    let nightly_channel =
-        env::var("MINARBOT_CHANNEL").as_deref() == Ok("nightly") || version.contains("-nightly.");
-    let release_path = if nightly_channel {
-        "download/nightly"
-    } else {
-        "latest/download"
-    };
     let endpoint = |platform| {
         let [_, _, feed] = tauri_names(version, platform);
         fixture.map_or_else(
-            || Ok::<_, url::ParseError>(format!("{GITHUB}/{release_path}/{feed}")),
+            || Ok::<_, url::ParseError>(format!("{GITHUB}/latest/download/{feed}")),
             |fixture| Ok(fixture.feed.join(&feed)?.into()),
         )
     };
@@ -381,7 +369,7 @@ fn build_tauri(
         }
     }
     let mut overrides = json!({
-        "productName": if nightly_channel { "Minarbot Nightly" } else { "Minarbot Tauri" },
+        "productName": "Minarbot Tauri",
         "version": version,
         "bundle": {"resources": resources},
         "plugins": {"updater": {
@@ -391,14 +379,6 @@ fn build_tauri(
             "dangerousInsecureTransportProtocol": fixture.is_some()
         }}
     });
-    if nightly_channel {
-        overrides["identifier"] = json!("com.minarbot.desktop.nightly");
-        overrides["bundle"]["icon"] = json!([
-            "icons/nightly-icon.png",
-            "icons/nightly-icon.ico",
-            "icons/nightly-icon.icns"
-        ]);
-    }
     if platform == "linux-x86_64" {
         overrides["plugins"]["updater"]["debEndpoint"] = json!(endpoint(DEB)?);
     }
@@ -423,15 +403,13 @@ fn build_tauri(
         };
         #[cfg(target_os = "linux")]
         let deb = (platform == DEB)
-            .then(|| debian::bundle_settings(&overrides, nightly_channel))
+            .then(|| debian::bundle_settings(&overrides))
             .transpose()?;
         let settings = &overrides;
         #[cfg(target_os = "linux")]
         let settings = if let Some(deb) = &deb {
             // Tauri looks for the bundled runtime under the compiled product name.
-            if !nightly_channel {
-                build_binary(&tauri, &target, deb, &runtime_sha256, fixture, debug)?;
-            }
+            build_binary(&tauri, &target, deb, &runtime_sha256, fixture, debug)?;
             let name = deb["mainBinaryName"]
                 .as_str()
                 .ok_or("Missing Debian executable name.")?;
@@ -645,23 +623,6 @@ pub fn command(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Test stand-in for [`sign_bundles`]: a fixed signature and a feed that
-/// [`verify_feed`] accepts, for each bundle that exists.
-#[cfg(all(test, unix))]
-pub fn fixture_sign(_: &Path, directory: &Path, version: &str, platforms: &[&str]) -> Result<()> {
-    for platform in platforms {
-        let [signature, artifact, feed] = tauri_names(version, platform);
-        if !directory.join(&artifact).is_file() {
-            return Err(format!("Missing {artifact}.").into());
-        }
-        fs::write(directory.join(signature), "fixture signature")?;
-        let url = release_url(version, &artifact);
-        let value = json!({"version": version, "url": url, "signature": "fixture signature"});
-        fs::write(directory.join(feed), value.to_string())?;
-    }
-    Ok(())
-}
-
 #[cfg(all(test, unix))]
 #[test]
 fn mac_feed_matches_artifact_architecture() -> Result<()> {
@@ -682,20 +643,6 @@ fn mac_feed_matches_artifact_architecture() -> Result<()> {
     verify_feed(directory.path(), "2.0.0", "darwin-aarch64")?;
     fs::write(&path, metadata("x86_64").to_string())?;
     assert!(verify_feed(directory.path(), "2.0.0", "darwin-aarch64").is_err());
-
-    let nightly_ver = "2.0.0-nightly.20261209.1";
-    let [nsig, nart, nfeed] = tauri_names(nightly_ver, "linux-x86_64");
-    fs::write(directory.path().join(nsig), "fixture signature")?;
-    fs::write(
-        directory.path().join(nfeed),
-        json!({
-            "version": nightly_ver,
-            "url": format!("{GITHUB}/download/nightly/{nart}"),
-            "signature": "fixture signature",
-        })
-        .to_string(),
-    )?;
-    verify_feed(directory.path(), nightly_ver, "linux-x86_64")?;
     Ok(())
 }
 

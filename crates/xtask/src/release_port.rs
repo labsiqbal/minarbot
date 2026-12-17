@@ -527,8 +527,8 @@ fn workflow_script(marker: &str) -> Result<String> {
 
 /// Exercise the real publication step with local stand-ins for GitHub and
 /// Cargo. No workflow secrets or network access are needed.
-fn publish_step(path: &Path, channel: &str, reference: &str, key: &str) -> Result<()> {
-    let script = workflow_script("- name: Publish channel release or draft")?;
+fn publish_step(path: &Path, reference: &str) -> Result<()> {
+    let script = workflow_script("- name: Draft release")?;
 
     fs::create_dir(path.join("artifacts"))?;
     super::durable(
@@ -543,12 +543,6 @@ set -eu
 test "$1" = xtask
 test "$2" = release
 test "$4" = "$RUNNER_TEMP/artifacts"
-if [ "$3" = --sign-nightly ]; then
-    test -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM:-}"
-    test "$5" = --signing-key
-    test "$(cat "$6")" = fixture
-    echo "$6" > key-path
-fi
 echo "$3" >> calls
 echo "$@" >> arguments
 "#,
@@ -564,10 +558,8 @@ echo "$@" >> arguments
         .env("GITHUB_REF", reference)
         .env("GITHUB_RUN_ID", "123")
         .env("GITHUB_STEP_SUMMARY", path.join("summary"))
-        .env("MINARBOT_CHANNEL", channel)
-        .env("MINARBOT_RELEASE_VERSION", "1.0.0-nightly.20261212.7")
-        .env("MINARBOT_RELEASE_SIGNING_KEY_PEM", key)
-        .env("RELEASE_NOTES", "Nightly")
+        .env("MINARBOT_RELEASE_VERSION", "1.0.0")
+        .env("RELEASE_NOTES", "Release 1.0.0")
         .env(
             "RUNTIMES",
             "linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64",
@@ -582,57 +574,27 @@ echo "$@" >> arguments
 }
 
 #[test]
-fn unsigned_nightly_leaves_the_public_feed_alone() -> Result<()> {
-    for (reference, key) in [
-        ("refs/heads/main", ""),
-        ("refs/heads/main", "  \n"),
-        ("refs/heads/test", "fixture"),
-    ] {
-        let dir = tempfile::tempdir()?;
-        publish_step(dir.path(), "nightly", reference, key)?;
-        assert!(!dir.path().join("calls").exists());
-        assert!(fs::read_to_string(dir.path().join("summary"))?.contains("123"));
-    }
-    Ok(())
-}
-
-#[test]
-fn nightly_uses_the_local_signer_and_cleans_up_the_temporary_key() -> Result<()> {
+fn a_release_tag_drafts_exactly_what_the_run_built() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    publish_step(dir.path(), "nightly", "refs/heads/main", "fixture")?;
+    publish_step(dir.path(), "refs/tags/v1.0.0")?;
     assert_eq!(
         fs::read_to_string(dir.path().join("calls"))?,
-        "--sign-nightly\n"
+        "--draft-ci\n"
     );
-    let path = fs::read_to_string(dir.path().join("key-path"))?;
-    assert!(!Path::new(path.trim()).exists());
+    let arguments = fs::read_to_string(dir.path().join("arguments"))?;
+    assert!(
+        arguments.ends_with(
+            " --runtimes linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64 --desktops none\n"
+        ),
+        "{arguments}"
+    );
     Ok(())
 }
 
 #[test]
-fn a_stable_tag_drafts_exactly_what_the_run_built_even_with_a_signing_key() -> Result<()> {
-    for key in ["", "fixture"] {
-        let dir = tempfile::tempdir()?;
-        publish_step(dir.path(), "stable", "refs/tags/v1.0.0", key)?;
-        assert_eq!(
-            fs::read_to_string(dir.path().join("calls"))?,
-            "--draft-ci\n"
-        );
-        let arguments = fs::read_to_string(dir.path().join("arguments"))?;
-        assert!(
-            arguments.ends_with(
-                " --runtimes linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64 --desktops none\n"
-            ),
-            "{arguments}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn a_stable_build_from_a_branch_never_drafts() -> Result<()> {
+fn a_build_from_a_branch_never_drafts() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    assert!(publish_step(dir.path(), "stable", "refs/heads/main", "").is_err());
+    assert!(publish_step(dir.path(), "refs/heads/main").is_err());
     assert!(!dir.path().join("calls").exists());
     Ok(())
 }
@@ -681,7 +643,6 @@ fn a_tag_must_name_the_version_in_app_package_json() -> Result<()> {
     };
     let outputs = prepare_step("1.2.0", &tag("v1.2.0"))??;
     for line in [
-        "channel=stable",
         "release_version=1.2.0",
         "runtime_platforms=linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64",
         "desktops=none",
@@ -699,66 +660,36 @@ fn a_tag_must_name_the_version_in_app_package_json() -> Result<()> {
 }
 
 #[test]
-fn pull_requests_build_stable_and_desktops_need_only_the_public_key() -> Result<()> {
-    let outputs = prepare_step(
-        "1.2.0",
-        &[
-            ("GITHUB_EVENT_NAME", "pull_request"),
-            ("GITHUB_REF_TYPE", "branch"),
-            ("GITHUB_REF_NAME", "12/merge"),
-            ("TAURI_PUBKEY", "public key"),
-        ],
-    )??;
-    for line in [
-        "channel=stable",
-        "release_version=1.2.0",
-        "should_build=true",
-        "build_desktop=true",
-        "desktops=linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64,darwin-x86_64",
-    ] {
-        assert!(outputs.lines().any(|output| output == line), "{outputs}");
+fn pull_requests_and_manual_runs_build_all_platforms_with_the_public_key() -> Result<()> {
+    for event in ["pull_request", "workflow_dispatch"] {
+        let outputs = prepare_step(
+            "1.2.0",
+            &[
+                ("GITHUB_EVENT_NAME", event),
+                ("GITHUB_REF_TYPE", "branch"),
+                ("GITHUB_REF_NAME", "12/merge"),
+                ("TAURI_PUBKEY", "public key"),
+            ],
+        )??;
+        for line in [
+            "release_version=1.2.0",
+            "build_desktop=true",
+            "desktops=linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64,darwin-x86_64",
+        ] {
+            assert!(outputs.lines().any(|output| output == line), "{outputs}");
+        }
+        assert_eq!(
+            desktop_builds(&outputs)?,
+            [
+                ("linux-x86_64", "linux-x86_64"),
+                ("linux-aarch64", "linux-aarch64"),
+                ("macos-aarch64", "macos-aarch64"),
+                ("macos-x86_64", "macos-x86_64"),
+                ("windows-x86_64", "linux-x86_64"),
+            ]
+            .map(|(platform, runtime)| (platform.to_owned(), runtime.to_owned()))
+        );
     }
-    let nightly = prepare_step(
-        "1.2.0",
-        &[
-            ("GITHUB_EVENT_NAME", "push"),
-            ("GITHUB_REF_TYPE", "branch"),
-            ("GITHUB_REF_NAME", "main"),
-            ("TAURI_PUBKEY", "public key"),
-        ],
-    )??;
-    assert!(
-        nightly.lines().any(|line| line == "channel=nightly"),
-        "{nightly}"
-    );
-    assert!(
-        nightly.lines().any(|line| {
-            line
-            == "desktops=linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64"
-        }),
-        "{nightly}"
-    );
-    assert_eq!(
-        desktop_builds(&outputs)?,
-        [
-            ("linux-x86_64", "linux-x86_64"),
-            ("linux-aarch64", "linux-aarch64"),
-            ("macos-aarch64", "macos-aarch64"),
-            ("macos-x86_64", "macos-x86_64"),
-            ("windows-x86_64", "linux-x86_64"),
-        ]
-        .map(|(platform, runtime)| (platform.to_owned(), runtime.to_owned()))
-    );
-    assert_eq!(
-        desktop_builds(&nightly)?,
-        [
-            ("linux-x86_64", "linux-x86_64"),
-            ("linux-aarch64", "linux-aarch64"),
-            ("macos-aarch64", "macos-aarch64"),
-            ("windows-x86_64", "linux-x86_64"),
-        ]
-        .map(|(platform, runtime)| (platform.to_owned(), runtime.to_owned()))
-    );
     Ok(())
 }
 

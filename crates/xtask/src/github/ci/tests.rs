@@ -201,7 +201,7 @@ fn a_stable_plan_names_every_runtime_and_whole_desktop_builds() -> Result<()> {
             "Minarbot-Tauri-1.2.0-windows-x86_64.exe",
         ]
     );
-    // Nightly's three runtimes are not a Stable build.
+    // Missing a runtime target is not a complete release build.
     assert!(Plan::parse("linux-x86_64,linux-aarch64,macos-aarch64", "none").is_err());
     assert!(Plan::parse(&TARGETS.join(","), "linux-x86_64,linux-x86_64").is_err());
     assert!(Plan::parse(&TARGETS.join(","), "android").is_err());

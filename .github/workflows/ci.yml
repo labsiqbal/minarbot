@@ -345,7 +345,6 @@ jobs:
           cargo test --locked
 
   # The shipped binaries also run on macOS, which the other jobs never compile.
-  # `main` needs no such job: its release build compiles the Mac runtime.
   macos:
     name: macOS lints
     needs: changes
@@ -353,8 +352,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     env:
-      # The same build settings as the Nightly Mac runtime in release.yml, so
-      # this job starts from that job's cache and saves none of its own.
+      # Keep Cargo's quick release settings for pull-request lints.
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     steps:

@@ -151,8 +151,8 @@ fn stable_version(root: &Path) -> Result<String> {
             .into());
         }
     }
-    if !release::valid_version(&version) || version.contains("-nightly.") {
-        return Err(format!("{version} is not a Stable version.").into());
+    if !release::valid_version(&version) || version.contains('-') {
+        return Err(format!("{version} is not a release version.").into());
     }
     Ok(version)
 }
@@ -284,7 +284,7 @@ pub fn draft_ci(
     };
     files::durable(&directory.join(CHECKSUMS), &serde_json::to_vec(&checksums)?)?;
     assets.push(Asset::read(directory.join(CHECKSUMS))?);
-    if remote(root, &tag, true)?.is_none() {
+    if remote(root, &tag)?.is_none() {
         gh(
             root,
             &[
@@ -303,7 +303,7 @@ pub fn draft_ci(
             ],
         )?;
     }
-    let draft = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
+    let draft = check_draft(root, &tag, remote(root, &tag)?, &info)?;
     upload_pending(
         root,
         &tag,
@@ -352,7 +352,7 @@ pub fn sign_ci(
         return Err("Pass --sign-ci the release version, without v.".into());
     }
     let tag = format!("v{version}");
-    let draft = remote(root, &tag, true)?
+    let draft = remote(root, &tag)?
         .filter(|release| release.is_draft)
         .ok_or_else(|| format!("Expected a draft release for {tag}."))?;
     let info = release::ci_identity(
@@ -454,7 +454,7 @@ pub fn sign_ci(
         .map(|name| Asset::read(directory.join(name)))
         .collect::<Result<Vec<_>>>()?;
     check_clean(root)?;
-    let latest = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
+    let latest = check_draft(root, &tag, remote(root, &tag)?, &info)?;
     if built.iter().any(|asset| !uploaded(&latest, asset)) {
         return Err("Draft changed during signing.".into());
     }
@@ -469,7 +469,7 @@ pub fn sign_ci(
         })
         .collect();
     upload_pending(root, &tag, directory, pending)?;
-    let ready = check_draft(root, &tag, remote(root, &tag, true)?, &info)?;
+    let ready = check_draft(root, &tag, remote(root, &tag)?, &info)?;
     let all: Vec<Asset> = built.into_iter().chain(signed).collect();
     if !check_assets(&tag, &ready, &all, true)?.is_empty() {
         return Err("Draft changed during signing.".into());

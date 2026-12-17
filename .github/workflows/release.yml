@@ -1,11 +1,9 @@
-name: Release channels (Stable & Nightly)
+name: Release
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
-  # A change to the release path builds a Stable release and checks its draft
+  # A change to the release path builds a release and checks its draft
   # without publishing, so a broken path fails here and not on the next tag.
   # Only the files that pack, check, draft and sign a release are listed: the
   # build takes four runtimes, so other xtask and desktop changes stay out.
@@ -26,14 +24,6 @@ on:
       - scripts/install.sh
   workflow_dispatch:
     inputs:
-      channel:
-        description: Release channel to build (stable or nightly)
-        required: false
-        default: nightly
-        type: choice
-        options:
-          - nightly
-          - stable
       notes:
         description: User-facing release notes
         required: false
@@ -45,12 +35,10 @@ permissions:
 
 jobs:
   prepare:
-    name: Resolve channel and version
+    name: Resolve version
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.meta.outputs.commit }}
-      should_build: ${{ steps.meta.outputs.should_build }}
-      channel: ${{ steps.meta.outputs.channel }}
       release_version: ${{ steps.meta.outputs.release_version }}
       notes: ${{ steps.meta.outputs.notes }}
       build_desktop: ${{ steps.meta.outputs.build_desktop }}
@@ -59,68 +47,37 @@ jobs:
       desktop_builds: ${{ steps.meta.outputs.desktop_builds }}
       desktops: ${{ steps.meta.outputs.desktops }}
     steps:
-      # A manual Nightly rebuild packages main even when testing the
-      # workflow from a branch. Pin every build job to the same commit.
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.channel == 'nightly' && 'refs/heads/main' || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 2
       - id: meta
         env:
-          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
           INPUT_NOTES: ${{ github.event.inputs.notes }}
           TAURI_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
         run: |
-          should_build="true"
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" != "tag" ]]; then
-            if git rev-parse HEAD~1 >/dev/null 2>&1; then
-              non_docs=$(git diff --name-only HEAD~1 HEAD | grep -Ev '^(docs/|.*\.md$)' || true)
-              if [[ -z "${non_docs}" ]]; then
-                should_build="false"
-              fi
-            fi
-          fi
-
           version=$(python3 -c "import json; print(json.load(open('app/package.json'))['version'])")
-          base="${version%%-*}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
-            channel="stable"
             release_version="${GITHUB_REF_NAME#v}"
             notes="${INPUT_NOTES:-Minarbot ${GITHUB_REF_NAME}}"
-            # A Stable release is the version app/package.json sets at the
+            # A release is the version app/package.json sets at the
             # tagged commit; stop before any build when the tag says otherwise.
             if [[ "${release_version}" != "${version}" ]]; then
               echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${version} in app/package.json. Tag the commit that sets the version."
               exit 1
             fi
-          elif [[ "${INPUT_CHANNEL}" == "stable" || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            channel="stable"
-            release_version="${version}"
-            notes="${INPUT_NOTES:-Stable release build.}"
           else
-            channel="nightly"
-            stamp=$(date -u +%Y%m%d)
-            release_version="${base}-nightly.${stamp}.${GITHUB_RUN_NUMBER:-1}"
-            short_sha=$(git rev-parse --short=8 HEAD)
-            if [[ -n "${INPUT_NOTES}" && "${INPUT_NOTES}" != "Automated release build." ]]; then
-              notes="${INPUT_NOTES}"
-            else
-              notes="Nightly trunk build from commit ${short_sha}."
-            fi
+            release_version="${version}"
+            notes="${INPUT_NOTES:-Release build.}"
           fi
 
-          # Only Stable builds the Intel Mac: its build never finds a compiled
-          # cache. It is compiled on the Apple Silicon runner, see
-          # .github/intel-mac-target.sh.
-          # `cargo xtask release --sign-nightly` expects the other three.
+          # The Intel Mac runtime is compiled on the Apple Silicon runner,
+          # see .github/intel-mac-target.sh.
           runtimes='{"platform":"linux-x86_64","runner":"ubuntu-22.04"}'
           runtimes+=',{"platform":"linux-aarch64","runner":"ubuntu-22.04-arm"}'
           runtimes+=',{"platform":"macos-aarch64","runner":"macos-15"}'
-          runtime_platforms="linux-x86_64,linux-aarch64,macos-aarch64"
-          if [[ "${channel}" == "stable" ]]; then
-            runtimes+=',{"platform":"macos-x86_64","runner":"macos-15"}'
-            runtime_platforms+=",macos-x86_64"
-          fi
+          runtimes+=',{"platform":"macos-x86_64","runner":"macos-15"}'
+          runtime_platforms="linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64"
 
           # Each desktop app is built on its own platform around that
           # platform's runtime. The Windows installer carries the Linux
@@ -134,16 +91,11 @@ jobs:
           desktops="none"
           if [[ -n "${TAURI_PUBKEY}" ]]; then
             build_desktop="true"
-            desktops="linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64"
-            if [[ "${channel}" == "stable" ]]; then
-              desktops+=",darwin-x86_64"
-            fi
+            desktops="linux-x86_64,linux-x86_64-deb,linux-aarch64,darwin-aarch64,windows-x86_64,darwin-x86_64"
           fi
 
           {
             echo "commit=$(git rev-parse HEAD)"
-            echo "should_build=${should_build}"
-            echo "channel=${channel}"
             echo "release_version=${release_version}"
             echo "build_desktop=${build_desktop}"
             echo "runtimes=[${runtimes}]"
@@ -155,24 +107,23 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-  # The web client is wasm32 and reads no channel, version or host setting,
+  # The web client is wasm32 and reads no version or host setting,
   # so one build serves every platform.
   web-client:
     name: Web client
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
     concurrency:
       group: release-${{ github.ref }}-web-client
-      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare.outputs.commit }}
-      # A Nightly or pull request build reuses the client of an earlier run
+      # A pull request or manual build reuses the client of an earlier run
       # whose inputs were the same; .github/web-client-key.sh lists them.
-      # A Stable release builds its client from the tag.
+      # A tagged release builds its client from the tag.
       - name: Hash web client inputs
         id: client-key
         if: github.ref_type != 'tag'
@@ -198,7 +149,7 @@ jobs:
           workspaces: |
             . -> target
             crates/web -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref_type == 'tag' }}
       - name: Build web client
         if: steps.client-cache.outputs.cache-hit != 'true'
         run: cargo xtask leptos
@@ -225,26 +176,23 @@ jobs:
   runtime:
     name: Runtime (${{ matrix.platform }})
     needs: [prepare, web-client]
-    if: needs.prepare.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.runtimes) }}
     concurrency:
       group: release-${{ github.ref }}-${{ matrix.platform }}
-      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
-    # A Stable build of the Mac runtime took 24 minutes from an empty cache.
+    # A release build of the Mac runtime took 24 minutes from an empty cache.
     timeout-minutes: 60
     env:
-      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
-      # A Stable release is optimized as one whole program: its server is a
-      # third smaller to download (22 MB against 34 MB) and its build about
-      # three times as long. Nightly keeps Cargo's quick release settings.
-      CARGO_PROFILE_RELEASE_LTO: ${{ needs.prepare.outputs.channel == 'stable' && 'fat' || 'false' }}
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ needs.prepare.outputs.channel == 'stable' && '1' || '16' }}
+      # A release is optimized as one whole program: its server is a third
+      # smaller to download (22 MB against 34 MB).
+      CARGO_PROFILE_RELEASE_LTO: 'fat'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
       # Cargo builds into a folder named after the target when one is set.
       BINARIES: ${{ matrix.platform == 'macos-x86_64' && 'target/x86_64-apple-darwin/release' || 'target/release' }}
     steps:
@@ -258,7 +206,7 @@ jobs:
         with:
           shared-key: release-${{ matrix.platform }}
           workspaces: . -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref_type == 'tag' }}
       - uses: actions/download-artifact@v8
         with:
           name: web-client
@@ -275,7 +223,7 @@ jobs:
           # On Linux, packing also refuses any binary that needs a GLIBC newer than Ubuntu 22.04's.
           cargo xtask release --pack-ci "${BINARIES}" --output artifacts --notes "$RELEASE_NOTES"
           test -n "$(find artifacts -name "*-${{ matrix.platform }}.tar.gz")"
-      - name: Install and exercise the channel service
+      - name: Install and exercise the release service
         if: runner.os == 'macOS' || matrix.platform == 'linux-x86_64'
         run: |
           cargo build --release --locked -p minarbot-testkit --bin fake-codex
@@ -296,21 +244,20 @@ jobs:
   desktop:
     name: Desktop (${{ matrix.platform }})
     needs: [prepare, runtime]
-    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.build_desktop == 'true'
+    if: needs.prepare.outputs.build_desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.desktop_builds) }}
     concurrency:
       group: release-${{ github.ref }}-desktop-${{ matrix.platform }}
-      cancel-in-progress: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     defaults:
       run:
         shell: bash
     env:
-      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       MINARBOT_TAURI_UPDATER_PUBKEY: ${{ vars.MINARBOT_TAURI_UPDATER_PUBKEY }}
       RUNTIME: ${{ matrix.runtime || matrix.platform }}
@@ -328,7 +275,7 @@ jobs:
           workspaces: |
             . -> target
             desktop/tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref_type == 'tag' }}
       # `cargo xtask desktop` installs the pinned Tauri CLI from source into
       # target/tauri-cli unless that version is already there.
       - name: Read the pinned Tauri CLI version
@@ -395,13 +342,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # Runs every check of the Stable draft on a run that does not publish: a
-  # pull request or a manual Stable build. It has read-only access and no
+  # Runs every check of the release draft on a run that does not publish: a
+  # pull request or a manual build. It has read-only access and no
   # credentials, and --dry-run stops before the first upload.
   draft-check:
     name: Stable draft check
     needs: [prepare, runtime, desktop]
-    if: always() && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.channel == 'stable' && github.ref_type != 'tag' && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
+    if: always() && github.ref_type != 'tag' && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -425,26 +372,25 @@ jobs:
           pattern: desktop-*
           path: ${{ runner.temp }}/artifacts
           merge-multiple: true
-      - name: Check the Stable draft
+      - name: Check the release draft
         run: |
           cargo xtask release --draft-ci "$RUNNER_TEMP/artifacts" --notes "$RELEASE_NOTES" \
             --runtimes "$RUNTIMES" --desktops "$DESKTOPS" --dry-run
 
   publish:
-    # A newer push can cancel a build, but must never interrupt a feed update.
+    # Never interrupt a draft upload once it has begun.
     concurrency:
-      group: release-publish-${{ needs.prepare.outputs.channel }}
+      group: release-publish
       cancel-in-progress: false
     needs: [prepare, runtime, desktop]
-    # Nightly runs end here; a Stable draft comes only from a v* tag.
-    if: always() && needs.prepare.outputs.should_build == 'true' && (needs.prepare.outputs.channel == 'nightly' || github.ref_type == 'tag') && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
+    # A release draft comes only from a v* tag.
+    if: always() && github.ref_type == 'tag' && needs.runtime.result == 'success' && (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-22.04
     permissions:
       contents: write
       packages: write
     env:
       GH_TOKEN: ${{ github.token }}
-      MINARBOT_CHANNEL: ${{ needs.prepare.outputs.channel }}
       MINARBOT_RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
       RELEASE_NOTES: ${{ needs.prepare.outputs.notes }}
       RUNTIMES: ${{ needs.prepare.outputs.runtime_platforms }}
@@ -467,27 +413,12 @@ jobs:
           pattern: desktop-*
           path: ${{ runner.temp }}/artifacts
           merge-multiple: true
-      - name: Publish channel release or draft
-        env:
-          MINARBOT_RELEASE_SIGNING_KEY_PEM: ${{ secrets.MINARBOT_RELEASE_SIGNING_KEY }}
+      - name: Draft release
         run: |
-          if [[ "${MINARBOT_CHANNEL}" == "nightly" && ( "${GITHUB_REF}" != "refs/heads/main" || -z "${MINARBOT_RELEASE_SIGNING_KEY_PEM//[[:space:]]/}" ) ]]; then
-            echo "Nightly ${MINARBOT_RELEASE_VERSION} is ready for local signing from run ${GITHUB_RUN_ID}. The public feed is unchanged." >> "$GITHUB_STEP_SUMMARY"
-            echo 'See [Sign a Nightly build](https://github.com/labsiqbal/minarbot/blob/main/docs/releasing.md#sign-a-nightly-build).' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [[ "${MINARBOT_CHANNEL}" == "nightly" ]]; then
-            key=$(mktemp)
-            trap 'rm -- "$key"' EXIT
-            printf '%s\n' "$MINARBOT_RELEASE_SIGNING_KEY_PEM" > "$key"
-            unset MINARBOT_RELEASE_SIGNING_KEY_PEM
-            cargo xtask release --sign-nightly "$RUNNER_TEMP/artifacts" --signing-key "$key"
-            exit 0
-          fi
-          # Stable: CI drafts exactly what it built. The owner's machine
-          # signs and publishes the draft with cargo xtask release --sign-ci.
+          # CI drafts exactly what it built. The owner's machine signs and
+          # publishes the draft with cargo xtask release --sign-ci.
           if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
-            echo "::error::A Stable draft comes only from a v* tag."
+            echo "::error::A release draft comes only from a v* tag."
             exit 1
           fi
           cargo xtask release --draft-ci "$RUNNER_TEMP/artifacts" --notes "$RELEASE_NOTES" \
