@@ -58,9 +58,11 @@ pub fn read(
     }
     let ctx = Ctx::new(state, db)?;
     let dir = agents::list(state, db)?;
-    let guide = dir["guide"]
-        .is_object()
-        .then(|| json!({"id": dir["guide"]["id"], "runnable": dir["guide"]["runnable"] == true}));
+    let guide = if dir["guide"].is_object() {
+        Some(ctx.card(&dir["guide"])?)
+    } else {
+        None
+    };
     let mut cards = Vec::new();
     for agent in dir["agents"].as_array().into_iter().flatten() {
         let id = string(agent, "id");
@@ -175,6 +177,7 @@ impl<'a> Ctx<'a> {
         Ok(json!({
             "id": id, "name": string(a, "name"), "role": string(a, "role"), "model": string(a, "model"),
             "providerName": provider, "isolationMode": iso_mode, "hidden": a["hidden"] == true,
+            "builtin": a["builtin"] == true,
             "visibilityRevision": vis_rev, "avatarRevision": av_rev, "runnable": a["runnable"] == true,
             "mood": mood, "needsYou": needs_you, "active": active, "previousTasks": prev, "nextRoutine": Value::Null,
         }))
@@ -477,6 +480,10 @@ mod tests {
         );
         let board = read(state, db, &[], &HeaderMap::new()).map_err(|e| e.message)?;
         assert_eq!(board["guide"]["id"], crate::mcp::guide::ID);
+        assert_eq!(board["guide"]["name"], "Guide");
+        assert_eq!(board["guide"]["builtin"], true);
+        assert_eq!(board["guide"]["hidden"], false);
+        assert_eq!(board["guide"]["mood"], "idle");
         let cards = board["agents"].as_array().ok_or("agents array")?;
         assert_eq!(cards.len(), 3);
         let kira = cards.iter().find(|c| c["id"] == "kira").ok_or("kira")?;

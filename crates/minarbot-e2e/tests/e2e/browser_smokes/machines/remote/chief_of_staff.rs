@@ -302,3 +302,169 @@ async fn non_owner_machine_sees_read_only_chief_of_staff_card_with_machine_hint(
     )
     .await
 }
+
+async fn assert_chief_card_menu(page: &Browser, name: &str) -> Result<()> {
+    let grid = page.find("navigation", "Choose agent").await?;
+    let trigger = page
+        .find_in("button", &format!("Actions for {name}"), Some(grid))
+        .await?;
+    page.click_element(trigger).await?;
+    let items: Vec<String> = page
+        .query("menuitem", None, None)
+        .await?
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect();
+    ensure!(
+        items.iter().any(|item| item == "Edit")
+            && !items
+                .iter()
+                .any(|item| matches!(item.as_str(), "Delete" | "Inbox" | "Export")),
+        "unexpected Chief of Staff menu items for {name}: {items:?}"
+    );
+    page.key("Escape").await?;
+    page.gone("menuitem", "Edit").await?;
+    Ok(())
+}
+
+async fn capture_board_themes(page: &Browser, name: &str) -> Result<()> {
+    let artifacts = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(fakes::target_dir()?.join("smoke-artifacts"));
+    let orig_theme = page
+        .evaluate("document.documentElement.dataset.theme ?? ''")
+        .await?;
+    page.call("Emulation.clearDeviceMetricsOverride", json!({}))
+        .await?;
+    page.call(
+        "Emulation.setTouchEmulationEnabled",
+        json!({"enabled": false}),
+    )
+    .await?;
+    capture_themes(page, &artifacts, &format!("{name}-desktop")).await?;
+    page.phone(390, 844).await?;
+    fits(page, &format!("{name} on phone")).await?;
+    capture_themes(page, &artifacts, &format!("{name}-phone")).await?;
+    page.call("Emulation.clearDeviceMetricsOverride", json!({}))
+        .await?;
+    page.call(
+        "Emulation.setTouchEmulationEnabled",
+        json!({"enabled": false}),
+    )
+    .await?;
+    let restore = match orig_theme.as_str() {
+        Some(theme) if !theme.is_empty() => {
+            format!("document.documentElement.dataset.theme = {}", json!(theme))
+        }
+        _ => "delete document.documentElement.dataset.theme".to_owned(),
+    };
+    page.evaluate(&restore).await?;
+    Ok(())
+}
+
+async fn board_cards(page: &Browser) -> Result<Value> {
+    page.evaluate(
+        r#"(() => [...document.querySelectorAll('nav[aria-label="Choose agent"] article.agent-card')].map(card => ({
+            name: card.querySelector('.agent-card__name')?.textContent?.trim() ?? '',
+            role: card.querySelector('.agent-card__role')?.textContent?.trim() ?? '',
+            device: card.querySelector('.agent-card__device')?.textContent?.trim() ?? null,
+            label: card.querySelector('.agent-card__identity')?.getAttribute('aria-label') ?? ''
+        })))()"#,
+    )
+    .await
+}
+
+pub(super) async fn verify_agents_board(page: &Browser) -> Result<()> {
+    // Paired device Agents board: Workshop's Chief of Staff card is first,
+    // no footer pill remains, and disallowed actions are omitted.
+    page.click("link", "Agents 1").await?;
+    page.find("heading", "Agents on Workshop").await?;
+    until_value(
+        "Workshop Chief of Staff card first on paired board",
+        || board_cards(page),
+        |cards| {
+            cards.as_array().is_some_and(|list| {
+                list.len() >= 2
+                    && list[0]["name"] == "Aster"
+                    && list[0]["role"] == "Chief of Staff"
+                    && list[0]["label"] == "Aster on Workshop"
+                    && list[1]["name"] == "Ezra"
+            })
+        },
+    )
+    .await?;
+    ensure!(
+        page.evaluate("!document.querySelector('.agents-board__guide-pill')")
+            .await?
+            == true,
+        "footer Chief of Staff pill still rendered on paired board"
+    );
+    assert_chief_card_menu(page, "Aster").await?;
+    page.click("link", "Aster on Workshop").await?;
+    page.find("textbox", "Message Aster").await?;
+    page.wait_text("Chief check").await?;
+
+    // All devices Agents board: one Chief of Staff card per device, first and
+    // labelled with its device.
+    page.click("link", "Agents 1").await?;
+    page.find("heading", "Agents on Workshop").await?;
+    let devices = page.find("group", "Devices").await?;
+    page.click_element(page.find_in("button", "All", Some(devices)).await?)
+        .await?;
+    page.find("heading", "All devices · Agents").await?;
+    until_value(
+        "Chief of Staff cards for both devices on All devices board",
+        || board_cards(page),
+        |cards| {
+            cards.as_array().is_some_and(|list| {
+                list.len() >= 3
+                    && list[0]["name"] == "Orion"
+                    && list[0]["role"] == "Chief of Staff"
+                    && list[0]["device"] == "This device"
+                    && list[1]["name"] == "Aster"
+                    && list[1]["role"] == "Chief of Staff"
+                    && list[1]["device"] == "Workshop"
+                    && list[2]["name"] == "Ezra"
+                    && list[2]["device"] == "Workshop"
+            })
+        },
+    )
+    .await?;
+    capture_board_themes(page, "agents-board-all").await?;
+
+    // This device Agents board: local Chief of Staff card is first.
+    let devices = page.find("group", "Devices").await?;
+    page.click_element(page.find_in("button", "This device", Some(devices)).await?)
+        .await?;
+    page.find("heading", "Agents on This device").await?;
+    until_value(
+        "Local Chief of Staff card first on this device board",
+        || board_cards(page),
+        |cards| {
+            cards.as_array().is_some_and(|list| {
+                list.len() == 1
+                    && list[0]["name"] == "Orion"
+                    && list[0]["role"] == "Chief of Staff"
+                    && list[0]["label"] == "Orion"
+                    && list[0]["device"].is_null()
+            })
+        },
+    )
+    .await?;
+    ensure!(
+        page.evaluate("!document.querySelector('.agents-board__guide-pill')")
+            .await?
+            == true,
+        "footer Chief of Staff pill still rendered on local board"
+    );
+    assert_chief_card_menu(page, "Orion").await?;
+    capture_board_themes(page, "agents-board-local").await?;
+
+    // Return to Ezra on Workshop for the rest of the grant smoke.
+    let devices = page.find("group", "Devices").await?;
+    page.click_element(page.find_in("button", "Workshop", Some(devices)).await?)
+        .await?;
+    page.find("heading", "Agents on Workshop").await?;
+    page.click("link", "Ezra on Workshop").await?;
+    Ok(())
+}

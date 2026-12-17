@@ -7,14 +7,12 @@ use crate::{
     agent_profile::{self, DialogTarget, Lifecycle},
     api,
     connection_ui::{poll_with_backoff, Button, Icon},
-    machine_scope::{api_on, page_on},
-    workspace_route::valid_id,
+    machine_scope::{agent_on, api_on},
+    workspace_route::VULP_AGENT_ID,
 };
 use card::{render_card, BoardAgent, BoardResponse, CardEntry};
 use leptos::prelude::*;
-use serde_json::Value;
 
-const GUIDE_ID: &str = "00000000-0000-4000-8000-000000000005";
 const SUBTITLE: &str =
     "Click an agent to open direct chat · Click a live or recent task to open where they worked";
 
@@ -60,104 +58,129 @@ fn from_cached_machine(machine: &Machine) -> Vec<CardEntry> {
         .collect()
 }
 
-fn extract_guide_id(guide: Option<&Value>) -> Option<String> {
-    let value = guide?;
-    if value.is_null() || value == &Value::Bool(false) {
+fn guide_from_board(guide: Option<BoardAgent>) -> Option<BoardAgent> {
+    let mut agent = guide?;
+    if !agent.id.eq_ignore_ascii_case(VULP_AGENT_ID) || agent.name.trim().is_empty() {
         return None;
     }
-    if value == &Value::Bool(true) {
-        return Some(GUIDE_ID.to_owned());
-    }
-    if value["hidden"] == Value::Bool(true) {
+    agent.builtin = true;
+    Some(agent)
+}
+
+fn guide_from_directory(guide: Option<&Agent>) -> Option<BoardAgent> {
+    let agent = guide?;
+    if !agent.id.eq_ignore_ascii_case(VULP_AGENT_ID) {
         return None;
     }
-    value["id"]
-        .as_str()
-        .filter(|id| valid_id(id))
-        .map(str::to_owned)
-        .or_else(|| Some(GUIDE_ID.to_owned()))
+    let mut board = from_directory_agent(agent);
+    board.builtin = true;
+    Some(board)
+}
+
+fn board_entries(
+    guide: Option<BoardAgent>,
+    agents: Vec<BoardAgent>,
+    machine: Option<&Machine>,
+) -> Vec<CardEntry> {
+    let wrap = |agent: BoardAgent| CardEntry {
+        machine_id: machine.map(|m| m.id.clone()),
+        machine_name: machine.map(|m| m.name.clone()),
+        agent_access: true,
+        offline_status: None,
+        agent,
+    };
+    let mut entries = Vec::with_capacity(agents.len() + usize::from(guide.is_some()));
+    if let Some(guide) = guide {
+        entries.push(wrap(guide));
+    }
+    entries.extend(
+        agents
+            .into_iter()
+            .filter(|a| !a.builtin && !a.id.eq_ignore_ascii_case(VULP_AGENT_ID))
+            .map(wrap),
+    );
+    entries
+}
+
+fn order_all_devices(groups: Vec<Vec<CardEntry>>) -> Vec<CardEntry> {
+    let mut chiefs = Vec::new();
+    let mut others = Vec::new();
+    for group in groups {
+        for entry in group {
+            if entry.agent.id.eq_ignore_ascii_case(VULP_AGENT_ID) {
+                chiefs.push(entry);
+            } else {
+                others.push(entry);
+            }
+        }
+    }
+    chiefs.extend(others);
+    chiefs
+}
+
+async fn resolve_guide(
+    scope: Option<&str>,
+    guide: Option<BoardAgent>,
+    fallback: Option<&Agent>,
+) -> Option<BoardAgent> {
+    if let Some(guide) = guide_from_board(guide) {
+        return Some(guide);
+    }
+    if let Some(guide) = guide_from_directory(fallback) {
+        return Some(guide);
+    }
+    api::read::<Directory>(&api_on(scope, "/api/agents"))
+        .await
+        .ok()
+        .and_then(|dir| guide_from_directory(dir.guide.as_ref()))
 }
 
 async fn fetch_machine_board(
     machine: Option<Machine>,
-) -> Result<(Vec<CardEntry>, Option<String>), String> {
+    fallback_guide: Option<Agent>,
+) -> Result<Vec<CardEntry>, String> {
     match machine {
         None => match api::read::<BoardResponse>("/api/agents/board").await {
             Ok(board) => {
-                let guide = extract_guide_id(board.guide.as_ref());
-                let entries = board
-                    .agents
-                    .into_iter()
-                    .filter(|a| !a.builtin)
-                    .map(|agent| CardEntry {
-                        machine_id: None,
-                        machine_name: None,
-                        agent_access: true,
-                        offline_status: None,
-                        agent,
-                    })
-                    .collect();
-                Ok((entries, guide))
+                let guide = resolve_guide(None, board.guide, fallback_guide.as_ref()).await;
+                Ok(board_entries(guide, board.agents, None))
             }
             Err(_) => {
                 let dir = api::read::<Directory>("/api/agents").await?;
-                let guide = dir
-                    .guide
-                    .as_ref()
-                    .filter(|g| !g.hidden)
-                    .map(|g| g.id.clone());
-                let entries = dir
-                    .agents
-                    .iter()
-                    .filter(|a| !a.builtin)
-                    .map(|a| CardEntry {
-                        machine_id: None,
-                        machine_name: None,
-                        agent_access: true,
-                        offline_status: None,
-                        agent: from_directory_agent(a),
-                    })
-                    .collect();
-                Ok((entries, guide))
+                let guide = guide_from_directory(dir.guide.as_ref());
+                let agents = dir.agents.iter().map(from_directory_agent).collect();
+                Ok(board_entries(guide, agents, None))
             }
         },
         Some(machine) => {
             if machine.status != "online" || !machine.agent_access {
-                return Ok((from_cached_machine(&machine), None));
+                return Ok(from_cached_machine(&machine));
             }
             let scope = Some(machine.id.as_str());
             if let Ok(board) = api::read::<BoardResponse>(&api_on(scope, "/api/agents/board")).await
             {
-                let entries = board
-                    .agents
-                    .into_iter()
-                    .filter(|a| !a.builtin)
-                    .map(|agent| CardEntry {
-                        machine_id: Some(machine.id.clone()),
-                        machine_name: Some(machine.name.clone()),
-                        agent_access: true,
-                        offline_status: None,
-                        agent,
-                    })
-                    .collect();
-                return Ok((entries, None));
+                let guide = resolve_guide(scope, board.guide, fallback_guide.as_ref()).await;
+                return Ok(board_entries(guide, board.agents, Some(&machine)));
             }
             if let Ok(dir) = api::read::<Directory>(&api_on(scope, "/api/agents")).await {
-                let entries = dir
-                    .agents
-                    .iter()
-                    .filter(|a| !a.builtin)
-                    .map(|a| CardEntry {
+                let guide = guide_from_directory(dir.guide.as_ref());
+                let agents = dir.agents.iter().map(from_directory_agent).collect();
+                return Ok(board_entries(guide, agents, Some(&machine)));
+            }
+            let mut entries = from_cached_machine(&machine);
+            if let Some(guide) = guide_from_directory(fallback_guide.as_ref()) {
+                entries.insert(
+                    0,
+                    CardEntry {
                         machine_id: Some(machine.id.clone()),
                         machine_name: Some(machine.name.clone()),
                         agent_access: true,
                         offline_status: None,
-                        agent: from_directory_agent(a),
-                    })
-                    .collect();
-                return Ok((entries, None));
+                        agent: guide,
+                    },
+                );
             }
-            Ok((from_cached_machine(&machine), None))
+            Ok(entries)
         }
     }
 }
@@ -170,8 +193,9 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     let selected_device = use_context::<SelectedDevice>().map(|d| d.0);
     let pending = expect_context::<ReadSignal<Option<Vec<attention::Notice>>>>();
 
+    let remote = expect_context::<super::remote_guide::RemoteGuide>();
+
     let cards = RwSignal::new(None::<Result<Vec<CardEntry>, String>>);
-    let guide_id = RwSignal::new(None::<String>);
     let loading = RwSignal::new(false);
     let failed = RwSignal::new(false);
     let generation = RwSignal::new(0u32);
@@ -201,6 +225,14 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
 
     let reload = Callback::new(move |()| {
         let mode = active_mode.get_untracked();
+        let local_guide = directory
+            .and_then(|d| d.get_untracked())
+            .and_then(Result::ok)
+            .and_then(|d| d.guide);
+        let remote_guide = match &mode {
+            DeviceFilter::Remote(id) => remote.on(id),
+            _ => None,
+        };
         let paired = machines
             .and_then(|sig| sig.get_untracked())
             .and_then(Result::ok)
@@ -211,24 +243,22 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
         loading.set(true);
         leptos::task::spawn_local(async move {
             let result = match mode {
-                DeviceFilter::ThisDevice => fetch_machine_board(None).await,
+                DeviceFilter::ThisDevice => fetch_machine_board(None, local_guide).await,
                 DeviceFilter::Remote(id) => match paired.into_iter().find(|m| m.id == id) {
-                    Some(machine) => fetch_machine_board(Some(machine)).await,
+                    Some(machine) => fetch_machine_board(Some(machine), remote_guide).await,
                     None => Err("Paired machine not found.".into()),
                 },
                 DeviceFilter::All => {
-                    let mut all = Vec::new();
-                    let mut guide = None;
-                    if let Ok((local, g)) = fetch_machine_board(None).await {
-                        all.extend(local);
-                        guide = g;
+                    let mut groups = Vec::new();
+                    if let Ok(local) = fetch_machine_board(None, local_guide).await {
+                        groups.push(local);
                     }
                     for machine in paired {
-                        if let Ok((remote, _)) = fetch_machine_board(Some(machine)).await {
-                            all.extend(remote);
+                        if let Ok(remote) = fetch_machine_board(Some(machine), None).await {
+                            groups.push(remote);
                         }
                     }
-                    Ok((all, guide))
+                    Ok(order_all_devices(groups))
                 }
             };
             if generation.try_get_untracked() != Some(rev) {
@@ -236,9 +266,8 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
             }
             loading.try_set(false);
             match result {
-                Ok((rows, guide)) => {
+                Ok(rows) => {
                     failed.try_set(false);
-                    guide_id.try_set(guide);
                     cards.try_maybe_update(|cur| {
                         let next = Some(Ok(rows));
                         if *cur == next {
@@ -261,7 +290,9 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
         if !visible.get() {
             return;
         }
-        let _ = active_mode.get();
+        if let DeviceFilter::Remote(id) = active_mode.get() {
+            let _ = remote.on(&id);
+        }
         if let Some(dir) = directory {
             dir.track();
         }
@@ -323,28 +354,6 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
         }
     });
 
-    let remote = expect_context::<super::remote_guide::RemoteGuide>();
-    let guide_link = Signal::derive(move || {
-        if let DeviceFilter::Remote(id) = active_mode.get() {
-            let guide = remote.on(&id)?;
-            let href = crate::machine_scope::agent_on(Some(&id), &guide.id, &guide.name);
-            return Some((href, guide.id, guide.name, guide.avatar_revision, Some(id)));
-        }
-        let from_dir = directory
-            .and_then(|d| d.get())
-            .and_then(Result::ok)
-            .and_then(|d| d.guide)
-            .filter(|g| !g.hidden);
-        if let Some(g) = from_dir {
-            let href = crate::workspace_route::agent_path(&g.id, Some(&g.name));
-            return Some((href, g.id, g.name, g.avatar_revision, None));
-        }
-        guide_id.get().map(|id| {
-            let href = crate::workspace_route::agent_path(&id, Some("Vulp"));
-            (href, id, "Vulp".to_owned(), 0, None)
-        })
-    });
-
     let restore_busy = RwSignal::new(String::new());
 
     view! {
@@ -390,25 +399,8 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                         let hidden_count = hidden_rows.len();
                         view! {
                             {grid}
-                            <footer class="agents-board__footer">
-                                <div class="agents-board__footer-guide">
-                                    {move || guide_link.get().map(|(href, id, name, avatar_rev, machine)| {
-                                        let avatar_view = if avatar_rev > 0 {
-                                            let src = api_on(machine.as_deref(), &format!("/api/agents/{id}/avatar/image?v={avatar_rev}"));
-                                            view! { <img src=src alt="" /> }.into_any()
-                                        } else {
-                                            crate::mascot::face(&name)
-                                        };
-                                        view! {
-                                            <a class="agents-board__guide-pill" href=href>
-                                                <span class="agents-board__guide-avatar" aria-hidden="true">{avatar_view}</span>
-                                                <span>"Ask "<strong>{name}</strong></span>
-                                                <span class="agents-board__guide-cta" aria-hidden="true">"→"</span>
-                                            </a>
-                                        }
-                                    })}
-                                </div>
-                                {(hidden_count > 0).then(|| view! {
+                            {(hidden_count > 0).then(|| view! {
+                                <footer class="agents-board__footer">
                                     <details class="agents-board__hidden">
                                         <summary class="agents-board__hidden-toggle"><span>{format!("{hidden_count} hidden")}</span><Icon name="chevron-down" /></summary>
                                         <div class="agents-board__hidden-list" role="region" aria-label="Hidden agents">
@@ -417,18 +409,26 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                                                 let busy_id = id.clone();
                                                 let name = entry.agent.name.clone();
                                                 let rev = entry.agent.visibility_revision;
+                                                let is_guide = entry.agent.builtin || id.eq_ignore_ascii_case(VULP_AGENT_ID);
                                                 let machine_id = entry.machine_id.clone();
                                                 let can_manage = entry.agent_access;
-                                                let href = page_on(machine_id.as_deref(), &format!("/agents/{id}"));
+                                                let href = agent_on(machine_id.as_deref(), &id, &name);
                                                 let scoped = match &machine_id { Some(m) => lifecycle.on_machine(m.clone()), None => lifecycle };
                                                 let stored_id = StoredValue::new(id.clone());
-                                                let actions = can_manage.then(|| agent_profile::row_actions(scoped, id, name.clone(), true, rev, false));
+                                                let actions = can_manage.then(|| agent_profile::row_actions(scoped, id, name.clone(), true, rev, is_guide));
+                                                let device_label = show_device.then(|| {
+                                                    entry
+                                                        .machine_name
+                                                        .clone()
+                                                        .filter(|name| !name.is_empty())
+                                                        .unwrap_or_else(|| "This device".to_owned())
+                                                });
                                                 view! {
                                                     <div class="agents-board__hidden-row">
                                                         <a class="agents-board__hidden-link" href=href>
                                                             <span class="avatar bs-avatar agent-hidden-avatar" aria-hidden="true">{crate::mascot::face(&name)}</span>
                                                             <span class="agents-board__hidden-name">{name.clone()}</span>
-                                                            {entry.machine_name.filter(|_| show_device).map(|d| view! { <span class="agent-card__device">{d}</span> })}
+                                                            {device_label.map(|d| view! { <span class="agent-card__device">{d}</span> })}
                                                         </a>
                                                         {can_manage.then(|| view! {
                                                             <div class="agents-board__hidden-actions">
@@ -444,12 +444,131 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                                             }).collect_view()}
                                         </div>
                                     </details>
-                                })}
-                            </footer>
+                                </footer>
+                            })}
                         }.into_any()
                     }
                 }
             }}
         </div></div></main>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_agent(id: &str, name: &str, builtin: bool, hidden: bool) -> BoardAgent {
+        BoardAgent {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            builtin,
+            hidden,
+            ..BoardAgent::default()
+        }
+    }
+
+    fn sample_machine(id: &str, name: &str) -> Result<Machine, String> {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": name,
+            "status": "online",
+            "agentAccess": true,
+            "agents": []
+        }))
+        .map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn chief_of_staff_is_first_and_other_builtins_stay_out() -> Result<(), String> {
+        let parsed: BoardResponse = serde_json::from_str(
+            &json!({
+                "agents": [],
+                "guide": {
+                    "id": VULP_AGENT_ID,
+                    "name": "Orion",
+                    "role": "Chief of Staff",
+                    "hidden": false,
+                    "mood": "idle"
+                }
+            })
+            .to_string(),
+        )
+        .map_err(|err| err.to_string())?;
+        let guide = guide_from_board(parsed.guide).ok_or("expected Chief of Staff card")?;
+        if !guide.builtin {
+            return Err("guide must be marked builtin".into());
+        }
+        let legacy: BoardResponse = serde_json::from_str(
+            &json!({
+                "agents": [],
+                "guide": {"id": VULP_AGENT_ID, "runnable": true}
+            })
+            .to_string(),
+        )
+        .map_err(|err| err.to_string())?;
+        if guide_from_board(legacy.guide).is_some() {
+            return Err("legacy minimal guide stub must trigger directory fallback".into());
+        }
+        let entries = board_entries(
+            Some(guide),
+            vec![
+                sample_agent("a1", "Ezra", false, false),
+                sample_agent("b1", "Internal", true, false),
+            ],
+            None,
+        );
+        let names: Vec<_> = entries.iter().map(|e| e.agent.name.as_str()).collect();
+        if names != ["Orion", "Ezra"] {
+            return Err(format!("unexpected order: {names:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn all_devices_places_each_devices_chief_of_staff_first_and_respects_hidden(
+    ) -> Result<(), String> {
+        let workshop = sample_machine("m1", "Workshop")?;
+        let studio_cards = board_entries(
+            Some(sample_agent(VULP_AGENT_ID, "Orion", true, false)),
+            vec![sample_agent("a1", "Nora", false, false)],
+            None,
+        );
+        let workshop_cards = board_entries(
+            Some(sample_agent(VULP_AGENT_ID, "Aster", true, false)),
+            vec![sample_agent("a2", "Ezra", false, false)],
+            Some(&workshop),
+        );
+        let ordered = order_all_devices(vec![studio_cards, workshop_cards]);
+        let summary: Vec<_> = ordered
+            .iter()
+            .map(|e| (e.agent.name.as_str(), e.machine_name.as_deref()))
+            .collect();
+        if summary
+            != [
+                ("Orion", None),
+                ("Aster", Some("Workshop")),
+                ("Nora", None),
+                ("Ezra", Some("Workshop")),
+            ]
+        {
+            return Err(format!("unexpected all-devices order: {summary:?}"));
+        }
+
+        let hidden_board = board_entries(
+            Some(sample_agent(VULP_AGENT_ID, "Orion", true, true)),
+            vec![sample_agent("a1", "Nora", false, false)],
+            None,
+        );
+        let (hidden_rows, visible_rows): (Vec<_>, Vec<_>) =
+            hidden_board.into_iter().partition(|e| e.agent.hidden);
+        if visible_rows.len() != 1 || visible_rows[0].agent.name != "Nora" {
+            return Err("hidden Chief of Staff appeared in visible grid".into());
+        }
+        if hidden_rows.len() != 1 || hidden_rows[0].agent.name != "Orion" {
+            return Err("hidden Chief of Staff missing from hidden list".into());
+        }
+        Ok(())
     }
 }
