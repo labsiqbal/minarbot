@@ -4,6 +4,8 @@
 
 use crate::pr_support::{call, first_machine, pair};
 use minarbot_testkit::{
+    base64::{engine::general_purpose::STANDARD, Engine},
+    http::Method,
     model::{Reply, ScriptedModel},
     prelude::*,
     server::start_pair,
@@ -11,6 +13,8 @@ use minarbot_testkit::{
 };
 
 const ACCESS: &str = "/api/machines/agent-access";
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ84AAAAASUVORK5CYII=";
 
 async fn grant(app: &Server, machine: &Value, allowed: bool) -> Result<Value> {
     call(
@@ -424,6 +428,188 @@ async fn existing_pair_requires_a_fresh_owner_code_and_retries_never_regrant() -
     ensure!(
         first_machine(&a).await?["allowAgentAccess"] == false,
         "used code re-enabled access"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn forwarded_image_upload_preserves_name_and_size_limit() -> Result<()> {
+    let png = STANDARD.decode(PNG)?;
+    let model = ScriptedModel::start().await?;
+    model.respond(|_| Reply::text("Screenshot received"));
+    let (a, b) = start_pair(
+        &TestRoot::new()?,
+        ServerConfig::new().option("machines", json!({"healthIntervalMs": 200})),
+        &TestRoot::new()?,
+        ServerConfig::new().model(&model),
+    )
+    .await?;
+    let agent = b
+        .post(
+            "/api/agents",
+            json!({"id": new_id(), "name": "Remote", "model": "vision", "instructions": "Inspect images"}),
+        )
+        .await?;
+    let agent = agent["id"].as_str().ok_or("agent id")?.to_owned();
+    let (b_on_a, ..) = pair(&a, &b).await?;
+    let a_on_b = first_machine(&b).await?;
+    grant(&b, &a_on_b["id"], true).await?;
+    until_value(
+        "agent access on the paired machine",
+        || async { first_machine(&a).await },
+        |machine| machine["agentAccess"] == true,
+    )
+    .await?;
+
+    let forward = format!(
+        "/api/machines/{}/forward/agents/{agent}",
+        b_on_a["id"].as_str().ok_or("machine")?
+    );
+
+    // Pasted screenshot as the browser names it (`image.png`).
+    let pasted_id = new_id();
+    let pasted_reply = a
+        .request(Method::POST, &format!("{forward}/files/{pasted_id}"))?
+        .header("content-type", "application/octet-stream")
+        .header("x-file-name", "image.png")
+        .body(png.clone())
+        .send()
+        .await?;
+    let pasted_status = pasted_reply.status();
+    let pasted_body: Value = pasted_reply.json().await?;
+    ensure!(
+        pasted_status == 200,
+        "forwarded upload failed with {pasted_status}: {pasted_body}"
+    );
+    ensure!(
+        pasted_body["id"] == pasted_id
+            && pasted_body["name"] == "image.png"
+            && pasted_body["image"] == true
+            && pasted_body["size"] == png.len(),
+        "unexpected upload receipt: {pasted_body}"
+    );
+
+    // Percent-encoded filename with spaces and non-ASCII characters.
+    let unicode_id = new_id();
+    let unicode_name = "capture écran 日本語.png";
+    let encoded_name = "capture%20%C3%A9cran%20%E6%97%A5%E6%9C%AC%E8%AA%9E.png";
+    let unicode_reply = a
+        .request(Method::POST, &format!("{forward}/files/{unicode_id}"))?
+        .header("content-type", "application/octet-stream")
+        .header("x-file-name", encoded_name)
+        .body(png.clone())
+        .send()
+        .await?;
+    let unicode_status = unicode_reply.status();
+    let unicode_body: Value = unicode_reply.json().await?;
+    ensure!(
+        unicode_status == 200,
+        "forwarded unicode upload failed with {unicode_status}: {unicode_body}"
+    );
+    ensure!(
+        unicode_body["id"] == unicode_id
+            && unicode_body["name"] == unicode_name
+            && unicode_body["image"] == true,
+        "unexpected unicode receipt: {unicode_body}"
+    );
+
+    // The image preview and listing work through the forward and on the peer.
+    let preview = a
+        .request(
+            Method::GET,
+            &format!("{forward}/files/{pasted_id}?preview=image"),
+        )?
+        .send()
+        .await?;
+    ensure!(
+        preview.status() == 200
+            && preview
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                == Some("image/png"),
+        "preview response: {} {:?}",
+        preview.status(),
+        preview.headers()
+    );
+    ensure!(
+        preview.bytes().await?.as_ref() == png.as_slice(),
+        "preview bytes changed"
+    );
+
+    let listed = call(&a, &format!("{forward}/files"), None, 200).await?;
+    ensure!(
+        listed.as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["id"] == pasted_id && row["name"] == "image.png" && row["image"] == true
+            }) && rows.iter().any(|row| {
+                row["id"] == unicode_id && row["name"] == unicode_name && row["image"] == true
+            })
+        }),
+        "forwarded file listing: {listed}"
+    );
+
+    // Submitting a turn with the uploaded screenshot delivers the image to the
+    // paired agent and records it in the peer's conversation.
+    let turn_id = new_id();
+    call(
+        &a,
+        &format!("{forward}/turns"),
+        Some(json!({"id": turn_id, "text": "See screenshot", "files": [pasted_id]})),
+        202,
+    )
+    .await?;
+    let done = a
+        .wait_row(&format!("{forward}/turns"), &turn_id, |row| {
+            row["status"] == "done"
+        })
+        .await?;
+    ensure!(
+        done["files"].as_array().is_some_and(|files| files
+            .iter()
+            .any(|file| file["id"] == pasted_id
+                && file["name"] == "image.png"
+                && file["image"] == true)),
+        "forwarded turn files: {done}"
+    );
+    let peer_turn = b
+        .wait_row(&format!("/api/agents/{agent}/turns"), &turn_id, |row| {
+            row["status"] == "done"
+        })
+        .await?;
+    ensure!(
+        peer_turn["files"].as_array().is_some_and(|files| files
+            .iter()
+            .any(|file| file["id"] == pasted_id
+                && file["name"] == "image.png"
+                && file["image"] == true)),
+        "peer turn files: {peer_turn}"
+    );
+    let expected_url = format!("data:image/png;base64,{PNG}");
+    let last_request = model.requests().last().cloned().ok_or("no model request")?;
+    let has_image = last_request
+        .messages()
+        .iter()
+        .filter_map(|message| message["content"].as_array())
+        .flatten()
+        .any(|part| part["image_url"]["url"] == expected_url.as_str());
+    ensure!(has_image, "paired model did not receive uploaded image");
+
+    // An upload above 10 MiB preserves Content-Length through the forward so
+    // the peer reports the attachment size limit.
+    let oversized_id = new_id();
+    let oversized = a
+        .request(Method::POST, &format!("{forward}/files/{oversized_id}"))?
+        .header("content-type", "application/octet-stream")
+        .header("x-file-name", "huge.png")
+        .body(vec![0u8; 10 * 1024 * 1024 + 1])
+        .send()
+        .await?;
+    let oversized_status = oversized.status();
+    let oversized_body: Value = oversized.json().await?;
+    ensure!(
+        oversized_status == 413 && oversized_body["error"] == "File size limit is 10 MiB.",
+        "oversized forwarded upload: {oversized_status} {oversized_body}"
     );
     Ok(())
 }
