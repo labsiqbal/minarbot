@@ -130,7 +130,8 @@ fn configuration_follows_project_access() -> db::Result<()> {
 #[test]
 fn native_stdio_indexes_syncs_and_deduplicates_by_connection() -> db::Result<()> {
     let scratch = ProbeHome::new()?;
-    let root = scratch.0.join("project");
+    let base = crate::sandbox::canonical_path(&scratch.0);
+    let root = base.join("project");
     fs::create_dir(&root)?;
     let file = root.join("fixture.ts");
     fs::write(&file, "export function fixtureSymbol() { return 1; }\n")?;
@@ -139,11 +140,11 @@ fn native_stdio_indexes_syncs_and_deduplicates_by_connection() -> db::Result<()>
         "export function FixtureView() { return <span>Members & folders</span>; }\n",
     )?;
     fs::write(
-        scratch.0.join("outside.ts"),
+        base.join("outside.ts"),
         "export function outsideSymbol() {}\n",
     )?;
-    std::os::unix::fs::symlink(scratch.0.join("outside.ts"), root.join("outside.ts"))?;
-    let path = scratch.0.join("graph.db");
+    std::os::unix::fs::symlink(base.join("outside.ts"), root.join("outside.ts"))?;
+    let path = base.join("graph.db");
     let mut index = minarbot_codegraph::Index::open(&root, &path)?;
     let sync = index.sync()?;
     assert!(sync
@@ -173,7 +174,7 @@ fn native_stdio_indexes_syncs_and_deduplicates_by_connection() -> db::Result<()>
         request("tools/list", json!({})),
         call(
             "codegraph_explore",
-            json!({"query":"fixtureSymbol","projectPath":scratch.0}),
+            json!({"query":"fixtureSymbol","projectPath":base}),
         ),
         explore("fixtureSymbol"),
         explore("fixtureSymbol"),
