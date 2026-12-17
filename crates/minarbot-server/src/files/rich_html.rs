@@ -1,5 +1,6 @@
 // Adapted from MIT-licensed code; notice and source in app/third-party/provenance.json.
 mod headless;
+#[cfg(test)]
 pub(crate) use headless::html_preview_sandbox_policy;
 
 use super::*;

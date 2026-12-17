@@ -132,7 +132,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
             private && super::messaging::allowed(db, string(turn, "id")).unwrap_or(false)
         }
         name if PRIVATE_TOOLS.contains(&name) => private,
-        "run_shell" => bound && crate::platform::LINUX_SANDBOX,
+        "run_shell" => bound && crate::sandbox::SUPPORTED,
         "dev_server" => writable && cfg!(unix) && !sandboxed,
         "git_status"
         | "git_diff"

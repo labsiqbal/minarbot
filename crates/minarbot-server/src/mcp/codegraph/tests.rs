@@ -53,9 +53,10 @@ fn configs(server: Option<&Server>) -> [Value; 3] {
 #[test]
 fn configuration_follows_project_access() -> db::Result<()> {
     let scratch = ProbeHome::new()?;
-    let root = scratch.0.join("project");
+    let base = crate::sandbox::canonical_path(&scratch.0);
+    let root = base.join("project");
     fs::create_dir(&root)?;
-    let state = state(&scratch.0)?;
+    let state = state(&base)?;
     let turn = json!({"id":"turn","agent":AGENT,"thread":"thread"});
     let db = state
         .database
@@ -86,15 +87,38 @@ fn configuration_follows_project_access() -> db::Result<()> {
         let args = config["args"]
             .as_array()
             .ok_or("Missing CodeGraph arguments")?;
-        assert!(args.ends_with(&[
-            json!("codegraph"),
-            json!("stdio"),
-            json!(PROJECT),
-            json!(DATABASE)
-        ]));
-        assert!(args
-            .windows(3)
-            .any(|part| part == [json!("--ro-bind-fd"), json!("4"), json!("/index")]));
+        if cfg!(target_os = "linux") {
+            assert!(args.ends_with(&[
+                json!("codegraph"),
+                json!("stdio"),
+                json!(PROJECT),
+                json!(DATABASE)
+            ]));
+            assert!(args
+                .windows(3)
+                .any(|part| part == [json!("--ro-bind-fd"), json!("4"), json!("/index")]));
+        } else if cfg!(target_os = "macos") {
+            let db_path = fs::canonicalize(&project.cache)?.join("codegraph.db");
+            let root_path = fs::canonicalize(&root)?;
+            assert!(args.ends_with(&[
+                json!("codegraph"),
+                json!("stdio"),
+                json!(root_path.to_string_lossy().as_ref()),
+                json!(db_path.to_string_lossy().as_ref()),
+            ]));
+            let profile = args
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|s| s.starts_with("(version 1)\n(deny default)"))
+                .ok_or("Missing Seatbelt profile in CodeGraph args")?;
+            let cache_str = fs::canonicalize(&project.cache)?;
+            let cache_rule = format!("(subpath \"{}\")", cache_str.display());
+            let (read_part, write_part) = profile
+                .split_once("(allow file-write*")
+                .ok_or("Missing write block in Seatbelt profile")?;
+            assert!(read_part.contains(&cache_rule));
+            assert!(!write_part.contains(&cache_rule));
+        }
     }
     db.execute("DELETE FROM local_project_members", [])?;
     assert!(selected().is_err_and(|e| e.contains("not a project member")));

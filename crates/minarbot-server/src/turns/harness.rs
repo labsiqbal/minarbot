@@ -67,7 +67,7 @@ pub fn instructions(
     }
     let shell = match runtime {
         "codex" => "exec_command",
-        "claude" if !crate::platform::LINUX_SANDBOX => "Bash",
+        "claude" if !crate::sandbox::SUPPORTED => "Bash",
         _ => "",
     };
     specs.push(json!({"function":{"name":shell}}));

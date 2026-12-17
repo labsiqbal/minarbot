@@ -1,11 +1,8 @@
 use super::*;
 use sha2::{Digest, Sha256};
+use std::process::Stdio;
 use std::sync::LazyLock;
-use std::{os::fd::AsRawFd, process::Stdio};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 static COMMAND_REQUIRING_APPROVAL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)(?:\b(?:rm|rmdir|shred|dd|mkfs|sudo|su|mount|umount|chmod|chown|kill|pkill|killall|curl|wget|ssh|scp|sftp|sendmail|mail)\b|\bgit\s+(?:push|reset|clean|restore|checkout)\b|\bnpm\s+(?:publish|unpublish|login|token)\b|\b(?:printenv|env)\b|\.(?:ssh|aws|codex)|credentials|secrets?\b)").unwrap_or_else(|_| unreachable!())
@@ -281,8 +278,89 @@ async fn approval(
     .await
 }
 
+/// Builds the sandbox policy for workspace `run_shell`.
+///
+/// Security guarantees enforced on Linux (`bwrap`) and macOS (Seatbelt
+/// `sandbox-exec`):
+/// - No network access (no TCP, UDP, ICMP, or DNS).
+/// - No read of the owner's home directory, host credentials (`~/.ssh`,
+///   `~/.aws`, `~/.codex`, `~/.claude`, Keychain), other agents' files, or
+///   Minarbot's data directory; only system tools/libraries, the bound
+///   workspace directory, and the private scratch directory are readable.
+/// - No write outside the private scratch directory (`HOME`/`TMPDIR`) and,
+///   when `writable` is true, the bound workspace directory. When `writable`
+///   is false, the workspace is strictly read-only (`--ro-bind` on Linux;
+///   read-only in Seatbelt on macOS).
+/// - Host environment is cleared (`PATH=/usr/bin:/bin`, `HOME`/`TMPDIR` set to
+///   private scratch). Time (`timeoutMs`, 100 ms – 60 s) and output (256 KiB)
+///   limits are enforced by the caller with process-group termination on
+///   timeout, truncation, or drop.
+pub(crate) fn shell_sandbox_policy(
+    workspace_root: &std::path::Path,
+    cwd: &std::path::Path,
+    writable: bool,
+    scratch: &std::path::Path,
+) -> crate::sandbox::SandboxPolicy {
+    use crate::sandbox::{LinuxMount, NetworkPolicy, SandboxPolicy};
+
+    let mut policy = SandboxPolicy::new(NetworkPolicy::None)
+        .read_system_macos()
+        .write_subpath(scratch)
+        .env("PATH", "/usr/bin:/bin");
+    if writable {
+        policy = policy.write_subpath(workspace_root);
+    } else {
+        policy = policy.read_subpath(workspace_root);
+    }
+
+    policy.linux_mounts = vec![
+        LinuxMount::RoBind {
+            source: "/usr".into(),
+            dest: "/usr".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/bin".into(),
+            link: "/bin".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/lib".into(),
+            link: "/lib".into(),
+        },
+        LinuxMount::Symlink {
+            target: "usr/lib64".into(),
+            link: "/lib64".into(),
+        },
+        LinuxMount::Proc("/proc".into()),
+        LinuxMount::Dev("/dev".into()),
+        LinuxMount::Tmpfs("/tmp".into()),
+        LinuxMount::Dir("/home".into()),
+        if writable {
+            LinuxMount::Bind {
+                source: "/proc/self/cwd".into(),
+                dest: "/workspace".into(),
+            }
+        } else {
+            LinuxMount::RoBind {
+                source: "/proc/self/cwd".into(),
+                dest: "/workspace".into(),
+            }
+        },
+    ];
+
+    if cfg!(target_os = "macos") {
+        let scratch_str = scratch.to_string_lossy().into_owned();
+        policy = policy
+            .cwd(cwd)
+            .env("HOME", scratch_str.clone())
+            .env("TMPDIR", scratch_str);
+    } else {
+        policy = policy.cwd(cwd).env("HOME", "/tmp").env("TMPDIR", "/tmp");
+    }
+    policy
+}
+
 pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> Result<Value> {
-    if !crate::platform::LINUX_SANDBOX {
+    if !crate::sandbox::SUPPORTED {
         return Err(error(503, "Shell sandbox is unavailable on this platform."));
     }
     let (binding, worker) = {
@@ -302,6 +380,12 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
     let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));
     let private = args.get("secretRef").is_some();
+    if private && !crate::platform::LINUX_SANDBOX {
+        return Err(error(
+            503,
+            "Private secret staging in shell requires a private /tmp mount.",
+        ));
+    }
     if !closed(
         &args,
         &["command", "check", "cwd", "timeoutMs", "secretRef"],
@@ -317,7 +401,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     {
         return Err(error(400, "Invalid shell command or workspace cwd."));
     }
-    let (_, pinned) = validate_workspace_cwd(
+    let (actual_cwd, pinned) = validate_workspace_cwd(
         &binding,
         cwd,
         "Invalid shell command or workspace cwd.",
@@ -349,83 +433,107 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
             let stdout: std::os::fd::OwnedFd =
                 writer.try_clone().map_err(|_| Failure::storage())?.into();
             let stderr: std::os::fd::OwnedFd = writer.into();
-            let mut sandbox = Command::new("/usr/bin/bwrap");
-            sandbox
-                .kill_on_drop(true)
-                .env_clear()
-                .args([
-                    "--die-with-parent",
-                    "--new-session",
-                    "--unshare-all",
-                    "--ro-bind",
-                    "/usr",
-                    "/usr",
-                    "--symlink",
-                    "usr/bin",
-                    "/bin",
-                    "--symlink",
-                    "usr/lib",
-                    "/lib",
-                    "--symlink",
-                    "usr/lib64",
-                    "/lib64",
-                    "--proc",
-                    "/proc",
-                    "--dev",
-                    "/dev",
-                    "--tmpfs",
-                    "/tmp",
-                    "--dir",
-                    "/home",
-                    if binding.write { "--bind" } else { "--ro-bind" },
-                ])
-                .current_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-                .arg("/proc/self/cwd")
-                .arg("/workspace")
-                .args([
-                    "--chdir",
-                    &format!(
+            let _scratch_guard;
+            let (mut sandbox, input) = {
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::fd::AsRawFd;
+                    let _ = &actual_cwd;
+                    _scratch_guard = None::<tempfile::TempDir>;
+                    let sandbox_cwd = std::path::PathBuf::from(format!(
                         "/workspace{}",
                         if cwd.is_empty() {
                             String::new()
                         } else {
                             format!("/{cwd}")
                         }
-                    ),
-                    "--clearenv",
-                    "--setenv",
-                    "PATH",
-                    "/usr/bin:/bin",
-                    "--setenv",
-                    "HOME",
-                    "/tmp",
-                    "--setenv",
-                    "TMPDIR",
-                    "/tmp",
-                    "/bin/sh",
-                ]);
-            let input = if private {
-                let (wrapper, input) = state.turns.private_inputs(string(turn, "id"))?.shell(
-                    string(turn, "agent"),
-                    string(&args, "secretRef"),
-                    command,
-                )?;
-                sandbox.args(["-c", &wrapper, "minarbot", command]);
-                input
-            } else {
-                sandbox.arg("-s");
-                format!("{command}\n").into_bytes()
+                    ));
+                    let policy = shell_sandbox_policy(
+                        &binding.directory,
+                        &sandbox_cwd,
+                        binding.write,
+                        std::path::Path::new("/tmp"),
+                    );
+                    let (sh_args, input) = if private {
+                        let (wrapper, input) = state
+                            .turns
+                            .private_inputs(string(turn, "id"))?
+                            .shell(string(turn, "agent"), string(&args, "secretRef"), command)?;
+                        (
+                            vec![
+                                "-c".to_owned(),
+                                wrapper,
+                                "minarbot".to_owned(),
+                                command.to_owned(),
+                            ],
+                            input,
+                        )
+                    } else {
+                        (vec!["-s".to_owned()], format!("{command}\n").into_bytes())
+                    };
+                    let mut sandbox = policy
+                        .command("/bin/sh", &sh_args)
+                        .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+                    sandbox.current_dir(format!("/proc/self/fd/{}", pinned.as_raw_fd()));
+                    (sandbox, input)
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = &pinned;
+                    if !crate::sandbox::available() {
+                        return Err(error(503, "Shell sandbox is unavailable."));
+                    }
+                    let scratch = tempfile::tempdir().map_err(|_| Failure::storage())?;
+                    let scratch_path = crate::sandbox::canonical_path(scratch.path());
+                    let workspace_root = binding
+                        .directory
+                        .canonicalize()
+                        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
+                    let pinned_cwd = crate::files::workspace::open_directory(&actual_cwd)
+                        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
+                    let meta = pinned_cwd
+                        .metadata()
+                        .map_err(|_| error(403, "Shell cwd must stay inside the workspace."))?;
+                    use std::os::unix::fs::MetadataExt;
+                    let expected_inode = format!("{}:{}", meta.dev(), meta.ino());
+                    let policy = shell_sandbox_policy(
+                        &workspace_root,
+                        &actual_cwd,
+                        binding.write,
+                        &scratch_path,
+                    );
+                    let sh_args = vec![
+                        "-c".to_owned(),
+                        r#"test "$(/usr/bin/stat -f %d:%i .)" = "$1" || exit 1; exec /bin/sh -s"#
+                            .to_owned(),
+                        "minarbot-shell".to_owned(),
+                        expected_inode,
+                    ];
+                    let sandbox = policy
+                        .command("/bin/sh", &sh_args)
+                        .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+                    _scratch_guard = Some(scratch);
+                    (sandbox, format!("{command}\n").into_bytes())
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                {
+                    let _ = (&actual_cwd, &pinned);
+                    _scratch_guard = None::<tempfile::TempDir>;
+                    return Err(error(503, "Shell sandbox is unavailable on this platform."));
+                }
             };
-            let mut child = sandbox
-                .stdin(Stdio::piped())
-                .stdout(Stdio::from(stdout))
-                .stderr(Stdio::from(stderr))
-                .spawn()
-                .map_err(|_| error(503, "Shell sandbox is unavailable."))?;
+            let mut child = crate::sandbox::SandboxChild(
+                sandbox
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::from(stdout))
+                    .stderr(Stdio::from(stderr))
+                    .spawn()
+                    .map_err(|_| error(503, "Shell sandbox is unavailable."))?,
+            );
             // The command holds the output pipe's write ends; the read below
             // ends only when every one of them is closed.
             drop(sandbox);
-            if let Some(mut stdin) = child.stdin.take() {
+            if let Some(mut stdin) = child.0.stdin.take() {
                 stdin.write_all(&input).await.map_err(|_| {
                     error(
                         503,
@@ -462,16 +570,18 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                 Ok(result) => {
                     let truncated = result?;
                     if truncated {
-                        let _ = child.kill().await;
+                        child.kill_group();
+                        let _ = child.0.kill().await;
                     }
                     (truncated, false)
                 }
                 Err(_) => {
-                    let _ = child.kill().await;
+                    child.kill_group();
+                    let _ = child.0.kill().await;
                     (false, true)
                 }
             };
-            let exit = child.wait().await.map_err(|_| Failure::storage())?;
+            let exit = child.0.wait().await.map_err(|_| Failure::storage())?;
             let output = if private {
                 "Private command output hidden.".into()
             } else {
