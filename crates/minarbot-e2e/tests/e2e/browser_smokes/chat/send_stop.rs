@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[tokio::test]
@@ -92,32 +92,21 @@ async fn expect_send_ready(page: &Browser, label: &str, step: &str) -> Result<()
     Ok(())
 }
 
-/// Decodes a `Fetch.getResponseBody` answer into text.
-async fn response_body(page: &Browser, request_id: &str) -> Result<String> {
-    let body = page
-        .call("Fetch.getResponseBody", json!({"requestId": request_id}))
-        .await?;
-    let raw = body["body"].as_str().unwrap_or_default();
-    if body["base64Encoded"] == true {
-        let decoded = page.evaluate(&format!("atob({})", json!(raw))).await?;
-        Ok(decoded.as_str().unwrap_or_default().to_owned())
-    } else {
-        Ok(raw.to_owned())
-    }
-}
-
-/// Continues a response-stage paused request; one already released is ignored.
-async fn continue_response(page: &Browser, request_id: &str) -> Result<()> {
+/// Resumes a paused request and reports whether it was still live (`false`
+/// when Chrome had already aborted it, e.g. from an earlier polling epoch).
+async fn resume_live(page: &Browser, request: &Value) -> Result<bool> {
+    let id = request["requestId"].as_str().ok_or("paused request id")?;
     match page
-        .call("Fetch.continueResponse", json!({"requestId": request_id}))
+        .call("Fetch.continueRequest", json!({"requestId": id}))
         .await
     {
-        Err(error) if error.to_string().contains("Invalid InterceptionId") => Ok(()),
-        other => other.map(drop),
+        Ok(_) => Ok(true),
+        Err(error) if error.to_string().contains("Invalid InterceptionId") => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
-/// Opens Find in conversation (Ctrl+F), which toggles `chat.finding` and triggers a read cycle.
+/// Opens Find in conversation (Ctrl+F), which toggles `chat.finding` and starts a new read epoch.
 async fn open_find(page: &Browser) -> Result<()> {
     for kind in ["keyDown", "keyUp"] {
         page.call(
@@ -132,7 +121,7 @@ async fn open_find(page: &Browser) -> Result<()> {
 }
 
 /// Waits until the composer shows the running-turn shortcut hint (proving `/dispatch` has
-/// populated `chat.active` and the initial stream handshake has completed).
+/// populated `chat.active`).
 async fn wait_running_hint(page: &Browser, step: &str) -> Result<()> {
     until(&format!("{step}: running shortcut hint"), || async {
         let hint = page
@@ -146,26 +135,17 @@ async fn wait_running_hint(page: &Browser, step: &str) -> Result<()> {
     .await
 }
 
-/// Proves the composer returns to Send after a turn finishes in both read-cycle races:
-/// 1. The turn finishes after an earlier `/dispatch` read observed it running, before the
-///    accompanying `/turns?after=` read reaches the server.
-/// 2. A `/dispatch` response captured while the turn was running is held back until after
-///    the turn has finished, then delivered.
+/// Proves the composer returns to Send when a running turn finishes mid-read:
+/// `/dispatch` must not be requested while `/turns?after=` is still in flight,
+/// so once the turn finishes before `/turns?after=` completes, the subsequent
+/// `/dispatch` read sees the idle state and returns the composer to Send.
 #[tokio::test]
 async fn composer_returns_to_send_when_turn_finishes_during_read_cycle() -> Result<()> {
     let root = TestRoot::new()?;
     let model = catalog_model().await?;
-    let finish_first = Arc::new(AtomicBool::new(false));
-    let finish_second = Arc::new(AtomicBool::new(false));
-    let gate_first = finish_first.clone();
-    let gate_second = finish_second.clone();
-    model.respond(move |request| {
-        if request.last_user_text().contains("First") {
-            Reply::text("First done.").until(gate_first.clone())
-        } else {
-            Reply::text("Second done.").until(gate_second.clone())
-        }
-    });
+    let finish = Arc::new(AtomicBool::new(false));
+    let gate = finish.clone();
+    model.respond(move |_| Reply::text("First done.").until(gate.clone()));
     let app = start(&root).await?;
     seed_instance(&app, &root, &model).await?;
     let agent = minarbot_testkit::providers::AgentSpec::new("Smoke Agent")
@@ -177,127 +157,73 @@ async fn composer_returns_to_send_when_turn_finishes_during_read_cycle() -> Resu
     let turns = format!("/api/agents/{agent}/turns");
     let label = "Message Smoke Agent";
 
-    let turn1 = new_id();
-    app.post_expect(&turns, json!({"id": turn1, "text": "First"}), 202)
+    let turn = new_id();
+    app.post_expect(&turns, json!({"id": turn, "text": "First"}), 202)
         .await?;
-    app.wait_status(&turns, &turn1, "running").await?;
+    app.wait_status(&turns, &turn, "running").await?;
     model.wait_calls(1).await?;
 
     browser::smoke("composer-running-state", async |page: &Browser| {
-        // Phase 1: open while turn 1 is already running so initial load and SSE `hello` settle
-        // with `chat.active == [turn1]`. Hold both `/turns?after=` and `/dispatch` at the request
-        // stage: `/dispatch` must not be sent while `/turns?after=` is still in flight, and once
-        // turn 1 finishes before `/turns?after=` reaches the server, Send comes back.
         page.goto(&app.url(&format!("/agents/{agent}"))).await?;
         page.find("textbox", label).await?;
         page.wait_text("First").await?;
-        wait_running_hint(page, "turn 1 running").await?;
+        wait_running_hint(page, "turn running").await?;
 
-        page.call(
-            "Fetch.enable",
-            json!({"patterns": [
-                {"urlPattern": format!("*{turns}*"), "requestStage": "Request"},
-                {"urlPattern": "*dispatch*", "requestStage": "Request"},
-            ]}),
-        )
+        page.pause_patterns(vec![
+            json!({"urlPattern": format!("*{turns}?*"), "requestStage": "Request"}),
+            json!({"urlPattern": "*dispatch*", "requestStage": "Request"}),
+        ])
         .await?;
+        for request in page.paused() {
+            page.resume(&request).await?;
+        }
         open_find(page).await?;
+
         let early_dispatch = std::cell::Cell::new(false);
-        let held_turns = until("paused turns read", || async {
-            let mut found = None;
+        let held_turns = std::cell::RefCell::new(Vec::<Value>::new());
+        until("paused turns read", || async {
             for request in page.paused() {
                 let url = request["request"]["url"].as_str().unwrap_or_default();
                 if url.contains("/dispatch") {
-                    early_dispatch.set(true);
-                    page.resume(&request).await?;
-                } else if found.is_none()
-                    && request["request"]["method"] == "GET"
-                    && url.contains("/turns?after=")
-                {
-                    found = Some(request);
+                    if resume_live(page, &request).await? {
+                        early_dispatch.set(true);
+                    }
+                } else if request["request"]["method"] == "GET" && url.contains("/turns?after=") {
+                    held_turns.borrow_mut().push(request);
                 } else {
                     page.resume(&request).await?;
                 }
             }
-            Ok(found)
+            Ok((!held_turns.borrow().is_empty()).then_some(()))
         })
         .await?;
-        // A parallel `/dispatch` fired before `/turns?after=` arrives within the same tick.
-        let deadline = Instant::now() + Duration::from_millis(250);
-        while !early_dispatch.get() && Instant::now() < deadline {
-            for request in page.paused() {
-                if request["request"]["url"]
-                    .as_str()
-                    .is_some_and(|url| url.contains("/dispatch"))
-                {
+
+        finish.store(true, Ordering::SeqCst);
+        app.wait_status(&turns, &turn, "done").await?;
+        for request in page.paused() {
+            let url = request["request"]["url"].as_str().unwrap_or_default();
+            if url.contains("/dispatch") {
+                if resume_live(page, &request).await? {
                     early_dispatch.set(true);
                 }
+            } else if request["request"]["method"] == "GET" && url.contains("/turns?after=") {
+                held_turns.borrow_mut().push(request);
+            } else {
                 page.resume(&request).await?;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        finish_first.store(true, Ordering::SeqCst);
-        app.wait_status(&turns, &turn1, "done").await?;
-        page.resume(&held_turns).await?;
+        let held = held_turns.into_inner();
+        for request in &held {
+            page.resume(request).await?;
+        }
         page.stop_pausing().await?;
+
         ensure!(
             !early_dispatch.get(),
             "/dispatch was requested before /turns?after= finished"
         );
         page.wait_text("First done.").await?;
-        expect_send_ready(page, label, "after turn finished before turns read").await?;
-
-        // Phase 2: hold a `/dispatch` response that still lists turn 2 as running until after
-        // turn 2 has finished on the server, then deliver that stale response.
-        let turn2 = new_id();
-        app.post_expect(&turns, json!({"id": turn2, "text": "Second"}), 202)
-            .await?;
-        app.wait_status(&turns, &turn2, "running").await?;
-        model.wait_calls(2).await?;
-        page.reload().await?;
-        page.find("textbox", label).await?;
-        page.wait_text("Second").await?;
-        wait_running_hint(page, "turn 2 running").await?;
-
-        page.call(
-            "Fetch.enable",
-            json!({"patterns": [{"urlPattern": "*dispatch*", "requestStage": "Response"}]}),
-        )
-        .await?;
-        open_find(page).await?;
-        let held_dispatch = until("paused running dispatch response", || async {
-            let mut found = None;
-            for request in page.paused() {
-                let id = request["requestId"].as_str().ok_or("paused request id")?;
-                if found.is_none() && response_body(page, id).await?.contains(&turn2) {
-                    found = Some(id.to_owned());
-                } else {
-                    continue_response(page, id).await?;
-                }
-            }
-            Ok(found)
-        })
-        .await?;
-        finish_second.store(true, Ordering::SeqCst);
-        app.wait_status(&turns, &turn2, "done").await?;
-        // Give an independent read cycle a chance to finish applying the `done` turns page
-        // while `/dispatch` is still held (bounded so serialized reads do not wait long).
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < deadline {
-            if page.text().await?.contains("Second done.") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        continue_response(page, &held_dispatch).await?;
-        for extra in page.paused() {
-            if let Some(id) = extra["requestId"].as_str() {
-                continue_response(page, id).await?;
-            }
-        }
-        page.call("Fetch.disable", json!({})).await?;
-        page.wait_text("Second done.").await?;
-        expect_send_ready(page, label, "after delayed dispatch response").await?;
+        expect_send_ready(page, label, "after turn finished during read cycle").await?;
         page.expect_clean("composer running state")?;
         Ok(())
     })

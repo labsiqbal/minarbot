@@ -75,6 +75,55 @@ struct Reading {
     ticket: u64,
 }
 
+impl Reading {
+    /// Marks a read in flight, or records that another must follow it once
+    /// the current read finishes.
+    fn begin(&mut self) -> bool {
+        if self.busy {
+            self.again = true;
+            false
+        } else {
+            self.busy = true;
+            self.ticket += 1;
+            true
+        }
+    }
+
+    /// Finishes the in-flight read and returns `(run_again, ticket, failures)`.
+    fn finish(&mut self, ok: bool) -> (bool, u64, u32) {
+        self.busy = false;
+        self.failures = if ok { 0 } else { (self.failures + 1).min(5) };
+        (std::mem::take(&mut self.again), self.ticket, self.failures)
+    }
+}
+
+/// Runs one turns-then-dispatch read cycle so active runs are never read
+/// before the turns page they accompany, and drops stale-epoch results.
+async fn read_cycle<Turns, TurnsFut, Dispatch, DispatchFut>(
+    current: impl Fn() -> bool,
+    read_turns: Turns,
+    read_dispatch: Dispatch,
+) -> Result<bool, ()>
+where
+    Turns: FnOnce() -> TurnsFut,
+    TurnsFut: std::future::Future<Output = Result<(bool, bool), ()>>,
+    Dispatch: FnOnce() -> DispatchFut,
+    DispatchFut: std::future::Future<Output = Result<bool, ()>>,
+{
+    let (working, latest_ok) = read_turns().await?;
+    if !current() {
+        return Ok(false);
+    }
+    let active = read_dispatch().await?;
+    if !current() {
+        return Ok(false);
+    }
+    if !latest_ok {
+        return Err(());
+    }
+    Ok(working || active)
+}
+
 /// Reads the conversation for one screen state (`epoch` of `generation`).
 #[derive(Clone, Copy)]
 pub(super) struct Reader {
@@ -120,16 +169,7 @@ impl Reader {
         if !self.current() || document().hidden() {
             return;
         }
-        let start = self.reading.try_update_value(|reading| {
-            if reading.busy {
-                reading.again = true;
-                false
-            } else {
-                reading.busy = true;
-                reading.ticket += 1;
-                true
-            }
-        });
+        let start = self.reading.try_update_value(Reading::begin);
         if start == Some(true) {
             leptos::task::spawn_local(self.run());
         }
@@ -140,18 +180,10 @@ impl Reader {
         if !self.current() {
             return;
         }
-        let Some((again, ticket, failures)) = self.reading.try_update_value(|reading| {
-            reading.busy = false;
-            reading.failures = match read {
-                Ok(_) => 0,
-                Err(()) => (reading.failures + 1).min(5),
-            };
-            (
-                std::mem::take(&mut reading.again),
-                reading.ticket,
-                reading.failures,
-            )
-        }) else {
+        let Some((again, ticket, failures)) = self
+            .reading
+            .try_update_value(|reading| reading.finish(read.is_ok()))
+        else {
             return;
         };
         if again {
@@ -226,86 +258,96 @@ impl Reader {
         let signal = self
             .abort
             .with_value(|controller| controller.as_ref().map(web_sys::AbortController::signal));
-        let mut latest_ok = true;
-        let result = if protocol::id(&focus) || before.is_some() {
-            let path = if protocol::id(&focus) {
-                format!("{base}/turns?focus={focus}")
-            } else {
-                format!("{base}/turns?before={}", before.unwrap_or_default())
-            };
-            let page = get_with_signal::<Vec<Turn>>(&path, signal.as_ref()).await;
-            if page.is_ok() && self.current() {
-                // The latest page still decides what is new and running.
-                latest_ok = self.latest(signal.as_ref()).await.is_ok();
-            }
-            page
-        } else {
-            let page = self.latest(signal.as_ref()).await;
-            if let Ok(page) = &page {
-                if chat.optimistic.with_untracked(|pending| {
-                    pending
-                        .iter()
-                        .any(|turn| page.iter().any(|row| row.id == turn.id))
-                }) {
-                    chat.optimistic.update(|pending| {
-                        pending.retain(|turn| !page.iter().any(|row| row.id == turn.id))
-                    });
-                }
-            }
-            page
-        };
-        if !self.current() {
-            return Ok(false);
-        }
-        match result {
-            Ok(mut rows) => {
-                self.snapshots.update_value(|snapshots| {
-                    for turn in &mut rows {
-                        if turn.status == "running" {
-                            if let Some(incoming) = snapshots.get(&turn.id) {
-                                turn.partial =
-                                    Some(protocol::newest(turn.partial.take(), incoming.clone()));
-                            }
-                        } else if turn.status != "queued" {
-                            snapshots.remove(&turn.id);
+        read_cycle(
+            || self.current(),
+            || async {
+                let mut latest_ok = true;
+                let result = if protocol::id(&focus) || before.is_some() {
+                    let path = if protocol::id(&focus) {
+                        format!("{base}/turns?focus={focus}")
+                    } else {
+                        format!("{base}/turns?before={}", before.unwrap_or_default())
+                    };
+                    let page = get_with_signal::<Vec<Turn>>(&path, signal.as_ref()).await;
+                    if page.is_ok() && self.current() {
+                        // The latest page still decides what is new and running.
+                        latest_ok = self.latest(signal.as_ref()).await.is_ok();
+                    }
+                    page
+                } else {
+                    let page = self.latest(signal.as_ref()).await;
+                    if let Ok(page) = &page {
+                        if chat.optimistic.with_untracked(|pending| {
+                            pending
+                                .iter()
+                                .any(|turn| page.iter().any(|row| row.id == turn.id))
+                        }) {
+                            chat.optimistic.update(|pending| {
+                                pending.retain(|turn| !page.iter().any(|row| row.id == turn.id))
+                            });
                         }
                     }
-                });
-                if !chat.busy.get_untracked()
-                    && chat.pending.with_untracked(|pending| {
-                        pending.as_ref().is_some_and(|pending| {
-                            rows.iter().any(|turn| turn.id == pending.command.id)
-                        })
-                    })
-                {
-                    chat.finish();
+                    page
+                };
+                if !self.current() {
+                    return Ok((false, true));
                 }
-                if !chat.busy.get_untracked()
-                    && saved(&chat.key("mcp-app-send"))
-                        .and_then(|raw| {
-                            protocol::restore(&raw, chat.config.with_value(|config| config.channel))
-                        })
-                        .is_some_and(|command| rows.iter().any(|turn| turn.id == command.id))
-                {
-                    let _ = remove(&chat.key("mcp-app-send"));
+                match result {
+                    Ok(mut rows) => {
+                        self.snapshots.update_value(|snapshots| {
+                            for turn in &mut rows {
+                                if turn.status == "running" {
+                                    if let Some(incoming) = snapshots.get(&turn.id) {
+                                        turn.partial = Some(protocol::newest(
+                                            turn.partial.take(),
+                                            incoming.clone(),
+                                        ));
+                                    }
+                                } else if turn.status != "queued" {
+                                    snapshots.remove(&turn.id);
+                                }
+                            }
+                        });
+                        if !chat.busy.get_untracked()
+                            && chat.pending.with_untracked(|pending| {
+                                pending.as_ref().is_some_and(|pending| {
+                                    rows.iter().any(|turn| turn.id == pending.command.id)
+                                })
+                            })
+                        {
+                            chat.finish();
+                        }
+                        if !chat.busy.get_untracked()
+                            && saved(&chat.key("mcp-app-send"))
+                                .and_then(|raw| {
+                                    protocol::restore(
+                                        &raw,
+                                        chat.config.with_value(|config| config.channel),
+                                    )
+                                })
+                                .is_some_and(|command| {
+                                    rows.iter().any(|turn| turn.id == command.id)
+                                })
+                        {
+                            let _ = remove(&chat.key("mcp-app-send"));
+                        }
+                        let working = rows.iter().any(Turn::active)
+                            || chat.pending.with_untracked(Option::is_some);
+                        if chat.turns.with_untracked(|old| old.as_ref() != Some(&rows)) {
+                            chat.turns.set(Some(rows));
+                        }
+                        chat.read_error.set(String::new());
+                        Ok((working, latest_ok))
+                    }
+                    Err(error) => {
+                        chat.read_error.set(error.message);
+                        Err(())
+                    }
                 }
-                let working =
-                    rows.iter().any(Turn::active) || chat.pending.with_untracked(Option::is_some);
-                if chat.turns.with_untracked(|old| old.as_ref() != Some(&rows)) {
-                    chat.turns.set(Some(rows));
-                }
-                chat.read_error.set(String::new());
-                let active = self.dispatch(signal.as_ref()).await?;
-                if !latest_ok {
-                    return Err(());
-                }
-                Ok(working || active)
-            }
-            Err(error) => {
-                chat.read_error.set(error.message);
-                Err(())
-            }
-        }
+            },
+            || self.dispatch(signal.as_ref()),
+        )
+        .await
     }
 }
 
@@ -484,5 +526,197 @@ fn show(chat: Chat, id: &str, partial: Partial) {
                 turn.partial = Some(protocol::newest(turn.partial.take(), partial));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read_cycle, Reading};
+    use std::{
+        cell::{Cell, RefCell},
+        future::Future,
+        pin::Pin,
+        rc::Rc,
+        task::{Context, Poll, Waker},
+    };
+
+    struct Gate<T> {
+        value: Rc<RefCell<Option<T>>>,
+    }
+
+    impl<T> Gate<T> {
+        fn pair() -> (Self, Rc<RefCell<Option<T>>>) {
+            let value = Rc::new(RefCell::new(None));
+            (
+                Self {
+                    value: Rc::clone(&value),
+                },
+                value,
+            )
+        }
+    }
+
+    impl<T> Future for Gate<T> {
+        type Output = T;
+
+        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+            match self.value.borrow_mut().take() {
+                Some(value) => Poll::Ready(value),
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        future.poll(&mut cx)
+    }
+
+    #[test]
+    fn dispatch_waits_for_turns_to_finish_before_starting() -> Result<(), String> {
+        let events = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let (turns_gate, release_turns) = Gate::pair();
+        let (dispatch_gate, release_dispatch) = Gate::pair();
+        let events_turns = Rc::clone(&events);
+        let events_dispatch = Rc::clone(&events);
+
+        let mut cycle = Box::pin(read_cycle(
+            || true,
+            move || {
+                events_turns.borrow_mut().push("turns:start");
+                async move {
+                    let result = turns_gate.await;
+                    events_turns.borrow_mut().push("turns:end");
+                    result
+                }
+            },
+            move || {
+                events_dispatch.borrow_mut().push("dispatch:start");
+                async move {
+                    let result = dispatch_gate.await;
+                    events_dispatch.borrow_mut().push("dispatch:end");
+                    result
+                }
+            },
+        ));
+
+        if !poll_once(cycle.as_mut()).is_pending() {
+            return Err("cycle resolved before turns completed".into());
+        }
+        assert_eq!(*events.borrow(), vec!["turns:start"]);
+
+        *release_turns.borrow_mut() = Some(Ok((false, true)));
+        if !poll_once(cycle.as_mut()).is_pending() {
+            return Err("cycle resolved before dispatch completed".into());
+        }
+        assert_eq!(
+            *events.borrow(),
+            vec!["turns:start", "turns:end", "dispatch:start"]
+        );
+
+        *release_dispatch.borrow_mut() = Some(Ok(false));
+        assert_eq!(poll_once(cycle.as_mut()), Poll::Ready(Ok(false)));
+        assert_eq!(
+            *events.borrow(),
+            vec!["turns:start", "turns:end", "dispatch:start", "dispatch:end"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wake_during_held_dispatch_queues_a_followup_cycle_instead_of_overlapping(
+    ) -> Result<(), String> {
+        let mut reading = Reading::default();
+        assert!(reading.begin());
+
+        let (dispatch_gate, release_dispatch) = Gate::pair();
+        let mut cycle = Box::pin(read_cycle(
+            || true,
+            || async { Ok((true, true)) },
+            move || dispatch_gate,
+        ));
+        if !poll_once(cycle.as_mut()).is_pending() {
+            return Err("cycle resolved while dispatch was held".into());
+        }
+
+        // A change arriving while dispatch is still in flight does not start a
+        // parallel read cycle that could finish ahead of the held dispatch.
+        assert!(!reading.begin());
+
+        // Delivering the stale running dispatch response finishes the cycle
+        // and schedules an immediate follow-up turns-then-dispatch cycle.
+        *release_dispatch.borrow_mut() = Some(Ok(true));
+        assert_eq!(poll_once(cycle.as_mut()), Poll::Ready(Ok(true)));
+        let (again, ticket, failures) = reading.finish(true);
+        assert!(again);
+        assert_eq!(ticket, 1);
+        assert_eq!(failures, 0);
+
+        assert!(reading.begin());
+        let mut followup = Box::pin(read_cycle(
+            || true,
+            || async { Ok((false, true)) },
+            || async { Ok(false) },
+        ));
+        assert_eq!(poll_once(followup.as_mut()), Poll::Ready(Ok(false)));
+        let (again, ticket, failures) = reading.finish(true);
+        assert!(!again);
+        assert_eq!(ticket, 2);
+        assert_eq!(failures, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_epoch_or_turns_error_skips_dispatch_and_dispatch_error_retries() -> Result<(), String>
+    {
+        let dispatch_called = Rc::new(Cell::new(false));
+        let called = Rc::clone(&dispatch_called);
+        let mut failed_turns = Box::pin(read_cycle(
+            || true,
+            || async { Err(()) },
+            move || {
+                called.set(true);
+                async { Ok(false) }
+            },
+        ));
+        assert_eq!(poll_once(failed_turns.as_mut()), Poll::Ready(Err(())));
+        assert!(!dispatch_called.get());
+
+        let alive = Rc::new(Cell::new(true));
+        let alive_check = Rc::clone(&alive);
+        let (turns_gate, release_turns) = Gate::pair();
+        let called = Rc::clone(&dispatch_called);
+        let mut stale = Box::pin(read_cycle(
+            move || alive_check.get(),
+            move || turns_gate,
+            move || {
+                called.set(true);
+                async { Ok(true) }
+            },
+        ));
+        if !poll_once(stale.as_mut()).is_pending() {
+            return Err("stale cycle resolved early".into());
+        }
+        alive.set(false);
+        *release_turns.borrow_mut() = Some(Ok((true, true)));
+        assert_eq!(poll_once(stale.as_mut()), Poll::Ready(Ok(false)));
+        assert!(!dispatch_called.get());
+
+        let mut dispatch_failed = Box::pin(read_cycle(
+            || true,
+            || async { Ok((false, true)) },
+            || async { Err(()) },
+        ));
+        assert_eq!(poll_once(dispatch_failed.as_mut()), Poll::Ready(Err(())));
+
+        let mut reading = Reading::default();
+        for expected in [1, 2, 3, 4, 5, 5] {
+            assert!(reading.begin());
+            let (again, _, failures) = reading.finish(false);
+            assert!(!again);
+            assert_eq!(failures, expected);
+        }
+        Ok(())
     }
 }
