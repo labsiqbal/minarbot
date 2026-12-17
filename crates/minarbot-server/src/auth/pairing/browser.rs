@@ -2,26 +2,13 @@
 //! cookie each install sets, and the access it grants.
 use super::*;
 
-/// The device cookie name Stable uses, and Nightly used before it had its own.
-const SHARED_COOKIE: &str = "__Host-minarbot-device";
-
-/// The device cookie of an install of `channel`. Stable and Nightly can serve
-/// one host on two ports, and a browser keeps one cookie per name and host
-/// whatever the port, so each channel names its own.
-fn cookie_name(channel: Channel) -> &'static str {
-    match channel {
-        Channel::Stable => SHARED_COOKIE,
-        Channel::Nightly => "__Host-minarbot-nightly-device",
-    }
-}
+/// The device cookie Minarbot sets for a paired browser.
+const DEVICE_COOKIE: &str = "__Host-minarbot-device";
 
 #[derive(Clone)]
 pub(crate) struct BrowserAccess {
     pub(super) local: bool,
     pub(super) hash: Option<String>,
-    /// A Nightly device token the browser still sends under the shared name,
-    /// to be sent back under Nightly's own.
-    carried: Option<String>,
 }
 
 /// The one device token `request` sends under cookie `name`.
@@ -47,37 +34,16 @@ fn device_token(request: &Request, name: &str) -> Option<String> {
 }
 
 impl BrowserAccess {
-    pub(super) fn from_request(local: bool, request: &Request, channel: Channel) -> Self {
-        let own = device_token(request, cookie_name(channel));
-        // A browser Nightly paired before it had its own cookie still sends
-        // the shared one, which may as well hold Stable's token.
-        let carried = own
-            .is_none()
-            .then(|| device_token(request, SHARED_COOKIE))
-            .flatten()
-            .filter(|_| cookie_name(channel) != SHARED_COOKIE);
-        let hash = own.as_deref().or(carried.as_deref()).map(db::digest);
-        Self {
-            local,
-            hash,
-            carried,
-        }
+    pub(super) fn from_request(local: bool, request: &Request) -> Self {
+        let hash = device_token(request, DEVICE_COOKIE)
+            .as_deref()
+            .map(db::digest);
+        Self { local, hash }
     }
 
-    /// Whether the browser sent this install's device cookie, admitted or
-    /// not. A shared cookie this install does not admit belongs to the other
-    /// channel.
+    /// Whether the browser sent a device cookie, admitted or not.
     pub(super) fn presented(&self) -> bool {
-        self.hash.is_some() && self.carried.is_none()
-    }
-
-    /// Sends a carried token back under this install's own cookie name, once
-    /// it admitted the browser.
-    pub(super) fn carry_over(&self, response: &mut Response, channel: Channel) -> Result<()> {
-        match &self.carried {
-            Some(token) => set_cookies(response, channel, token, store::COOKIE_AGE / 1000),
-            None => Ok(()),
-        }
+        self.hash.is_some()
     }
 
     pub(super) fn device(&self, db: &Connection, now: i64, seen: bool) -> Result<Option<String>> {
@@ -141,15 +107,9 @@ impl BrowserAccess {
     }
 }
 
-pub(super) fn set_cookies(
-    response: &mut Response,
-    channel: Channel,
-    token: &str,
-    age: i64,
-) -> Result<()> {
+pub(super) fn set_cookies(response: &mut Response, token: &str, age: i64) -> Result<()> {
     let cookie = HeaderValue::from_str(&format!(
-        "{}={token}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Strict",
-        cookie_name(channel)
+        "{DEVICE_COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; Secure; SameSite=Strict",
     ))
     .map_err(|_| Failure::storage())?;
     response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -162,64 +122,29 @@ mod tests {
 
     #[test]
     fn device_cookie_is_host_only_and_secure() -> Result<()> {
-        for (channel, name) in [
-            (Channel::Stable, "__Host-minarbot-device"),
-            (Channel::Nightly, "__Host-minarbot-nightly-device"),
-        ] {
-            let mut response = ().into_response();
-            set_cookies(&mut response, channel, "token", 10)?;
-            let cookies = response.headers().get_all(header::SET_COOKIE);
-            let mut cookies = cookies.iter();
-            let cookie = cookies.next().ok_or_else(Failure::storage)?;
-            assert_eq!(
-                cookie,
-                format!("{name}=token; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Strict")
-                    .as_str()
-            );
-            assert!(cookies.next().is_none());
-        }
+        let mut response = ().into_response();
+        set_cookies(&mut response, "token", 10)?;
+        let cookies = response.headers().get_all(header::SET_COOKIE);
+        let mut cookies = cookies.iter();
+        let cookie = cookies.next().ok_or_else(Failure::storage)?;
+        assert_eq!(
+            cookie,
+            "__Host-minarbot-device=token; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Strict"
+        );
+        assert!(cookies.next().is_none());
         Ok(())
     }
 
-    /// Stable and Nightly on one host each read only their own sign-in, and
-    /// a browser Nightly paired under the shared name keeps working and gets
-    /// Nightly's own cookie.
     #[test]
-    fn each_channel_reads_its_own_device_cookie() -> Result<()> {
-        let (stable, nightly) = ("s".repeat(43), "n".repeat(43));
-        let request = |cookie: String| {
-            Request::builder()
-                .header(header::COOKIE, cookie)
-                .body(Body::empty())
-                .map_err(|_| Failure::storage())
-        };
-        let both = request(format!(
-            "__Host-minarbot-device={stable}; __Host-minarbot-nightly-device={nightly}"
-        ))?;
-        for (channel, token) in [(Channel::Stable, &stable), (Channel::Nightly, &nightly)] {
-            let access = BrowserAccess::from_request(false, &both, channel);
-            assert_eq!(access.hash, Some(db::digest(token)));
-            assert!(access.presented() && access.carried.is_none());
-        }
-
-        let shared = request(format!("__Host-minarbot-device={nightly}"))?;
-        let access = BrowserAccess::from_request(false, &shared, Channel::Nightly);
-        assert_eq!(access.hash, Some(db::digest(&nightly)));
-        assert!(!access.presented(), "a shared cookie may be Stable's");
-        let mut response = ().into_response();
-        access.carry_over(&mut response, Channel::Nightly)?;
-        assert_eq!(
-            response.headers().get(header::SET_COOKIE).ok_or_else(Failure::storage)?,
-            format!(
-                "__Host-minarbot-nightly-device={nightly}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
-                store::COOKIE_AGE / 1000
-            )
-            .as_str()
-        );
-        let stable_access = BrowserAccess::from_request(false, &shared, Channel::Stable);
-        let mut untouched = ().into_response();
-        stable_access.carry_over(&mut untouched, Channel::Stable)?;
-        assert!(stable_access.presented() && untouched.headers().is_empty());
+    fn reads_single_valid_device_cookie() -> Result<()> {
+        let token = "s".repeat(43);
+        let request = Request::builder()
+            .header(header::COOKIE, format!("__Host-minarbot-device={token}"))
+            .body(Body::empty())
+            .map_err(|_| Failure::storage())?;
+        let access = BrowserAccess::from_request(false, &request);
+        assert_eq!(access.hash, Some(db::digest(&token)));
+        assert!(access.presented());
         Ok(())
     }
 }

@@ -5,11 +5,9 @@ use serde_json::{json, Value};
 use std::{ffi::OsStr, process::Stdio};
 
 mod ci;
-pub use ci::{draft_ci, sign_ci, DesktopSigner, Plan};
+pub use ci::{draft_ci, sign_ci, Plan};
 #[cfg(test)]
 mod fixtures;
-mod nightly;
-pub use nightly::sign_nightly;
 mod runtime;
 mod signing;
 use signing::{signed_pair, Signer};
@@ -193,17 +191,11 @@ struct Release {
     assets: Vec<RemoteAsset>,
     body: String,
     is_draft: bool,
-    #[serde(default)]
-    is_prerelease: bool,
     target_commitish: String,
 }
 
-fn remote(root: &Path, tag: &str, ci: bool) -> Result<Option<Release>> {
-    let fields = if ci {
-        "assets,body,isDraft,targetCommitish"
-    } else {
-        "assets,body,isDraft,isPrerelease,targetCommitish"
-    };
+fn remote(root: &Path, tag: &str) -> Result<Option<Release>> {
+    let fields = "assets,body,isDraft,targetCommitish";
     let result = Command::new("gh")
         .current_dir(root)
         .args(["release", "view", tag, "-R", REPOSITORY, "--json", fields])
@@ -361,7 +353,7 @@ fn bundle_names(version: &str, platforms: &[&str]) -> Vec<String> {
 }
 
 /// The runtime archives, then the desktop installers, signatures and feeds of
-/// one signed build. Stable passes every platform; Nightly skips the Intel Mac.
+/// one signed build.
 fn ci_names(version: &str, targets: &[&str], platforms: &[&str]) -> Vec<String> {
     runtime_names(version, targets)
         .into_iter()

@@ -9,7 +9,7 @@
 Organize agents with scoped permissions into multi-agent projects, split big tasks across a **Swarm Studio** of up to 20 helpers, follow live interleaved streaming timelines with step summaries, browse and control multi-tab Chromium sessions beside a Computer popup, preview the dev servers your agents start, render interactive [A2UI v1.0](https://a2ui.org) cards, author visual DAG workflows, and pair multiple machines into one workspace—powered by your own **Codex**, **Claude Code**, **Antigravity**, **Pi**, **OpenCode**, **Qwen Code**, or **OpenAI-compatible** (`vLLM`, `llama.cpp`, `Ollama`, `OpenRouter`) models. Every agent gets a deterministic 64-bit `FNV-1a` animal crest & mineral pigment derived from its name (visual identity only—no hidden prompt templates).
 
 <p>
-  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Stable and Nightly releases" height="22" /></a>
+  <a href="https://github.com/labsiqbal/minarbot/releases"><img src="docs/assets/badge-release.svg" alt="Latest release" height="22" /></a>
   <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="Apache 2.0 License" height="22" /></a>
   <img src="docs/assets/badge-backend.svg" alt="Rust Axum SQLite" height="22" />
   <img src="docs/assets/badge-client.svg" alt="Leptos WASM and Tauri v2" height="22" />
@@ -94,16 +94,10 @@ Organize agents with scoped permissions into multi-agent projects, split big tas
 
 ### Install on Linux or macOS (`curl`, `python3`)
 
-**Stable channel** *(default — `http://127.0.0.1:4317`, `~/.local/share/minarbot`)*:
+Installs to `~/.local/share/minarbot` and listens on `http://127.0.0.1:4317`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.sh | sh
-```
-
-**Nightly channel** *(runs side-by-side with Stable — `http://127.0.0.1:4318`, `~/.local/share/minarbot-nightly`)*:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/labsiqbal/minarbot/main/scripts/install.sh | sh -s -- --channel nightly
 ```
 
 ### Install on Windows 11 (`PowerShell` via WSL 2 Ubuntu)
@@ -120,7 +114,7 @@ If an update stops within ten minutes of installing, Minarbot goes back to the v
 ~/.local/share/minarbot/releases/current/bin/minarbot-launcher --config ~/.config/minarbot/launcher.json --return
 ```
 
-For Nightly, use `~/.local/share/minarbot-nightly/releases/current/bin/minarbot-launcher --config ~/.config/minarbot-nightly/launcher.json --return`. The command asks the running service to go back, or goes back itself when the service is stopped; start the service again afterwards. Minarbot keeps your data as it is. If the older version cannot open data written by the newer one, the data from before the update is restored and the newer data is kept beside it, and the command says which of the two happened.
+The command asks the running service to go back, or goes back itself when the service is stopped; start the service again afterwards. Minarbot keeps your data as it is. If the older version cannot open data written by the newer one, the data from before the update is restored and the newer data is kept beside it, and the command says which of the two happened.
 
 The update that first installs a version able to go back is carried out by the version before it, so that update can be undone once Minarbot has restarted on the new version, for example after a reboot. Later updates can be undone right away.
 
@@ -136,7 +130,7 @@ The update that first installs a version able to go back is carried out by the v
 | **Personal or `bwrap` Sandboxed** | **Personal** mode reuses your signed-in CLI and `git`/`gh`/`cargo`/`mise` setup immediately. Flip any agent to **Sandboxed** mode for an isolated home and Linux `bubblewrap` boundary hiding `$HOME`, SSH keys, and personal configs. |
 | **Multi-Tab Browser, Dev Servers, Computer & Vault** | Stream multi-tab headless Chromium CDP sessions right beside chat, watch agents' own tabs there as they check pages that need no sign-in, open `localhost` links from agents' persistent `dev_server` processes in that same Browser panel, open any isolated Xfce + Google Chrome VNC **Computer** in a resizable popup with live takeover, and protect logins via domain-scoped Vault autofill. |
 | **Routines & DAG Workflows** | Run single-agent cron **Routines** or multi-agent **Workflows** (`agent`, `model`, `parallel`, `condition`, `approval`, `wait`, `output`)—authored visually or created directly by agents in chat (`create_workflow` / `update_workflow`). |
-| **Side-by-Side Channels & Desktop Apps** | Run **Stable (`Minarbot`, `:4317`, Warm Ember icon)** alongside **Nightly (`Minarbot Nightly`, `:4318`, Midnight Moonlight icon)** with Ed25519-verified updates, pre-migration SQLite snapshots, and automatic health-checked rollback via `minarbot-launcher`. |
+| **Signed Updates & Desktop Apps** | Run Minarbot on `:4317` or through the desktop app with Ed25519-verified updates, pre-migration SQLite snapshots, and automatic health-checked rollback via `minarbot-launcher`. |
 
 ---
 
@@ -148,13 +142,11 @@ The update that first installs a version able to go back is carried out by the v
 | **Windows 11 `x64`** | WSL 2 installer (`install.ps1`); desktop `.exe` installer | Supported | Runs the Linux `x86_64` server inside WSL 2 Ubuntu |
 | **Linux `aarch64`** | Server via `install.sh`; desktop `.AppImage` | Supported | Same Linux support as `x86_64` |
 | **macOS `arm64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
-| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg`; Stable only, Nightly skips Intel Macs | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
+| **macOS `x86_64`** | Server via `install.sh`; desktop `.dmg` | Supported | Ad-hoc signed desktop build; Computer desktop requires Linux |
 
-The release workflow builds every Stable release for each platform above, and the desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest).
+The release workflow builds every release for each platform above, and the desktop apps are on [Releases](https://github.com/labsiqbal/minarbot/releases/latest).
 
-On Debian, Ubuntu or Linux Mint, download the `Minarbot-Tauri-*-linux-x86_64.deb` for your channel and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
-
-Stable (Warm Ember icon) and Nightly (Midnight Moonlight icon) can run side by side. Nightly filenames contain `-nightly.`. Download either channel from [Releases](https://github.com/labsiqbal/minarbot/releases).
+On Debian, Ubuntu or Linux Mint, download `Minarbot-Tauri-*-linux-x86_64.deb` from [Releases](https://github.com/labsiqbal/minarbot/releases/latest) and install it with `sudo apt install ./<filename>.deb`. On other Linux distributions, download the `.AppImage`, run `chmod +x ./<filename>.AppImage`, and open it. Prefix the launch with `APPIMAGE_EXTRACT_AND_RUN=1` on hosts without FUSE.
 
 ---
 
@@ -172,7 +164,7 @@ flowchart LR
     Relay["Optional minarbot.com Relay (Mobile & Signed Webhooks)"]
   end
 
-  subgraph Host["Your Machines (Stable :4317 & Nightly :4318)"]
+  subgraph Host["Your Machines (:4317)"]
     Launcher["minarbot-launcher (Ed25519 Signed Updates + Rollback)"]
     Server["minarbot-server (Rust · Axum · SQLite · Vault)"]
     Tools["CodeGraph · Memory · A2UI v1.0 · Per-Agent Computer (bwrap + VNC)"]
@@ -215,7 +207,7 @@ cargo xtask leptos
 cargo run --release -p minarbot-server
 ```
 
-Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4318` with isolated Nightly data). To test a local branch beside your installed Minarbot as a systemd user service on `:4327`, run `cargo xtask preview` (`--stop` to tear down).
+Open <http://127.0.0.1:4317>. To test a local branch beside your installed Minarbot as a systemd user service on `:4327`, run `cargo xtask preview` (`--stop` to tear down).
 
 ---
 
@@ -224,7 +216,7 @@ Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4
 | Path | Purpose |
 | --- | --- |
 | `crates/minarbot-server` | Rust server (`Tokio`, `Axum`, `SQLite`): agents, turns, harnesses, MCP, Computer, workflows, pairing |
-| `crates/minarbot-launcher` | Supervisor, Ed25519-verified atomic updates, channel isolation, and automatic rollback |
+| `crates/minarbot-launcher` | Supervisor, Ed25519-verified atomic updates, and automatic rollback |
 | `crates/minarbot-codegraph` | Incremental Tree-sitter symbol graph and search engine |
 | `crates/minarbot-memory` | Conversation fact extraction, consolidation, and standing-question memory |
 | `crates/web` | Leptos WASM workspace and Hub UI (`~455 KB` gzipped core + 31 lazy routes) |
@@ -236,13 +228,13 @@ Open <http://127.0.0.1:4317> (or pass `--channel=nightly` to run on `127.0.0.1:4
 - [How Minarbot runs AI engines & isolation modes](docs/engines.md)
 - [Integrations: Context7 docs, Background & Decision models, Vault keys, and Webhooks](docs/integrations.md)
 - [Hosted Hub & Relay boundary](docs/hub-boundary.md)
-- [Release channels (`Stable` & `Nightly`) and maintainer release tooling](docs/releasing.md)
+- [Release tooling and signing](docs/releasing.md)
 - [Testing guide & E2E suites](docs/testing.md)
 
 ---
 
 ## Contributing & License
 
-Contributions are welcome—new PRs land on `main` and ship first to the **Nightly** channel before graduating to tagged **Stable** releases. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and verification gates, and report security issues privately per [SECURITY.md](SECURITY.md).
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and verification gates, and report security issues privately per [SECURITY.md](SECURITY.md).
 
 Licensed under the [Apache License 2.0](LICENSE). Third-party notices and `provenance.json` records ship alongside their adapted modules and in every release archive under `notices/`.

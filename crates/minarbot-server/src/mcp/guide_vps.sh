@@ -1,7 +1,7 @@
 set -eu
 umask 077
-id=$1 source=$2 origin=$3 port=$4 channel=$5
-case "$channel" in stable) app=minarbot ;; nightly) app=minarbot-nightly ;; *) exit 1 ;; esac
+id=$1 source=$2 origin=$3 port=$4
+app=minarbot
 case "$HOME" in /*) ;; *) exit 1 ;; esac
 root=$HOME/.local/share/$app
 config=$HOME/.config/$app
@@ -26,4 +26,4 @@ python3 -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1",int(sys.ar
 # Keep owner token on stdin. Installer reads it before using stdin for embedded Python.
 curl -qfsS --proto '=https' --connect-timeout 10 --max-time 30 --max-filesize 65536 \
     "$source/api/install/script" -o "$lock/install"
-sh "$lock/install" --channel "$channel" --source "$source" --token-stdin --public-origin "$origin" --port "$port" --no-open
+sh "$lock/install" --source "$source" --token-stdin --public-origin "$origin" --port "$port" --no-open

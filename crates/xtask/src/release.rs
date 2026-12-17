@@ -531,7 +531,6 @@ const VALUES: &[&str] = &[
     "--pack-ci",
     "--draft-ci",
     "--sign-ci",
-    "--sign-nightly",
     "--output",
     "--changed-since",
     "--runtimes",
@@ -566,7 +565,6 @@ pub(super) fn command_with_desktop(
             &["--notes", "--runtimes", "--desktops", "--dry-run"][..],
         ),
         ("--sign-ci", &["--signing-key", "--issues"][..]),
-        ("--sign-nightly", &["--signing-key", "--dry-run"][..]),
     ] {
         if let Some(value) = flags.get(mode) {
             if flags
@@ -597,17 +595,6 @@ pub(super) fn command_with_desktop(
                         notes(),
                         github::Plan::parse(list("--runtimes")?, list("--desktops")?)?,
                         flags.contains_key("--dry-run"),
-                    )
-                }
-                "--sign-nightly" => {
-                    check_clean(root)?;
-                    github::sign_nightly(
-                        root,
-                        &files::absolute(Path::new(value))?,
-                        &key,
-                        public_key,
-                        flags.contains_key("--dry-run"),
-                        desktop::sign_bundles,
                     )
                 }
                 _ => {

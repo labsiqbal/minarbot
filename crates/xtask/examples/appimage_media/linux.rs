@@ -457,7 +457,7 @@ fn run_probes(
     if !matches!(events.recv_timeout(Duration::from_secs(30))?, Event::Ready) {
         return Err("Expected the server webview to load the probe page".into());
     }
-    let main = wait_for(Duration::from_secs(10), || window("^Minarbot( Nightly)?$"))
+    let main = wait_for(Duration::from_secs(10), || window("^Minarbot$"))
         .ok_or("Minarbot window was not visible")?;
     let mut evidence = BTreeSet::new();
     let mut results = Vec::new();
@@ -536,7 +536,7 @@ pub fn run() -> Result<()> {
             "Run the media probe under xvfb-run with a fixture and a new log directory.".into(),
         );
     }
-    if window("^Minarbot( Nightly)?( microphone)?$").is_some() {
+    if window("^Minarbot( microphone)?$").is_some() {
         return Err("Use a fresh Xvfb display for the probe.".into());
     }
     fs::create_dir(&logs)?;
@@ -552,16 +552,14 @@ pub fn run() -> Result<()> {
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let origin = format!("http://127.0.0.1:{port}/");
-    for identifier in ["com.minarbot.desktop.tauri", "com.minarbot.desktop.nightly"] {
-        let profile = config.join(identifier);
-        fs::create_dir_all(&profile)?;
-        fs::write(
-            profile.join("settings.json"),
-            serde_json::to_vec(&json!({
-                "servers": [origin], "activeServer": origin, "managedLocal": false,
-            }))?,
-        )?;
-    }
+    let profile = config.join("com.minarbot.desktop.tauri");
+    fs::create_dir_all(&profile)?;
+    fs::write(
+        profile.join("settings.json"),
+        serde_json::to_vec(&json!({
+            "servers": [origin], "activeServer": origin, "managedLocal": false,
+        }))?,
+    )?;
     let media_tmp = home.join("media-tmp");
     for dir in [
         &runtime,

@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod channel;
 #[cfg(target_os = "linux")]
 mod clipboard;
 mod connection;
 mod downloads;
 mod local;
 mod media;
+mod permissions;
 mod settings;
 mod updates;
 
@@ -56,7 +56,7 @@ fn focus(window: &WebviewWindow) -> Result<()> {
 }
 
 fn report(app: &AppHandle, message: impl Into<String>) {
-    let dialog = app.dialog().message(message).title(channel::app_name(app));
+    let dialog = app.dialog().message(message).title(permissions::APP_NAME);
     let dialog = if let Some(window) = current(app) {
         dialog.parent(&window)
     } else {
@@ -114,7 +114,7 @@ fn window<'a>(
     bounds: Option<Bounds>,
 ) -> Result<WebviewWindowBuilder<'a, Wry, AppHandle>> {
     let mut builder = WebviewWindowBuilder::new(app, label, url)
-        .title(channel::app_name(app))
+        .title(permissions::APP_NAME)
         .visible(false)
         .min_inner_size(640.0, 480.0)
         .inner_size(1200.0, 800.0)
@@ -230,13 +230,13 @@ fn show_server(app: &AppHandle, url: Url, generation: u64, managed_local: bool) 
     let next = next.initialization_script(include_str!("linux-microphone.js"));
     #[cfg(not(target_os = "linux"))]
     let next = next.on_permission_request(move |webview, kind| {
-        channel::capture_response(webview, kind, &capture_origin)
+        permissions::capture_response(webview, kind, &capture_origin)
     });
     let next = next.build()?;
     #[cfg(target_os = "linux")]
     {
         clipboard::install(&next, &notification_origin)?;
-        channel::linux_permissions(&next, notification_origin)?;
+        permissions::linux_permissions(&next, notification_origin)?;
     }
     if let Err(error) = settings.save(&state.path) {
         let _ = next.destroy();
@@ -299,7 +299,7 @@ fn start_connection(app: &AppHandle, address: Option<String>) {
         let result = async {
             let address = address.as_deref().map(origin).transpose()?;
             let (url, managed) = match address {
-                Some(url) if !local::Local::is_managed(&app, &url) => (url, false),
+                Some(url) if !local::Local::is_managed(&url) => (url, false),
                 _ => (app.state::<Desktop>().local.start(&app).await?, true),
             };
             select(&app, url, generation, managed).await
@@ -321,7 +321,7 @@ fn start_connection(app: &AppHandle, address: Option<String>) {
 
 fn refresh_menu(app: &AppHandle) -> Result<()> {
     let settings = lock(&app.state::<Desktop>().settings)?.clone();
-    let brand = channel::app_name(app);
+    let brand = permissions::APP_NAME;
     let about = MenuItem::with_id(app, "about", format!("About {brand}"), true, None::<&str>)?;
     let updates = MenuItem::with_id(
         app,
@@ -442,7 +442,7 @@ fn remove_server(app: &AppHandle, address: String) {
     let handle = app.clone();
     app.dialog()
         .message(format!("Remove {address} from saved servers?"))
-        .title(channel::app_name(app))
+        .title(permissions::APP_NAME)
         .buttons(MessageDialogButtons::OkCancelCustom(
             "Remove".into(),
             "Cancel".into(),
@@ -485,7 +485,7 @@ fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) -> Result<()> {
             app,
             format!(
                 "{} Desktop {}",
-                channel::app_name(app),
+                permissions::APP_NAME,
                 app.package_info().version
             ),
         ),
@@ -499,7 +499,7 @@ fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) -> Result<()> {
             show_connect(app, "")?;
         }
         "local" => {
-            show_connect(app, &format!("Starting {}…", channel::app_name(app)))?;
+            show_connect(app, &format!("Starting {}…", permissions::APP_NAME))?;
             start_connection(app, None);
         }
         _ if id.starts_with("select:") => start_connection(app, Some(id[7..].to_owned())),
@@ -549,9 +549,8 @@ fn legacy_settings(app: &tauri::App) -> Result<PathBuf> {
 }
 
 fn setup(app: &mut tauri::App) -> Result<()> {
-    let nightly = channel::is_nightly(app.handle());
     #[cfg(target_os = "linux")]
-    channel::init_linux_wm_class(nightly);
+    permissions::init_linux_app_name();
     if option_env!("MINARBOT_DESKTOP_FIXTURE_PORT").is_some()
         && std::env::var_os("HOME")
             .is_none_or(|home| Some(home) != std::env::var_os("MINARBOT_DESKTOP_FIXTURE_HOME"))
@@ -560,7 +559,7 @@ fn setup(app: &mut tauri::App) -> Result<()> {
     }
     let path = app.path().app_config_dir()?.join("settings.json");
     let legacy = legacy_settings(app)?;
-    let settings = Settings::load_for_channel(&path, (!nightly).then_some(legacy.as_path()))?;
+    let settings = Settings::load(&path, &legacy)?;
     let managed = settings.managed_local;
     let address = if managed {
         None
@@ -577,11 +576,10 @@ fn setup(app: &mut tauri::App) -> Result<()> {
         updates: updates::Updates::default(),
     });
     refresh_menu(app.handle())?;
-    let brand = channel::app_name(app.handle());
     show_connect(
         app.handle(),
         if address.is_none() {
-            format!("Starting {brand}…")
+            format!("Starting {}…", permissions::APP_NAME)
         } else {
             "Connecting…".to_owned()
         }
@@ -620,12 +618,11 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![connect_server])
         .setup(|app| {
-            let brand = channel::app_name(app.handle());
             if let Err(error) = setup(app) {
                 let handle = app.handle().clone();
                 app.dialog()
                     .message(error.to_string())
-                    .title(brand)
+                    .title(permissions::APP_NAME)
                     .show(move |_| handle.exit(1));
             }
             Ok(())
@@ -716,25 +713,25 @@ mod tests {
     fn notifications_require_the_focused_configured_origin() -> Result<()> {
         let configured = origin("https://server.example:4317")?;
         let conversation = configured.join("conversation?id=1")?;
-        assert!(channel::notification_allowed(
+        assert!(permissions::notification_allowed(
             Some(&conversation),
             &configured,
             true
         ));
-        assert!(!channel::notification_allowed(
+        assert!(!permissions::notification_allowed(
             Some(&conversation),
             &configured,
             false
         ));
-        assert!(!channel::notification_allowed(None, &configured, true));
+        assert!(!permissions::notification_allowed(None, &configured, true));
         for address in [
-            "https://server.example:4318/",
+            "https://server.example:4399/",
             "http://server.example:4317/",
             "https://other.example/",
             "about:blank",
         ] {
             assert!(
-                !channel::notification_allowed(Some(&Url::parse(address)?), &configured, true),
+                !permissions::notification_allowed(Some(&Url::parse(address)?), &configured, true),
                 "{address}"
             );
         }

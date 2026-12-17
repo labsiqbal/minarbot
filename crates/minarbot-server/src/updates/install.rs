@@ -150,7 +150,7 @@ async fn issue_digest(
         .releases_dir
         .as_ref()
         .ok_or_else(|| error(409, "Publish a release before adding a machine."))?;
-    let release_id = match release::latest_for(releases, state.config.channel)? {
+    let release_id = match release::latest(releases)? {
         Some(info) => files::text(&info, "id").to_owned(),
         None => minarbot_launcher::files::selection(releases, "current")
             .map_err(|_| error(409, "Current release selection is invalid."))?
@@ -168,7 +168,7 @@ async fn issue_digest(
         )?;
     }
     tx.commit()?;
-    Ok(json!({"source":source,"expiresAt":now+1800000,"channel":state.config.channel}))
+    Ok(json!({"source":source,"expiresAt":now+1800000}))
 }
 
 pub(crate) fn retire(state: &AppState, id: &str) -> Result<()> {

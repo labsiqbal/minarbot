@@ -40,8 +40,6 @@ struct Attempt {
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Status {
-    #[serde(default)]
-    channel: String,
     current: Release,
     previous: Option<Release>,
     available: Option<Release>,
@@ -170,9 +168,6 @@ struct Accepted {
 struct FanOut {
     machines: Vec<Receipt>,
 }
-
-#[derive(Clone, Copy)]
-pub(crate) struct IsNightly(pub Signal<bool>);
 
 impl Target {
     fn settled(&self) -> bool {
@@ -464,7 +459,7 @@ pub(crate) fn panel() -> AnyView {
     use_context::<SettingsPanel>().map_or_else(|| ().into_any(), |panel| panel.0.run())
 }
 
-pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + Copy) {
+pub(crate) fn workspace() -> (impl IntoView, impl IntoView) {
     let (restored, legacy, storage_error) = match recovery() {
         Ok((run, legacy)) => (run, legacy, String::new()),
         Err(error) => (None, None, error),
@@ -1170,13 +1165,7 @@ pub(crate) fn workspace() -> (impl IntoView, impl IntoView, impl Fn() -> bool + 
           </div>
         </Dialog>
     };
-    let is_nightly = move || {
-        state
-            .value
-            .with(|v| v.as_ref().is_some_and(|s| s.channel == "nightly"))
-    };
-    provide_context(IsNightly(Signal::derive(is_nightly)));
-    (capsule_view, dialog, is_nightly)
+    (capsule_view, dialog)
 }
 
 #[cfg(test)]

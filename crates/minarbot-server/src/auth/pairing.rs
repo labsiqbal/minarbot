@@ -8,7 +8,6 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::StreamExt;
-use minarbot_launcher::channel::Channel;
 use qrcode::{render::svg, QrCode};
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -233,12 +232,7 @@ async fn pair(state: &AppState, request: Request, origin: &str) -> Result<Respon
             match token {
                 Ok(token) => {
                     let mut response = Redirect::to("/").into_response();
-                    set_cookies(
-                        &mut response,
-                        state.config.channel,
-                        &token,
-                        store::COOKIE_AGE / 1000,
-                    )?;
+                    set_cookies(&mut response, &token, store::COOKIE_AGE / 1000)?;
                     Ok(response)
                 }
                 Err(error) => Ok(page(
@@ -366,7 +360,7 @@ async fn manage(
             state.events.publish("browser-pairing".to_owned());
             let mut response = crate::json_response(200, json!({"ok":true}));
             if current.as_deref() == Some(&id) {
-                set_cookies(&mut response, state.config.channel, "", 0)?;
+                set_cookies(&mut response, "", 0)?;
             }
             Ok(response)
         }
@@ -487,14 +481,14 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
         if crate::text_header(request.headers(), "sec-fetch-site") == Some("cross-site") {
             return Err(forbidden());
         }
-        let access = BrowserAccess::from_request(local, &request, state.config.channel);
+        let access = BrowserAccess::from_request(local, &request);
         return manage(state, request, &access, origin).await;
     }
     if local || machine_request(&request) || signed_webhook_request(&request) {
         return Ok(next.run(request).await);
     }
 
-    let access = BrowserAccess::from_request(false, &request, state.config.channel);
+    let access = BrowserAccess::from_request(false, &request);
     let (required, known) = {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         let required = store::required(&db.connection)?;
@@ -546,10 +540,7 @@ async fn check(state: &AppState, mut request: Request, next: Next) -> Result<Res
     }
 
     request.extensions_mut().insert(access.clone());
-    let mut response = next.run(request).await;
-    if known {
-        access.carry_over(&mut response, state.config.channel)?;
-    }
+    let response = next.run(request).await;
     if crate::text_header(response.headers(), "content-type") != Some("text/event-stream") {
         return Ok(response);
     }

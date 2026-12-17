@@ -5,9 +5,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Minarbot version and channel
-      description: Shown in Settings > Updates (Stable or Nightly).
-      placeholder: 0.27.0 (or 0.27.0-nightly.20261208.1)
+      label: Minarbot version
+      description: Shown in Settings > Updates.
+      placeholder: 0.36.0
     validations:
       required: true
   - type: input

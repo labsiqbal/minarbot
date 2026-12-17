@@ -102,17 +102,6 @@ fn trim_num(part: &str) -> &str {
     }
 }
 
-fn cmp_token(a: &str, b: &str) -> Ordering {
-    let a_num = !a.is_empty() && a.bytes().all(|x| x.is_ascii_digit());
-    let b_num = !b.is_empty() && b.bytes().all(|x| x.is_ascii_digit());
-    if a_num && b_num {
-        let (ta, tb) = (trim_num(a), trim_num(b));
-        (ta.len(), ta).cmp(&(tb.len(), tb))
-    } else {
-        a.cmp(b)
-    }
-}
-
 fn parse_version(value: &str) -> Option<([&str; 3], Option<&str>)> {
     let (base, pre) = match value.split_once('-') {
         Some((base, suffix)) if !suffix.is_empty() => (base, Some(suffix)),
@@ -131,28 +120,6 @@ fn parse_version(value: &str) -> Option<([&str; 3], Option<&str>)> {
     Some((parts.map(trim_num), pre))
 }
 
-fn nightly_newer(candidate: &str, current: &str) -> bool {
-    let (Some(cand_rest), Some(curr_rest)) = (
-        candidate.strip_prefix("nightly."),
-        current.strip_prefix("nightly."),
-    ) else {
-        return false;
-    };
-    let (mut ca, mut cu) = (cand_rest.split('.'), curr_rest.split('.'));
-    loop {
-        match (ca.next(), cu.next()) {
-            (Some(a), Some(b)) => {
-                let ord = cmp_token(a, b);
-                if ord != Ordering::Equal {
-                    return ord == Ordering::Greater;
-                }
-            }
-            (Some(_), None) => return true,
-            (None, _) => return false,
-        }
-    }
-}
-
 pub(super) fn newer(candidate: &str, current: &str) -> bool {
     let (Some((cand_core, cand_pre)), Some((curr_core, curr_pre))) =
         (parse_version(candidate), parse_version(current))
@@ -165,9 +132,5 @@ pub(super) fn newer(candidate: &str, current: &str) -> bool {
     if core_ord != Ordering::Equal {
         return core_ord == Ordering::Greater;
     }
-    match (cand_pre, curr_pre) {
-        (None, Some(_)) => true,
-        (Some(_), None) | (None, None) => false,
-        (Some(cp), Some(curp)) => nightly_newer(cp, curp),
-    }
+    cand_pre.is_none() && curr_pre.is_some()
 }

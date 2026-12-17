@@ -152,46 +152,9 @@ pub fn first_run_redirect(
     }
 }
 
-const NIGHTLY_FAVICON: &str = include_str!("../../web/assets/favicon-nightly.svg");
-
-fn percent_encode(input: &str) -> String {
-    use std::fmt::Write;
-    let mut encoded = String::with_capacity(input.len());
-    for byte in input.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            encoded.push(*byte as char);
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
-}
-
-fn apply_nightly_branding(mut html: String) -> String {
-    html = html
-        .replace(" · Minarbot</title>", " · Minarbot Nightly</title>")
-        .replace("Back to Minarbot", "Back to Minarbot Nightly");
-    if let Some(start) = html.find("<link rel=\"icon\"") {
-        if let Some(rel_end) = html[start..].find('>') {
-            let end = start + rel_end + 1;
-            let encoded = percent_encode(NIGHTLY_FAVICON);
-            let replacement = format!(
-                r#"<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{encoded}">"#
-            );
-            html.replace_range(start..end, &replacement);
-        }
-    }
-    html
-}
-
 /// Fills the app document for one route. `title` comes from [`route_title`];
 /// `Set up Minarbot` also tells the client that first run applies.
-pub fn document(
-    html: &str,
-    title: Option<&str>,
-    query: &str,
-    channel: minarbot_launcher::channel::Channel,
-) -> String {
+pub fn document(html: &str, title: Option<&str>, query: &str) -> String {
     let initial = if title == Some(WorkspaceRoute::Welcome.title()) {
         "setup"
     } else {
@@ -216,15 +179,9 @@ pub fn document(
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
-    let rendered = html
-        .replace("__SETTINGS_TITLE__", title)
+    html.replace("__SETTINGS_TITLE__", title)
         .replace("__RETURN_TO__", &escape(return_to))
-        .replace("__INITIAL__", initial);
-    if channel == minarbot_launcher::channel::Channel::Nightly {
-        apply_nightly_branding(rendered)
-    } else {
-        rendered
-    }
+        .replace("__INITIAL__", initial)
 }
 
 #[cfg(test)]
@@ -284,7 +241,7 @@ mod tests {
 
     #[test]
     fn untitled_routes_get_the_conversation_title() {
-        let html = document(HTML, None, "", minarbot_launcher::channel::Channel::Stable);
+        let html = document(HTML, None, "");
         assert!(
             html.contains("<title>Conversation · Minarbot</title>"),
             "{html}"
@@ -295,12 +252,7 @@ mod tests {
 
     #[test]
     fn setup_title_opens_first_run() {
-        let html = document(
-            HTML,
-            Some(WorkspaceRoute::Welcome.title()),
-            "",
-            minarbot_launcher::channel::Channel::Stable,
-        );
+        let html = document(HTML, Some(WorkspaceRoute::Welcome.title()), "");
         assert!(
             html.contains("<title>Set up Minarbot · Minarbot</title>"),
             "{html}"
@@ -313,12 +265,7 @@ mod tests {
         let title = SettingsRoute::from_path("/settings").map(SettingsRoute::title);
         assert_eq!(title, Some("Settings"));
         for from in ["%2Fsettings", "%2Fsettings%2Fgeneral"] {
-            let html = document(
-                HTML,
-                title,
-                &format!("from={from}"),
-                minarbot_launcher::channel::Channel::Stable,
-            );
+            let html = document(HTML, title, &format!("from={from}"));
             assert!(html.contains(r#"data-return-to="/""#), "{html}");
         }
     }
@@ -329,7 +276,6 @@ mod tests {
             HTML,
             SettingsRoute::from_path("/settings/providers").map(SettingsRoute::title),
             "from=%2Fagents%2F00000000-0000-4000-8000-000000000000%3Fx%3D%22",
-            minarbot_launcher::channel::Channel::Stable,
         );
         assert!(
             html.contains("<title>Providers · Minarbot</title>"),
@@ -340,20 +286,5 @@ mod tests {
             html.contains("/agents/00000000-0000-4000-8000-000000000000?x=&quot;"),
             "{html}"
         );
-    }
-
-    #[test]
-    fn nightly_branding_rewrites_title_and_favicon() {
-        let rendered = document(
-            &format!(
-                r#"<link rel="icon" href="/_leptos/assets/minarbot.0123456789abcdef.svg">{HTML}"#
-            ),
-            None,
-            "",
-            minarbot_launcher::channel::Channel::Nightly,
-        );
-        assert!(rendered.contains("Conversation · Minarbot Nightly</title>"));
-        assert!(rendered.contains("href=\"data:image/svg+xml,"));
-        assert!(!rendered.contains("minarbot.0123456789abcdef.svg"));
     }
 }

@@ -143,21 +143,12 @@ type Cached = Option<(tokio::time::Instant, Result<Manifest>)>;
 
 pub(super) struct Feed {
     base: String,
-    channel: minarbot_launcher::channel::Channel,
     client: Client,
     key: [u8; 32],
     cached: tokio::sync::Mutex<Cached>,
 }
 impl Feed {
-    #[cfg(test)]
     pub(super) fn new(base: Option<&str>, key: Option<&str>) -> crate::db::Result<Self> {
-        Self::new_for_channel(base, key, minarbot_launcher::channel::Channel::Stable)
-    }
-    pub(super) fn new_for_channel(
-        base: Option<&str>,
-        key: Option<&str>,
-        channel: minarbot_launcher::channel::Channel,
-    ) -> crate::db::Result<Self> {
         let releases = format!("https://github.com/{GITHUB_REPOSITORY}/releases");
         let url = Url::parse(base.unwrap_or(&releases))?;
         let fixture_host = base.and_then(|_| url.host_str().map(str::to_owned));
@@ -193,7 +184,6 @@ impl Feed {
             .build()?;
         Ok(Self {
             base: url.as_str().trim_end_matches('/').to_owned(),
-            channel,
             client,
             key,
             cached: Default::default(),
@@ -270,7 +260,7 @@ impl Feed {
         {
             return Ok(manifest.computer_image);
         }
-        let tag = format!("download/{}", self.channel.github_archive_tag(version));
+        let tag = format!("download/v{version}");
         let signed = tokio::time::timeout(
             Duration::from_secs(15),
             self.signed(&tag, "computer-image.json", "computer-image.json.sig"),
@@ -291,9 +281,9 @@ impl Feed {
         self.verify(
             &self
                 .signed(
-                    self.channel.github_release_path(),
-                    self.channel.manifest_name(),
-                    self.channel.signature_name(),
+                    minarbot_launcher::GITHUB_RELEASE_PATH,
+                    minarbot_launcher::MANIFEST_NAME,
+                    minarbot_launcher::SIGNATURE_NAME,
                 )
                 .await?,
         )
@@ -319,10 +309,8 @@ impl Feed {
         authorize: impl FnOnce() -> A,
     ) -> Result<u64> {
         let url = Url::parse(&format!(
-            "{}/download/{}/{}",
-            self.base,
-            self.channel.github_archive_tag(&manifest.version),
-            manifest.archive
+            "{}/download/v{}/{}",
+            self.base, manifest.version, manifest.archive
         ))
         .map_err(|_| invalid("Invalid GitHub release archive URL."))?;
         archive::receive(
@@ -394,6 +382,56 @@ mod tests {
         ] {
             assert!(!allowed(&Url::parse(url)?, None), "{url}");
         }
+        Ok(())
+    }
+
+    /// A 0.36.0 release manifest (`latest.json` / `latest.json.sig` under
+    /// `latest/download`) stays unchanged in fields, asset naming and signature
+    /// verification so 0.36.0 installs update to and roll back from this release.
+    #[test]
+    fn release_manifest_shape_and_feed_paths_stay_0_36_0_compatible() -> crate::db::Result<()> {
+        assert_eq!(minarbot_launcher::GITHUB_RELEASE_PATH, "latest/download");
+        assert_eq!(minarbot_launcher::MANIFEST_NAME, "latest.json");
+        assert_eq!(minarbot_launcher::SIGNATURE_NAME, "latest.json.sig");
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 =
+            ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).map_err(|_| "ed25519 pkcs8")?;
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+            .map_err(|_| "ed25519 key")?;
+        let public_key: [u8; 32] = ring::signature::KeyPair::public_key(&pair)
+            .as_ref()
+            .try_into()?;
+
+        let platform = format!(
+            "minarbot-0.37.0-{}-{}.tar.gz",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let manifest_json = json!({
+            "version": "0.37.0",
+            "id": "0.37.0-0123456789ab",
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "archive": "minarbot-0.37.0-linux-x86_64.tar.gz",
+            "sha256": "a".repeat(64),
+            "size": 1024,
+            "notes": "Release 0.37.0.",
+            "created": "2026-12-17T00:00:00Z",
+            "assets": {
+                "minarbot-0.37.0-linux-x86_64.tar.gz": {"sha256": "a".repeat(64), "size": 1024},
+                platform.clone(): {"sha256": "b".repeat(64), "size": 2048},
+            },
+            "computer_image": format!("sha256:{}", "c".repeat(64)),
+        });
+        let bytes = serde_json::to_vec(&manifest_json)?;
+        let sig = STANDARD.encode(pair.sign(&bytes).as_ref());
+        let verified = Manifest::verify(&bytes, sig.as_bytes(), &public_key)
+            .map_err(|failure| failure.message)?;
+        assert_eq!(verified.version, "0.37.0");
+        assert_eq!(verified.id, "0.37.0-0123456789ab");
+        assert_eq!(verified.archive, platform);
+        assert_eq!(verified.size, 2048);
+        assert_eq!(verified.sha256, "b".repeat(64));
         Ok(())
     }
 }

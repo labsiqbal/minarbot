@@ -23,8 +23,6 @@ pub struct AuthConfig {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
-    #[serde(default)]
-    pub channel: minarbot_launcher::channel::Channel,
     pub database: PathBuf,
     #[serde(default = "default_port")]
     pub port: u16,
@@ -97,17 +95,17 @@ pub struct Tls {
     pub key: String,
 }
 fn default_port() -> u16 {
-    4317
+    minarbot_launcher::DEFAULT_PORT
 }
 fn default_host() -> String {
     "127.0.0.1".to_owned()
 }
-pub fn local_database_for(channel: minarbot_launcher::channel::Channel) -> PathBuf {
+pub fn local_database() -> PathBuf {
     std::env::var_os("MINARBOT_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env::var_os("HOME").unwrap_or_default())
-                .join(channel.data_subdir())
+                .join(minarbot_launcher::DATA_SUBDIR)
                 .join("new-app")
         })
         .join(minarbot_launcher::DATABASE_NAME)
@@ -163,26 +161,14 @@ impl Config {
             config.validate()?;
             return Ok(config);
         }
-        let mut cli_channel = None;
         for arg in &args {
             if arg == "--mode=canonical" {
                 continue;
             }
-            if let Some(raw) = arg.strip_prefix("--channel=") {
-                cli_channel = Some(
-                    minarbot_launcher::channel::Channel::parse(raw)
-                        .ok_or("Channel must be 'stable' or 'nightly'")?,
-                );
-                continue;
-            }
             return Err("Unsupported Minarbot mode".into());
         }
-        let channel = match cli_channel {
-            Some(channel) => channel,
-            None => minarbot_launcher::channel::Channel::from_env()?,
-        };
         let port = env::var("PORT")
-            .unwrap_or_else(|_| channel.default_port().to_string())
+            .unwrap_or_else(|_| default_port().to_string())
             .parse::<u16>()
             .map_err(|_| "PORT must be 1..65535")?;
         if port == 0 {
@@ -224,10 +210,9 @@ impl Config {
         let database = if canonical_mode {
             PathBuf::from(required("MINARBOT_CANONICAL_DB")?)
         } else {
-            local_database_for(channel)
+            local_database()
         };
         let mut config = Self {
-            channel,
             database,
             port,
             host: default_host(),
@@ -274,7 +259,6 @@ impl Config {
         self.computer.validate()?;
         self.hub.validate()?;
         crate::automation::options::configure(self)?;
-        self.remaining_data.channel = self.channel;
         if self.remaining_data.data_dir.is_none() {
             self.remaining_data.data_dir = self
                 .database
@@ -286,8 +270,7 @@ impl Config {
         self.turns.validate()?;
         self.media.validate()?;
         self.connectors.validate()?;
-        self.update
-            .validate_with_channel(self.harness.test_mode, self.channel)?;
+        self.update.validate(self.harness.test_mode)?;
         if self.tls.is_none() && !matches!(self.host.as_str(), "127.0.0.1" | "::1") {
             return Err("HTTP development listener must use loopback".into());
         }

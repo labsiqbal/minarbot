@@ -8,8 +8,8 @@ use crate::{
     state::{finished, valid_request_id, State},
 };
 use minarbot_launcher::{
-    channel::Channel,
     files::{json, release_id, selection},
+    MANIFEST_NAME,
 };
 use std::{
     collections::BTreeSet,
@@ -25,11 +25,7 @@ impl Launcher {
     pub(crate) fn prune(&self) {
         self.prune_snapshots();
         let state = self.state.borrow();
-        prune_releases(
-            &self.config.releases,
-            &releases_kept(&state),
-            self.config.channel,
-        );
+        prune_releases(&self.config.releases, &releases_kept(&state));
     }
     pub(crate) fn prune_snapshots(&self) {
         let state = self.state.borrow();
@@ -83,18 +79,16 @@ fn prune_snapshots_in(updates: &Path, keep: &BTreeSet<String>) {
 
 /// Removes release folders other than `keep`, the releases the `current`, `previous` and
 /// `trial` symlinks and the local release feed name, and stale transfer folders.
-fn prune_releases(releases: &Path, keep: &BTreeSet<String>, channel: Channel) {
+fn prune_releases(releases: &Path, keep: &BTreeSet<String>) {
     let mut keep = keep.clone();
     for name in ["current", "previous", "trial"] {
         keep.extend(selection(releases, name).ok().flatten());
     }
-    for feed in [channel.manifest_name(), "latest.json"] {
-        if let Some(id) = json(&releases.join("feed").join(feed))
-            .ok()
-            .and_then(|value| value["id"].as_str().map(str::to_owned))
-        {
-            keep.insert(id);
-        }
+    if let Some(id) = json(&releases.join("feed").join(MANIFEST_NAME))
+        .ok()
+        .and_then(|value| value["id"].as_str().map(str::to_owned))
+    {
+        keep.insert(id);
     }
     let Ok(entries) = fs::read_dir(releases) else {
         return;
@@ -213,7 +207,7 @@ mod tests {
             fs::File::open(path)?.set_modified(old)?;
         }
         let keep = BTreeSet::from(["1.0.0-12345678".into(), "1.0.1-12345678".into()]);
-        prune_releases(&releases, &keep, Channel::Stable);
+        prune_releases(&releases, &keep);
         for kept in [
             "1.0.0-12345678",
             "1.0.1-12345678",

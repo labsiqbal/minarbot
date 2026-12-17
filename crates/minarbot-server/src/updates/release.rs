@@ -75,17 +75,8 @@ fn parse(value: Value) -> Result<Value, Failure> {
     }
     Ok(value)
 }
-pub fn latest_for(
-    root: &Path,
-    channel: minarbot_launcher::channel::Channel,
-) -> Result<Option<Value>, Failure> {
-    let preferred = root.join("feed").join(channel.manifest_name());
-    let fallback = root.join("feed/latest.json");
-    let path = if preferred.exists() {
-        preferred
-    } else {
-        fallback
-    };
+pub fn latest(root: &Path) -> Result<Option<Value>, Failure> {
+    let path = root.join("feed").join(minarbot_launcher::MANIFEST_NAME);
     match fs::read(path) {
         Ok(bytes) => Ok(Some(parse(
             serde_json::from_slice(&bytes).map_err(|_| err(500, "Invalid release metadata."))?,
@@ -98,9 +89,7 @@ pub fn public(value: &Value) -> Value {
     json!({"id":value["id"],"version":value["version"],"notes":value["notes"],"created":value["created"],"commit":value["commit"]})
 }
 pub fn newer(candidate: &str, current: &str) -> bool {
-    version(candidate)
-        && version(current)
-        && minarbot_launcher::channel::semver_newer(candidate, current)
+    version(candidate) && version(current) && minarbot_launcher::semver_newer(candidate, current)
 }
 
 #[cfg(test)]

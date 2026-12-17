@@ -51,13 +51,7 @@ fn status_badge(device: &DiscoveredDevice) -> impl IntoView {
             .filter(|version| !version.is_empty())
             .map_or_else(
                 || "Minarbot".to_owned(),
-                |version| {
-                    let version = version.trim_start_matches('v');
-                    match version.split_once("-nightly.") {
-                        Some((release, _)) => format!("Nightly {release}"),
-                        None => format!("Minarbot {version}"),
-                    }
-                },
+                |version| format!("Minarbot {}", version.trim_start_matches('v')),
             );
         badge("success", label)
     } else if device.ssh_ready {

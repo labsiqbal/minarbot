@@ -90,7 +90,7 @@ pub(crate) async fn serve(
         let Some(html) = appearance::load_document(&state.config.dist, document).await else {
             return Ok(appearance::recovery_page());
         };
-        let html = appearance::document(&html, title, query, state.config.channel);
+        let html = appearance::document(&html, title, query);
         (
             state.config.dist.join(document),
             html.into_bytes(),

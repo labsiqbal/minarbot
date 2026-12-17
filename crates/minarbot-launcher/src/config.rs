@@ -1,8 +1,4 @@
-use crate::{
-    channel::{parse_launcher_channel, Channel},
-    files::*,
-    Result,
-};
+use crate::{files::*, Result, DATA_SUBDIR, DEFAULT_PORT};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -28,7 +24,6 @@ pub struct Config {
     pub path: PathBuf,
     pub data: PathBuf,
     pub releases: PathBuf,
-    pub channel: Channel,
     pub port: u16,
     pub timeout: Duration,
     /// How long after an update the launcher returns to the previous release by itself
@@ -64,11 +59,19 @@ impl Config {
             }
             Ok(number as u64)
         };
-        if !value["channel"].is_null() && !value["channel"].is_string() {
-            return Err("Invalid launcher channel.".into());
+        // Releases up to 0.36.0 wrote `"channel": "stable"` in launcher.json and
+        // set `MINARBOT_CHANNEL=stable`. Keep accepting that shape on upgrade.
+        match value.get("channel") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::String(raw)) if raw.trim() == "stable" => {}
+            _ => return Err("Invalid launcher channel.".into()),
         }
-        let channel = parse_launcher_channel(value["channel"].as_str())?;
-        let port = number("port", u64::from(channel.default_port()))?;
+        if let Ok(raw) = std::env::var("MINARBOT_CHANNEL") {
+            if !raw.trim().is_empty() && raw.trim() != "stable" {
+                return Err("Invalid launcher channel.".into());
+            }
+        }
+        let port = number("port", u64::from(DEFAULT_PORT))?;
         let timeout = number("trialTimeoutMs", 120_000)?;
         if !(1..=65535).contains(&port) || !(500..=1_800_000).contains(&timeout) {
             return Err("Invalid launcher port or trial timeout.".into());
@@ -91,7 +94,7 @@ impl Config {
         ))?;
         let releases = if value["releasesDir"].is_null() {
             Path::new(&std::env::var("HOME")?)
-                .join(channel.data_subdir())
+                .join(DATA_SUBDIR)
                 .join("releases")
         } else {
             PathBuf::from(
@@ -117,7 +120,6 @@ impl Config {
         }
         env.remove(PROBATION_ENV);
         env.insert("PORT".into(), port.to_string());
-        env.insert("MINARBOT_CHANNEL".into(), channel.as_str().into());
         for (key, path) in [
             ("MINARBOT_DATA_DIR", &data),
             ("MINARBOT_RELEASES_DIR", &releases),
@@ -127,7 +129,6 @@ impl Config {
         env.remove("MINARBOT_UPDATE_TRIAL");
         Ok(Self {
             path: absolute(path)?,
-            channel,
             data,
             releases,
             port: port as u16,

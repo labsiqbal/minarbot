@@ -81,4 +81,4 @@
 978 crates/web/src/connection_ui.rs
 822 crates/web/src/conversation/files.rs
 845 crates/web/src/hub.rs
-1184 crates/web/src/system/updates.rs
+1173 crates/web/src/system/updates.rs

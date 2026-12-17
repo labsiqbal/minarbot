@@ -1,6 +1,6 @@
 set -eu
-id=$1 channel=$2 action=$3
-case "$channel" in stable) app=minarbot ;; nightly) app=minarbot-nightly ;; *) exit 1 ;; esac
+id=$1 action=$2
+app=minarbot
 case "$HOME" in /*) ;; *) exit 1 ;; esac
 lock=$HOME/.minarbot-guide-install
 [ -d "$lock" ] || exit 0

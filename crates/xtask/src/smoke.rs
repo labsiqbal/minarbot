@@ -7,7 +7,9 @@ use axum::{
     Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use minarbot_launcher::channel::Channel;
+use minarbot_launcher::{
+    CONFIG_SUBDIR, DATA_SUBDIR, GITHUB_RELEASE_PATH, MANIFEST_NAME, SIGNATURE_NAME, SYSTEMD_UNIT,
+};
 use nix::{
     sys::signal::{kill, Signal},
     unistd::Pid,
@@ -41,7 +43,6 @@ struct Release {
 }
 
 struct Fixture {
-    channel: Channel,
     manifest_url: String,
     signature_url: String,
     /// The release the feed offers now, then the one a later run updates to.
@@ -79,7 +80,6 @@ async fn respond(State(fixture): State<Arc<Fixture>>, request: Request<Body>) ->
 
 struct Service {
     home: PathBuf,
-    channel: Channel,
     launch_target: Option<String>,
 }
 
@@ -101,7 +101,7 @@ impl Drop for Service {
         if let Some(pid) = pid {
             let expected = self
                 .home
-                .join(self.channel.data_subdir())
+                .join(DATA_SUBDIR)
                 .join("releases/current/bin/minarbot-launcher");
             let path = format!("/proc/{pid}/cmdline");
             if fs::read_to_string(&path).is_ok_and(|args| {
@@ -167,15 +167,12 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
             .replace(&original, format!("PUBLIC_KEY = '{public_key}'"))
             .as_bytes(),
     )?;
-    let channel = Channel::from_env()?;
-    let feed = channel.github_release_path();
     let stage = |version: &str, commit: &str| {
-        signed_release(&app, &binaries, scratch, &key, channel, version, commit)
+        signed_release(&app, &binaries, scratch, &key, version, commit)
     };
     let fixture = Arc::new(Fixture {
-        channel,
-        manifest_url: format!("/{feed}/{}", channel.manifest_name()),
-        signature_url: format!("/{feed}/{}", channel.signature_name()),
+        manifest_url: format!("/{GITHUB_RELEASE_PATH}/{MANIFEST_NAME}"),
+        signature_url: format!("/{GITHUB_RELEASE_PATH}/{SIGNATURE_NAME}"),
         releases: [
             stage(&version, "1234567890abcdef1234567890abcdef12345678")?,
             stage(
@@ -225,7 +222,6 @@ fn signed_release(
     binaries: &Path,
     scratch: &Path,
     key: &Ed25519KeyPair,
-    channel: Channel,
     version: &str,
     commit: &str,
 ) -> Result<Release> {
@@ -257,7 +253,7 @@ fn signed_release(
     let manifest = json!({"id": id, "version": version, "commit": commit, "assets": { &name: {"sha256": sha256(&archive_file)?, "size": archive.len() }}}).to_string();
     Ok(Release {
         signature: STANDARD.encode(key.sign(manifest.as_bytes()).as_ref()),
-        archive_url: format!("/download/{}/{name}", channel.github_archive_tag(version)),
+        archive_url: format!("/download/v{version}/{name}"),
         id,
         version: version.to_owned(),
         archive,
@@ -275,18 +271,13 @@ fn exercise(
 ) -> Result<()> {
     let Release { id, version, .. } = &fixture.releases[0];
     let mac = cfg!(target_os = "macos");
-    let channel = fixture.channel;
     let launch_target = if mac {
         let user = output(Command::new("id").arg("-u"))?;
         let mut domain = format!("gui/{}", user.trim());
         if output(Command::new("launchctl").args(["print", &domain])).is_err() {
             domain = format!("user/{}", user.trim());
         }
-        let label = match channel {
-            Channel::Stable => "com.minarbot.server",
-            Channel::Nightly => "com.minarbot.server.nightly",
-        };
-        let target = format!("{domain}/{label}");
+        let target = format!("{domain}/com.minarbot.server");
         if output(Command::new("launchctl").args(["print", &target])).is_ok() {
             return Err("Smoke test requires an unused Minarbot launchd label.".into());
         }
@@ -321,9 +312,9 @@ case "$*" in
   *) exit 1 ;;
 esac
 "#,
-        unit = channel.systemd_unit(),
-        data = channel.data_subdir(),
-        config = channel.config_subdir()
+        unit = SYSTEMD_UNIT,
+        data = DATA_SUBDIR,
+        config = CONFIG_SUBDIR
     );
     durable(&bin.join("systemctl"), systemctl.as_bytes(), 0o700)?;
     // Records each call; lingering is refused while `linger-denied` exists.
@@ -350,14 +341,13 @@ esac
     let home = scratch.join("home");
     let service = Service {
         home: home.clone(),
-        channel,
         launch_target,
     };
-    let config = home.join(channel.config_subdir());
+    let config = home.join(CONFIG_SUBDIR);
     files::mkdir(&config)?;
     let env_file = config.join("launcher.env");
     let config_file = config.join("launcher.json");
-    let current = home.join(channel.data_subdir()).join("releases/current");
+    let current = home.join(DATA_SUBDIR).join("releases/current");
     let port = gates::free_port()?;
     let launch = |home: &Path, port: u16| {
         let mut command = Command::new("sh");
@@ -367,7 +357,7 @@ esac
             .env("HOME", home)
             .env("MINARBOT_RELEASE_BASE", base)
             .arg(installer)
-            .args(["--channel", channel.as_str(), "--port", &port.to_string()]);
+            .args(["--port", &port.to_string()]);
         command
     };
     for (mode, expected) in [
@@ -415,7 +405,7 @@ esac
     }
     if fs::read_to_string(&opened)?.trim() != origin
         || fs::read_link(&current)? != Path::new(id)
-        || files::json(&config_file)?["channel"] != channel.as_str()
+        || files::json(&config_file)?["port"] != port
         || fs::metadata(&config_file)?.permissions().mode() & 0o777 != 0o600
         || fs::read_to_string(&env_file)? != environment
     {
@@ -425,15 +415,8 @@ esac
         );
     }
     if !mac {
-        let mut expected = fs::read_to_string(root.join("scripts/minarbot.service"))?;
-        if channel == Channel::Nightly {
-            expected = expected
-                .replace("Minarbot Rust", "Minarbot Nightly Rust")
-                .replace("/minarbot/", "/minarbot-nightly/");
-        }
-        let unit = home
-            .join(".config/systemd/user")
-            .join(channel.systemd_unit());
+        let expected = fs::read_to_string(root.join("scripts/minarbot.service"))?;
+        let unit = home.join(".config/systemd/user").join(SYSTEMD_UNIT);
         if fs::read_to_string(unit)? != expected {
             return Err("Installer wrote a different systemd unit".into());
         }
@@ -559,7 +542,6 @@ esac
             .ok_or("Missing smoke-test pairing token")?;
         let peer = Service {
             home: scratch.join("peer"),
-            channel,
             launch_target: None,
         };
         files::mkdir(&peer.home)?;
@@ -584,13 +566,15 @@ esac
         }
     }
     drop(service);
-    println!("Installer smoke passed for {}: signature, digest, private config, service, UI, fake provider turn, rerun, update in place{}",
-        channel.as_str(), if mac { "." } else { ", lingering, pairing." });
+    println!(
+        "Installer smoke passed: signature, digest, private config, service, UI, fake provider turn, rerun, update in place{}",
+        if mac { "." } else { ", lingering, pairing." }
+    );
     Ok(())
 }
 
 /// Running the installer again when a newer release is out updates the running
-/// install through its launcher and keeps its data, port, channel, settings and
+/// install through its launcher and keeps its data, port, settings and
 /// service.
 fn updates_in_place(
     client: &Client,
@@ -600,12 +584,9 @@ fn updates_in_place(
     agent: Uuid,
     rerun: impl FnOnce() -> Result<String>,
 ) -> Result<()> {
-    let channel = fixture.channel;
-    let config = home.join(channel.config_subdir());
+    let config = home.join(CONFIG_SUBDIR);
     let kept = |name: &str| fs::read(config.join(name));
-    let unit = home
-        .join(".config/systemd/user")
-        .join(channel.systemd_unit());
+    let unit = home.join(".config/systemd/user").join(SYSTEMD_UNIT);
     let before = (
         kept("launcher.json")?,
         kept("launcher.env")?,
@@ -614,7 +595,7 @@ fn updates_in_place(
     let (old, new) = (&fixture.releases[0], &fixture.releases[1]);
     fixture.offered.store(1, Ordering::Relaxed);
     let stdout = rerun()?;
-    let data = home.join(channel.data_subdir());
+    let data = home.join(DATA_SUBDIR);
     let state = files::json(&data.join("data/update-state.json"))?;
     let agents = request(client, origin, "/api/agents", None)?.to_string();
     if !stdout.contains(&format!("Minarbot {} is ready at {origin}", new.id))

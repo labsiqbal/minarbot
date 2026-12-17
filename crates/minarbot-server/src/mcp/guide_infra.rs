@@ -74,7 +74,7 @@ fn vault_revision(db: &Connection, entry: &str) -> Result<i64> {
 }
 
 pub fn plan(state: &AppState, db: &Connection, name: &str, args: &Value) -> Result<Value> {
-    let default_port = u64::from(state.config.channel.default_port());
+    let default_port = u64::from(minarbot_launcher::DEFAULT_PORT);
     let (target, settings) = match name {
         "add_guide_machine" => {
             let origin = machines::machine_origin(string(args, "origin"))?;
@@ -502,9 +502,8 @@ async fn install_vps(
         .as_u64()
         .ok_or_else(Failure::storage)?;
     let source = string(settings, "source");
-    let channel = state.config.channel.as_str();
     let remote = format!(
-        "sh -c {} guide {} {} {} {} {channel}",
+        "sh -c {} guide {} {} {} {}",
         quote(include_str!("guide_vps.sh")),
         quote(id),
         quote(source),
@@ -528,7 +527,7 @@ async fn install_vps(
         });
         if online && retired {
             let finalize = format!(
-                "sh -c {} guide {} {channel} commit",
+                "sh -c {} guide {} commit",
                 quote(include_str!("guide_vps_cleanup.sh")),
                 quote(id)
             );
@@ -539,7 +538,7 @@ async fn install_vps(
     }
 
     let rollback = format!(
-        "sh -c {} guide {} {channel} rollback",
+        "sh -c {} guide {} rollback",
         quote(include_str!("guide_vps_cleanup.sh")),
         quote(id)
     );

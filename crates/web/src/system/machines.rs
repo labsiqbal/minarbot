@@ -70,8 +70,6 @@ pub(super) struct Machines {
 #[serde(rename_all = "camelCase")]
 struct Install {
     source: String,
-    #[serde(default)]
-    channel: String,
     token: String,
     expires_at: f64,
 }
@@ -111,13 +109,8 @@ fn countdown(expires_at: f64, now: f64) -> String {
 fn install_command(install: &Install) -> String {
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     format!(
-        "curl -fsSL {} | sh -s --{} --source {} --token {}",
+        "curl -fsSL {} | sh -s -- --source {} --token {}",
         quote(&format!("{}/api/install/script", install.source)),
-        if install.channel == "nightly" {
-            " --channel nightly"
-        } else {
-            ""
-        },
         quote(&install.source),
         quote(&install.token)
     )
