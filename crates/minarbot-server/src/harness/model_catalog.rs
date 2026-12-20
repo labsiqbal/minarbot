@@ -118,6 +118,10 @@ pub(crate) async fn models_for_instance(
     }
     env.extend(configured_environment);
     env.insert("TMPDIR".into(), scratch.0.to_string_lossy().into_owned());
+    let _codex_home = (runtime == "codex")
+        .then(|| store::prepare_codex_probe(&scratch.0, &mut env))
+        .transpose()
+        .map_err(|_| launch_error(&runtime))?;
     mise_environment(&executable, &mut env);
     let hydrated_path = super::path(state);
     let catalog = match runtime.as_str() {

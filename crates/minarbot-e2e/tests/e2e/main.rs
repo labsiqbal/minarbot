@@ -75,6 +75,7 @@ mod push;
 mod questions;
 mod rg_antigravity;
 mod rg_cli_harnesses;
+mod rg_codex_isolation;
 mod rg_craft_anything;
 mod rg_dev_server;
 mod rg_isolation;

@@ -284,6 +284,15 @@ pub async fn run_with_override(
     }
     let mcp_endpoint = super::execute::mcp_url(state, sandbox_network.as_ref());
     let session = (!judging).then_some((token.as_str(), mcp_endpoint));
+    // Every non-sandboxed Codex launch runs in an isolated HOME + CODEX_HOME
+    // holding only the owner's sign-in and provider routing config, so
+    // personal MCP servers, skills (~/.agents/skills, ~/.codex/skills),
+    // plugins, hooks, and global instructions never load.
+    let mut codex_home = (!sandboxed && runtime == "codex")
+        .then(|| {
+            super::background_home::codex_turn(state, &mut env, &key, judging, is_swarm_worker)
+        })
+        .transpose()?;
     session_environment(state, &mut env, runtime, session, mise, &key)?;
     // On macOS there is no in-sandbox supervisor, so apply the turn's proxy
     // environment here — AFTER `meter_environment` — so `NO_PROXY` keeps the
@@ -294,10 +303,6 @@ pub async fn run_with_override(
             env.insert(k.to_owned(), v);
         }
     }
-    // A background Codex call runs in a home holding only the sign-in.
-    let background_home = (judging && runtime == "codex")
-        .then(|| super::background_home::codex(state, &mut env))
-        .transpose()?;
     let secrets = turn_secrets(state, &token, meter.as_ref(), instance_id)?;
     let sandbox_origin = sandbox_network
         .as_ref()
@@ -361,9 +366,13 @@ pub async fn run_with_override(
     };
     let result = metered(state, turn_id, meter.as_ref(), result)?;
     drop(meter);
-    if background_home.is_some_and(|home| home.settle().is_err()) {
-        eprintln!("[server] Codex background home could not return a refreshed sign-in");
+    if codex_home
+        .as_mut()
+        .is_some_and(|home| home.settle().is_err())
+    {
+        eprintln!("[server] Codex isolated home could not return a refreshed sign-in");
     }
+    drop(codex_home);
     if memory && result.is_err() {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         db.connection.execute(
