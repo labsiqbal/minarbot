@@ -1,8 +1,8 @@
 use crate::{
     agent_profile::{self, Lifecycle},
-    machine_scope::{api_on, page_on},
+    machine_scope::{agent_on, api_on, page_on},
     mascot::{looks, Look},
-    workspace_route::valid_id,
+    workspace_route::{valid_id, VULP_AGENT_ID},
 };
 use leptos::prelude::*;
 use serde::{Deserialize, Deserializer};
@@ -36,7 +36,7 @@ fn string_or_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, 
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct BoardResponse {
     pub agents: Vec<BoardAgent>,
-    pub guide: Option<Value>,
+    pub guide: Option<BoardAgent>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -285,8 +285,17 @@ pub(super) fn render_card(
         agent,
     } = entry;
     let scope = machine_id.as_deref();
+    let is_guide = agent.builtin || agent.id.eq_ignore_ascii_case(VULP_AGENT_ID);
     let mood = Mood::from_agent(&agent);
-    let chat_href = page_on(scope, &format!("/agents/{}", agent.id));
+    let chat_href = agent_on(scope, &agent.id, &agent.name);
+    let direct_path = format!("/agents/{}", agent.id);
+    let resolve_href = |raw: &str| {
+        if raw == direct_path {
+            chat_href.clone()
+        } else {
+            page_on(scope, raw)
+        }
+    };
     let avatar_src = (agent.avatar_revision > 0 && valid_id(&agent.id)).then(|| {
         api_on(
             scope,
@@ -307,11 +316,15 @@ pub(super) fn render_card(
             agent.name.clone(),
             agent.hidden,
             agent.visibility_revision,
-            false,
+            is_guide,
         )
     });
     let role_text = if agent.role.trim().is_empty() {
-        "Workspace specialist".to_owned()
+        if is_guide {
+            "Chief of Staff".to_owned()
+        } else {
+            "Workspace specialist".to_owned()
+        }
     } else {
         agent.role.clone()
     };
@@ -323,12 +336,12 @@ pub(super) fn render_card(
     let activity_href = active
         .map(|a| a.href.trim())
         .filter(|h| !h.is_empty())
-        .map(|h| page_on(scope, h))
+        .map(&resolve_href)
         .or_else(|| {
             (mood == Mood::Done)
                 .then(|| latest_done.map(|t| t.href.trim()).filter(|h| !h.is_empty()))
                 .flatten()
-                .map(|h| page_on(scope, h))
+                .map(&resolve_href)
         })
         .unwrap_or_else(|| chat_href.clone());
 
@@ -379,7 +392,7 @@ pub(super) fn render_card(
             let href = if task.href.trim().is_empty() {
                 chat_href.clone()
             } else {
-                page_on(scope, task.href.trim())
+                resolve_href(task.href.trim())
             };
             let title = if task.title.trim().is_empty() {
                 "Completed task".to_owned()
@@ -395,7 +408,11 @@ pub(super) fn render_card(
         Some(machine) if !machine.is_empty() => format!("{} on {machine}", agent.name),
         _ => agent.name.clone(),
     };
-    let device_badge = show_device_tag.then_some(machine_name).flatten();
+    let device_badge = show_device_tag.then(|| {
+        machine_name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "This device".to_owned())
+    });
 
     view! {
         <article class=mood.card_class()>

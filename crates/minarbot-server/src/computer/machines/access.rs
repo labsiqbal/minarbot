@@ -336,11 +336,13 @@ fn routes() -> &'static Routes {
 }
 const ROUTE_TTL: Duration = Duration::from_secs(60);
 
-const REQUEST_HEADERS: [HeaderName; 4] = [
+const REQUEST_HEADERS: [HeaderName; 6] = [
     header::CONTENT_TYPE,
+    header::CONTENT_LENGTH,
     header::ACCEPT,
     header::RANGE,
     HeaderName::from_static("last-event-id"),
+    HeaderName::from_static("x-file-name"),
 ];
 const RESPONSE_HEADERS: [HeaderName; 9] = [
     header::CONTENT_TYPE,
@@ -670,5 +672,19 @@ mod tests {
             Some(("m1", "/api/agents/a1/turns".to_owned()))
         );
         assert_eq!(forward_target("/api/machines/m1/agents"), None);
+    }
+
+    #[test]
+    fn request_header_allowlist_forwards_attachment_headers_only() {
+        assert!(REQUEST_HEADERS.contains(&HeaderName::from_static("x-file-name")));
+        assert!(REQUEST_HEADERS.contains(&header::CONTENT_LENGTH));
+        for blocked in [
+            header::AUTHORIZATION,
+            header::ORIGIN,
+            header::COOKIE,
+            header::HOST,
+        ] {
+            assert!(!REQUEST_HEADERS.contains(&blocked), "{blocked}");
+        }
     }
 }

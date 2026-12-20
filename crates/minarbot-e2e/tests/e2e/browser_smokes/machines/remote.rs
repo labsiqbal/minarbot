@@ -421,12 +421,7 @@ async fn remote_chat_follows_the_grant_on_the_host_without_reloading() -> Result
             "opened the local Chief of Staff"
         );
         capture(page, "remote-chief").await?;
-        page.click("link", "Agents 1").await?;
-        page.click("link", "Ask Aster").await?;
-        page.find("textbox", "Message Aster").await?;
-        page.wait_text("Chief check").await?;
-        page.click("link", "Agents 1").await?;
-        page.click("link", "Ezra on Workshop").await?;
+        chief_of_staff::verify_agents_board(page).await?;
         page.wait_text("Full chat from Studio").await?;
         other.click("link", "Pair a machine").await?;
         other.click("button", "Open Studio").await?;

@@ -323,7 +323,7 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 
 .agent-card__history {
   display: flex; flex-direction: column; gap: 6px;
-  margin-top: auto; padding-top: 10px;
+  padding-top: 10px;
   border-top: 0.5px solid var(--color-border-tertiary);
 }
 .agent-card__history-head {
@@ -351,28 +351,10 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 }
 
 .agents-board__footer {
-  display: flex; align-items: flex-start; justify-content: space-between;
+  display: flex; align-items: flex-start; justify-content: flex-end;
   flex-wrap: wrap; gap: 12px; margin-top: 24px; padding-top: 16px;
   border-top: 0.5px solid var(--color-border-tertiary);
 }
-.agents-board__guide-pill {
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 32px; padding: 0 12px; border-radius: 8px;
-  background: var(--color-bg-pane); border: 0.5px solid var(--color-border-secondary);
-  color: var(--color-text-secondary); font-size: 12.5px; font-weight: 500; text-decoration: none;
-  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
-}
-.agents-board__guide-pill strong { color: var(--color-ink); font-weight: 600; }
-.agents-board__guide-pill:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-ink);
-  border-color: color-mix(in srgb, var(--color-brand) 45%, var(--color-border-primary));
-}
-.agents-board__guide-pill:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 2px; }
-.agents-board__guide-avatar { width: 18px; height: 18px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.agents-board__guide-avatar img, .agents-board__guide-avatar svg { width: 100%; height: 100%; object-fit: cover; display: block; }
-.agents-board__guide-cta { color: var(--color-text-tertiary); font-weight: 500; transition: transform 140ms var(--ease-out), color 140ms var(--ease-out); }
-.agents-board__guide-pill:hover .agents-board__guide-cta { color: var(--color-brand-text); transform: translateX(2px); }
 
 .agents-board__hidden { display: flex; flex-direction: column; align-items: flex-end; max-width: 420px; margin-left: auto; }
 .agents-board__hidden[open] { min-width: 260px; }

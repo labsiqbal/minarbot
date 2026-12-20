@@ -77,13 +77,10 @@ pub async fn smoke(name: &str, journey: impl AsyncFnOnce(&Browser) -> Result<()>
         return Ok(());
     }
     let browser = Browser::launch().await?;
-    let mut outcome = journey(&browser).await;
-    if outcome.is_ok() {
-        let problems = browser.problems();
-        if !problems.is_empty() {
-            outcome = Err(format!("page problems:\n  {}", problems.join("\n  ")).into());
-        }
-    }
+    let outcome = match journey(&browser).await {
+        Ok(()) => page::check_clean(&browser).await,
+        Err(error) => Err(error),
+    };
     match outcome {
         Ok(()) => Ok(()),
         Err(error) => {
