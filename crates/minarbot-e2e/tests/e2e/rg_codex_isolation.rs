@@ -85,8 +85,11 @@ fn assert_clean_isolated_dir(
     );
     let config = fs::read_to_string(codex_path.join("config.toml"))?;
     ensure!(
-        !config.contains("owner_headroom") && !config.contains("owner-plugin"),
-        "personal MCP or plugin leaked into isolated config.toml: {config}"
+        !config.contains("owner_headroom")
+            && !config.contains("owner-plugin")
+            && config.contains("plugins = false")
+            && config.contains("remote_plugin = false"),
+        "personal MCP/plugin leaked or plugin disable flags missing in isolated config.toml: {config}"
     );
     if expect_provider {
         ensure!(

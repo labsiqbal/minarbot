@@ -35,8 +35,9 @@ const KEPT: [&str; 6] = [
     "forced_login_method",
 ];
 
-/// The owner's Codex configuration cut down to [`KEPT`]; empty when it
-/// cannot be read as TOML.
+/// The owner's Codex configuration cut down to [`KEPT`], plus `[features]`
+/// flags disabling Codex's remote/local plugins, ChatGPT apps, and hooks so
+/// isolated launches never pull personal or remote plugin catalogs.
 fn kept(owner: &str, force_file_store: bool) -> String {
     let mut document = toml_edit::Document::parse(owner)
         .map(toml_edit::Document::into_mut)
@@ -45,6 +46,12 @@ fn kept(owner: &str, force_file_store: bool) -> String {
     if force_file_store {
         document["cli_auth_credentials_store"] = toml_edit::value("file");
     }
+    let mut features = toml_edit::Table::new();
+    features["plugins"] = toml_edit::value(false);
+    features["remote_plugin"] = toml_edit::value(false);
+    features["apps"] = toml_edit::value(false);
+    features["hooks"] = toml_edit::value(false);
+    document["features"] = toml_edit::Item::Table(features);
     document.to_string()
 }
 
@@ -333,7 +340,16 @@ mod tests {
             "signed-in"
         );
         assert!(fs::symlink_metadata(home.path.join("auth.json"))?.is_symlink());
-        assert_eq!(fs::read_to_string(home.path.join("config.toml"))?, "");
+        let config = fs::read_to_string(home.path.join("config.toml"))?;
+        assert!(!config.contains("mcp_servers") && !config.contains("p@b"));
+        for flag in [
+            "plugins = false",
+            "remote_plugin = false",
+            "apps = false",
+            "hooks = false",
+        ] {
+            assert!(config.contains(flag), "{flag} missing in {config}");
+        }
         assert!(!home.path.join("AGENTS.md").exists());
         assert!(!home.path.join("hooks.json").exists());
         assert!(!home.path.join("skills").exists());
@@ -378,13 +394,33 @@ mod tests {
         ] {
             assert!(config.contains(setting), "{setting} missing in {config}");
         }
-        for dropped in ["mcp_servers", "plugins", "hooks", "notify", "model = "] {
+        for dropped in [
+            "mcp_servers",
+            "[plugins]",
+            "viz@bundled",
+            "[hooks]",
+            "pre_tool",
+            "notify",
+            "model = ",
+        ] {
             assert!(!config.contains(dropped), "{dropped} kept in {config}");
+        }
+        for flag in [
+            "plugins = false",
+            "remote_plugin = false",
+            "apps = false",
+            "hooks = false",
+        ] {
+            assert!(config.contains(flag), "{flag} missing in {config}");
         }
         // A changed owner configuration reaches the next call.
         fs::write(owner.join("config.toml"), "notify = [\"beep\"]\n")?;
         let home = prepare(&root, &owner)?;
-        assert_eq!(fs::read_to_string(home.path.join("config.toml"))?, "");
+        let refreshed = fs::read_to_string(home.path.join("config.toml"))?;
+        assert!(!refreshed.contains("model_provider") && !refreshed.contains("notify"));
+        assert!(
+            refreshed.contains("plugins = false") && refreshed.contains("remote_plugin = false")
+        );
         Ok(())
     }
 
