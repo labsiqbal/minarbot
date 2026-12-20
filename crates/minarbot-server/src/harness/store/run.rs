@@ -284,13 +284,19 @@ pub async fn run_with_override(
     }
     let mcp_endpoint = super::execute::mcp_url(state, sandbox_network.as_ref());
     let session = (!judging).then_some((token.as_str(), mcp_endpoint));
-    // Every non-sandboxed Codex launch runs in an isolated HOME + CODEX_HOME
-    // holding only the owner's sign-in and provider routing config, so
-    // personal MCP servers, skills (~/.agents/skills, ~/.codex/skills),
-    // plugins, hooks, and global instructions never load.
+    // Every non-sandboxed Codex or ACP (Antigravity, OpenCode, Qwen) launch
+    // runs in an isolated HOME + engine config dir holding only the owner's
+    // sign-in and provider routing config, so personal MCP servers, skills
+    // (~/.agents/skills, ~/.codex/skills, ~/.gemini/skills, etc.), plugins,
+    // hooks, and global instructions never load.
     let mut codex_home = (!sandboxed && runtime == "codex")
         .then(|| {
             super::background_home::codex_turn(state, &mut env, &key, judging, is_swarm_worker)
+        })
+        .transpose()?;
+    let mut acp_home = (!sandboxed && matches!(runtime, "antigravity" | "opencode" | "qwen"))
+        .then(|| {
+            super::acp_home::prepare_turn(state, runtime, &mut env, &key, judging, is_swarm_worker)
         })
         .transpose()?;
     session_environment(state, &mut env, runtime, session, mise, &key)?;
@@ -373,6 +379,10 @@ pub async fn run_with_override(
         eprintln!("[server] Codex isolated home could not return a refreshed sign-in");
     }
     drop(codex_home);
+    if acp_home.as_mut().is_some_and(|home| home.settle().is_err()) {
+        eprintln!("[server] ACP isolated home could not return a refreshed sign-in");
+    }
+    drop(acp_home);
     if memory && result.is_err() {
         let db = state.database.lock().map_err(|_| Failure::storage())?;
         db.connection.execute(

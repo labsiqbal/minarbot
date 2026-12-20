@@ -73,6 +73,7 @@ mod pr_updates;
 mod provider_sign_in;
 mod push;
 mod questions;
+mod rg_acp_isolation;
 mod rg_antigravity;
 mod rg_cli_harnesses;
 mod rg_codex_isolation;

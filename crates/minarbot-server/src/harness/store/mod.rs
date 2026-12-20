@@ -2,6 +2,7 @@
 //! harness, its runtime protocols and the streamed reply.
 
 mod acp;
+mod acp_home;
 pub(crate) mod approval;
 mod background_home;
 mod claude;
@@ -28,6 +29,8 @@ mod recorded_tests;
 mod tests;
 
 pub(super) use acp::acp_args;
+pub(crate) use acp_home::prepare_probe as prepare_acp_probe;
+pub(super) use acp_home::{sanitize_opencode_config, sanitize_qwen_settings};
 pub use approval::{approve, approve_sandbox_command, inside, ApprovalOutcome};
 pub(super) use background_home::prepare_probe as prepare_codex_probe;
 pub use home::Home;

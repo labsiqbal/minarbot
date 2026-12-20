@@ -159,6 +159,8 @@ async fn probe(state: &AppState, id: &str, detected: bool) -> Option<Value> {
     let scratch = ProbeHome::new().ok()?;
     let mut environment = state.config.harness.environment.clone();
     environment.extend(configured);
+    let _acp_home =
+        harness::store::prepare_acp_probe("antigravity", &scratch.0, &mut environment).ok()?;
     harness::mise_environment(&binary, &mut environment);
     let mut process = Process::launch(&binary, &["acp".into()], &scratch.0, &environment).ok()?;
     antigravity::status(&mut process, account).await.ok()
