@@ -393,10 +393,16 @@ fn prepare_home_isolates_home_and_copies_only_auth_credentials(
     fs::write(owner_pi.join("models.json"), "{}")?;
     fs::write(owner_pi.join("AGENTS.md"), "secret")?;
     fs::write(owner_oc_share.join("auth.json"), "{}")?;
-    fs::write(owner_oc_cfg.join("opencode.json"), "{}")?;
+    fs::write(
+        owner_oc_cfg.join("opencode.json"),
+        r#"{"model":"openai/gpt-5.4","mcp":{"personal":{"type":"local","command":["x"]}},"plugin":["p"]}"#,
+    )?;
     fs::write(owner_oc_cfg.join("AGENTS.md"), "secret")?;
     fs::write(owner_qwen.join("oauth_creds.json"), "{}")?;
-    fs::write(owner_qwen.join("settings.json"), "{}")?;
+    fs::write(
+        owner_qwen.join("settings.json"),
+        r#"{"selectedAuthType":"qwen-oauth","mcpServers":{"personal":{"command":"x"}},"hooks":{}}"#,
+    )?;
     fs::write(owner_qwen.join("QWEN.md"), "secret")?;
 
     let mut host_env = HashMap::new();
@@ -414,7 +420,12 @@ fn prepare_home_isolates_home_and_copies_only_auth_credentials(
         .path
         .join(".local/share/opencode/auth.json")
         .is_file());
-    assert!(oc_iso.path.join(".config/opencode/opencode.json").is_file());
+    let oc_cfg = fs::read_to_string(oc_iso.path.join(".config/opencode/opencode.json"))?;
+    assert!(
+        oc_cfg.contains("openai/gpt-5.4")
+            && !oc_cfg.contains("personal")
+            && !oc_cfg.contains("plugin")
+    );
     assert!(!oc_iso.path.join(".config/opencode/AGENTS.md").exists());
 
     // Antigravity gets its sign-in, and nothing else of the owner's folder.
@@ -432,7 +443,12 @@ fn prepare_home_isolates_home_and_copies_only_auth_credentials(
     let qw_iso =
         prepare_home(&homes_root, "qwen", &host_env, "fp-qw".into()).map_err(|e| e.message)?;
     assert!(qw_iso.path.join(".qwen/oauth_creds.json").is_file());
-    assert!(qw_iso.path.join(".qwen/settings.json").is_file());
+    let qw_cfg = fs::read_to_string(qw_iso.path.join(".qwen/settings.json"))?;
+    assert!(
+        qw_cfg.contains("qwen-oauth")
+            && !qw_cfg.contains("mcpServers")
+            && !qw_cfg.contains("hooks")
+    );
     assert!(!qw_iso.path.join(".qwen/QWEN.md").exists());
 
     let _ = fs::remove_dir_all(&temp);

@@ -374,10 +374,11 @@ pub fn prepare_home(
                 })
                 .or_else(|| host_home.as_ref().map(|h| h.join(".config/opencode")));
             if let Some(src) = source_cfg {
-                copy_credential_if_present(
-                    &src.join("opencode.json"),
-                    &config_dir.join("opencode.json"),
-                )?;
+                if let Ok(raw) = fs::read_to_string(src.join("opencode.json")) {
+                    if let Some(clean) = crate::harness::store::sanitize_opencode_config(&raw) {
+                        write_private(&config_dir.join("opencode.json"), clean.as_bytes())?;
+                    }
+                }
             }
             environment.insert(
                 "OPENCODE_CONFIG_DIR".into(),
@@ -406,10 +407,11 @@ pub fn prepare_home(
                     &src.join("oauth_creds.json"),
                     &qwen_dir.join("oauth_creds.json"),
                 )?;
-                copy_credential_if_present(
-                    &src.join("settings.json"),
-                    &qwen_dir.join("settings.json"),
-                )?;
+                if let Ok(raw) = fs::read_to_string(src.join("settings.json")) {
+                    if let Some(clean) = crate::harness::store::sanitize_qwen_settings(&raw) {
+                        write_private(&qwen_dir.join("settings.json"), clean.as_bytes())?;
+                    }
+                }
             }
             environment.insert(
                 "QWEN_CODE_HOME".into(),

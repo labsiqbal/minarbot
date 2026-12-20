@@ -770,7 +770,7 @@ pub(crate) fn stage_keychain_credential_with(
 /// API-key/token environment variable, extracts the login from the host
 /// Keychain (outside the sandbox) and writes it into `target` with mode `0600`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn stage_keychain_credential_if_needed(
+pub(in crate::harness) fn stage_keychain_credential_if_needed(
     runtime: &str,
     existing_env: &HashMap<String, String>,
     source_home: Option<&Path>,

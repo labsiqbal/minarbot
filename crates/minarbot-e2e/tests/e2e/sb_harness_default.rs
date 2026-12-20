@@ -195,15 +195,21 @@ async fn agents_on_this_machines_codex_sign_in_use_the_cli_folder_without_writin
         .into_iter()
         .find(|item| item["method"] == "thread/start")
         .ok_or("thread/start")?;
+    let codex_home = start["codexHome"].as_str().ok_or("missing CODEX_HOME")?;
+    let home = start["home"].as_str().ok_or("missing HOME")?;
     ensure!(
-        start["codexHome"] == device.display().to_string(),
-        "CODEX_HOME: {start}"
+        codex_home != device.display().to_string()
+            && codex_home.ends_with("/.codex")
+            && std::path::Path::new(codex_home).parent() == Some(std::path::Path::new(home)),
+        "Codex should run in an isolated HOME/.codex outside the owner's device folder: {start}"
     );
     ensure!(
-        !start["home"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with(&device.display().to_string()),
+        std::fs::read_link(std::path::Path::new(codex_home).join("auth.json")).ok()
+            == Some(fs::canonicalize(&device)?.join("auth.json")),
+        "isolated Codex home must link the owner's auth.json: {start}"
+    );
+    ensure!(
+        !home.starts_with(&device.display().to_string()),
         "harness HOME inside the device folder: {start}"
     );
     ensure!(

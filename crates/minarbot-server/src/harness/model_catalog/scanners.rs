@@ -105,6 +105,12 @@ async fn pi_rpc_discover(
             "rpc",
             "--offline",
             "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--no-mcp",
+            "--no-approve",
             "--no-session",
         ]
         .map(str::to_owned)
@@ -217,7 +223,17 @@ pub(super) async fn pi_models(
         };
     if let Some(raw) = process::capture(
         executable,
-        &["--list-models".into()],
+        &[
+            "--list-models",
+            "--offline",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--no-mcp",
+        ]
+        .map(str::to_owned),
         env,
         Duration::from_secs(5),
     )
