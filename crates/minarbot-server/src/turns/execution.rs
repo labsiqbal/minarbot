@@ -167,8 +167,10 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 lead
             ));
         }
-        if let Some(workspace) = tools::workspace(state, db, &turn)? {
-            system.push_str(&super::conventions::prompt(db, id, &workspace.directory)?);
+        if turn["profile_setup"] != 1 {
+            if let Some(workspace) = tools::workspace(state, db, &turn)? {
+                system.push_str(&super::conventions::prompt(db, id, &workspace.directory)?);
+            }
         }
         let custom_instructions = string(&profile, "instructions").trim();
         if vulp_direct {
@@ -199,7 +201,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             }));
         }
         let context_channel = super::messaging::channel(db, id)?;
-        if crate::automation::model(db, id)?.is_none() {
+        if turn["profile_setup"] != 1 && crate::automation::model(db, id)?.is_none() {
             let memory_scope = context_channel
                 .as_deref()
                 .map(|id| format!("channels:{id}"))
@@ -212,12 +214,14 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 ));
             }
         }
-        if super::memory::augment(state, db, &turn, &mut notes).is_err() {
+        if turn["profile_setup"] != 1
+            && super::memory::augment(state, db, &turn, &mut notes).is_err()
+        {
             eprintln!("Memory auto-recall unavailable");
         }
         // An agent's enabled skills go with it into every conversation,
         // project sections included.
-        if crate::automation::model(db, id)?.is_none() {
+        if turn["profile_setup"] != 1 && crate::automation::model(db, id)?.is_none() {
             system.push_str(&crate::files::skills::context(db, string(&turn, "agent"))?);
         }
         if state.auth.is_none() {

@@ -231,6 +231,7 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         ["api", "provider-instances"] => write,
         ["api", "provider-instances", "detected"] => read,
         ["api", "provider-instances", "background"] => read || write,
+        ["api", "agents", id, "delete"] => write && crate::data::uuid(id),
         ["api", "provider-instances", id, "update" | "refresh" | "delete" | "test" | "sign-in" | "sign-in-code"] => {
             write && !id.is_empty()
         }
@@ -251,9 +252,15 @@ mod tests {
             "/api/provider-instances/work/update",
             "/api/secret-requests/respond",
             "/api/guide/changes/11111111-1111-4111-8111-111111111111",
+            "/api/agents/11111111-1111-4111-8111-111111111111/delete",
         ] {
             assert!(settings(&Method::POST, path), "{path}");
         }
+        assert!(!settings(
+            &Method::GET,
+            "/api/agents/11111111-1111-4111-8111-111111111111/delete"
+        ));
+        assert!(!settings(&Method::POST, "/api/agents/not-a-uuid/delete"));
         assert!(!settings(
             &Method::GET,
             "/api/guide/changes/11111111-1111-4111-8111-111111111111"

@@ -417,6 +417,9 @@ fn load(
     )?
     .ok_or_else(|| error(409, "Task has stopped."))?;
     let profile = agents::read(db, string(&turn, "agent"))?;
+    if judge_home.is_none() && turns::profile::setup(db, &turn)? {
+        *judge_home = Some(process::ProbeHome::new().map_err(|_| Failure::storage())?);
+    }
     let binding = if let Some(home) = judge_home.as_ref() {
         crate::config::WorkspaceConfig {
             agent: string(&turn, "agent").into(),

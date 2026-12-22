@@ -1,15 +1,26 @@
 //! Agent deletion. Visibility is in [`crate::fx_agent_visibility`].
 
-use crate::fx_support::{api_agent, gated, id, settle};
+use crate::{
+    fx_support::{api_agent, gated, id, settle},
+    pr_support::{call, first_machine, pair},
+};
 use minarbot_testkit::{
     db::{Fixture, Inspector},
     gated::{Answer, GatedModel},
     http::Method,
+    model::{Reply, ScriptedModel},
     peer::PeerBridge,
     prelude::*,
+    server::start_pair,
+    wait::until_value,
     Server,
 };
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{Arc, Mutex},
+};
 
 /// RFC 8032 test vector 1 public key as Ed25519 SPKI DER, base64url.
 fn hub_key() -> String {
@@ -239,7 +250,12 @@ async fn delete_guards_last_agent_active_paused_queued_work_unknown_ids_cross_or
     let a = create(&app, "Owner agent").await?;
     let path = format!("/api/agents/{a}/delete");
     let command = json!({"id": new_id()});
-    app.post_expect(&path, command.clone(), 409).await?;
+    app.post_expect(
+        "/api/agents/00000000-0000-4000-8000-000000000005/delete",
+        json!({"id": new_id()}),
+        409,
+    )
+    .await?;
     let b = create(&app, "Other").await?;
     ensure!(
         post_with(
@@ -327,6 +343,28 @@ async fn delete_guards_last_agent_active_paused_queued_work_unknown_ids_cross_or
         db.row("SELECT participation_id FROM hub_link_withdrawals", [])?["participation_id"]
             == participation.as_str(),
         "withdrawal"
+    );
+    drop(db);
+    // Deleting the last remaining specialist succeeds and unhides Chief of Staff.
+    let guide_vis = app.get("/api/agents").await?["guide"]["visibility_revision"]
+        .as_i64()
+        .unwrap_or(0);
+    app.post(
+        "/api/agents/00000000-0000-4000-8000-000000000005/visibility",
+        json!({"id": new_id(), "revision": guide_vis, "hidden": true}),
+    )
+    .await?;
+    ensure!(
+        app.post(&format!("/api/agents/{b}/delete"), json!({"id": new_id()}))
+            .await?
+            == json!({"deleted": true}),
+        "last specialist deleted"
+    );
+    let after = app.get("/api/agents").await?;
+    ensure!(after["agents"] == json!([]), "agents empty: {after}");
+    ensure!(
+        after["guide"]["hidden"] == false,
+        "Chief of Staff restored visible when no specialists remain: {after}"
     );
     Ok(())
 }
@@ -507,6 +545,10 @@ async fn paired_peer_cannot_delete_owner_agents_deletion_on_owner_refreshes_peer
             .as_array()
             .map(|agents| agents.iter().any(|item| item["id"] == agent.as_str()))
     };
+    ensure!(
+        roster(&peer.refresh_machines().await?) == Some(true),
+        "peer roster missing the created agent"
+    );
     owner
         .post(
             &format!("/api/agents/{agent}/delete"),
@@ -635,6 +677,91 @@ async fn owned_git_checkpoint_refs_clean_up_durably_without_removing_project_fil
     ensure!(
         Inspector::open(root.database())?.count("agent_delete_checkpoints")? == 0,
         "cleanup journal kept"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_paired_machine_deletes_specialist_while_shared_machine_is_refused_and_setup_draft_is_isolated(
+) -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    let prompts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = prompts.clone();
+    model.respond(move |request| {
+        if let Ok(mut list) = captured.lock() {
+            list.push(request.body["messages"].to_string());
+        }
+        Reply::text("Draft complete.")
+    });
+    let peer_root = TestRoot::new()?;
+    let owner_root = TestRoot::new()?;
+    let (peer, owner) = start_pair(
+        &peer_root,
+        ServerConfig::new().option("machines", json!({"healthIntervalMs": 200})),
+        &owner_root,
+        ServerConfig::new()
+            .model(&model)
+            .option("machines", json!({"healthIntervalMs": 200})),
+    )
+    .await?;
+    let agent = create(&owner, "RemoteSpecialist").await?;
+    let (owner_on_peer, ..) = pair(&peer, &owner).await?;
+    let peer_on_owner = first_machine(&owner).await?;
+    let owner_id = owner_on_peer["id"].as_str().ok_or("owner id")?.to_owned();
+    let forward = format!("/api/machines/{owner_id}/forward");
+    let grant = json!({"id": new_id(), "environmentId": peer_on_owner["id"], "allowed": true});
+    call(&owner, "/api/machines/agent-access", Some(grant), 200).await?;
+    until_value(
+        "shared agent access",
+        || async { first_machine(&peer).await },
+        |m| m["agentAccess"] == true && m["sameOwner"] != true,
+    )
+    .await?;
+    let del_path = format!("{forward}/agents/{agent}/delete");
+    let refused = post_with(&peer, &del_path, json!({"id": new_id()}), &[]).await?;
+    ensure!(matches!(refused, 403 | 404), "shared delete: {refused}");
+    let code = json!({"id": new_id(), "sameOwner": true});
+    let owner_code = call(&owner, "/api/pairing-codes", Some(code), 200).await?;
+    let upgrade = json!({"id": new_id(), "environmentId": owner_id, "sameOwner": true, "code": owner_code["code"]});
+    call(&peer, "/api/machines", Some(upgrade), 200).await?;
+    until_value(
+        "owner pairing active",
+        || async { first_machine(&peer).await },
+        |m| m["sameOwner"] == true && m["agentAccess"] == true,
+    )
+    .await?;
+    let cos_del = format!("{forward}/agents/00000000-0000-4000-8000-000000000005/delete");
+    call(&peer, &cos_del, Some(json!({"id": new_id()})), 409).await?;
+    let deleted = call(&peer, &del_path, Some(json!({"id": new_id()})), 200).await?;
+    ensure!(deleted == json!({"deleted": true}), "deleted: {deleted}");
+    until_value(
+        "peer roster drops deleted agent",
+        || async { first_machine(&peer).await },
+        |m| {
+            m["agents"]
+                .as_array()
+                .is_some_and(|l| !l.iter().any(|a| a["id"] == agent.as_str()))
+        },
+    )
+    .await?;
+    fs::write(
+        owner_root.path().join("AGENTS.md"),
+        "LEAKED_HOST_ROUTER_RULE_9ROUTER",
+    )?;
+    let setup_id = new_id();
+    let req = json!({"id": setup_id, "name": "Draft", "model": "fixture", "instructions": "Review Rust pull requests", "setup": true});
+    owner.post_expect("/api/agents", req, 201).await?;
+    let turns = format!("/api/agents/{setup_id}/turns");
+    owner
+        .wait_row(&turns, &setup_id, |r| {
+            r["status"] == "done" || r["status"] == "failed"
+        })
+        .await?;
+    let joined = prompts.lock().map_err(|_| "prompts lock")?.join("\n");
+    ensure!(joined.contains("Keep provider, router, model names, reasoning effort and machine-specific host rules out of the saved instructions"), "setup prompt missing portability rule: {joined}");
+    ensure!(
+        !joined.contains("LEAKED_HOST_ROUTER_RULE_9ROUTER"),
+        "host AGENTS.md leaked: {joined}"
     );
     Ok(())
 }
