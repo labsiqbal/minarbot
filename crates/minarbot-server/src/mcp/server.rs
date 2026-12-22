@@ -636,18 +636,41 @@ fn send(state: &AppState, db: &Connection, caller: &Value, args: &Value) -> Resu
     } else {
         None
     };
+    let title_source = {
+        let stripped = text.trim_start();
+        let stripped = match stripped.strip_prefix("/swarm") {
+            Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                rest.trim_start()
+            }
+            _ => stripped,
+        };
+        if let Some(rest) = stripped
+            .strip_prefix("[Handoff from ")
+            .and_then(|s| s.split_once("]\n").map(|(_, body)| body))
+        {
+            rest
+        } else {
+            &text
+        }
+    };
     let title = if let Some(machine) = machine {
         format!(
             "{} on {}: {}",
             "Minarbot",
             machine.chars().take(24).collect::<String>(),
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
+            title_source
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
         )
     } else {
         format!(
             "{} asked: {}",
             sender.chars().take(40).collect::<String>(),
-            text.split_whitespace().collect::<Vec<_>>().join(" ")
+            title_source
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
         )
     }
     .chars()

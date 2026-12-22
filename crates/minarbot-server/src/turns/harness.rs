@@ -45,7 +45,7 @@ pub fn instructions(
     offered: &[Value],
 ) -> Result<String> {
     if turn["agent"] == crate::mcp::guide::ID {
-        return Ok(crate::mcp::guide::instructions(turn));
+        return Ok(crate::mcp::guide::instructions(db, turn));
     }
     let mut specs = specs(state, db, turn)?;
     crate::computer::panel_browser::strip_unavailable(

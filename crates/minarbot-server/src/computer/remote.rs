@@ -50,6 +50,9 @@ pub fn roster(db: &Connection, online_only: bool) -> Result<Vec<Value>> {
         let agents: Value =
             serde_json::from_str(text(&machine, "agents")).map_err(|_| Failure::storage())?;
         for agent in agents.as_array().into_iter().flatten().take(500) {
+            if agent["hidden"] == true {
+                continue;
+            }
             result.push(json!({"id":format!("{}@{}",text(agent,"id"),text(&machine,"environment_id")),"name":format!("{} on {}",text(agent,"name"),text(&machine,"name")),"role":role(&agent["role"]),"description":"Paired machine agent. Only your explicit message is shared.","status":agent["status"],"machine":machine["name"],"environmentId":machine["environment_id"],"online":machine["status"]=="online","agent":agent["id"],"agentName":agent["name"],"model":agent["model"]}));
         }
     }
@@ -73,17 +76,125 @@ pub fn resolve(db: &Connection, address: &str) -> Result<Option<Value>> {
     let machine = &machines[0];
     let agents: Vec<Value> =
         serde_json::from_str(text(machine, "agents")).map_err(|_| Failure::storage())?;
-    let candidates = if let Some(exact) = agents.iter().find(|v| v["id"] == agent) {
+    let candidates = if let Some(exact) = agents
+        .iter()
+        .find(|v| v["hidden"] != true && v["id"] == agent)
+    {
         vec![exact]
     } else {
         agents
             .iter()
-            .filter(|v| text(v, "name").to_lowercase() == agent.to_lowercase())
+            .filter(|v| {
+                v["hidden"] != true && text(v, "name").to_lowercase() == agent.to_lowercase()
+            })
             .collect()
     };
     Ok((candidates.len() == 1).then(
         || json!({"kind":"remote","machine":machine["environment_id"],"agent":candidates[0]["id"]}),
     ))
+}
+fn resolve_machine_id(db: &Connection, machine: &str) -> Result<Option<String>> {
+    let key = machine.trim().to_lowercase();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    if let Some(exact) = one(
+        db,
+        "SELECT environment_id FROM paired_machines WHERE state='paired' AND lower(environment_id)=?",
+        [&key],
+    )? {
+        return Ok(Some(text(&exact, "environment_id").to_owned()));
+    }
+    let by_name = rows(
+        db,
+        "SELECT environment_id FROM paired_machines WHERE state='paired' AND lower(name)=? LIMIT 2",
+        [&key],
+    )?;
+    Ok((by_name.len() == 1).then(|| text(&by_name[0], "environment_id").to_owned()))
+}
+fn split_on_machine(query: &str) -> Option<(&str, &str)> {
+    let bytes = query.as_bytes();
+    if bytes.len() < 6 {
+        return None;
+    }
+    for idx in (0..=bytes.len() - 4).rev() {
+        if bytes[idx..idx + 4].eq_ignore_ascii_case(b" on ") {
+            let left = query[..idx].trim();
+            let right = query[idx + 4..].trim();
+            if !left.is_empty() && !right.is_empty() {
+                return Some((left, right));
+            }
+        }
+    }
+    None
+}
+pub fn resolve_flexible(
+    db: &Connection,
+    query: &str,
+    machine_hint: Option<&str>,
+) -> Result<Option<Value>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(None);
+    }
+    if let Some(hint) = machine_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        let Some(hint_id) = resolve_machine_id(db, hint)? else {
+            return Ok(None);
+        };
+        if let Some((agent_part, host_part)) = query.rsplit_once('@') {
+            if resolve_machine_id(db, host_part)?.as_deref() != Some(hint_id.as_str()) {
+                return Ok(None);
+            }
+            return resolve(db, &format!("{}@{hint_id}", agent_part.trim()));
+        }
+        return resolve(db, &format!("{query}@{hint_id}"));
+    }
+    if query.contains('@') {
+        return resolve(db, query);
+    }
+    if let Some((agent_part, machine_part)) = split_on_machine(query) {
+        if let Some(found) = resolve(db, &format!("{agent_part}@{machine_part}"))? {
+            return Ok(Some(found));
+        }
+    }
+    let online = roster(db, true)?;
+    let by_id: Vec<_> = online
+        .iter()
+        .filter(|item| item["agent"] == query)
+        .collect();
+    if by_id.len() == 1 {
+        return Ok(Some(json!({
+            "kind": "remote",
+            "machine": by_id[0]["environmentId"],
+            "agent": by_id[0]["agent"],
+        })));
+    }
+    if by_id.len() > 1 {
+        return Ok(None);
+    }
+    let lower = query.to_lowercase();
+    let by_name: Vec<_> = online
+        .iter()
+        .filter(|item| text(item, "agentName").to_lowercase() == lower)
+        .collect();
+    Ok((by_name.len() == 1).then(|| {
+        json!({
+            "kind": "remote",
+            "machine": by_name[0]["environmentId"],
+            "agent": by_name[0]["agent"],
+        })
+    }))
+}
+pub fn has_ambiguous_online_name(db: &Connection, query: &str) -> Result<bool> {
+    let lower = query.trim().to_lowercase();
+    if lower.is_empty() {
+        return Ok(false);
+    }
+    let count = roster(db, true)?
+        .into_iter()
+        .filter(|item| text(item, "agentName").to_lowercase() == lower)
+        .count();
+    Ok(count >= 2)
 }
 pub fn messaging_allowed(db: &Connection, peer: &str) -> Result<bool> {
     Ok(one(
@@ -178,6 +289,9 @@ pub fn journal(db: &Connection, input: &Value, now: i64) -> Result<String> {
 }
 async fn follow(state: &AppState, id: &str) -> Result<()> {
     let mut row=db(state,|db|one(db,"SELECT r.*,t.status AS local_status FROM remote_agent_calls r LEFT JOIN turns t ON t.id=r.delivery WHERE r.id=?",[id]))?.ok_or_else(Failure::storage)?;
+    let delivery_id = row["delivery"].as_str().unwrap_or("").to_owned();
+    let prev_status = text(&row, "status").to_owned();
+    let mut notify_settled = false;
     let operation=async {
         if row["local_status"]=="cancelled" || row["cancel_requested"]==1 {
             db(state,|db|{db.execute("UPDATE remote_agent_calls SET cancel_requested=1 WHERE id=?",[id])?;Ok(())})?;
@@ -198,15 +312,46 @@ async fn follow(state: &AppState, id: &str) -> Result<()> {
             db(state,|db|{db.execute("UPDATE remote_agent_calls SET state='sent',remote_turn=?,attempts=0,error=NULL WHERE id=?",params![text(&sent,"turn"),id])?;Ok(())})?;
         }
         let result=machines::call_tool(state,text(&row,"machine"),"get_message_status",&json!({"requestId":id})).await?;
-        if result["requestId"]!=id || !["queued","running","waiting","done","failed","cancelled","interrupted"].contains(&text(&result,"status")) || !result["reply"].is_null()&&!result["reply"].is_string(){return Err(error(502,"Invalid remote status"))}
-        let terminal=["done","failed","cancelled","interrupted"].contains(&text(&result,"status"));
+        let status = text(&result, "status");
+        if result["requestId"]!=id || !["queued","running","waiting","done","failed","cancelled","interrupted"].contains(&status) || !result["reply"].is_null()&&!result["reply"].is_string(){return Err(error(502,"Invalid remote status"))}
+        let terminal=["done","failed","cancelled","interrupted"].contains(&status);
         let reply=text(&result,"reply").chars().take(8000).collect::<String>();
         let message=result["error"].as_str().map(|v|v.chars().take(1000).collect::<String>());
+        let turn_reply = (!reply.is_empty()).then_some(reply.as_str());
         transaction(state,|db| {
-            db.execute("UPDATE turns SET status=?,paused=?,reply=?,error=? WHERE id=? AND status<>'cancelled'",params![if terminal{text(&result,"status")}else{"queued"},!terminal as i64,if reply.is_empty(){None}else{Some(&reply)},message,row["delivery"].as_str()])?;
-            db.execute("UPDATE remote_agent_calls SET state=?,status=?,reply=?,attempts=attempts+1,next_poll=?,error=? WHERE id=?",params![if terminal{"result"}else{"sent"},text(&result,"status"),if reply.is_empty(){None}else{Some(&reply)},state.config.now()+5000.min(250*(1_i64<<row["attempts"].as_u64().unwrap_or(0).min(5))),message,id])?;
+            if let Some(delivery) = row["delivery"].as_str() {
+                if terminal {
+                    let stopped = crate::data::iso(db, state.config.now())?;
+                    db.execute(
+                        "UPDATE turns SET status=?,paused=0,reply=?,error=?,stopped_at=coalesce(stopped_at,?) WHERE id=? AND status<>'cancelled'",
+                        params![status, turn_reply, message, stopped, delivery],
+                    )?;
+                } else {
+                    db.execute(
+                        "UPDATE turns SET status='queued',paused=1,reply=?,error=? WHERE id=? AND status<>'cancelled'",
+                        params![turn_reply, message, delivery],
+                    )?;
+                    if prev_status != status {
+                        db.execute(
+                            "UPDATE turns SET revision=revision+1 WHERE id=? AND status<>'cancelled'",
+                            [delivery],
+                        )?;
+                        if crate::data::table(db, "turn_touch")?
+                            && crate::data::table(db, "vulp_handoffs")?
+                        {
+                            db.execute(
+                                "INSERT OR IGNORE INTO turn_touch SELECT turn FROM vulp_handoffs WHERE target_turn=?",
+                                [delivery],
+                            )?;
+                        }
+                    }
+                }
+            }
+            db.execute("UPDATE remote_agent_calls SET state=?,status=?,reply=?,attempts=attempts+1,next_poll=?,error=? WHERE id=?",params![if terminal{"result"}else{"sent"},status,turn_reply,state.config.now()+5000.min(250*(1_i64<<row["attempts"].as_u64().unwrap_or(0).min(5))),message,id])?;
             Ok(())
-        })
+        })?;
+        notify_settled = terminal;
+        Ok(())
     }.await;
     if let Err(error) = operation {
         row = db(state, |db| {
@@ -237,23 +382,34 @@ async fn follow(state: &AppState, id: &str) -> Result<()> {
         };
         transaction(state, |db| {
             db.execute("UPDATE remote_agent_calls SET state=?,status=?,error=?,attempts=attempts+1,next_poll=? WHERE id=?",params![if uncertain{"uncertain"}else if rejected{"result"}else{text(&row,"state")},if uncertain{"interrupted"}else if rejected{"failed"}else{text(&row,"status")},message,next,id])?;
-            db.execute(
-                "UPDATE turns SET status=?,paused=?,error=? WHERE id=? AND status<>'cancelled'",
-                params![
-                    if uncertain {
-                        "interrupted"
-                    } else if rejected {
-                        "failed"
-                    } else {
-                        "queued"
-                    },
-                    (!uncertain && !rejected) as i64,
-                    message,
-                    row["delivery"].as_str()
-                ],
-            )?;
+            if let Some(delivery) = row["delivery"].as_str() {
+                if rejected {
+                    let stopped = crate::data::iso(db, state.config.now())?;
+                    db.execute(
+                        "UPDATE turns SET status='failed',paused=0,error=?,stopped_at=coalesce(stopped_at,?) WHERE id=? AND status<>'cancelled'",
+                        params![message, stopped, delivery],
+                    )?;
+                } else {
+                    db.execute(
+                        "UPDATE turns SET status=?,paused=?,error=? WHERE id=? AND status<>'cancelled'",
+                        params![
+                            if uncertain { "interrupted" } else { "queued" },
+                            (!uncertain) as i64,
+                            message,
+                            delivery
+                        ],
+                    )?;
+                }
+            }
             Ok(())
         })?;
+        if rejected && !delivery_id.is_empty() {
+            crate::mcp::vulp_report::notify_outcome(state, &delivery_id);
+            crate::turns::wake(state);
+        }
+    } else if notify_settled && !delivery_id.is_empty() {
+        crate::mcp::vulp_report::notify_outcome(state, &delivery_id);
+        crate::turns::wake(state);
     }
     Ok(())
 }
@@ -508,6 +664,54 @@ mod roster_tests {
         assert_eq!(role(&json!("  Keep  spacing ")), "Keep  spacing");
         let db = fixture(json!({"id":"agent","name":"Odd","model":"fixture","status":"idle"}))?;
         assert_eq!(roster(&db, true)?[0]["role"], "");
+        Ok(())
+    }
+
+    #[test]
+    fn flexible_remote_resolution_handles_aliases_ambiguity_and_hidden_agents() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE paired_machines(environment_id TEXT,name TEXT,state TEXT,status TEXT,agents TEXT)")?;
+        db.execute(
+            "INSERT INTO paired_machines VALUES ('host-linc','LINC','paired','online',?)",
+            [json!([
+                {"id":"cyrus-id","name":"Cyrus","role":"Engineer","model":"m","status":"idle"},
+                {"id":"secret-id","name":"Hidden","role":"Hidden","model":"m","status":"idle","hidden":true}
+            ])
+            .to_string()],
+        )?;
+        let expected = Some(json!({"kind":"remote","machine":"host-linc","agent":"cyrus-id"}));
+        assert_eq!(resolve_flexible(&db, "Cyrus@LINC", None)?, expected);
+        assert_eq!(resolve_flexible(&db, "Cyrus on LINC", None)?, expected);
+        assert_eq!(resolve_flexible(&db, "cyrus-id", None)?, expected);
+        assert_eq!(resolve_flexible(&db, "cyrus", None)?, expected);
+        assert_eq!(resolve_flexible(&db, "Cyrus", Some("LINC"))?, expected);
+        assert_eq!(
+            resolve_flexible(&db, "Cyrus@host-linc", Some("LINC"))?,
+            expected
+        );
+        assert_eq!(resolve_flexible(&db, "Hidden", None)?, None);
+        assert_eq!(resolve_flexible(&db, "Hidden@LINC", None)?, None);
+        assert_eq!(resolve_flexible(&db, "secret-id", None)?, None);
+        assert_eq!(roster(&db, true)?.len(), 1);
+        assert!(!has_ambiguous_online_name(&db, "Cyrus")?);
+
+        // Second online machine with the same agent name requires disambiguation.
+        db.execute(
+            "INSERT INTO paired_machines VALUES ('host-other','OTHER','paired','online',?)",
+            [json!([
+                {"id":"cyrus-2","name":"Cyrus","role":"Ops","model":"m","status":"idle"}
+            ])
+            .to_string()],
+        )?;
+        assert_eq!(resolve_flexible(&db, "Cyrus", None)?, None);
+        assert!(has_ambiguous_online_name(&db, "Cyrus")?);
+        assert_eq!(resolve_flexible(&db, "Cyrus", Some("LINC"))?, expected);
+        assert_eq!(
+            resolve_flexible(&db, "Cyrus on OTHER", None)?,
+            Some(json!({"kind":"remote","machine":"host-other","agent":"cyrus-2"}))
+        );
+        // Hint contradicting the `@host` suffix fails closed.
+        assert_eq!(resolve_flexible(&db, "Cyrus@OTHER", Some("LINC"))?, None);
         Ok(())
     }
 }

@@ -186,22 +186,19 @@ fn eligible_agents(
     Ok(rows)
 }
 fn resolve(db: &Connection, name: &str) -> Result<Option<String>> {
-    if name.contains('@') {
-        return Ok(crate::computer::remote::resolve(db, name)?
-            .map(|r| format!("{}@{}", string(&r, "agent"), string(&r, "machine"))));
+    if !name.contains('@') {
+        let rows = all(
+            db,
+            "SELECT id FROM agents WHERE id<>? AND (id=? OR lower(name)=lower(?)) ORDER BY (id=?) DESC LIMIT 2",
+            [crate::mcp::guide::ID, name, name, name],
+        )?;
+        if !rows.is_empty() {
+            return Ok((rows.len() == 1 || rows[0]["id"] == name)
+                .then(|| string(&rows[0], "id").to_owned()));
+        }
     }
-    let rows = all(
-        db,
-        "SELECT id FROM agents WHERE id<>? AND (id=? OR lower(name)=lower(?)) ORDER BY (id=?) DESC LIMIT 2",
-        [crate::mcp::guide::ID, name, name, name],
-    )?;
-    Ok(
-        if rows.len() == 1 || rows.first().is_some_and(|r| r["id"] == name) {
-            rows.first().map(|r| string(r, "id").to_owned())
-        } else {
-            None
-        },
-    )
+    Ok(crate::computer::remote::resolve_flexible(db, name, None)?
+        .map(|r| format!("{}@{}", string(&r, "agent"), string(&r, "machine"))))
 }
 
 fn enforce(state: &AppState, db: &Connection, turn: &Value, count: usize) -> Result<()> {

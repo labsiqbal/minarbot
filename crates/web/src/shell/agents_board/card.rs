@@ -1,3 +1,4 @@
+use super::device::{device_icon, DeviceTone};
 use crate::{
     agent_profile::{self, Lifecycle},
     machine_scope::{agent_on, api_on, page_on},
@@ -150,7 +151,7 @@ impl Mood {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct CardEntry {
     pub machine_id: Option<String>,
     pub machine_name: Option<String>,
@@ -408,6 +409,7 @@ pub(super) fn render_card(
         Some(machine) if !machine.is_empty() => format!("{} on {machine}", agent.name),
         _ => agent.name.clone(),
     };
+    let device_tone = DeviceTone::for_entry(machine_id.as_deref(), machine_name.as_deref());
     let device_badge = show_device_tag.then(|| {
         machine_name
             .filter(|name| !name.is_empty())
@@ -415,7 +417,11 @@ pub(super) fn render_card(
     });
 
     view! {
-        <article class=mood.card_class()>
+        <article
+            class=mood.card_class()
+            data-device-kind=device_tone.kind
+            data-device-tone=device_tone.tone
+        >
             <div class="agent-card__top">
                 <div class="agent-card__top-badges">
                     <span class="agent-card__status">
@@ -423,7 +429,15 @@ pub(super) fn render_card(
                         <span>{mood.status_label()}</span>
                     </span>
                     {device_badge.map(|device| view! {
-                        <span class="agent-card__device" title=format!("On {device}")>{device.clone()}</span>
+                        <span
+                            class="agent-card__device"
+                            data-device-kind=device_tone.kind
+                            data-device-tone=device_tone.tone
+                            title=format!("On {device}")
+                        >
+                            {device_icon(device_tone.kind)}
+                            <span>{device.clone()}</span>
+                        </span>
                     })}
                 </div>
                 <div class="agent-card__menu">{actions}</div>

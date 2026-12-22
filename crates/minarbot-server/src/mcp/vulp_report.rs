@@ -288,7 +288,13 @@ pub(crate) fn workspace_activity(state: &AppState, db: &Connection) -> Result<Va
         .filter(|a| state.computer.get(string(a, "id")).ok().flatten().is_some())
         .count();
     let recent_completed = recent_completed(db)?;
+    let (chief_name, chief_role) = guide::identity(db);
     Ok(json!({
+        "self": {
+            "id": guide::ID,
+            "name": chief_name,
+            "role": chief_role,
+        },
         "activeTurns": active_turns,
         "recentCompleted": recent_completed,
         "projects": projects,
@@ -430,7 +436,14 @@ pub(crate) fn notify_outcome_in_db(
     else {
         return Ok(false);
     };
-    if target["agent"] == guide::ID || target["paused"] == 1 {
+    let is_remote_tracking = target["agent"] == guide::ID
+        && data::table(db, "remote_agent_calls")?
+        && data::exists(
+            db,
+            "SELECT 1 FROM remote_agent_calls WHERE delivery=?",
+            [&lookup_turn],
+        )?;
+    if (target["agent"] == guide::ID && !is_remote_tracking) || target["paused"] == 1 {
         return Ok(false);
     }
     let status = string(&target, "status");

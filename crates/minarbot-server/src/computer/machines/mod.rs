@@ -40,7 +40,7 @@ pub(crate) use owner::{require_review as require_owner_review, token_can_review}
 pub(crate) use pairing::pairing_code;
 use peer_agents::agent_setup_allowed;
 pub use requests::call_tool;
-pub(super) use roster::agent_provider_block;
+pub(crate) use roster::agent_provider_block;
 use roster::public_peer_providers;
 pub use routes::handle;
 pub(super) use routes::handle_route;

@@ -150,9 +150,138 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 }
 .agents-board__header {
   display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 14px;
 }
 .agents-board__header .k-page-head__actions { flex-shrink: 0; }
+
+/* Device accent tokens shared by filter pills, device section headers, and card badges. */
+[data-device-tone="local"] { --device-accent: var(--color-text-secondary); }
+[data-device-tone="0"] { --device-accent: #4BA3E3; }
+[data-device-tone="1"] { --device-accent: #38B889; }
+[data-device-tone="2"] { --device-accent: #A37CE8; }
+[data-device-tone="3"] { --device-accent: #E5A93C; }
+[data-device-tone="4"] { --device-accent: #8E9BF0; }
+[data-device-tone="5"] { --device-accent: #68B37B; }
+
+.agents-board__filters {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  margin: 0 0 18px;
+}
+.agents-board__filter-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 30px; padding: 0 11px; border-radius: 999px;
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-tertiary);
+  color: var(--color-text-secondary);
+  font: inherit; font-size: 12px; font-weight: 500; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.agents-board__filter-pill:hover {
+  background: var(--color-bg-hover);
+  border-color: var(--color-border-secondary);
+  color: var(--color-ink);
+}
+.agents-board__filter-pill:focus-visible {
+  outline: 2px solid var(--color-border-focus); outline-offset: 2px;
+}
+.agents-board__filter-pill.is-active {
+  background: var(--color-bg-active);
+  border-color: var(--color-border-primary);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.agents-board__filter-pill[data-device-kind="remote"].is-active {
+  background: color-mix(in srgb, var(--device-accent) 16%, var(--color-bg-pane));
+  border-color: color-mix(in srgb, var(--device-accent) 52%, var(--color-border-secondary));
+  color: var(--color-ink);
+}
+.agents-board__filter-pill[data-device-kind="remote"] .device-glyph {
+  color: color-mix(in srgb, var(--device-accent) 85%, var(--color-ink));
+}
+.agents-board__filter-label {
+  max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agents-board__filter-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--color-bg-pane); color: var(--color-text-secondary);
+  font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+
+.agents-board__sections {
+  display: flex; flex-direction: column; gap: 24px;
+}
+.agents-board__device-group {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+}
+.agents-board__device-head {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 12px;
+  padding: 8px 12px; border-radius: 12px;
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border-tertiary);
+}
+.agents-board__device-group[data-device-kind="remote"] .agents-board__device-head {
+  background: color-mix(in srgb, var(--device-accent) 10%, var(--color-bg-tertiary));
+  border-color: color-mix(in srgb, var(--device-accent) 32%, var(--color-border-tertiary));
+}
+.agents-board__device-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;
+}
+.agents-board__device-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+  background: var(--color-bg-pane);
+  border: 0.5px solid var(--color-border-tertiary);
+  color: var(--color-text-secondary);
+}
+.agents-board__device-group[data-device-kind="remote"] .agents-board__device-icon {
+  background: color-mix(in srgb, var(--device-accent) 18%, var(--color-bg-pane));
+  border-color: color-mix(in srgb, var(--device-accent) 38%, transparent);
+  color: color-mix(in srgb, var(--device-accent) 88%, var(--color-ink));
+}
+.agents-board__device-name {
+  margin: 0; font-size: 13.5px; font-weight: 650; line-height: 18px;
+  color: var(--color-ink);
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agents-board__device-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  background: var(--color-bg-pane);
+  border: 0.5px solid var(--color-border-tertiary);
+  color: var(--color-text-secondary);
+  font-size: 10.5px; font-weight: 600; line-height: 1;
+}
+.agents-board__device-status-dot {
+  width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0;
+  background: var(--color-text-quaternary);
+}
+.agents-board__device-status.is-local .agents-board__device-status-dot,
+.agents-board__device-status.is-online .agents-board__device-status-dot {
+  background: var(--color-success);
+}
+.agents-board__device-meta {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.agents-board__device-stat {
+  display: inline-flex; align-items: center;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.agents-board__device-stat.is-working {
+  background: var(--color-brand-soft); color: var(--color-brand-text);
+}
+.agents-board__device-stat.is-needs-you {
+  background: var(--color-warn-bg); color: var(--color-warn-text);
+}
+.agents-board__device-count {
+  font-size: 11.5px; font-weight: 500; color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.device-glyph { display: block; width: 12px; height: 12px; flex-shrink: 0; }
 
 .agents-board__grid {
   display: grid;
@@ -192,6 +321,9 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 .agent-card.is-done {
   border-color: color-mix(in srgb, var(--color-success) 34%, var(--color-border-secondary));
 }
+.agent-card.is-idle[data-device-kind="remote"] {
+  border-color: color-mix(in srgb, var(--device-accent) 28%, var(--color-border-secondary));
+}
 
 .agent-card__top {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px;
@@ -227,11 +359,26 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
 .agent-card.is-done .agent-card__status-dot { background: var(--color-success); }
 
 .agent-card__device {
-  display: inline-flex; align-items: center; height: 22px; padding: 0 7px;
-  border-radius: 999px; background: var(--color-bg-tertiary);
-  border: 0.5px solid var(--color-border-tertiary);
-  color: var(--color-text-secondary); font-size: 10.5px; font-weight: 500;
-  max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px;
+  border-radius: 6px;
+  background: var(--color-bg-pane);
+  border: 0.5px solid var(--color-border-secondary);
+  color: var(--color-ink); font-size: 10.5px; font-weight: 600;
+  max-width: 128px; white-space: nowrap;
+}
+.agent-card__device > span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.agent-card__device .device-glyph {
+  color: var(--color-text-secondary);
+}
+.agent-card__device[data-device-kind="remote"] {
+  background: color-mix(in srgb, var(--device-accent) 16%, var(--color-bg-pane));
+  border-color: color-mix(in srgb, var(--device-accent) 44%, transparent);
+  color: var(--color-ink);
+}
+.agent-card__device[data-device-kind="remote"] .device-glyph {
+  color: color-mix(in srgb, var(--device-accent) 88%, var(--color-ink));
 }
 .agent-card__menu { flex-shrink: 0; }
 .agent-card__menu .agent-actions { width: 28px; height: 28px; color: var(--color-text-tertiary); }

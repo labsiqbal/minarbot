@@ -536,7 +536,7 @@ pub(super) fn agent_form(
                 instructions.set(event_target_value(&event));
                 clear_error.run(());
             }></textarea>
-            {builtin.then(|| view! { <p class="k-field__hint">"Layered above Vulp's built-in Minarbot setup, handoff, and operations instructions."</p> })}
+            {builtin.then(|| view! { <p class="k-field__hint">"Layered above the Chief of Staff's built-in Minarbot setup, handoff, and operations instructions."</p> })}
             {editing.then(|| view! { <span class="agent-profile__count" aria-hidden="true">{move || format!("{}/8000", instructions.with(|text| text.encode_utf16().count()))}</span> })}
         </label>
     };

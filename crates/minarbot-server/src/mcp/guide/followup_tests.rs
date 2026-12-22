@@ -218,7 +218,7 @@ fn applied_card_with_next_step_queues_one_review_wake_with_compact_tools() -> Re
         "unexpected tools on project review wake: {tools:?}"
     );
 
-    let sys = instructions(&wake);
+    let sys = instructions(&db, &wake);
     assert!(sys.contains("untrusted data"));
     assert!(
         sys.len() < 1200,

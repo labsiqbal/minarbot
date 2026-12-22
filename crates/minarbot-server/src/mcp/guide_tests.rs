@@ -631,18 +631,112 @@ fn eligibility_and_wake_allow_main_chat_and_secondary_conversations_only() {
 }
 
 #[test]
-fn chief_of_staff_instructions_match_direct_access_and_delegation() {
-    let prompt = instructions(&json!({
+fn chief_of_staff_instructions_match_direct_access_and_delegation() -> Result<()> {
+    let fixture = crate::turns::test_support::Fixture::open()
+        .map_err(|err| error(500, format!("fixture: {err}")))?;
+    let lock = fixture
+        .state
+        .database
+        .lock()
+        .map_err(|_| Failure::storage())?;
+    let db = &lock.connection;
+    initialize(db)?;
+    let prompt = instructions(
+        db,
+        &json!({
+            "agent": ID,
+            "channel": null,
+            "thread": null,
+            "parent": null,
+            "origin": null,
+            "workflow_run": null,
+        }),
+    );
+    assert!(prompt.contains("look at and act on this machine yourself"));
+    assert!(prompt.contains("hand project code and specialist execution to specialist agents"));
+    assert!(prompt.contains("Call only the workspace tools a request actually needs"));
+    assert!(!prompt.contains("for any command, file change, or network access"));
+    assert!(!prompt.contains("before answering or acting"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn chief_of_staff_identity_reflects_renamed_profile_and_self_tools() -> Result<()> {
+    let fixture = crate::turns::test_support::Fixture::open()
+        .map_err(|err| error(500, format!("fixture: {err}")))?;
+    let turn_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+    let direct_turn = json!({
+        "id": turn_id,
         "agent": ID,
         "channel": null,
         "thread": null,
         "parent": null,
         "origin": null,
         "workflow_run": null,
-    }));
-    assert!(prompt.contains("look at and act on this machine yourself"));
-    assert!(prompt.contains("hand project code and specialist execution to specialist agents"));
-    assert!(prompt.contains("Call only the workspace tools a request actually needs"));
-    assert!(!prompt.contains("for any command, file change, or network access"));
-    assert!(!prompt.contains("before answering or acting"));
+    });
+    let mut wake_turn = direct_turn.clone();
+    wake_turn["origin"] = json!(super::super::vulp_report::WAKE_ORIGIN);
+    wake_turn["parent"] = json!("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2");
+    {
+        let lock = fixture
+            .state
+            .database
+            .lock()
+            .map_err(|_| Failure::storage())?;
+        let db = &lock.connection;
+        crate::mcp::initialize(db)?;
+        initialize(db)?;
+        db.execute(
+            "INSERT INTO turns(id,agent,text,status,created) VALUES(?,?,?,'running','2026-12-16T00:00:00Z')",
+            params![turn_id, ID, "Who are you?"],
+        )?;
+        db.execute(
+            "UPDATE agents SET name='Alpha', role='Head of Ops', revision=2 WHERE id=?",
+            [ID],
+        )?;
+        assert_eq!(identity(db), ("Alpha".to_owned(), "Head of Ops".to_owned()));
+        assert_eq!(display_name(db), "Alpha");
+        let direct = instructions(db, &direct_turn);
+        assert!(direct.contains(
+            "You are Alpha (role: \"Head of Ops\", agent ID: 00000000-0000-4000-8000-000000000005)"
+        ));
+        assert!(direct.contains("current profile display name on this machine is \"Alpha\""));
+        assert!(instructions(db, &wake_turn).contains("You are Alpha (role: \"Head of Ops\""));
+    }
+
+    let agents = call(
+        &fixture.state,
+        &direct_turn,
+        "list_guide_agents",
+        &json!({}),
+    )
+    .await?;
+    assert_eq!(agents["self"]["id"], ID);
+    assert_eq!(agents["self"]["name"], "Alpha");
+    assert_eq!(agents["self"]["role"], "Head of Ops");
+    assert_eq!(agents["self"]["revision"], 2);
+
+    let connections = call(
+        &fixture.state,
+        &direct_turn,
+        "list_guide_connections",
+        &json!({}),
+    )
+    .await?;
+    assert_eq!(connections["current"]["id"], ID);
+    assert_eq!(connections["current"]["name"], "Alpha");
+    assert_eq!(connections["current"]["role"], "Head of Ops");
+    assert_eq!(connections["current"]["revision"], 2);
+
+    {
+        let lock = fixture
+            .state
+            .database
+            .lock()
+            .map_err(|_| Failure::storage())?;
+        let db = &lock.connection;
+        db.execute("UPDATE agents SET name='   ', role='' WHERE id=?", [ID])?;
+        assert_eq!(identity(db), (NAME.to_owned(), ROLE.to_owned()));
+    }
+    Ok(())
 }

@@ -114,7 +114,7 @@ pub(super) fn public_peer_providers(providers: &Value) -> Value {
         .collect::<Vec<_>>())
 }
 
-pub(in crate::computer) fn agent_provider_block(
+pub(crate) fn agent_provider_block(
     db: &Connection,
     machine: &str,
     agent: &str,

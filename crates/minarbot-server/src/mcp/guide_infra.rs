@@ -160,10 +160,37 @@ pub async fn read(state: &AppState, name: &str, args: &Value) -> Result<Value> {
                 .as_str()
                 .map(machines::machine_origin)
                 .transpose()?;
-            let machines = machines::list(state)?.into_iter()
-                .filter(|machine| origin.as_ref().is_none_or(|origin| machine["origin"] == *origin))
+            let machines = machines::list(state)?
+                .into_iter()
+                .filter(|machine| {
+                    origin
+                        .as_ref()
+                        .is_none_or(|origin| machine["origin"] == *origin)
+                })
                 .take(30)
-                .map(|machine| json!({"name":machine["name"],"origin":machine["origin"],"status":machine["status"],"pairingState":machine["pairingState"]}))
+                .map(|machine| {
+                    let agents = machine["agents"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|a| a["hidden"] != true)
+                        .map(|a| {
+                            json!({
+                                "id": a["id"],
+                                "name": a["name"],
+                                "role": a["role"],
+                                "status": a["status"],
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    json!({
+                        "name": machine["name"],
+                        "origin": machine["origin"],
+                        "status": machine["status"],
+                        "pairingState": machine["pairingState"],
+                        "agents": agents,
+                    })
+                })
                 .collect::<Vec<_>>();
             Ok(json!({"machines":machines}))
         }
