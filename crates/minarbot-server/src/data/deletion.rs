@@ -503,6 +503,17 @@ pub fn remove(db: &Connection, agent: &str) -> Result<()> {
         }
     }
     db.execute("INSERT OR IGNORE INTO deleted_agents VALUES(?)", [agent])?;
+    if !exists(
+        db,
+        "SELECT 1 FROM agents WHERE id<>?",
+        [crate::mcp::guide::ID],
+    )? && table(db, "agent_visibility")?
+    {
+        db.execute(
+            "UPDATE agent_visibility SET hidden=0,revision=revision+1 WHERE agent=? AND hidden=1",
+            [crate::mcp::guide::ID],
+        )?;
+    }
     if exists(db, "PRAGMA foreign_key_check", [])? {
         return Err(Failure::storage());
     }

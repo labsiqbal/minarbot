@@ -477,7 +477,27 @@ pub(crate) fn row_actions(
     let visibility = if hidden { "Restore" } else { "Hide" };
     let visibility_icon = if hidden { "eye" } else { "eye-off" };
     // A paired machine's agent has no inbox here.
-    let inbox = !builtin && lifecycle.machine.with_value(Option::is_none);
+    let is_local = lifecycle.machine.with_value(Option::is_none);
+    let inbox = !builtin && is_local;
+    #[cfg(feature = "workspace")]
+    let can_delete = if builtin {
+        false
+    } else if is_local {
+        true
+    } else {
+        let machine_id = lifecycle.machine();
+        let machines = use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>();
+        match (machine_id, machines) {
+            (Some(id), Some(machines)) => machines.with_untracked(|data| {
+                data.as_ref()
+                    .and_then(|res| res.as_ref().ok())
+                    .is_some_and(|list| list.machines.iter().any(|m| m.id == id && m.same_owner))
+            }),
+            _ => false,
+        }
+    };
+    #[cfg(not(feature = "workspace"))]
+    let can_delete = !builtin && is_local;
     #[cfg(feature = "workspace")]
     let can_export = inbox;
     #[cfg(not(feature = "workspace"))]
@@ -490,7 +510,7 @@ pub(crate) fn row_actions(
     if can_export {
         item_icons.push("download");
     }
-    if !builtin {
+    if can_delete {
         item_icons.push("trash");
     }
     let busy = RwSignal::new(String::new());
@@ -538,7 +558,7 @@ pub(crate) fn row_actions(
             }),
         });
     }
-    if !builtin {
+    if can_delete {
         items.push(MenuItem {
             label: "Delete".into(),
             danger: true,

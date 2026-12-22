@@ -573,7 +573,7 @@ pub(super) fn create(
         }
         if command["setup"] == true {
             limits::task_capacity(db, project, aid)?;
-            let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear working instructions. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{}",command["name"],string(&command,"instructions"));
+            let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear, portable working instructions focused on the agent's responsibilities, workflow and boundaries. Keep provider, router, model names, reasoning effort and machine-specific host rules out of the saved instructions unless the initial needs explicitly ask for them, because provider and model are configured separately per device. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{}",command["name"],string(&command,"instructions"));
             let payload = json!({"v":1,"kind":"direct","message":{"text":prompt,"files":[]}});
             let membership = member(db, account, project, true)?["grant_revision"].clone();
             let revisions = json!({"project":command["expectedProjectRevision"],"agent":1,"homeBinding":1,"membership":membership,"assignment":membership,"capability":1});

@@ -29,7 +29,7 @@ pub(crate) mod notices;
 pub mod options;
 #[cfg(test)]
 mod panic_tests;
-mod profile;
+pub(crate) mod profile;
 pub(crate) mod provider;
 mod questions;
 mod queue;

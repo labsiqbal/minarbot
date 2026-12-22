@@ -318,7 +318,7 @@ pub fn create(
     fallback::save_update(db, id, &fallback_cfg, primary)?;
     crate::connectors::mailbox::register(db, id, &name)?;
     if setup {
-        let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear working instructions. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{instructions}",json!(name));
+        let prompt=format!("Initial name: {}. Draft this agent's profile from the needs in the initial instructions. Use edit_profile to save a fitting name, a short role and clear, portable working instructions focused on the agent's responsibilities, workflow and boundaries. Keep provider, router, model names, reasoning effort and machine-specific host rules out of the saved instructions unless the initial needs explicitly ask for them, because provider and model are configured separately per device. Do not start the actual work or change the account, permissions or model. If the needs are unclear, ask with ask_user. After saving the profile, briefly explain what the agent can and cannot do.\n\nInitial needs:\n{instructions}",json!(name));
         db.execute(
             "INSERT INTO turns(id,agent,text,status,created) VALUES(?,?,?,'queued',?)",
             rusqlite::params![id, id, prompt, iso(db, state.config.now())?],
@@ -721,16 +721,23 @@ pub fn avatar_image(
         .into_response())
 }
 pub fn delete(
-    _state: &AppState,
+    state: &AppState,
     db: &Connection,
     id: &str,
     v: &Value,
     q: &[(String, String)],
     h: &HeaderMap,
+    peer: Option<&crate::computer::Forwarded>,
 ) -> Result<Value> {
     if !q.is_empty() || h.contains_key("authorization") {
         return Err(error(403, "Agent deletion requires the local owner."));
     }
+    crate::computer::require_owner_review(
+        peer,
+        db,
+        state.config.now(),
+        "Agent deletion requires an owner-paired machine.",
+    )?;
     if !closed(v, &["id"]) || !uuid(id) {
         return Err(error(400, "Invalid agent deletion request."));
     }
@@ -742,15 +749,6 @@ pub fn delete(
         return Err(error(404, "Agent not found."));
     }
     if present {
-        if one(
-            db,
-            "SELECT count(*) n FROM agents WHERE id<>?",
-            [crate::mcp::guide::ID],
-        )?
-        .is_some_and(|v| v["n"].as_i64().unwrap_or(0) <= 1)
-        {
-            return Err(error(409, "The last agent cannot be deleted."));
-        }
         if exists(db,"SELECT 1 FROM turns WHERE (agent=? OR recipient=?) AND(status IN('queued','running') OR paused=1)",rusqlite::params![id,id])?{return Err(error(409,"Stop or finish agent work before deleting."));}
         if table(db,"workflow_runs")? && exists(db,"SELECT 1 FROM workflow_runs WHERE agent=? AND status NOT IN('done','failed','cancelled')",[id])? || exists(db,"SELECT 1 FROM room_discussions r JOIN turns t ON t.channel IS NOT NULL AND(t.id=r.root OR t.id IN(SELECT turn FROM room_turns WHERE root=r.root)) WHERE(r.lead=? OR EXISTS(SELECT 1 FROM json_each(r.members) WHERE value=?)) AND(t.status IN('queued','running') OR t.paused=1) LIMIT 1",[id,id])? {
             return Err(error(409,"Stop or finish agent work before deleting."));

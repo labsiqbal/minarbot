@@ -364,6 +364,10 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     let method = request.method().clone();
     let q = query(&request);
     let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<crate::computer::Forwarded>()
+        .cloned();
     if let ["api", kind @ ("agents" | "channels"), id, "history", "search"] = parts.as_slice() {
         if headers.contains_key("authorization")
             || headers.contains_key("origin") && !origin(state, &headers)
@@ -443,10 +447,30 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
     let result = avatar::run(state, |db, avatar| {
         if write && !project {
             transaction(db, || {
-                route(state, db, &parts, &method, &q, &headers, &body, avatar)
+                route(
+                    state,
+                    db,
+                    &parts,
+                    &method,
+                    &q,
+                    &headers,
+                    peer.as_ref(),
+                    &body,
+                    avatar,
+                )
             })
         } else {
-            route(state, db, &parts, &method, &q, &headers, &body, avatar)
+            route(
+                state,
+                db,
+                &parts,
+                &method,
+                &q,
+                &headers,
+                peer.as_ref(),
+                &body,
+                avatar,
+            )
         }
     })
     .await?;
@@ -470,6 +494,7 @@ fn route(
     method: &Method,
     q: &[(String, String)],
     headers: &HeaderMap,
+    peer: Option<&crate::computer::Forwarded>,
     v: &Value,
     avatar: &mut avatar::Prepared,
 ) -> Result<Response> {
@@ -535,7 +560,9 @@ fn route(
             value
         }
         ["api", "agents", id, "scripts"] if get || post => agents::scripts(state, db, id, v, get)?,
-        ["api", "agents", id, "delete"] if post => agents::delete(state, db, id, v, q, headers)?,
+        ["api", "agents", id, "delete"] if post => {
+            agents::delete(state, db, id, v, q, headers, peer)?
+        }
         ["api", "agents", id, "avatar"] if get => agents::avatar_read(db, id)?,
         ["api", "agents", id, "avatar"] if post => agents::avatar_save(db, id, v, avatar)?,
         ["api", "agents", id, "avatar", "image"] if get => {

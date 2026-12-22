@@ -144,7 +144,6 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
             | "memory"
             | "history"
             | "edit"
-            | "delete"
             | "visibility"
             | "avatar"
             | "template"
@@ -647,6 +646,7 @@ mod tests {
             (&post, "/api/routines"),
             (&post, "/api/provider-instances"),
             (&post, "/api/environment"),
+            (&post, "/api/agents/a1/delete"),
             (&get, "/api/agents/a1/computer"),
             (&get, "/api/agents/a1/computer/vnc"),
             (&post, "/api/agents/a1/folder"),
