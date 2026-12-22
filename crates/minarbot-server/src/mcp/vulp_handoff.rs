@@ -1,4 +1,5 @@
 pub(crate) mod followup;
+mod remote;
 mod section;
 use super::{features, guide, vulp_report, Result};
 use crate::{
@@ -102,12 +103,13 @@ pub(crate) fn declarations() -> Vec<Value> {
         }),
         json!({
             "name": "handoff_to_agent_thread",
-            "description": "Dispatch non-project specialist work into a visible direct thread owned by that agent (never hidden in backend). Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
+            "description": "Dispatch non-project specialist work into a visible direct thread owned by a local specialist agent on this machine or a specialist agent on an online paired machine (never hidden in backend). Set swarm=true when parallel subagent workers should run `/swarm` (requires agent swarmEnabled=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "requestId": uuid,
-                    "agent": uuid,
+                    "agent": {"type":"string","minLength":1,"maxLength":320,"description":"Local specialist agent ID/name, or remote paired specialist '<agent>@<machine>' (for example 'Cyrus@LINC' or '<agentId>@<environmentId>')."},
+                    "machine": {"type":"string","minLength":1,"maxLength":160,"description":"Optional paired machine environmentId or name (from list_guide_machines) when dispatching to a specialist on another paired machine."},
                     "title": {"type":"string","minLength":1,"maxLength":80},
                     "swarm": swarm,
                     "wakeOnComplete": wake,
@@ -223,21 +225,44 @@ pub(crate) fn for_turn(db: &Connection, turn_id: &str) -> Result<Vec<Value>> {
          FROM vulp_handoffs WHERE turn=? ORDER BY rowid",
         [turn_id],
     )?;
+    let has_remote_calls = data::table(db, "remote_agent_calls")?;
     rows.into_iter()
         .map(|mut row| {
-            let status = one(
-                db,
-                "SELECT status,paused FROM turns WHERE id=?",
-                [string(&row, "targetTurn")],
-            )?
-            .map(|t| {
-                if t["paused"] == 1 {
-                    "waiting".to_owned()
-                } else {
-                    string(&t, "status").to_owned()
-                }
-            })
-            .unwrap_or_else(|| "queued".to_owned());
+            let target_turn = string(&row, "targetTurn");
+            let status = if has_remote_calls {
+                one(
+                    db,
+                    "SELECT state,status FROM remote_agent_calls WHERE delivery=?",
+                    [target_turn],
+                )?
+                .filter(|rc| matches!(string(rc, "state"), "intent" | "sending" | "sent"))
+                .map(|rc| {
+                    let s = string(&rc, "status");
+                    if s.is_empty() {
+                        "queued".to_owned()
+                    } else {
+                        s.to_owned()
+                    }
+                })
+            } else {
+                None
+            };
+            let status = match status {
+                Some(status) => status,
+                None => one(
+                    db,
+                    "SELECT status,paused FROM turns WHERE id=?",
+                    [target_turn],
+                )?
+                .map(|t| {
+                    if t["paused"] == 1 {
+                        "waiting".to_owned()
+                    } else {
+                        string(&t, "status").to_owned()
+                    }
+                })
+                .unwrap_or_else(|| "queued".to_owned()),
+            };
             row["targetStatus"] = json!(status);
             Ok(row)
         })
@@ -274,7 +299,11 @@ fn active_project(db: &Connection, project_id: &str) -> Result<Value> {
 
 fn target_agent(db: &Connection, agent_id: &str) -> Result<Value> {
     if agent_id == guide::ID {
-        return Err(error(400, "Choose a specialist agent, not Vulp."));
+        let chief_name = guide::display_name(db);
+        return Err(error(
+            400,
+            format!("Choose a specialist agent, not {chief_name}."),
+        ));
     }
     let agent = one(db, "SELECT id,name FROM agents WHERE id=?", [agent_id])?
         .ok_or_else(|| error(404, "Agent not found."))?;
@@ -416,7 +445,7 @@ async fn dispatch_project_thread(
         .unwrap_or_else(|| summarize(clean_task).chars().take(64).collect());
     let now = state.config.now();
 
-    let (project_name, agent_name, thread_id) = {
+    let (project_name, agent_name, chief_name, thread_id) = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
         let project = active_project(db, project_id)?;
@@ -425,6 +454,7 @@ async fn dispatch_project_thread(
         if swarm {
             require_swarm_enabled(db, agent_id, &agent_name)?;
         }
+        let chief_name = guide::display_name(db);
         let folder = one(
             db,
             "SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid LIMIT 1",
@@ -448,14 +478,19 @@ async fn dispatch_project_thread(
             )?;
             Ok(())
         })?;
-        (string(&project, "name").to_owned(), agent_name, thread_id)
+        (
+            string(&project, "name").to_owned(),
+            agent_name,
+            chief_name,
+            thread_id,
+        )
     };
 
     let target_turn = ::uuid::Uuid::new_v4().to_string();
     let prefix = if swarm { "/swarm " } else { "" };
     let body = json!({
         "id": target_turn,
-        "text": format!("{prefix}[Handoff from Vulp]\n{clean_task}"),
+        "text": format!("{prefix}[Handoff from {chief_name}]\n{clean_task}"),
     });
     features::api(
         state,
@@ -492,7 +527,11 @@ async fn dispatch_agent_thread(
     request: &str,
     args: &Value,
 ) -> Result<Value> {
-    let agent_id = string(args, "agent");
+    let agent_arg = string(args, "agent").trim();
+    let raw_machine = args["machine"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let task = string(args, "task").trim();
     let swarm = wants_swarm(args, task);
     let clean_task = strip_swarm_prefix(task);
@@ -503,15 +542,67 @@ async fn dispatch_agent_thread(
         .map(str::to_owned)
         .unwrap_or_else(|| summarize(clean_task).chars().take(64).collect());
 
-    let agent_name = {
+    let local_resolution = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
-        let agent = target_agent(db, agent_id)?;
-        let name = string(&agent, "name").to_owned();
-        if swarm {
-            require_swarm_enabled(db, agent_id, &name)?;
+        let machine_arg = raw_machine.filter(|m| {
+            let is_local = m.eq_ignore_ascii_case("this device")
+                || (data::table(db, "environment_identity").ok() == Some(true)
+                    && one(
+                        db,
+                        "SELECT environment_id AS id,name FROM environment_identity WHERE singleton=1",
+                        [],
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|env| {
+                        string(&env, "id").eq_ignore_ascii_case(m)
+                            || string(&env, "name").eq_ignore_ascii_case(m)
+                    }));
+            !is_local
+        });
+        if machine_arg.is_none() && !agent_arg.contains('@') {
+            if agent_arg == guide::ID {
+                let chief_name = guide::display_name(db);
+                return Err(error(
+                    400,
+                    format!("Choose a specialist agent, not {chief_name}."),
+                ));
+            }
+            let local_matches = all(
+                db,
+                "SELECT id FROM agents WHERE id<>? AND (id=? OR lower(name)=lower(?)) ORDER BY (id=?) DESC LIMIT 2",
+                [guide::ID, agent_arg, agent_arg, agent_arg],
+            )?;
+            if local_matches.len() == 1
+                || local_matches.first().is_some_and(|r| r["id"] == agent_arg)
+            {
+                let id = string(&local_matches[0], "id").to_owned();
+                let agent = target_agent(db, &id)?;
+                let name = string(&agent, "name").to_owned();
+                if swarm {
+                    require_swarm_enabled(db, &id, &name)?;
+                }
+                Ok(Some((id, name, guide::display_name(db))))
+            } else if local_matches.len() > 1 {
+                return Err(error(
+                    409,
+                    format!("Multiple local agents match '{agent_arg}'. Use the exact agent ID."),
+                ));
+            } else {
+                Ok(None)
+            }
+        } else {
+            Err(machine_arg.map(str::to_owned))
         }
-        name
+    };
+
+    let (agent_id, agent_name, chief_name) = match local_resolution {
+        Ok(Some(local)) => local,
+        Ok(None) => return remote::dispatch(state, turn_id, request, args, None).await,
+        Err(machine_arg) => {
+            return remote::dispatch(state, turn_id, request, args, machine_arg.as_deref()).await;
+        }
     };
 
     let thread_res = features::api(
@@ -529,7 +620,7 @@ async fn dispatch_agent_thread(
     let prefix = if swarm { "/swarm " } else { "" };
     let body = json!({
         "id": target_turn,
-        "text": format!("{prefix}[Handoff from Vulp]\n{clean_task}"),
+        "text": format!("{prefix}[Handoff from {chief_name}]\n{clean_task}"),
     });
     features::api(
         state,
@@ -550,7 +641,7 @@ async fn dispatch_agent_thread(
             section: None,
             section_name: "",
             thread: Some(&thread_id),
-            agent: agent_id,
+            agent: &agent_id,
             agent_name: &agent_name,
             target_turn: &target_turn,
             summary: &summarize(clean_task),

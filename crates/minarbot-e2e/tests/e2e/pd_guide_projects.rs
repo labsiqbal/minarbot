@@ -572,9 +572,9 @@ async fn chief_of_staff_continues_after_apply_batch_cancel_failure_and_skips_las
         cancel_req.tool_names()
     );
     ensure!(
-        cancel_req
-            .system()
-            .starts_with("You are Vulp, the owner's Chief of Staff. The reviewed change summary"),
+        cancel_req.system().starts_with(
+            "You are Vulp (role: \"Chief of Staff\", agent ID: 00000000-0000-4000-8000-000000000005), the owner's Chief of Staff on this machine. The reviewed change summary"
+        ),
         "review wake must lead with compact review-wake instructions: {}",
         &cancel_req.system()[..cancel_req.system().len().min(200)]
     );

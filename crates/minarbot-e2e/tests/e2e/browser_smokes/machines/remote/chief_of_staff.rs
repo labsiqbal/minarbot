@@ -430,6 +430,17 @@ pub(super) async fn verify_agents_board(page: &Browser) -> Result<()> {
         },
     )
     .await?;
+    let filters = page.find("group", "Filter agents by device").await?;
+    page.find_in("button", "This device", Some(filters)).await?;
+    let group_labels = page
+        .evaluate(
+            r#"[...document.querySelectorAll('.agents-board__device-group .agents-board__device-name')].map(el => el.textContent.trim())"#,
+        )
+        .await?;
+    ensure!(
+        group_labels == json!(["This device", "Workshop"]),
+        "expected grouped device sections on All devices board: {group_labels}"
+    );
     capture_board_themes(page, "agents-board-all").await?;
 
     // This device Agents board: local Chief of Staff card is first.

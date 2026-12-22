@@ -1,4 +1,5 @@
 mod card;
+mod device;
 
 use super::{
     attention, machine_status, Agent, DeviceFilter, Directory, Machine, Machines, SelectedDevice,
@@ -11,6 +12,9 @@ use crate::{
     workspace_route::VULP_AGENT_ID,
 };
 use card::{render_card, BoardAgent, BoardResponse, CardEntry};
+use device::{
+    device_icon, group_by_device, render_device_filter_bar, render_device_group_section, DeviceTone,
+};
 use leptos::prelude::*;
 
 const SUBTITLE: &str =
@@ -102,20 +106,8 @@ fn board_entries(
     entries
 }
 
-fn order_all_devices(groups: Vec<Vec<CardEntry>>) -> Vec<CardEntry> {
-    let mut chiefs = Vec::new();
-    let mut others = Vec::new();
-    for group in groups {
-        for entry in group {
-            if entry.agent.id.eq_ignore_ascii_case(VULP_AGENT_ID) {
-                chiefs.push(entry);
-            } else {
-                others.push(entry);
-            }
-        }
-    }
-    chiefs.extend(others);
-    chiefs
+fn flatten_device_groups(groups: Vec<Vec<CardEntry>>) -> Vec<CardEntry> {
+    groups.into_iter().flatten().collect()
 }
 
 async fn resolve_guide(
@@ -201,16 +193,16 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     let generation = RwSignal::new(0u32);
     let route_machine = StoredValue::new(route_machine);
 
-    let paired_machines = move || {
+    let paired_machines = Memo::new(move |_| {
         machines
             .and_then(|sig| sig.get())
             .and_then(Result::ok)
             .map(|m| m.machines)
             .unwrap_or_default()
-    };
+    });
 
     let active_mode = Memo::new(move |_| {
-        let paired = paired_machines();
+        let paired = paired_machines.get();
         if let Some(id) = route_machine.get_value() {
             return DeviceFilter::Remote(id);
         }
@@ -258,7 +250,7 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                             groups.push(remote);
                         }
                     }
-                    Ok(order_all_devices(groups))
+                    Ok(flatten_device_groups(groups))
                 }
             };
             if generation.try_get_untracked() != Some(rev) {
@@ -314,7 +306,8 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     let title = Signal::derive(move || match active_mode.get() {
         DeviceFilter::All => "All devices · Agents".to_owned(),
         DeviceFilter::ThisDevice => "Agents on This device".to_owned(),
-        DeviceFilter::Remote(id) => paired_machines()
+        DeviceFilter::Remote(id) => paired_machines
+            .get()
             .into_iter()
             .find(|m| m.id == id)
             .map_or_else(|| "Agents".to_owned(), |m| format!("Agents on {}", m.name)),
@@ -333,7 +326,7 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     });
 
     let new_agent_meta = Signal::derive(move || match active_mode.get() {
-        DeviceFilter::Remote(id) => match paired_machines().into_iter().find(|m| m.id == id) {
+        DeviceFilter::Remote(id) => match paired_machines.get().into_iter().find(|m| m.id == id) {
             Some(m) => {
                 let ok = if m.agent_access {
                     m.status == "online"
@@ -355,6 +348,14 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
     });
 
     let restore_busy = RwSignal::new(String::new());
+    let all_visible_count = Signal::derive(move || {
+        cards.with(|state| {
+            state
+                .as_ref()
+                .and_then(|res| res.as_ref().ok())
+                .map(|rows| rows.iter().filter(|e| !e.agent.hidden).count())
+        })
+    });
 
     view! {
         <main class="chat page-view bs-root"><div class="page-scroll"><div class="page is-wide agents-board">
@@ -370,9 +371,11 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                         }><Icon name="plus" /><span>"New agent"</span></button>
                 </div>
             </header>
+            {render_device_filter_bar(active_mode, selected_device, paired_machines, all_visible_count)}
             {crate::system::kit::error(lifecycle.error)}
             {move || {
                 let show_device = active_mode.get() == DeviceFilter::All;
+                let paired = paired_machines.get();
                 match cards.get() {
                     None => view! { <p class="k-empty" role="status">"Loading agents…"</p> }.into_any(),
                     Some(Err(err)) => view! {
@@ -389,10 +392,21 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                                     <p class="k-field__hint">"Create a specialist agent to work in direct chats or project rooms."</p>
                                 </div></nav>
                             }.into_any()
+                        } else if show_device {
+                            let groups = group_by_device(visible_rows, &paired);
+                            view! {
+                                <nav class="agents-board__sections" aria-label="Choose agent">
+                                    {groups.into_iter().map(|group| {
+                                        render_device_group_section(group, move |entry| {
+                                            render_card(entry, lifecycle, true).into_any()
+                                        })
+                                    }).collect_view()}
+                                </nav>
+                            }.into_any()
                         } else {
                             view! {
                                 <nav class="agents-board__grid" aria-label="Choose agent">
-                                    {visible_rows.into_iter().map(|entry| render_card(entry, lifecycle, show_device)).collect_view()}
+                                    {visible_rows.into_iter().map(|entry| render_card(entry, lifecycle, false)).collect_view()}
                                 </nav>
                             }.into_any()
                         };
@@ -411,6 +425,10 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                                                 let rev = entry.agent.visibility_revision;
                                                 let is_guide = entry.agent.builtin || id.eq_ignore_ascii_case(VULP_AGENT_ID);
                                                 let machine_id = entry.machine_id.clone();
+                                                let tone = DeviceTone::for_entry(
+                                                    machine_id.as_deref(),
+                                                    entry.machine_name.as_deref(),
+                                                );
                                                 let can_manage = entry.agent_access;
                                                 let href = agent_on(machine_id.as_deref(), &id, &name);
                                                 let scoped = match &machine_id { Some(m) => lifecycle.on_machine(m.clone()), None => lifecycle };
@@ -428,7 +446,12 @@ pub(crate) fn page(route_machine: Option<String>) -> impl IntoView {
                                                         <a class="agents-board__hidden-link" href=href>
                                                             <span class="avatar bs-avatar agent-hidden-avatar" aria-hidden="true">{crate::mascot::face(&name)}</span>
                                                             <span class="agents-board__hidden-name">{name.clone()}</span>
-                                                            {device_label.map(|d| view! { <span class="agent-card__device">{d}</span> })}
+                                                            {device_label.map(|d| view! {
+                                                                <span class="agent-card__device" data-device-kind=tone.kind data-device-tone=tone.tone>
+                                                                    {device_icon(tone.kind)}
+                                                                    <span>{d}</span>
+                                                                </span>
+                                                            })}
                                                         </a>
                                                         {can_manage.then(|| view! {
                                                             <div class="agents-board__hidden-actions">
@@ -527,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn all_devices_places_each_devices_chief_of_staff_first_and_respects_hidden(
+    fn all_devices_groups_by_device_with_chief_of_staff_first_and_respects_hidden(
     ) -> Result<(), String> {
         let workshop = sample_machine("m1", "Workshop")?;
         let studio_cards = board_entries(
@@ -540,20 +563,22 @@ mod tests {
             vec![sample_agent("a2", "Ezra", false, false)],
             Some(&workshop),
         );
-        let ordered = order_all_devices(vec![studio_cards, workshop_cards]);
-        let summary: Vec<_> = ordered
+        let flat = flatten_device_groups(vec![studio_cards, workshop_cards]);
+        let groups = group_by_device(flat, &[workshop]);
+        let summary: Vec<_> = groups
             .iter()
-            .map(|e| (e.agent.name.as_str(), e.machine_name.as_deref()))
+            .map(|g| {
+                let names: Vec<_> = g.entries.iter().map(|e| e.agent.name.as_str()).collect();
+                (g.label.as_str(), names)
+            })
             .collect();
         if summary
             != [
-                ("Orion", None),
-                ("Aster", Some("Workshop")),
-                ("Nora", None),
-                ("Ezra", Some("Workshop")),
+                ("This device", vec!["Orion", "Nora"]),
+                ("Workshop", vec!["Aster", "Ezra"]),
             ]
         {
-            return Err(format!("unexpected all-devices order: {summary:?}"));
+            return Err(format!("unexpected all-devices grouping: {summary:?}"));
         }
 
         let hidden_board = board_entries(

@@ -22,13 +22,22 @@ pub(super) async fn dispatch(
     let create_new_section = requested_section.is_none() && args["newSection"] != false;
     let requested_agent = args["agent"].as_str().filter(|s| !s.is_empty());
 
-    let (project_name, project_revision, existing_section, existing_names, agent_id, agent_name) = {
+    let (
+        project_name,
+        project_revision,
+        existing_section,
+        existing_names,
+        agent_id,
+        agent_name,
+        chief_name,
+    ) = {
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
         let project = active_project(db, project_id)?;
         if let Some(recipient) = follow_up {
             require_project_member(db, project_id, recipient)?;
         }
+        let chief_name = guide::display_name(db);
         let project_revision = one(
             db,
             "SELECT revision FROM local_projects WHERE id=?",
@@ -94,6 +103,7 @@ pub(super) async fn dispatch(
             existing_names,
             agent_id,
             agent_name,
+            chief_name,
         )
     };
 
@@ -131,9 +141,9 @@ pub(super) async fn dispatch(
     let target_turn = ::uuid::Uuid::new_v4().to_string();
     let prefix = if swarm { "/swarm " } else { "" };
     let message_text = if agent_name.is_empty() {
-        format!("{prefix}[Handoff from Vulp]\n{clean_task}")
+        format!("{prefix}[Handoff from {chief_name}]\n{clean_task}")
     } else {
-        format!("{prefix}[Handoff from Vulp → @{agent_name}]\n{clean_task}")
+        format!("{prefix}[Handoff from {chief_name} → @{agent_name}]\n{clean_task}")
     };
     let mut body = json!({"id": target_turn, "text": message_text});
     if agent_id.is_empty() {

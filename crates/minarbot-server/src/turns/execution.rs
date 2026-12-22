@@ -125,7 +125,7 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
             crate::computer::panel_browser::unavailable_reason(state, db, string(&turn, "agent"))?
         };
         let mut system = if crate::mcp::guide::can_route(&turn) {
-            crate::mcp::guide::instructions(&turn)
+            crate::mcp::guide::instructions(db, &turn)
         } else {
             base_instructions_with_browser_note(
                 &runtime,
@@ -179,8 +179,9 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                     "\n\nOwner custom instructions (prioritize these preferences alongside core Minarbot operations):\n{custom_instructions}"
                 ));
             }
+            let (chief_name, chief_role) = crate::mcp::guide::identity(db);
             system.push_str(&format!(
-                "\nCurrent avatar revision: 0. Current profile revision: {}.",
+                "\nCurrent Chief of Staff display name: {chief_name}. Current role: {chief_role}. Current avatar revision: 0. Current profile revision: {}.",
                 profile["revision"]
             ));
         } else {

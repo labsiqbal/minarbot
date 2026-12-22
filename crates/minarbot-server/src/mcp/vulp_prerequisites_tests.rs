@@ -270,14 +270,18 @@ fn declarations_expose_read_and_write_tools_without_freeform_command() -> Result
     assert!(props.contains_key("secretRef"));
     assert!(!props.contains_key("command"));
 
-    let instructions = guide::instructions(&json!({
-        "agent": guide::ID,
-        "channel": Value::Null,
-        "thread": Value::Null,
-        "parent": Value::Null,
-        "origin": Value::Null,
-        "workflow_run": Value::Null
-    }));
+    let db = rusqlite::Connection::open_in_memory().map_err(|_| Failure::storage())?;
+    let instructions = guide::instructions(
+        &db,
+        &json!({
+            "agent": guide::ID,
+            "channel": Value::Null,
+            "thread": Value::Null,
+            "parent": Value::Null,
+            "origin": Value::Null,
+            "workflow_run": Value::Null
+        }),
+    );
     assert!(instructions.contains("read_host_prerequisites"));
     assert!(instructions.contains("repair_host_prerequisite"));
     assert!(instructions.contains("request_secret"));

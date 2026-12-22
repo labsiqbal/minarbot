@@ -261,3 +261,61 @@ Implemented the hero section. Preview: [http://localhost:3000](http://localhost:
         "unbalanced brackets: {truncated}"
     );
 }
+
+#[test]
+fn remote_handoff_tracks_live_status_and_reports_outcome_for_guide_delivery() -> Result<()> {
+    let db = fixture_db()?;
+    db.execute_batch(
+        "CREATE TABLE remote_agent_calls(
+             id TEXT PRIMARY KEY, delivery TEXT UNIQUE, state TEXT NOT NULL, status TEXT NOT NULL
+         ) STRICT;
+         INSERT INTO threads(id,agent,name,archived,deleted) VALUES ('track-th','00000000-0000-4000-8000-000000000005','Cyrus on LINC',1,1);
+         INSERT INTO turns(id,agent,thread,parent,text,reply,status,created,paused)
+         VALUES ('remote-track','00000000-0000-4000-8000-000000000005','track-th','vulp-turn','Check LINC status',NULL,'queued','2026-12-11T00:05:00Z',1);
+         INSERT INTO remote_agent_calls(id,delivery,state,status) VALUES ('rc-1','remote-track','sent','running');
+         INSERT INTO vulp_handoffs(id,turn,request,kind,thread,agent,agent_name,target_turn,summary,url,created)
+         VALUES ('h-remote','vulp-turn','req-r1','agent_thread','rem-th','cyrus@linc','Cyrus on LINC','remote-track','Check LINC status','/machines/linc/agents/cyrus/conversations/rem-th',3000);",
+    )?;
+
+    // While in flight, vulp_handoff::for_turn reads live remote status instead of paused='waiting'.
+    let handoffs = vulp_handoff::for_turn(&db, "vulp-turn")?;
+    let remote = handoffs
+        .iter()
+        .find(|h| h["id"] == "h-remote")
+        .ok_or_else(crate::web::Failure::storage)?;
+    assert_eq!(remote["targetStatus"], "running");
+
+    // Once settled, notify_outcome_in_db reports completion back to the dispatching CoS turn.
+    db.execute_batch(
+        "UPDATE remote_agent_calls SET state='result', status='done' WHERE id='rc-1';
+         UPDATE turns SET status='done', paused=0, reply='LINC checks passed.', stopped_at='2026-12-11T00:05:10Z' WHERE id='remote-track';",
+    )?;
+    assert!(notify_outcome_in_db(
+        &db,
+        1_700_000_000_200,
+        "remote-track"
+    )?);
+    assert!(!notify_outcome_in_db(
+        &db,
+        1_700_000_000_200,
+        "remote-track"
+    )?);
+    let report = one(
+        &db,
+        "SELECT reply,status FROM turns WHERE agent=? AND thread IS NULL AND reply LIKE '%Cyrus on LINC%'",
+        [guide::ID],
+    )?
+    .ok_or_else(crate::web::Failure::storage)?;
+    assert_eq!(report["status"], "done");
+    let reply = string(&report, "reply");
+    assert!(
+        reply.contains("**Handoff completed** — Cyrus on LINC"),
+        "{reply}"
+    );
+    assert!(reply.contains("LINC checks passed."), "{reply}");
+    assert!(
+        reply.contains("[Open thread](/machines/linc/agents/cyrus/conversations/rem-th)"),
+        "{reply}"
+    );
+    Ok(())
+}

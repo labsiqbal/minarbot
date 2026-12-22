@@ -267,6 +267,8 @@ fn render_mention_svg(snap: MonitorSnapshot, selected: RwSignal<SelectedNode>) -
     let vulp_ry = VULP_Y - VULP_H * 0.5;
     let vulp_initial = avatar_initial(&snap.vulp.name);
     let vulp_name = short_label(&snap.vulp.name, 10);
+    let vulp_full_name = snap.vulp.name.clone();
+    let vulp_hint_name = short_label(&snap.vulp.name, 36);
     let vulp_tag = if snap.vulp.decision_routing {
         "Jev"
     } else {
@@ -295,7 +297,7 @@ fn render_mention_svg(snap: MonitorSnapshot, selected: RwSignal<SelectedNode>) -
     });
 
     view! {
-        <svg class="swarm-net-svg" viewBox=vb role="img" aria-label="Vulp live orchestration graph">
+        <svg class="swarm-net-svg" viewBox=vb role="group" aria-label=format!("{vulp_full_name} live orchestration graph")>
             <defs>
                 <marker id="vulp-arrow-default" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
                     <path d="M 1 1.5 L 9 5 L 1 8.5 L 2.8 5 z" class="swarm-svg-arrow is-default" />
@@ -377,7 +379,7 @@ fn render_mention_svg(snap: MonitorSnapshot, selected: RwSignal<SelectedNode>) -
             <g class="swarm-svg-nodes">
                 // Tier 1: Vulp Coordinator Stadium Capsule
                 <g class=format!("swarm-svg-node is-coord {} {}", if vulp_working { "is-working" } else { "is-done" }, if vulp_selected { "is-selected" } else { "" })
-                    tabindex="0" role="button" aria-label="Inspect Vulp"
+                    tabindex="0" role="button" aria-label=format!("Inspect {vulp_full_name}")
                     on:click=move |_| selected.update(|cur| {
                         *cur = if *cur == SelectedNode::Vulp { SelectedNode::None } else { SelectedNode::Vulp };
                     })
@@ -535,7 +537,7 @@ fn render_mention_svg(snap: MonitorSnapshot, selected: RwSignal<SelectedNode>) -
                 {if visible_agents.is_empty() {
                     view! {
                         <text x="280" y="216" text-anchor="middle" class="swarm-svg-node__role">
-                            "No specialist agents yet — ask Vulp to create one"
+                            {format!("No specialist agents yet — ask {vulp_hint_name} to create one")}
                         </text>
                     }.into_any()
                 } else {

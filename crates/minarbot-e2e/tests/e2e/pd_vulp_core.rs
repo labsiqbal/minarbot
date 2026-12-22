@@ -175,7 +175,8 @@ async fn vulp_profile_edits_swarm_persistence_and_delete_guard() -> Result<()> {
         .cloned()
         .ok_or("no system prompt captured")?;
     ensure!(
-        recorded.contains("Chief of Staff")
+        recorded.contains("You are Chief Vulp")
+            && recorded.contains("Chief of Staff")
             && recorded.contains("Owner custom instructions")
             && recorded.contains("Always delegate UI work to Kira.")
             && recorded.contains("handoff_to_project_section"),
@@ -521,6 +522,56 @@ async fn vulp_handoffs_dispatch_into_visible_project_threads_and_enforce_members
             .is_some_and(|t| t.starts_with("/swarm [Handoff from Vulp → @Kira]")),
         "expected /swarm prefix on swarm handoff target turn: {dispatched_swarm}"
     );
+    // 6. Verify renamed Chief of Staff identity propagates to prompt, self-tools, and handoffs.
+    let before_rename = browser(&app, "/api/agents", None, 200).await?;
+    let vulp_rev = before_rename["guide"]["revision"].clone();
+    browser(
+        &app,
+        &format!("/api/agents/{vulp_id}/edit"),
+        Some(json!({
+            "id": new_id(),
+            "revision": vulp_rev,
+            "name": "Alpha",
+            "role": "Chief of Staff",
+            "model": "fixture",
+            "providerInstance": "codex-test-gateway"
+        })),
+        200,
+    )
+    .await?;
+
+    send_turn(&app, &format!("/api/agents/{vulp_id}/turns"), "list agents").await?;
+    {
+        let results = tool_results.lock().map_err(|_| "lock")?;
+        let listed = results.last().ok_or("missing renamed agent list")?;
+        ensure!(
+            listed["self"]["name"] == "Alpha" && listed["self"]["id"] == vulp_id,
+            "expected self.name=Alpha in list_guide_agents: {listed}"
+        );
+    }
+
+    let renamed_turn = send_turn(
+        &app,
+        &format!("/api/agents/{vulp_id}/turns"),
+        "handoff section",
+    )
+    .await?;
+    let renamed_target = renamed_turn["guide"]["handoffs"][0]["targetTurn"]
+        .as_str()
+        .ok_or("renamed targetTurn")?;
+    let renamed_room_turn = app
+        .wait_row(
+            &format!("/api/channels/{section_id}/turns"),
+            renamed_target,
+            |r| r["status"] == "done",
+        )
+        .await?;
+    ensure!(
+        renamed_room_turn["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("[Handoff from Alpha → @Kira]")),
+        "expected renamed handoff sender Alpha: {renamed_room_turn}"
+    );
     Ok(())
 }
 
@@ -660,3 +711,4 @@ async fn vulp_decision_model_routes_prompts_and_skips_when_disabled() -> Result<
 }
 
 mod host_repair_followup;
+mod remote_handoff;

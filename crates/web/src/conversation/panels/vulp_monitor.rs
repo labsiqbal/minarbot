@@ -268,7 +268,12 @@ pub(super) fn panel(
     });
 
     view! {
-        <div class="right-panel__body vulp-mon" aria-label="Vulp System Monitor">
+        <div class="right-panel__body vulp-mon" role="region"
+            aria-label=move || data.with(|value| {
+                value.as_ref().and_then(|result| result.as_ref().ok())
+                    .map(|snap| format!("{} System Monitor", snap.vulp.name))
+                    .unwrap_or_else(|| "System Monitor".to_owned())
+            })>
             <div class="vulp-mon__toolbar">
                 <button type="button"
                     class="swarm-live-btn"

@@ -34,6 +34,8 @@ const INTENTS: [(&str, &str, &str); 5] = [
 struct RouteCandidate {
     decider: Decider,
     turn: Value,
+    chief_name: String,
+    chief_role: String,
     projects: Vec<Value>,
     agents: Vec<Value>,
 }
@@ -84,14 +86,28 @@ fn route_candidate(
         Ok(p)
     })
     .collect::<Result<Vec<_>>>()?;
-    let agents = all(
+    let mut agents = all(
         db,
         "SELECT a.id,a.name,a.role FROM agents a LEFT JOIN agent_visibility v ON v.agent=a.id WHERE a.id<>? AND coalesce(v.hidden,0)=0 ORDER BY a.rowid LIMIT 20",
         [crate::mcp::guide::ID],
     )?;
+    for remote in crate::computer::remote::roster(db, true)
+        .unwrap_or_default()
+        .into_iter()
+        .take(10)
+    {
+        agents.push(json!({
+            "id": remote["id"],
+            "name": remote["name"],
+            "role": remote["role"],
+        }));
+    }
+    let (chief_name, chief_role) = crate::mcp::guide::identity(db);
     Ok(Some(RouteCandidate {
         decider,
         turn,
+        chief_name,
+        chief_role,
         projects,
         agents,
     }))
@@ -101,6 +117,8 @@ pub(crate) async fn route_vulp(state: &AppState, turn_id: &str) {
     let RouteCandidate {
         decider,
         turn,
+        chief_name,
+        chief_role,
         projects,
         agents,
     } = {
@@ -120,7 +138,7 @@ pub(crate) async fn route_vulp(state: &AppState, turn_id: &str) {
     let mut questions = json!({
         "intent": {
             "type": "choice",
-            "instructions": "Classify what the owner is asking Vulp (Chief of Staff) to do.",
+            "instructions": format!("Classify what the owner is asking {chief_name} ({chief_role}) to do."),
             "criteria": intent_criteria,
         }
     });
@@ -164,6 +182,7 @@ pub(crate) async fn route_vulp(state: &AppState, turn_id: &str) {
     }
 
     let situation = json!({
+        "chiefOfStaff": {"name": chief_name, "role": chief_role},
         "prompt": clip(string(&turn, "text"), 6000),
         "projects": projects.iter().map(|p| json!({"name": p["name"], "sections": p["sections"]})).collect::<Vec<_>>(),
         "agents": agents.iter().map(|a| json!({"name": a["name"], "role": a["role"]})).collect::<Vec<_>>(),
