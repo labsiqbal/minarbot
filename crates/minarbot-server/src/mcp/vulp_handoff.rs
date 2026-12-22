@@ -546,18 +546,19 @@ async fn dispatch_agent_thread(
         let lock = state.database.lock().map_err(|_| Failure::storage())?;
         let db = &lock.connection;
         let machine_arg = raw_machine.filter(|m| {
-            let is_local = data::table(db, "environment_identity").ok() == Some(true)
-                && one(
-                    db,
-                    "SELECT id,name FROM environment_identity WHERE singleton=1",
-                    [],
-                )
-                .ok()
-                .flatten()
-                .is_some_and(|env| {
-                    string(&env, "id").eq_ignore_ascii_case(m)
-                        || string(&env, "name").eq_ignore_ascii_case(m)
-                });
+            let is_local = m.eq_ignore_ascii_case("this device")
+                || (data::table(db, "environment_identity").ok() == Some(true)
+                    && one(
+                        db,
+                        "SELECT environment_id AS id,name FROM environment_identity WHERE singleton=1",
+                        [],
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|env| {
+                        string(&env, "id").eq_ignore_ascii_case(m)
+                            || string(&env, "name").eq_ignore_ascii_case(m)
+                    }));
             !is_local
         });
         if machine_arg.is_none() && !agent_arg.contains('@') {
