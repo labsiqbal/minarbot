@@ -36,7 +36,7 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 
 Minarbot summarizes long conversations, extracts and consolidates memory notes, routes room requests, and evaluates goals in isolated tool-free calls:
 
-1. **Dedicated Background model (`Settings > Providers > Background model`):** When enabled, all background work across Codex, Claude Code, and Antigravity agents routes to your chosen provider instance and model (for example a local `vLLM`/`Ollama` server or `OpenRouter`), keeping interactive CLI quotas untouched.
+1. **Dedicated Background model (`Settings > Providers > Background model`):** When enabled, all background work across agents routes to your chosen provider instance and model (including Claude, Codex, Antigravity, Pi, OpenCode, Qwen Code, or an OpenAI-compatible server), keeping primary coding sessions on their own quota.
 2. **Default behavior:** Without a dedicated background model, Codex, Claude Code, and OpenAI-compatible agents run background work on their own provider, while Antigravity agents automatically route background work to an enabled signed-in Codex/Claude provider (or an enabled OpenAI-compatible provider with a default model), skipping background calls cleanly if none is configured.
 
 ## Unattended schedules, invitations, and hub spend ceilings

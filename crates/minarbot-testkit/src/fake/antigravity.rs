@@ -372,6 +372,26 @@ pub async fn main(args: Args) -> Result<ExitCode> {
                             break;
                         }
                     }
+                } else if text.contains("Complete the memory request in JSON.") {
+                    out.send(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": current_session,
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {
+                                    "type": "text",
+                                    "text": r#"{"facts":[]}"#
+                                }
+                            }
+                        }
+                    }));
+                    out.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": prompt_id,
+                        "result": {"stopReason": "end_turn"}
+                    }));
                 } else {
                     out.send(&json!({
                         "jsonrpc": "2.0",

@@ -70,6 +70,7 @@ struct Apps {
     policies: Query<Items<Policy>>,
     agent: RwSignal<String>,
     agents: Signal<Vec<(String, String)>>,
+    logo_base: StoredValue<String>,
     project: Option<ProjectApps>,
     selected: RwSignal<String>,
     search: RwSignal<String>,
@@ -273,10 +274,24 @@ pub fn panel() -> impl IntoView {
 }
 
 pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
+    let machine = StoredValue::new(crate::machine_scope::active());
+    let key_endpoint =
+        StoredValue::new(machine.with_value(|m| crate::machine_scope::api_on(m.as_deref(), KEY)));
+    let logo_base =
+        StoredValue::new(machine.with_value(|m| {
+            crate::machine_scope::api_on(m.as_deref(), "/api/connected-apps/logo")
+        }));
+    let settings_href = StoredValue::new(machine.with_value(|m| {
+        crate::settings::target_url(
+            "/settings/connected-apps",
+            &crate::router::current(),
+            m.as_deref().unwrap_or(""),
+        )
+    }));
     let agents = scoped_agents(project.is_none(), project.map(|project| project.members));
     let agent = selected_agent(agents);
     let journal = match project {
-        Some(project) => Journal::new(
+        Some(project) => Journal::scoped(
             project
                 .id
                 .with_value(|id| format!("minarbot:connected-app-command:{id}")),
@@ -288,7 +303,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
             },
         )
         .for_project(Some(project.id)),
-        None => Journal::new("minarbot:connected-app-command", 4000, valid),
+        None => Journal::scoped("minarbot:connected-app-command", 4000, valid),
     };
     let cursor = Cursor::new(Vec::new());
     let query_text = RwSignal::new(String::new());
@@ -307,7 +322,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
         project.map(|project| project.catalog),
     );
     let apps = Apps {
-        key: query(|| KEY.into()),
+        key: query(move || key_endpoint.get_value()),
         catalog,
         accounts: query(move || journal.endpoint(&format!("{PATH}/accounts"))),
         grants: query(move || {
@@ -331,6 +346,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
         }),
         agent,
         agents,
+        logo_base,
         project,
         cursor,
         category,
@@ -428,7 +444,7 @@ pub(crate) fn scoped_panel(project: Option<ProjectApps>) -> impl IntoView {
                     {if project.is_none() { view! {
                         <Button label="Set up" disabled=move || apps.journal.locked() || apps.key.data.with(Option::is_none)
                             click=UiAction::new(move |()| apps.open_setup()) />
-                    }.into_any() } else { view! { <div class="k-stack"><div class="k-empty__text">"Set up Composio in Settings → Connected apps first."</div><a class="k-btn k-btn--sm k-btn--secondary" href="/settings/connected-apps">"Open Settings → Connected apps"</a></div> }.into_any() }}
+                    }.into_any() } else { view! { <div class="k-stack"><div class="k-empty__text">"Set up Composio in Settings → Connected apps first."</div><a class="k-btn k-btn--sm k-btn--secondary" href=settings_href.get_value()>"Open Settings → Connected apps"</a></div> }.into_any() }}
                 </Empty>
             </Show>
             <Show when=move || apps.setup.get()>{move || setup(apps, error, refresh, retry)}</Show>
@@ -485,7 +501,7 @@ fn badge(account: Account) -> impl IntoView {
     view! { <Badge success=active>{if active { "Connected".into() } else { account.status }}</Badge> }
 }
 
-fn app_logo(slug: &str, name: &str) -> impl IntoView {
+fn app_logo(slug: &str, name: &str, logo_base: StoredValue<String>) -> impl IntoView {
     let failed = RwSignal::new(false);
     let initial = name
         .trim()
@@ -498,7 +514,7 @@ fn app_logo(slug: &str, name: &str) -> impl IntoView {
         <span class="app-tile__logo" class:is-fallback=move || failed.get()>
             <img
                 class="app-tile__logo-img"
-                src=format!("/api/connected-apps/logo/{}", encode(slug))
+                src=format!("{}/{}", logo_base.get_value(), encode(slug))
                 alt=""
                 loading="lazy"
                 hidden=move || failed.get()
@@ -546,7 +562,7 @@ fn browse(apps: Apps) -> impl IntoView {
                 Some(rows) => view! {
                     <div class="apps-accounts-grid">{rows.items.into_iter().map(|row| {
                         let title = apps.title(&row.toolkit);
-                        let logo = app_logo(&row.toolkit, &title);
+                        let logo = app_logo(&row.toolkit, &title, apps.logo_base);
                         let slug = row.toolkit.clone();
                         let id = row.id.clone();
                         view! {
@@ -604,7 +620,7 @@ fn browse(apps: Apps) -> impl IntoView {
                                 rows.items.iter().any(|account| account.toolkit == row.slug && account.status == "ACTIVE")
                             })
                         });
-                        let logo = app_logo(&row.slug, &row.name);
+                        let logo = app_logo(&row.slug, &row.name, apps.logo_base);
                         let managed_auth = row.managed_auth;
                         let desc = if !row.description.trim().is_empty() {
                             row.description

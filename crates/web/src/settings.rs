@@ -456,10 +456,10 @@ pub(crate) fn workspace_target(from: &str, machines: Option<MachineList>) -> Opt
 
 /// Pairing always starts on this device, even while working on a peer.
 pub(crate) fn workspace_url(path: &str, from: &str, machines: Option<MachineList>) -> String {
-    if matches!(
-        path,
-        "/settings" | "/settings/general" | "/settings/providers"
-    ) {
+    let scoped = path == "/settings"
+        || path.starts_with("/settings/")
+            && !matches!(path, "/settings/machines" | "/settings/hub");
+    if scoped {
         if let Some(machine) = workspace_target(from, machines) {
             return target_url(path, from, &machine);
         }

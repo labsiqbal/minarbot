@@ -34,9 +34,13 @@ struct Pairing {
 }
 
 pub fn panel() -> impl IntoView {
+    let ep = crate::settings::endpoint(PATH);
+    let code_ep = crate::settings::endpoint("/api/device-pairing/code");
+    let revoke_ep = crate::settings::endpoint("/api/device-pairing/revoke");
+    let is_remote = crate::settings::remote();
     let confirm = use_context::<Confirm>();
     let busy = RwSignal::new(false);
-    let query = Query::<Settings>::new(|| PATH.into(), 5000, busy);
+    let query = Query::<Settings>::new(move || ep.get_value(), 5000, busy);
     let settings = query.value;
     let error_message = RwSignal::new(String::new());
     let code = RwSignal::new(None::<Pairing>);
@@ -58,7 +62,9 @@ pub fn panel() -> impl IntoView {
         busy.set(true);
         error_message.set(String::new());
         leptos::task::spawn_local(async move {
-            if let Err(message) = api::post::<Value>(PATH, &json!({"required": required})).await {
+            if let Err(message) =
+                api::post::<Value>(&ep.get_value(), &json!({"required": required})).await
+            {
                 error_message.try_set(message);
             }
             busy.try_set(false);
@@ -80,7 +86,7 @@ pub fn panel() -> impl IntoView {
             .filter(|value| !value.is_empty());
         leptos::task::spawn_local(async move {
             let body = origin.map_or_else(|| json!({}), |origin| json!({"origin": origin}));
-            match api::post::<Pairing>("/api/device-pairing/code", &body).await {
+            match api::post::<Pairing>(&code_ep.get_value(), &body).await {
                 Ok(next) => {
                     deadline.try_set(started + 120_000.0);
                     expired.try_set(false);
@@ -108,9 +114,8 @@ pub fn panel() -> impl IntoView {
                 busy.set(true);
                 error_message.set(String::new());
                 leptos::task::spawn_local(async move {
-                    match api::post::<Value>("/api/device-pairing/revoke", &json!({"id": id})).await
-                    {
-                        Ok(_) if current => {
+                    match api::post::<Value>(&revoke_ep.get_value(), &json!({"id": id})).await {
+                        Ok(_) if current && !is_remote => {
                             let _ = window().location().reload();
                         }
                         Ok(_) => {}

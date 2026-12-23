@@ -6,6 +6,20 @@ use serde_json::{json, Value};
 const PATH: &str = "/api/vault";
 
 #[derive(Clone, Deserialize, PartialEq)]
+struct VaultAgent {
+    id: String,
+    name: String,
+    #[serde(default)]
+    hidden: bool,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+struct VaultDirectory {
+    agents: Vec<VaultAgent>,
+    guide: Option<VaultAgent>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     name: String,
@@ -20,7 +34,10 @@ struct Entry {
 }
 
 pub fn panel() -> impl IntoView {
-    let entries = query::<Vec<Entry>>(|| PATH.into());
+    let ep = crate::settings::endpoint(PATH);
+    let del_ep = crate::settings::endpoint("/api/vault/delete");
+    let remote = crate::settings::remote();
+    let entries = query::<Vec<Entry>>(move || ep.get_value());
     let editing = RwSignal::new(None::<Option<Entry>>);
     let deleting = RwSignal::new(String::new());
     let error = RwSignal::new(String::new());
@@ -60,7 +77,7 @@ pub fn panel() -> impl IntoView {
                                     deleting.set(name.clone());
                                     error.set(String::new());
                                     spawn_local(async move {
-                                        match api::post::<Vec<Entry>>("/api/vault/delete", &json!({ "name": name, "revision": revision })).await {
+                                        match api::post::<Vec<Entry>>(&del_ep.get_value(), &json!({ "name": name, "revision": revision })).await {
                                             Ok(data) => { entries.data.try_set(Some(data)); }
                                             Err(message) => { error.try_set(message); }
                                         }
@@ -83,7 +100,7 @@ pub fn panel() -> impl IntoView {
                         } />
                 </div>
             </Show>
-            {move || editing.get().map(|entry| editor(entry, editing, entries))}
+            {move || editing.get().map(|entry| editor(entry, editing, entries, ep, remote))}
             <ConfirmDialog state=confirmation />
         </div>
     }
@@ -93,6 +110,8 @@ fn editor(
     entry: Option<Entry>,
     editing: RwSignal<Option<Option<Entry>>>,
     entries: Query<Vec<Entry>>,
+    ep: StoredValue<String>,
+    remote: bool,
 ) -> impl IntoView {
     let title = entry.as_ref().map_or_else(
         || "Add Vault entry".into(),
@@ -147,7 +166,7 @@ fn editor(
         busy.set(true);
         error.set(String::new());
         spawn_local(async move {
-            let result = api::post::<Vec<Entry>>(PATH, &body).await;
+            let result = api::post::<Vec<Entry>>(&ep.get_value(), &body).await;
             if busy.try_get_untracked().is_none() {
                 return;
             }
@@ -166,6 +185,10 @@ fn editor(
         });
     };
     let agents = use_context::<ReadSignal<Option<Result<crate::shell::Directory, String>>>>();
+    let remote_agents = remote.then(|| {
+        let agents_ep = crate::settings::endpoint("/api/agents");
+        query::<VaultDirectory>(move || agents_ep.get_value())
+    });
     view! {
         <Modal title=title busy=busy close=close footer=Box::new(move || view! {
             <Button label="Cancel" disabled=busy click=close />
@@ -213,14 +236,27 @@ fn editor(
                 </Field>
                 {notes.then(|| view! { <Check label="Remove saved notes" checked=clear_notes disabled=busy change=Callback::new(move |value| clear_notes.set(value)) /> })}
                 {move || {
-                    let Some(Ok(data)) = agents.and_then(|data| data.get()) else { return None };
-                    let agents = data.agents.into_iter().chain(data.guide.filter(|guide| !guide.hidden)).collect::<Vec<_>>();
-                    (!agents.is_empty()).then(|| view! {
+                    let list: Vec<(String, String)> = if let Some(remote_agents) = remote_agents {
+                        let data = remote_agents.data.get()?;
+                        data.agents
+                            .into_iter()
+                            .chain(data.guide.filter(|guide| !guide.hidden))
+                            .map(|agent| (agent.id, agent.name))
+                            .collect()
+                    } else {
+                        let data = agents.and_then(|data| data.get()).and_then(Result::ok)?;
+                        data.agents
+                            .into_iter()
+                            .chain(data.guide.filter(|guide| !guide.hidden))
+                            .map(|agent| (agent.id, agent.name))
+                            .collect()
+                    };
+                    (!list.is_empty()).then(|| view! {
                         <fieldset class="k-fieldset">
                             <legend class="k-field__label">"Agent access"</legend>
-                            {agents.into_iter().map(|agent| {
-                                let id = StoredValue::new(agent.id);
-                                view! { <Check label=agent.name checked=move || access.with(|rows| id.with_value(|id| rows.contains(id)))
+                            {list.into_iter().map(|(agent_id, name)| {
+                                let id = StoredValue::new(agent_id);
+                                view! { <Check label=name checked=move || access.with(|rows| id.with_value(|id| rows.contains(id)))
                                     disabled=busy change=Callback::new(move |checked| access.update(|rows| {
                                         if checked { rows.push(id.get_value()); }
                                         else { rows.retain(|row| id.with_value(|id| row != id)); }

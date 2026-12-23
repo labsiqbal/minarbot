@@ -1,6 +1,7 @@
 //! End-to-end Antigravity (`agy acp`) harness lifecycle via `Fake::Antigravity`:
 //! auth readiness probing, model forwarding, session resume, own-MCP auto-approval,
-//! cancellation, and zero background calls sent through `agy`.
+//! cancellation, zero background calls sent through `agy` by default, and tool-free
+//! dedicated background calls when explicitly configured.
 
 use minarbot_testkit::{
     fakes::{self, Fake},
@@ -246,6 +247,141 @@ async fn antigravity_session_lost_starts_a_new_one_with_the_conversation() -> Re
             && !last.contains("<minarbot_context>")
             && !last.contains("cobalt"),
         "the resumed session got what it holds: {last}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn antigravity_runs_dedicated_background_memory_without_mcp_when_selected() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TestRoot::new()?;
+    let workspace = root.dir("agy-bg-workspace")?;
+    let trace = root.path().join("agy-stdin.jsonl");
+    let fake_bin = fakes::path(Fake::Antigravity)?;
+    let wrapper = root.path().join("agy-trace");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"acp\" ]; then\n  tee -a '{}' | exec '{}' \"$@\"\nfi\nexec '{}' \"$@\"\n",
+            trace.display(),
+            fake_bin.display(),
+            fake_bin.display(),
+        ),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+
+    let agent_id = new_id();
+    let app = root
+        .start(
+            ServerConfig::new()
+                .option("timeout", 10_000)
+                .option("testMemoryExtraction", true)
+                .workspace(&agent_id, &workspace, true),
+        )
+        .await?;
+    app.post_expect(
+        "/api/provider-instances",
+        json!({
+            "id": new_id(),
+            "instanceId": "agy-work",
+            "kind": "antigravity",
+            "displayName": "AGY Work",
+            "enabled": true,
+            "binaryPath": wrapper,
+        }),
+        201,
+    )
+    .await?;
+    AgentSpec::new("AGY Coder")
+        .field("id", agent_id.clone())
+        .field("model", "gemini-4-neon-high")
+        .field("learnFromConversations", true)
+        .instance("agy-work")
+        .create(&app)
+        .await?;
+
+    let bg_saved = app
+        .post_expect(
+            "/api/provider-instances/background",
+            json!({
+                "id": new_id(),
+                "enabled": true,
+                "providerInstance": "agy-work",
+                "model": "gemini-4-carbon-medium",
+                "revision": 0
+            }),
+            200,
+        )
+        .await?;
+    ensure!(
+        bg_saved["enabled"] == true
+            && bg_saved["providerInstance"] == "agy-work"
+            && bg_saved["model"] == "gemini-4-carbon-medium",
+        "unexpected background settings: {bg_saved}"
+    );
+
+    let turns = format!("/api/agents/{agent_id}/turns");
+    let turn_id = new_id();
+    app.post_expect(
+        &turns,
+        json!({"id": turn_id, "text": "Remember that our storage pool uses Btrfs snapshots on NVMe."}),
+        202,
+    )
+    .await?;
+    app.wait_row(&turns, &turn_id, |row| row["status"] == "done")
+        .await?;
+
+    let calls = until_value(
+        "dedicated Antigravity background memory usage call",
+        || async {
+            let usage = app.get("/api/usage").await?;
+            Ok(usage["calls"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|row| {
+                            row["turn"] == turn_id.as_str()
+                                && row["phase"]
+                                    .as_str()
+                                    .is_some_and(|p| p.starts_with("memory_"))
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default())
+        },
+        |rows| rows.iter().any(|row| row["status"] == "received"),
+    )
+    .await?;
+    ensure!(
+        calls
+            .iter()
+            .any(|row| row["model"] == "gemini-4-carbon-medium" && row["status"] == "received"),
+        "unexpected background memory calls: {calls:?}"
+    );
+
+    let wire: Vec<Value> = fs::read_to_string(&trace)?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let bg_new = wire
+        .iter()
+        .find(|msg| msg["method"] == "session/new" && msg["params"]["mcpServers"] == json!([]))
+        .ok_or_else(|| format!("missing tool-free session/new in wire trace: {wire:?}"))?;
+    let bg_model_set = wire.iter().any(|msg| {
+        msg["method"] == "session/set_model" && msg["params"]["modelId"] == "gemini-4-carbon-medium"
+    });
+    let bg_prompt = wire.iter().any(|msg| {
+        msg["method"] == "session/prompt"
+            && msg["params"]["prompt"]
+                .to_string()
+                .contains("Complete the memory request in JSON.")
+    });
+    ensure!(
+        bg_new["params"]["mcpServers"] == json!([]) && bg_model_set && bg_prompt,
+        "unexpected Antigravity background wire trace: {wire:?}"
     );
     Ok(())
 }

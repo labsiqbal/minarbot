@@ -31,6 +31,20 @@ fn cli_installed(row: &Value, executable: &impl Fn(&str) -> Option<PathBuf>) -> 
     })
 }
 
+fn supports_dedicated_background_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "codex" | "claude" | "antigravity" | "pi" | "opencode" | "qwen" | openai::KIND
+    )
+}
+
+fn supports_auto_background_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "codex" | "claude" | "pi" | "opencode" | "qwen" | openai::KIND
+    )
+}
+
 fn instance_usable_for_background(
     row: &Value,
     executable: &impl Fn(&str) -> Option<PathBuf>,
@@ -40,7 +54,9 @@ fn instance_usable_for_background(
     }
     match string(row, "kind") {
         openai::KIND => openai::ready_row(row),
-        "codex" | "claude" => cli_installed(row, executable),
+        "codex" | "claude" | "antigravity" | "pi" | "opencode" | "qwen" => {
+            cli_installed(row, executable)
+        }
         _ => false,
     }
 }
@@ -113,10 +129,10 @@ fn save(db: &Connection, body: &Value) -> Result<()> {
         let Some(target) = super::row(db, instance_id)? else {
             return Err(error(404, "Background provider instance not found."));
         };
-        if !matches!(string(&target, "kind"), "codex" | "claude" | openai::KIND) {
+        if !supports_dedicated_background_kind(string(&target, "kind")) {
             return Err(error(
                 400,
-                "Antigravity and ACP/Pi engines cannot run dedicated background model tasks. Choose an OpenAI-compatible, Codex, or Claude provider.",
+                "Unsupported background provider kind. Choose Claude, Codex, Antigravity, Pi, OpenCode, Qwen Code, or an OpenAI-compatible provider.",
             ));
         }
         if enabled
@@ -161,10 +177,11 @@ pub(super) fn route(state: &AppState, method: &Method, body: &Value) -> Result<R
 ///
 /// 1. When the owner enabled a dedicated Background model in Settings and that
 ///    provider instance is enabled and usable, all agents route background work
-///    to it (preserving primary Codex/Claude/Antigravity quotas).
+///    to it (including Antigravity when explicitly chosen).
 /// 2. Otherwise, non-Antigravity agents run background work on their own
-///    provider; Antigravity agents fall back to a signed-in/installed Codex or
-///    Claude provider, or an enabled OpenAI-compatible provider with a model.
+///    provider; Antigravity agents fall back to a signed-in/installed Codex,
+///    Claude, Pi, OpenCode, or Qwen provider, or an enabled OpenAI-compatible
+///    provider with a model.
 pub(crate) fn background_target(
     db: &Connection,
     current: &Value,
@@ -200,7 +217,7 @@ pub(crate) fn background_target(
         }
     }
 
-    if matches!(string(current, "kind"), "codex" | "claude" | openai::KIND) {
+    if supports_auto_background_kind(string(current, "kind")) {
         let chosen = if current["kind"] == openai::KIND && model.trim().is_empty() {
             openai::default_model_from_row(current)
         } else {
@@ -211,7 +228,7 @@ pub(crate) fn background_target(
 
     let mut installed = all(
         db,
-        "SELECT id,kind,binary_path,home_path,environment,enabled FROM provider_instances WHERE enabled=1 AND kind IN('codex','claude') ORDER BY rowid",
+        "SELECT id,kind,binary_path,home_path,environment,enabled FROM provider_instances WHERE enabled=1 AND kind IN('codex','claude','pi','opencode','qwen') ORDER BY CASE kind WHEN 'codex' THEN 0 WHEN 'claude' THEN 1 ELSE 2 END, rowid",
         [],
     )?;
     installed.retain(|provider| cli_installed(provider, &executable));
@@ -279,6 +296,10 @@ mod tests {
                 ('missing','claude','Missing',1,'/does-not-exist',?2,'[]'),
                 ('codex','codex','Codex',1,'/bin/sh',?1,'[]'),
                 ('claude','claude','Claude',1,'/bin/sh',?2,'[]'),
+                ('pi','pi','Pi',1,'/bin/sh',?1,'[]'),
+                ('opencode','opencode','OpenCode',1,'/bin/sh',?1,'[]'),
+                ('qwen','qwen','Qwen Code',1,'/bin/sh',?1,'[]'),
+                ('agy','antigravity','Antigravity',1,'/bin/sh',?1,'[]'),
                 ('local-vllm','openai-compatible','Local vLLM',1,'','','[{\"name\":\"OPENAI_BASE_URL\",\"value\":\"http://127.0.0.1:8000/v1\",\"secret\":false}]')",
             [&signed_out, &signed_in],
         )?;
@@ -291,6 +312,42 @@ mod tests {
             Some(("codex".into(), "agent-model".into()))
         );
 
+        // Pi, OpenCode, Qwen Code, and Antigravity are accepted when explicitly chosen.
+        let mut expected_rev = 0;
+        for kind in ["pi", "opencode", "qwen"] {
+            save(
+                &db,
+                &json!({
+                    "enabled": true,
+                    "providerInstance": kind,
+                    "model": "",
+                    "revision": expected_rev
+                }),
+            )
+            .map_err(|e| e.message)?;
+            expected_rev += 1;
+            assert_eq!(target(&antigravity)?, Some((kind.into(), String::new())));
+        }
+        save(
+            &db,
+            &json!({
+                "enabled": true,
+                "providerInstance": "agy",
+                "model": "gemini-4-hydrogen-low",
+                "revision": expected_rev
+            }),
+        )
+        .map_err(|e| e.message)?;
+        expected_rev += 1;
+        assert_eq!(
+            target(&antigravity)?,
+            Some(("agy".into(), "gemini-4-hydrogen-low".into()))
+        );
+        assert_eq!(
+            target(&codex)?,
+            Some(("agy".into(), "gemini-4-hydrogen-low".into()))
+        );
+
         // Dedicated background model routes both Codex and Antigravity background work to vLLM.
         save(
             &db,
@@ -298,7 +355,7 @@ mod tests {
                 "enabled": true,
                 "providerInstance": "local-vllm",
                 "model": "qwen3-32b",
-                "revision": 0
+                "revision": expected_rev
             }),
         )
         .map_err(|e| e.message)?;

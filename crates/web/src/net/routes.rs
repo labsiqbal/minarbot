@@ -98,6 +98,17 @@ pub(crate) const HUB_LINK: Limit = named(50);
 /// big the backup will be. Neither has a bound of its own.
 pub(crate) const BACKUP: Limit = named(120);
 
+/// Checking CLI engine versions and upstream releases: six engines run in
+/// parallel, each probing `--version` (`VERSION_TIMEOUT`, 3 s) and release
+/// metadata (`HTTP_TIMEOUT`, 5 s) in `harness/cli_updates/mod.rs`.
+pub(crate) const CLI_UPDATES_CHECK: Limit = named(20);
+
+/// Updating one or all six CLI engines: initial and final status checks
+/// plus, for up to six engines, pre/post `--version` probes and the
+/// updater (`UPDATE_TIMEOUT`, 180 s in
+/// `harness/cli_updates/installer.rs`).
+pub(crate) const CLI_UPDATES_APPLY: Limit = named(1145);
+
 /// Applying a Chief of Staff proposal card: prerequisite repair allows
 /// `INSTALL_TIMEOUT` (300 s, `host_prerequisites/repair.rs`), and remote VPS
 /// setup allows `SSH_INSTALL_TIMEOUT` (540 s, `mcp/guide_infra.rs`).
@@ -124,6 +135,9 @@ pub(crate) fn of(method: &str, path: &str, query: &str) -> Option<Limit> {
         | (true, ["api", "provider-instances", _, "refresh" | "test" | "sign-in" | "signin"]) => {
             PROVIDER
         }
+        (false, ["api", "provider-instances", "cli-updates"])
+        | (true, ["api", "provider-instances", "cli-updates", "check"]) => CLI_UPDATES_CHECK,
+        (true, ["api", "provider-instances", "cli-updates", "apply"]) => CLI_UPDATES_APPLY,
         (true, ["api", "provider-instances", _, "sign-in-code"]) => SIGN_IN_CODE,
         (true, ["api", "machines", "agent-models"]) => PEER_MODELS,
         (true, ["api", "machines"] | ["api", "machines", "remove" | "agents"]) => PEER,
@@ -228,6 +242,30 @@ mod tests {
                 "/api/machines/m1/forward/guide/changes/c1",
                 "",
                 Some(GUIDE_CHANGE),
+            ),
+            (
+                "GET",
+                "/api/provider-instances/cli-updates",
+                "",
+                Some(CLI_UPDATES_CHECK),
+            ),
+            (
+                "POST",
+                "/api/provider-instances/cli-updates/check",
+                "",
+                Some(CLI_UPDATES_CHECK),
+            ),
+            (
+                "POST",
+                "/api/provider-instances/cli-updates/apply",
+                "",
+                Some(CLI_UPDATES_APPLY),
+            ),
+            (
+                "POST",
+                "/api/machines/m1/forward/provider-instances/cli-updates/apply",
+                "",
+                Some(CLI_UPDATES_APPLY),
             ),
         ];
         for (method, path, query, expected) in cases {

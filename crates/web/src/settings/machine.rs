@@ -12,14 +12,7 @@ pub(super) struct Picker {
 }
 
 pub(super) fn supported(section: SettingsRoute) -> bool {
-    matches!(
-        section,
-        SettingsRoute::Index
-            | SettingsRoute::General
-            | SettingsRoute::Providers
-            | SettingsRoute::Machines
-            | SettingsRoute::Usage
-    )
+    section != SettingsRoute::Hub
 }
 
 impl Picker {

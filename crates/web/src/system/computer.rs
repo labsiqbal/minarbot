@@ -113,8 +113,11 @@ impl Status {
 }
 
 pub fn panel() -> impl IntoView {
+    let ep = crate::settings::endpoint(PATH);
+    let remote = crate::settings::remote_id();
+    let agents_href = StoredValue::new(crate::machine_scope::page_on(remote.as_deref(), "/agents"));
     let busy = RwSignal::new(false);
-    let status = Query::<Status>::new(|| PATH.into(), 5000, busy);
+    let status = Query::<Status>::new(move || ep.get_value(), 5000, busy);
     let command_error = RwSignal::new(String::new());
     let downloading = move || {
         status.value.with(|status| {
@@ -135,7 +138,7 @@ pub fn panel() -> impl IntoView {
         busy.set(true);
         command_error.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::post::<Status>(PATH, &json!({})).await {
+            match api::post::<Status>(&ep.get_value(), &json!({})).await {
                 Ok(next) => {
                     status.value.try_set(Some(next));
                 }
@@ -210,8 +213,8 @@ pub fn panel() -> impl IntoView {
                   meta=content(|| view! {
                     <span>"Turn Computer on or pin always-on per agent in Edit profile, or open the Computer tab in any agent DM or Project Section. Bound project folders mount automatically under ~/Project."</span>
                   })
-                  trailing=content(|| view! {
-                    <a class="k-btn k-btn--sm k-btn--secondary" href="/agents">"Manage agents"</a>
+                  trailing=content(move || view! {
+                    <a class="k-btn k-btn--sm k-btn--secondary" href=agents_href.get_value()>"Manage agents"</a>
                   }) />
               </Show>
             </Card>

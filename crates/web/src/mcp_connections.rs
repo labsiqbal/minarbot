@@ -228,7 +228,7 @@ pub(crate) fn scoped_panel(
 ) -> impl IntoView {
     let agents = scoped_agents(false, members.map(StoredValue::new));
     let project_for_scope = project.clone();
-    let journal = Journal::new(
+    let journal = Journal::scoped(
         project.as_ref().map_or_else(
             || "minarbot:mcp-command".into(),
             |id| format!("minarbot:mcp-command:{id}"),

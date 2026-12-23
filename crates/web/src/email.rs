@@ -23,7 +23,8 @@ struct Saved {
 }
 
 pub fn panel() -> impl IntoView {
-    let settings = query::<Settings>(|| PATH.into());
+    let ep = crate::settings::endpoint(PATH);
+    let settings = query::<Settings>(move || ep.get_value());
     let domain = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
@@ -55,7 +56,7 @@ pub fn panel() -> impl IntoView {
         error.set(String::new());
         notice.set("");
         spawn_local(async move {
-            match api::command::<Saved>(PATH, body).await {
+            match api::command::<Saved>(&ep.get_value(), body).await {
                 Ok(saved) => {
                     settings.data.try_set(Some(saved.settings));
                     if let Some(value) = saved.secret {

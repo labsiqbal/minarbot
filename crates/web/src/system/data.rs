@@ -38,13 +38,21 @@ struct Drop {
 }
 
 pub fn panel() -> impl IntoView {
+    let remote = StoredValue::new(crate::settings::remote_id());
+    let key = StoredValue::new(remote.with_value(|m| match m {
+        Some(id) => format!("{KEY}:on:{id}"),
+        None => KEY.to_owned(),
+    }));
+    let ep = crate::settings::endpoint("/api/data");
+    let query_ep = crate::settings::endpoint("/api/data/query");
+    let drop_ep = crate::settings::endpoint("/api/data/drop");
     let after = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let sql = RwSignal::new(String::new());
     let result = RwSignal::new(None::<ResultSet>);
     let message = RwSignal::new(String::new());
     let pending = RwSignal::new(
-        restore::<Option<Drop>>(KEY)
+        key.with_value(|k| restore::<Option<Drop>>(k))
             .ok()
             .flatten()
             .flatten()
@@ -60,7 +68,8 @@ pub fn panel() -> impl IntoView {
     let query = Query::<Listing>::new(
         move || {
             format!(
-                "/api/data?after={}",
+                "{}?after={}",
+                ep.get_value(),
                 String::from(js_sys::encode_uri_component(&after.get()))
             )
         },
@@ -80,7 +89,7 @@ pub fn panel() -> impl IntoView {
         let body = drop.as_ref().map_or_else(|| {
             uuid().map(|id| json!({"id": id, "revision": listing.revision, "sql": sql.get_untracked()}))
         }, |command| {
-            save(KEY, command)?;
+            key.with_value(|k| save(k, command))?;
             serde_json::to_value(command).map_err(|_| "Delete request could not be created.".into())
         });
         let body = match body {
@@ -94,17 +103,20 @@ pub fn panel() -> impl IntoView {
         message.set(String::new());
         let path = if let Some(command) = &drop {
             pending.set(Some(command.clone()));
-            "/api/data/drop"
+            drop_ep.get_value()
         } else {
-            "/api/data/query"
+            query_ep.get_value()
         };
         leptos::task::spawn_local(async move {
-            let response = api::post::<ResultSet>(path, &body)
+            let response = api::post::<ResultSet>(&path, &body)
                 .await
                 .and_then(|response| {
                     if let Some(command) = drop {
-                        if restore::<Drop>(KEY)?.is_some_and(|stored| stored.id == command.id) {
-                            discard(KEY)?;
+                        if key.with_value(|k| {
+                            restore::<Drop>(k)
+                                .map(|stored| stored.is_some_and(|stored| stored.id == command.id))
+                        })? {
+                            key.with_value(|k| discard(k))?;
                         }
                     }
                     Ok(response)
@@ -171,7 +183,7 @@ pub fn panel() -> impl IntoView {
             <Alert tone="warn" title=Signal::derive(move || pending.with(|command| command.as_ref().map_or_else(String::new, |command| format!("Not confirmed: delete {}", command.table))))
               actions=content(move || view! {
                 <Button label=text("Try again") size="sm" disabled=Signal::derive(move || query.value.with(Option::is_none)) on_click=move || execute(pending.get_untracked()) />
-                <Button label=text("Discard request") size="sm" on_click=move || match discard(KEY) {
+                <Button label=text("Discard request") size="sm" on_click=move || match key.with_value(|k| discard(k)) {
                     Ok(()) => { pending.set(None); query.retry(); },
                     Err(error) => message.set(error),
                 } />
@@ -193,8 +205,16 @@ pub fn panel() -> impl IntoView {
                   view! { <div><Row title=text(table.name.clone()) leading=icons().database
                     meta=content(move || view! { <span>{move || {
                         let id = owner.get_value();
-                        directory.and_then(|directory| directory.get()).and_then(Result::ok)
-                            .and_then(|directory| directory.agents.into_iter().find(|agent| agent.id == id).map(|agent| agent.name)).unwrap_or(id)
+                        if remote.with_value(Option::is_some) {
+                            remote
+                                .with_value(|m| crate::machine_scope::agents_on(m.as_deref(), false))
+                                .into_iter()
+                                .find(|(agent_id, _)| agent_id == &id)
+                                .map_or(id, |(_, name)| name)
+                        } else {
+                            directory.and_then(|directory| directory.get()).and_then(Result::ok)
+                                .and_then(|directory| directory.agents.into_iter().find(|agent| agent.id == id).map(|agent| agent.name)).unwrap_or(id)
+                        }
                     }}</span> })
                     trailing=content(move || view! {
                       <Menu name=format!("Menu {name}") disabled=Signal::derive(move || locked.get() || !query.fresh.get())

@@ -587,22 +587,28 @@ pub(crate) fn list_from_db(state: &AppState, db: &Connection) -> Result<Value> {
 
 pub async fn route(
     state: &AppState,
+    peer: Option<&crate::computer::Forwarded>,
     parts: &[&str],
     method: &Method,
     query: &[(String, String)],
     body: &Value,
 ) -> Result<Response> {
+    if let ["api", "provider-instances", "cli-updates", rest @ ..] = parts {
+        return crate::harness::cli_updates::route(state, peer, rest, method, query, body).await;
+    }
     if !query.is_empty() {
         return Err(error(400, "Invalid provider instance parameters."));
     }
     if *method == Method::GET && parts.len() == 2 {
         let mut result = list(state)?;
         auth::hydrate_list(state, &mut result, None, false).await;
+        crate::harness::cli_updates::hydrate_provider_versions(state, &mut result).await;
         return Ok(json_response(200, result));
     }
     if *method == Method::GET && parts == ["api", "provider-instances", "detected"] {
         let mut result = detected(state)?;
         auth::hydrate_list(state, &mut result, None, true).await;
+        crate::harness::cli_updates::hydrate_provider_versions(state, &mut result).await;
         return Ok(json_response(200, result));
     }
     if parts == ["api", "provider-instances", "background"] {

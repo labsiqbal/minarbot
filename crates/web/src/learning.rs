@@ -115,6 +115,8 @@ fn score_good(score: i64) -> bool {
 }
 
 pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoView {
+    let remote = StoredValue::new(crate::settings::remote_id());
+    let agents = scoped_agents(false, None);
     let snapshot: RwSignal<Option<LearningSnapshot>> = RwSignal::new(None);
     let loading = RwSignal::new(false);
     let busy = RwSignal::new(false);
@@ -135,8 +137,11 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
         }
         loading.set(true);
         error.set(String::new());
+        let path = remote.with_value(|m| {
+            crate::machine_scope::api_on(m.as_deref(), &format!("/api/agents/{aid}/learning"))
+        });
         spawn_local(async move {
-            match api::read::<LearningSnapshot>(&format!("/api/agents/{aid}/learning")).await {
+            match api::read::<LearningSnapshot>(&path).await {
                 Ok(data) => {
                     if weights_dirty.try_get_untracked() == Some(false) {
                         w_outcome.try_set(data.weights.outcome.to_string());
@@ -183,6 +188,8 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
         busy.set(true);
         error.set(String::new());
         notice.set(String::new());
+        let path = remote
+            .with_value(|m| crate::machine_scope::api_on(m.as_deref(), "/api/learning/weights"));
         spawn_local(async move {
             let body = json!({
                 "outcome": o,
@@ -190,7 +197,7 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
                 "efficiency": e,
                 "quality": q
             });
-            match api::post::<Weights>("/api/learning/weights", &body).await {
+            match api::post::<Weights>(&path, &body).await {
                 Ok(_) => {
                     weights_dirty.try_set(false);
                     notice.try_set("Scoring weights saved and recent runs rescored.".into());
@@ -212,10 +219,11 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
         busy.set(true);
         error.set(String::new());
         notice.set(String::new());
+        let path = remote.with_value(|m| {
+            crate::machine_scope::api_on(m.as_deref(), &format!("/api/agents/{aid}/learning/run"))
+        });
         spawn_local(async move {
-            match api::post::<RunResponse>(&format!("/api/agents/{aid}/learning/run"), &json!({}))
-                .await
-            {
+            match api::post::<RunResponse>(&path, &json!({})).await {
                 Ok(resp) => {
                     let msg = resp.run["note"]
                         .as_str()
@@ -236,8 +244,13 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
         busy.set(true);
         error.set(String::new());
         notice.set(String::new());
+        let path = remote.with_value(|m| {
+            crate::machine_scope::api_on(
+                m.as_deref(),
+                &format!("/api/learning/proposals/{id}/{action}"),
+            )
+        });
         spawn_local(async move {
-            let path = format!("/api/learning/proposals/{id}/{action}");
             match api::post::<Value>(&path, &json!({})).await {
                 Ok(_) => {
                     let label = match action {
@@ -271,9 +284,9 @@ pub fn panel(agent: RwSignal<String>, on_skill_applied: UiAction) -> impl IntoVi
             </Show>
 
             <Section title="Agent learning loop" actions=Box::new(move || view! {
-                <Show when=move || !agent_options(false).is_empty()>
+                <Show when=move || !agents.with(Vec::is_empty)>
                     <Select name="learning-agent" small=true label="Agent" value=agent.into()
-                        options=Signal::derive(|| agent_options(false))
+                        options=agents
                         disabled=move || busy.get()
                         change=Callback::new(move |value| agent.set(value)) />
                 </Show>

@@ -85,6 +85,12 @@ pub(super) fn args(
     if ctx.judging || ctx.memory {
         args.push("--no-tools".into());
         args.push("--no-session".into());
+        if !prepared.instructions.is_empty() {
+            args.extend([
+                "--append-system-prompt".into(),
+                prepared.instructions.clone(),
+            ]);
+        }
         return Ok((args, None));
     }
 

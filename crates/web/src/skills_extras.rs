@@ -74,8 +74,11 @@ fn default_skills_scope() -> String {
 }
 
 pub(crate) fn settings_extras(reload_skills: UiAction) -> impl IntoView {
-    let starters = query::<StarterCatalog>(|| "/api/skills/starters".into());
-    let inherited = query::<InheritedSkills>(|| "/api/skills/inherited".into());
+    let starters_ep = crate::settings::endpoint("/api/skills/starters");
+    let inherited_ep = crate::settings::endpoint("/api/skills/inherited");
+    let skills_ep = crate::settings::endpoint("/api/skills");
+    let starters = query::<StarterCatalog>(move || starters_ep.get_value());
+    let inherited = query::<InheritedSkills>(move || inherited_ep.get_value());
     let installing = RwSignal::new(String::new());
     let installed = RwSignal::new(Vec::<String>::new());
     let notice = RwSignal::new(String::new());
@@ -113,7 +116,7 @@ pub(crate) fn settings_extras(reload_skills: UiAction) -> impl IntoView {
                                         "description": item.description,
                                         "content": item.content,
                                     });
-                                    match api::command::<Value>("/api/skills", body).await {
+                                    match api::command::<Value>(&skills_ep.get_value(), body).await {
                                         Ok(_) => {
                                             installed.update(|list| {
                                                 if !list.contains(&item.slug) {
@@ -194,7 +197,8 @@ pub(crate) fn settings_extras(reload_skills: UiAction) -> impl IntoView {
 }
 
 pub(crate) fn inherited_mcp_card() -> impl IntoView {
-    let inherited = query::<InheritedMcp>(|| "/api/mcp/inherited".into());
+    let ep = crate::settings::endpoint("/api/mcp/inherited");
+    let inherited = query::<InheritedMcp>(move || ep.get_value());
     view! {
         <Section title="Inherited from local CLIs (Personal mode · read-only)">
             {move || inherited.data.with(|d| match d {
@@ -230,10 +234,20 @@ pub(crate) fn project_scope_card(
     settings_href: &'static str,
     settings_label: &'static str,
 ) -> impl IntoView {
-    let path = StoredValue::new(format!(
-        "/api/projects/{}/capability-scopes",
-        encode(&project_id)
-    ));
+    let machine = StoredValue::new(crate::machine_scope::active());
+    let path = StoredValue::new(machine.with_value(|m| {
+        crate::machine_scope::api_on(
+            m.as_deref(),
+            &format!("/api/projects/{}/capability-scopes", encode(&project_id)),
+        )
+    }));
+    let settings_url = StoredValue::new(machine.with_value(|m| {
+        crate::settings::target_url(
+            settings_href,
+            &crate::router::current(),
+            m.as_deref().unwrap_or(""),
+        )
+    }));
     let scopes = query::<CapabilityScopes>(move || path.get_value());
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
@@ -327,7 +341,7 @@ pub(crate) fn project_scope_card(
                                 ("both".into(), "Both (Global + Project)".into()),
                             ])
                             change=save_scope />
-                        <a class="k-btn k-btn--sm k-btn--secondary" href=settings_href>{settings_label}</a>
+                        <a class="k-btn k-btn--sm k-btn--secondary" href=settings_url.get_value()>{settings_label}</a>
                     </div>
                 }.into_any())
             />
@@ -340,10 +354,15 @@ pub(crate) fn project_scope_card(
 }
 
 pub(crate) fn project_skills_panel(project_id: String) -> impl IntoView {
+    let settings_url = StoredValue::new(crate::settings::target_url(
+        "/settings/skills",
+        &crate::router::current(),
+        crate::machine_scope::active().as_deref().unwrap_or(""),
+    ));
     view! {
         <div class="k-page bs-root k-stack">
-            <Header title="Project skills" actions=Box::new(|| view! {
-                <a class="k-btn k-btn--sm k-btn--secondary" href="/settings/skills">"Open Settings → Skills"</a>
+            <Header title="Project skills" actions=Box::new(move || view! {
+                <a class="k-btn k-btn--sm k-btn--secondary" href=settings_url.get_value()>"Open Settings → Skills"</a>
             }.into_any()) />
             {project_scope_card(project_id, "skills", "/settings/skills", "Manage global skills")}
             <p class="k-field__hint">"Skills are versioned in Settings → Skills and bound per member agent. Use the scope selector above to control how global and project skills apply here."</p>
@@ -353,7 +372,11 @@ pub(crate) fn project_skills_panel(project_id: String) -> impl IntoView {
 }
 
 fn inherited_cli_skills_note() -> impl IntoView {
-    let inherited = query::<InheritedSkills>(|| "/api/skills/inherited".into());
+    let ep = StoredValue::new(crate::machine_scope::api_on(
+        crate::machine_scope::active().as_deref(),
+        "/api/skills/inherited",
+    ));
+    let inherited = query::<InheritedSkills>(move || ep.get_value());
     view! {
         <Show when=move || inherited.data.with(|d| d.as_ref().is_some_and(|s| !s.skills.is_empty()))>
             <p class="k-field__hint">

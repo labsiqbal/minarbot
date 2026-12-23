@@ -178,17 +178,17 @@ pub async fn run_with_override(
     // Background work the owner chose no model for runs on the smallest
     // model of its provider instance; the agent's own model is the fallback
     // on the agent's own instance.
-    let model_owned = if judging && model_owned.is_empty() && matches!(runtime, "codex" | "claude")
-    {
-        let fallback = if instance_id == original {
-            string(&profile, "model")
+    let model_owned =
+        if judging && model_owned.is_empty() && runtime != data::provider_instances::openai::KIND {
+            let fallback = if instance_id == original {
+                string(&profile, "model")
+            } else {
+                ""
+            };
+            crate::harness::background_model::choose(state, &instance_id, fallback).await
         } else {
-            ""
+            model_owned
         };
-        crate::harness::background_model::choose(state, &instance_id, fallback).await
-    } else {
-        model_owned
-    };
     let instance_id = instance_id.as_str();
     let model = model_owned.as_str();
     let executable = instance

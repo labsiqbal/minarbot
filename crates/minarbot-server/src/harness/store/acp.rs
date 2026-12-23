@@ -112,7 +112,7 @@ pub(super) async fn start(
 
     if runtime == "antigravity" {
         let images =
-            super::images::acp_accepts(&antigravity::initialize(process, seq, true).await?);
+            super::images::acp_accepts(&antigravity::initialize(process, seq, !judging).await?);
         let mut params = json!({
             "cwd": workspace,
             "mcpServers": [{
@@ -123,6 +123,9 @@ pub(super) async fn start(
             }]
         });
         codegraph::Server::configure(codegraph.as_ref(), runtime, &mut params);
+        if judging || memory {
+            params["mcpServers"] = json!([]);
+        }
         if let Some(id) = saved {
             params["sessionId"] = json!(id);
         }
@@ -152,7 +155,7 @@ pub(super) async fn start(
         let session = saved
             .clone()
             .unwrap_or_else(|| string(&setup, "sessionId").into());
-        if !session.is_empty() && session.len() <= 256 {
+        if !memory && !session.is_empty() && session.len() <= 256 {
             *notification = Some(
                 json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}),
             );

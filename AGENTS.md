@@ -33,7 +33,7 @@ cargo test -p minarbot-testkit -p minarbot-e2e
 
 All tests are Rust; add new ones only to the Rust suites.
 Add a JavaScript library only as a pinned, prebuilt, vendored file with recorded provenance, as noVNC is.
-Background model work (titles, summaries, memory extraction) runs through a signed-in Codex or Claude Code provider instance (never through `agy`); optional direct HTTP calls are used only for configured Decision model, image generation, and transcription services.
+Background model work (titles, summaries, memory extraction) defaults to a non-Antigravity provider instance and runs through Antigravity (`agy`) only when explicitly selected as the dedicated Background model; optional direct HTTP calls are used only for configured Decision model, image generation, and transcription services.
 
 ## Rust
 

@@ -241,6 +241,41 @@ const WORK: &[Work] = &[
             1,
         )],
     ),
+    (
+        "CLI_UPDATES_CHECK",
+        &[
+            seconds(
+                "harness/cli_updates/mod.rs",
+                "const VERSION_TIMEOUT: Duration = Duration::from_secs(",
+                1,
+            ),
+            seconds(
+                "harness/cli_updates/mod.rs",
+                "const HTTP_TIMEOUT: Duration = Duration::from_secs(",
+                1,
+            ),
+        ],
+    ),
+    (
+        "CLI_UPDATES_APPLY",
+        &[
+            seconds(
+                "harness/cli_updates/installer.rs",
+                "const UPDATE_TIMEOUT: Duration = Duration::from_secs(",
+                6,
+            ),
+            seconds(
+                "harness/cli_updates/mod.rs",
+                "const VERSION_TIMEOUT: Duration = Duration::from_secs(",
+                14,
+            ),
+            seconds(
+                "harness/cli_updates/mod.rs",
+                "const HTTP_TIMEOUT: Duration = Duration::from_secs(",
+                2,
+            ),
+        ],
+    ),
 ];
 
 /// The digits right after the only `needle` in `text`.

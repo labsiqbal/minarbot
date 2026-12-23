@@ -74,6 +74,7 @@ struct Library {
     page: Query<Page>,
     cursor: Cursor,
     agent: RwSignal<String>,
+    agents: Signal<Vec<(String, String)>>,
     installed: Query<Installs>,
     install_cursor: Cursor,
     editor: RwSignal<Option<Asset>>,
@@ -94,6 +95,16 @@ impl Library {
         let install_cursor = Cursor::new(Vec::new());
         let editor = RwSignal::new(None::<Asset>);
         let path = if pack { PACKS } else { SKILLS };
+        let agents = scoped_agents(false, None);
+        let journal = if pack {
+            Journal::scoped("minarbot:pack-command", 4 * 1024 * 1024, |command| {
+                skill_import::valid_command(command, true)
+            })
+        } else {
+            Journal::scoped("minarbot:skill-command", 4 * 1024 * 1024, |command| {
+                skill_import::valid_command(command, false)
+            })
+        };
         let state = Self {
             pack,
             path,
@@ -101,17 +112,18 @@ impl Library {
             cursor,
             install_cursor,
             agent,
-            page: query(move || format!("{path}{}", cursor_query(cursor))),
+            agents,
+            page: query(move || journal.endpoint(&format!("{path}{}", cursor_query(cursor)))),
             installed: query(move || {
                 let id = agent.get_untracked();
                 if pack || id.is_empty() {
                     String::new()
                 } else {
-                    format!(
+                    journal.endpoint(&format!(
                         "/api/agents/{}/skills{}",
                         encode(&id),
                         cursor_query(install_cursor)
-                    )
+                    ))
                 }
             }),
             binding: query(move || {
@@ -122,12 +134,12 @@ impl Library {
                 if id.is_empty() || skill.is_empty() {
                     String::new()
                 } else {
-                    format!(
+                    journal.endpoint(&format!(
                         "/api/agents/{}/{}/{}",
                         encode(&id),
                         if pack { "skill-packs" } else { "skills" },
                         encode(&skill)
-                    )
+                    ))
                 }
             }),
             baseline: RwSignal::new(None),
@@ -137,15 +149,7 @@ impl Library {
             search: RwSignal::new(String::new()),
             error: RwSignal::new(String::new()),
             confirm: Confirm::new(None),
-            journal: if pack {
-                Journal::new("minarbot:pack-command", 4 * 1024 * 1024, |command| {
-                    skill_import::valid_command(command, true)
-                })
-            } else {
-                Journal::new("minarbot:skill-command", 4 * 1024 * 1024, |command| {
-                    skill_import::valid_command(command, false)
-                })
-            },
+            journal,
         };
         let editor_id =
             Memo::new(move |_| editor.with(|row| row.as_ref().map(|row| row.id.clone())));
@@ -198,12 +202,12 @@ impl Library {
             return;
         }
         self.allow_replace(UiAction::new(move |()| {
-            let path = format!(
+            let path = self.journal.endpoint(&format!(
                 "{}/{}{}",
                 self.path,
                 encode(&id),
                 version.map_or_else(String::new, |version| format!("?version={version}"))
-            );
+            ));
             self.working.set(true);
             self.error.set(String::new());
             spawn_local(async move {
@@ -315,7 +319,9 @@ impl Library {
             return;
         }
         let agent = self.agent.get_untracked();
-        let name = agent_options(false)
+        let name = self
+            .agents
+            .get_untracked()
             .into_iter()
             .find(|(id, _)| id == &agent)
             .map_or_else(String::new, |(_, name)| name);
@@ -504,7 +510,7 @@ fn asset_list(state: Library) -> impl IntoView {
 }
 
 fn agent_select(state: Library, id: &'static str, label: &'static str) -> impl IntoView {
-    view! { <Select name=id small=true label=label value=state.agent.into() options=Signal::derive(|| agent_options(false))
+    view! { <Select name=id small=true label=label value=state.agent.into() options=state.agents
     disabled=move || state.locked() change=Callback::new(move |value| state.agent.set(value)) /> }
 }
 
@@ -513,7 +519,7 @@ fn installed(state: Library) -> impl IntoView {
     let search = RwSignal::new(String::new());
     view! {
         <Section title="Agent" actions=Box::new(move || view! {
-            <Show when=move || !agent_options(false).is_empty()>{agent_select(state, "installed-agent", "Agent")}</Show>
+            <Show when=move || !state.agents.with(Vec::is_empty)>{agent_select(state, "installed-agent", "Agent")}</Show>
         }.into_any())>
             <Show when=move || state.agent.with(String::is_empty) fallback=move || view! {
                 <ErrorNotice error=state.installed.error.into() retry=reload label="Try again" />
@@ -561,7 +567,9 @@ fn installation_row(state: Library, row: Installed) -> impl IntoView {
     let name = StoredValue::new(row.name);
     let remove = UiAction::new(move |()| {
         let owner = state.agent.get_untracked();
-        let agent = agent_options(false)
+        let agent = state
+            .agents
+            .get_untracked()
             .into_iter()
             .find(|(id, _)| id == &owner)
             .map_or_else(String::new, |(_, name)| name);

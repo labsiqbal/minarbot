@@ -1,3 +1,4 @@
+mod cli_update_ui;
 mod openai_ui;
 mod wizard;
 pub(crate) use wizard::AddProvider;
@@ -195,6 +196,7 @@ pub fn panel() -> impl IntoView {
 }
 
 pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
+    let is_settings_page = next.is_none();
     let path = crate::settings::endpoint(PATH);
     let providers = query::<Envelope>(move || path.get_value());
     // Agent CLIs installed here that have no instance yet.
@@ -204,9 +206,19 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
         "On this machine"
     };
     let detected = query::<Envelope>(move || format!("{}/detected", path.get_value()));
+    let cli_updates = is_settings_page.then(|| {
+        query::<crate::cli_updates::CliUpdatesEnvelope>(move || {
+            format!("{}/cli-updates", path.get_value())
+        })
+    });
+    let cli_updates_data = cli_updates.as_ref().map(|query| query.data);
+    let cli_updates_reload = cli_updates.as_ref().map(|query| query.reload);
     let reload = UiAction::new(move |()| {
         providers.reload.run(());
         detected.reload.run(());
+        if let Some(reload_updates) = cli_updates_reload {
+            reload_updates.run(());
+        }
     });
     let selected = RwSignal::new(None::<String>);
     let adding = RwSignal::new(false);
@@ -289,7 +301,6 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
         selected.set(Some(target.id.clone()));
         signing.set(Some(target));
     });
-    let is_settings_page = next.is_none();
     view! {
         <div class="k-page bs-root provider-instances-page">
             <Header title="Providers" actions=Box::new(move || view! {
@@ -317,6 +328,19 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                 let row_expired = provider.auth.status == "expired";
                                 let row_status = status_line(&provider);
                                 let row_tip = provider.auth.reason.clone().unwrap_or_else(|| row_status.clone());
+                                let row_kind = provider.kind.clone();
+                                let row_version = provider.version.clone();
+                                let update_badge = move || {
+                                    cli_updates_data.and_then(|data| {
+                                        data.with(|opt| {
+                                            opt.as_ref()
+                                                .and_then(|env| {
+                                                    crate::cli_updates::find(&env.engines, &row_kind)
+                                                })
+                                                .and_then(crate::cli_updates::version_badge_text)
+                                        })
+                                    })
+                                };
                                 view! {
                                     <div class="provider-instance-row" class:is-active=active>
                                         <button type="button" class="provider-instance-row__select" aria-label=format!("Select {}", provider.display_name) aria-current=move || active_for_button().then_some("true")
@@ -324,8 +348,9 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                             <span class="provider-instance-row__icon"><ProviderMark kind=provider.kind.clone() /></span>
                                             <span class="provider-instance-row__main">
                                                 <strong>{provider.display_name.clone()}</strong>
-                                                <small>{provider.version.clone().unwrap_or_else(|| kind_label(&provider.kind).into())}</small>
+                                                <small>{row_version.map(|v| format!("v{v}")).unwrap_or_else(|| kind_label(&provider.kind).into())}</small>
                                                 <small class:is-expired=row_expired title=row_tip>{row_status}</small>
+                                                {move || update_badge().map(|text| view! { <span class="k-badge is-brand provider-update-badge">{text}</span> })}
                                             </span>
                                         </button>
                                         <Switch label=format!("Enable {}", provider.display_name) checked=Signal::stored(provider.enabled)
@@ -371,7 +396,9 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                         </Show>
                     </nav>
                     <Show when=move || current().is_some() fallback=|| view! { <Empty title="Choose a provider" icon="server" /> }>
-                        {move || current().map(|provider| detail(provider, reload, error, saved, sign_in))}
+                        {move || current().map(|provider| {
+                            detail(provider, cli_updates_data, reload, error, saved, sign_in)
+                        })}
                     </Show>
                 </div>
                 <Show when=move || is_settings_page>
@@ -399,6 +426,7 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
 
 fn detail(
     provider: Instance,
+    cli_updates_data: Option<RwSignal<Option<crate::cli_updates::CliUpdatesEnvelope>>>,
     reload: UiAction,
     error: RwSignal<String>,
     saved: RwSignal<String>,
@@ -569,6 +597,7 @@ fn detail(
     } else {
         "Sign in"
     };
+    let cli_kind = provider_kind_view.clone();
     view! {
         <section class="k-card provider-instance-detail" aria-label="Provider details">
             <div class="provider-instance-detail__head">
@@ -577,6 +606,22 @@ fn detail(
             </div>
             <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=check_conn /> })}{can_sign_in.then(|| view! { <Button label=detail_sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
                 <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready class:is-expired=is_expired></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
+                {move || (!is_openai).then(|| {
+                    cli_updates_data
+                        .and_then(|data| {
+                            data.with(|opt| {
+                                opt.as_ref()
+                                    .and_then(|env| crate::cli_updates::find(&env.engines, &cli_kind))
+                                    .filter(|engine| engine.installed)
+                                    .cloned()
+                            })
+                        })
+                        .map(|engine| {
+                            view! {
+                                <cli_update_ui::ProviderCliUpdateCard engine path reload error saved busy />
+                            }
+                        })
+                })}
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
                 <Section title="Configuration">

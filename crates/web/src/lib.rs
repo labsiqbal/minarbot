@@ -9,6 +9,7 @@ mod app;
 mod appearance;
 #[cfg(feature = "workspace")]
 mod automation;
+mod cli_updates;
 mod clipboard;
 mod connected_apps;
 mod connection_ui;

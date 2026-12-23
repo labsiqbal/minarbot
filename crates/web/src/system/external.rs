@@ -35,6 +35,8 @@ struct Token {
 #[derive(Clone, Deserialize, PartialEq)]
 struct Page {
     items: Vec<Token>,
+    #[serde(default)]
+    endpoint: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,27 +96,34 @@ fn token_badge(token: &Token) -> impl IntoView {
 }
 
 pub fn panel() -> impl IntoView {
+    let remote = StoredValue::new(crate::settings::remote_id());
+    let key = StoredValue::new(remote.with_value(|m| match m {
+        Some(id) => format!("{KEY}:on:{id}"),
+        None => KEY.to_owned(),
+    }));
+    let ep = crate::settings::endpoint(PATH);
+    let machines = use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>();
     let catalog =
         use_context::<StoredValue<Vec<Scope>>>().unwrap_or_else(|| StoredValue::new(Vec::new()));
     let confirm = use_context::<Confirm>();
-    let recovery = restore::<Option<Command>>(KEY)
-        .map(Option::flatten)
-        .and_then(|value| {
-            if value
-                .as_ref()
-                .is_some_and(|command| !catalog.with_value(|catalog| validate(command, catalog)))
-            {
-                Err("Invalid MCP server recovery data.".into())
-            } else {
-                Ok(value)
-            }
-        });
+    let recovery =
+        key.with_value(|k| restore::<Option<Command>>(k))
+            .map(Option::flatten)
+            .and_then(|value| {
+                if value.as_ref().is_some_and(|command| {
+                    !catalog.with_value(|catalog| validate(command, catalog))
+                }) {
+                    Err("Invalid MCP server recovery data.".into())
+                } else {
+                    Ok(value)
+                }
+            });
     let invalid = RwSignal::new(recovery.is_err());
     let pending = RwSignal::new(recovery.ok().flatten());
     let busy = RwSignal::new(false);
     let pause = RwSignal::new(false);
     Effect::new(move |_| pause.set(invalid.get() || pending.with(Option::is_some) || busy.get()));
-    let query = Query::<Page>::new(|| PATH.into(), 5000, pause);
+    let query = Query::<Page>::new(move || ep.get_value(), 5000, pause);
     let page = query.value;
     let name = RwSignal::new(String::new());
     let selected = RwSignal::new(vec!["agents:read".to_owned()]);
@@ -133,7 +142,7 @@ pub fn panel() -> impl IntoView {
             message.set("Invalid MCP server recovery data.".into());
             return;
         }
-        if let Err(error) = save(KEY, &command) {
+        if let Err(error) = key.with_value(|k| save(k, &command)) {
             message.set(error);
             return;
         }
@@ -142,13 +151,15 @@ pub fn panel() -> impl IntoView {
         message.set(String::new());
         notice.set(String::new());
         secret.set(String::new());
+        let target =
+            remote.with_value(|m| crate::machine_scope::api_on(m.as_deref(), &command.path));
         leptos::task::spawn_local(async move {
-            let result = api::post::<Receipt>(&command.path, &command.body).await;
+            let result = api::post::<Receipt>(&target, &command.body).await;
             if busy.try_get_untracked().is_none() {
                 return;
             }
             match result.and_then(|receipt| {
-                discard(KEY)?;
+                key.with_value(|k| discard(k))?;
                 Ok(receipt)
             }) {
                 Ok(receipt) => {
@@ -199,7 +210,7 @@ pub fn panel() -> impl IntoView {
     };
     let clear = move || {
         ask(confirm, "Discard the saved request?", "The change may already have succeeded. Check the token list before creating a replacement.", "Discard request", true, move || {
-            match discard(KEY) {
+            match key.with_value(|k| discard(k)) {
                 Ok(()) => { pending.set(None); invalid.set(false); message.set(String::new()); },
                 Err(error) => { message.set(error); },
             }
@@ -220,15 +231,32 @@ pub fn panel() -> impl IntoView {
         });
     };
     let endpoint = move || {
-        if page.with(Option::is_some) {
-            window()
-                .location()
-                .origin()
-                .map(|origin| format!("{origin}/mcp"))
-                .unwrap_or_default()
-        } else {
-            String::new()
+        let Some(page_data) = page.get() else {
+            return String::new();
+        };
+        if let Some(id) = remote.get_value() {
+            if let Some(origin) = machines
+                .and_then(|m| m.get())
+                .and_then(Result::ok)
+                .and_then(|list| {
+                    list.machines
+                        .into_iter()
+                        .find(|m| m.id == id)
+                        .and_then(|m| m.origin)
+                })
+                .filter(|origin| !origin.is_empty())
+            {
+                return format!("{}/mcp", origin.trim_end_matches('/'));
+            }
+            if let Some(ep) = page_data.endpoint.filter(|ep| !ep.is_empty()) {
+                return ep;
+            }
         }
+        window()
+            .location()
+            .origin()
+            .map(|origin| format!("{origin}/mcp"))
+            .unwrap_or_default()
     };
     let select_value = move |event: web_sys::FocusEvent| {
         if let Some(input) = event

@@ -57,9 +57,9 @@ fn size(summary: &Summary) -> String {
 
 /// Asks the server to prepare the backup, then lets the browser save it
 /// straight to disk from the single-use link it answers with.
-async fn download(passphrase: String) -> Result<(), String> {
+async fn download(ep: String, remote: Option<String>, passphrase: String) -> Result<(), String> {
     let prepared: Prepared = api::post(
-        PATH,
+        &ep,
         &json!({"id": uuid()?, "confirmed": true, "passphrase": passphrase}),
     )
     .await?;
@@ -68,7 +68,8 @@ async fn download(passphrase: String) -> Result<(), String> {
         .map_err(|_| "Backup download failed.")?
         .dyn_into::<web_sys::HtmlAnchorElement>()
         .map_err(|_| "Backup download failed.")?;
-    anchor.set_href(&prepared.download);
+    let href = crate::machine_scope::api_on(remote.as_deref(), &prepared.download);
+    anchor.set_href(&href);
     anchor.set_download(&prepared.name);
     anchor.click();
     Ok(())
@@ -90,7 +91,12 @@ fn passphrase_input(
     }
 }
 
-fn backup_dialog(open: RwSignal<bool>, notice: RwSignal<String>) -> impl IntoView {
+fn backup_dialog(
+    open: RwSignal<bool>,
+    notice: RwSignal<String>,
+    ep: StoredValue<String>,
+    remote: StoredValue<Option<String>>,
+) -> impl IntoView {
     let passphrase = RwSignal::new(String::new());
     let again = RwSignal::new(String::new());
     let shown = RwSignal::new(false);
@@ -127,7 +133,7 @@ fn backup_dialog(open: RwSignal<bool>, notice: RwSignal<String>) -> impl IntoVie
         }
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let result = download(chosen).await;
+            let result = download(ep.get_value(), remote.get_value(), chosen).await;
             busy.try_set(false);
             match result {
                 Ok(()) => {
@@ -204,19 +210,22 @@ fn restore_dialog(open: RwSignal<bool>) -> impl IntoView {
 }
 
 pub fn panel() -> impl IntoView {
+    let remote = StoredValue::new(crate::settings::remote_id());
+    let ep = crate::settings::endpoint(PATH);
     let creating = RwSignal::new(false);
     let restoring = RwSignal::new(false);
     let confirm = use_context::<Confirm>();
     let busy = RwSignal::new(false);
     let message = RwSignal::new(String::new());
     let notice = RwSignal::new(String::new());
-    let query = Query::<Summary>::new(|| PATH.into(), 60_000, busy);
+    let query = Query::<Summary>::new(move || ep.get_value(), 60_000, busy);
     let summary = query.value;
     let update = move |path: &'static str, body: Value| {
+        let path = remote.with_value(|m| crate::machine_scope::api_on(m.as_deref(), path));
         busy.set(true);
         message.set(String::new());
         leptos::task::spawn_local(async move {
-            let result = api::command::<Summary>(path, body).await;
+            let result = api::command::<Summary>(&path, body).await;
             busy.try_set(false);
             match result {
                 Ok(next) => {
@@ -280,7 +289,7 @@ pub fn panel() -> impl IntoView {
         <Section title="Restore"><Card><Row title=text("Restore backup") trailing=content(move || view! {
           {badge("neutral", "Command line")}<Button label=text("Open") on_click=move || restoring.set(true) />
         }) /></Card></Section>
-        {backup_dialog(creating, notice)}
+        {backup_dialog(creating, notice, ep, remote)}
         {restore_dialog(restoring)}
       </div>
     }

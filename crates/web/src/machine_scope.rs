@@ -15,12 +15,85 @@ pub fn current() -> Option<String> {
     use_context::<MachineScope>().and_then(|scope| scope.0)
 }
 
+/// The active paired machine: Settings target first, then workspace view scope.
+pub fn active() -> Option<String> {
+    crate::settings::remote_id().or_else(current)
+}
+
 /// `path` (`/api/...`) on `machine`, forwarded through this Minarbot.
 pub fn api_on(machine: Option<&str>, path: &str) -> String {
     match (machine, path.strip_prefix("/api/")) {
-        (Some(machine), Some(rest)) => format!("/api/machines/{machine}/forward/{rest}"),
+        (Some(machine), Some(rest))
+            if !machine.is_empty() && !path.starts_with("/api/machines/") =>
+        {
+            format!("/api/machines/{machine}/forward/{rest}")
+        }
         _ => path.to_owned(),
     }
+}
+
+pub fn agents_on(machine: Option<&str>, hide_hidden: bool) -> Vec<(String, String)> {
+    match machine.filter(|id| !id.is_empty()) {
+        Some(machine_id) => {
+            use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>()
+                .and_then(|machines| machines.get())
+                .and_then(Result::ok)
+                .into_iter()
+                .flat_map(|list| list.machines)
+                .find(|m| m.id == machine_id)
+                .map_or_else(Vec::new, |m| {
+                    m.agents
+                        .into_iter()
+                        .filter(|agent| !hide_hidden || !agent.hidden)
+                        .map(|agent| (agent.id, agent.name))
+                        .collect()
+                })
+        }
+        None => crate::connection_ui::local_agents()
+            .into_iter()
+            .filter(|agent| !hide_hidden || !agent.hidden)
+            .map(|agent| (agent.id, agent.name))
+            .collect(),
+    }
+}
+
+pub fn agent_options(hide_hidden: bool) -> Vec<(String, String)> {
+    agents_on(active().as_deref(), hide_hidden)
+}
+
+pub fn scoped_agents(
+    hide_hidden: bool,
+    members: Option<StoredValue<Vec<String>>>,
+) -> Signal<Vec<(String, String)>> {
+    let machine = StoredValue::new(active());
+    Signal::derive(move || {
+        machine
+            .with_value(|m| agents_on(m.as_deref(), hide_hidden))
+            .into_iter()
+            .filter(|(id, _)| members.is_none_or(|m| m.with_value(|ids| ids.contains(id))))
+            .collect()
+    })
+}
+
+pub fn selected_agent(options: Signal<Vec<(String, String)>>) -> RwSignal<String> {
+    let agent = RwSignal::new(String::new());
+    Effect::new(move |_| {
+        let rows = options.get();
+        if agent.with_untracked(|id| !rows.iter().any(|(c, _)| c == id)) {
+            let next = rows
+                .into_iter()
+                .next()
+                .map_or_else(String::new, |(id, _)| id);
+            if agent.with_untracked(|id| id != &next) {
+                agent.set(next);
+            }
+        }
+    });
+    agent
+}
+
+pub fn agent_selection(hide_hidden: bool) -> RwSignal<String> {
+    selected_agent(scoped_agents(hide_hidden, None))
 }
 
 fn is_scoped_page(path: &str) -> bool {
@@ -80,6 +153,11 @@ mod tests {
             "/api/machines/m1/forward/projects/p1"
         );
         assert_eq!(api_on(None, "/api/agents"), "/api/agents");
+        assert_eq!(api_on(Some(""), "/api/agents"), "/api/agents");
+        assert_eq!(
+            api_on(Some("m1"), "/api/machines/m1/forward/skills"),
+            "/api/machines/m1/forward/skills"
+        );
         assert_eq!(page_on(Some("m1"), "/agents"), "/machines/m1/agents");
         assert_eq!(
             page_on(Some("m1"), "/agents/a1/conversations/t1"),
