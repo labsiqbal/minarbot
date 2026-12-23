@@ -42,6 +42,7 @@ type Validator = Box<dyn Fn(&Command) -> bool + Send + Sync>;
 #[derive(Clone, Copy)]
 pub struct Journal {
     key: StoredValue<String>,
+    machine: Option<StoredValue<String>>,
     project: Option<StoredValue<String>>,
     editable_on_rejection: bool,
     limit: usize,
@@ -64,7 +65,28 @@ impl Journal {
         limit: usize,
         validate: impl Fn(&Command) -> bool + Send + Sync + 'static,
     ) -> Self {
-        let key = key.into();
+        Self::with_machine(key.into(), None, limit, validate)
+    }
+
+    pub fn scoped(
+        key: impl Into<String>,
+        limit: usize,
+        validate: impl Fn(&Command) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        let machine = crate::machine_scope::active().filter(|id| !id.is_empty());
+        let key = match &machine {
+            Some(id) => format!("{}:on:{id}", key.into()),
+            None => key.into(),
+        };
+        Self::with_machine(key, machine, limit, validate)
+    }
+
+    fn with_machine(
+        key: String,
+        machine: Option<String>,
+        limit: usize,
+        validate: impl Fn(&Command) -> bool + Send + Sync + 'static,
+    ) -> Self {
         let restored = storage().and_then(|storage| {
             let Some(raw) = storage
                 .get_item(&key)
@@ -84,6 +106,7 @@ impl Journal {
         let invalid = restored.is_err();
         Self {
             key: StoredValue::new(key),
+            machine: machine.map(StoredValue::new),
             project: None,
             editable_on_rejection: false,
             limit,
@@ -108,11 +131,17 @@ impl Journal {
     }
 
     pub fn endpoint(self, path: &str) -> String {
-        match (self.project, path.strip_prefix("/api/")) {
+        let scoped = match (self.project, path.strip_prefix("/api/")) {
             (Some(project), Some(path)) => {
                 project.with_value(|id| format!("/api/projects/{id}/{path}"))
             }
             _ => path.to_owned(),
+        };
+        match self.machine {
+            Some(machine) => {
+                machine.with_value(|id| crate::machine_scope::api_on(Some(id), &scoped))
+            }
+            None => scoped,
         }
     }
 

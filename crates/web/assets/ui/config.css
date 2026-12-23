@@ -178,6 +178,12 @@
 .provider-status-card { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; border-radius: 10px; background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
 .provider-status-card strong { color: var(--color-text-primary); font-size: 13px; font-weight: 500; }
 .provider-status-card p { margin: 3px 0 0; font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.provider-update-badge { width: fit-content; margin-top: 3px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.provider-cli-update { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--color-bg-tertiary); }
+.provider-cli-update.has-update { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-brand) 42%, transparent); background: color-mix(in srgb, var(--color-brand-soft) 50%, var(--color-bg-tertiary)); }
+.provider-cli-update__text { min-width: 0; }
+.provider-cli-update__text strong { display: block; color: var(--color-text-primary); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.provider-cli-update__text p { margin: 2px 0 0; color: var(--color-text-secondary); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
 .provider-status-dot { width: 8px; height: 8px; margin-top: 5px; flex: 0 0 8px; border-radius: 50%; background: var(--color-warn); }
 .provider-status-dot.is-ready { background: var(--color-success); }
 .provider-status-dot.is-expired { background: var(--color-danger); }

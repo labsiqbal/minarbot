@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::lazy_view;
+#[path = "cli_updates.rs"]
+mod cli_updates;
 
 /// The update state the page shows and the actions it offers.
 #[derive(Clone, Copy)]
@@ -154,6 +156,7 @@ fn view(page: Page) -> impl IntoView {
             }}
           </Section>
         </Show>
+        {cli_updates::section()}
       </div>
     }
 }

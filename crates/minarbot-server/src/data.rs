@@ -295,8 +295,16 @@ pub fn handles(path: &str) -> bool {
                 | "sign-in-code"
                 | "models"
                 | "test"
-        ] | ["api", "provider-instances", "detected" | "background"]
-            | ["api", "agents", "board"]
+        ] | [
+            "api",
+            "provider-instances",
+            "detected" | "background" | "cli-updates"
+        ] | [
+            "api",
+            "provider-instances",
+            "cli-updates",
+            "check" | "apply"
+        ] | ["api", "agents", "board"]
             | ["api", "vulp", "monitor"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
@@ -428,7 +436,8 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
             return Ok(json_response(200, value));
         }
         if !settings {
-            return provider_instances::route(state, &parts, &method, &q, &body).await;
+            return provider_instances::route(state, peer.as_ref(), &parts, &method, &q, &body)
+                .await;
         }
         if method != Method::GET || !q.is_empty() {
             return Err(error(
@@ -729,6 +738,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/provider-instances", any(crate::dispatch))
         .route("/api/provider-instances/detected", any(crate::dispatch))
         .route("/api/provider-instances/background", any(crate::dispatch))
+        .route("/api/provider-instances/cli-updates", any(crate::dispatch))
         .route(
             "/api/provider-instances/{id}/{action}",
             any(crate::dispatch),

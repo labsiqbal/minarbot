@@ -179,6 +179,7 @@ pub(crate) fn forwardable(method: &Method, path: &str) -> bool {
             | "workflow-runs"
             | "workflow-notifications"
             | "connected-apps"
+            | "capability-scopes"
             | "mcp", ..] => true,
             _ => false,
         },
@@ -442,7 +443,12 @@ pub(in crate::computer) async fn forward(
     }
     // Live streams stay open; other requests, uploads included, get a bound.
     if !path.ends_with("/stream") {
-        outbound = outbound.timeout(Duration::from_secs(600));
+        let secs = if path == "/api/provider-instances/cli-updates/apply" {
+            1200
+        } else {
+            600
+        };
+        outbound = outbound.timeout(Duration::from_secs(secs));
     }
     let body = reqwest::Body::wrap_stream(request.into_body().into_data_stream());
     let response = outbound.body(body).send().await.map_err(|_| {
@@ -586,6 +592,7 @@ mod tests {
             "/api/projects/p1/workflow-runs/wr1",
             "/api/projects/p1/workflow-notifications",
             "/api/projects/p1/connected-apps",
+            "/api/projects/p1/capability-scopes",
             "/api/projects/p1/mcp/m1",
             "/api/channels",
             "/api/channels/c1/turns",
@@ -645,6 +652,8 @@ mod tests {
             (&get, "/api/swarms/"),
             (&post, "/api/routines"),
             (&post, "/api/provider-instances"),
+            (&get, "/api/provider-instances/cli-updates"),
+            (&post, "/api/provider-instances/cli-updates/apply"),
             (&post, "/api/environment"),
             (&post, "/api/agents/a1/delete"),
             (&get, "/api/agents/a1/computer"),

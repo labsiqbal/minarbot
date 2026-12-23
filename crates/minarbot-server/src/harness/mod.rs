@@ -1,5 +1,6 @@
 pub(crate) mod antigravity;
 mod background_model;
+pub(crate) mod cli_updates;
 pub mod config;
 mod fs;
 pub(crate) mod model_catalog;
@@ -67,7 +68,7 @@ pub fn initialize(db: &rusqlite::Connection) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
-fn home_cli_dirs() -> Vec<PathBuf> {
+pub(super) fn home_cli_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME")
         .filter(|v| !v.is_empty())

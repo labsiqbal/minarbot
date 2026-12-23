@@ -46,6 +46,7 @@ struct Models {
 
 #[derive(Clone, Copy)]
 struct Form {
+    ep: StoredValue<String>,
     settings: Query<Settings>,
     draft: RwSignal<Settings>,
     key: RwSignal<String>,
@@ -156,8 +157,9 @@ impl Form {
             body["baseUrl"] = json!(url);
             self.custom_key_into(&mut body);
         }
+        let path = format!("{}/models", self.ep.get_value());
         spawn_local(async move {
-            let result = api::post::<Models>(&format!("{PATH}/models"), &body).await;
+            let result = api::post::<Models>(&path, &body).await;
             match result {
                 Ok(result) => {
                     let count = result.models.len();
@@ -253,8 +255,9 @@ impl Form {
         self.busy.set(true);
         self.error.set(String::new());
         self.notice.set(String::new());
+        let path = self.ep.get_value();
         spawn_local(async move {
-            match api::post::<Settings>(PATH, &body).await {
+            match api::post::<Settings>(&path, &body).await {
                 Ok(saved) => {
                     self.settings.data.try_set(Some(saved));
                     self.key.try_set(String::new());
@@ -281,9 +284,9 @@ impl Form {
         self.downloading.set(model.clone());
         self.error.set(String::new());
         self.notice.set(String::new());
+        let path = format!("{}/download", self.ep.get_value());
         spawn_local(async move {
-            match api::post::<Settings>(&format!("{PATH}/download"), &json!({"model": model})).await
-            {
+            match api::post::<Settings>(&path, &json!({"model": model})).await {
                 Ok(saved) => {
                     // Installing a model does not discard the owner's unsaved choices.
                     self.draft.try_update(|draft| {
@@ -522,8 +525,15 @@ fn live_conversation(form: Form) -> impl IntoView {
 }
 
 pub fn panel() -> impl IntoView {
-    let settings = query::<Settings>(|| PATH.into());
+    let ep = crate::settings::endpoint(PATH);
+    let general_url = StoredValue::new(crate::settings::target_url(
+        "/settings/general",
+        &crate::router::settings_return(&crate::router::current()),
+        crate::settings::remote_id().as_deref().unwrap_or(""),
+    ));
+    let settings = query::<Settings>(move || ep.get_value());
     let form = Form {
+        ep,
         settings,
         draft: RwSignal::new(Settings::default()),
         key: RwSignal::new(String::new()),
@@ -610,7 +620,7 @@ pub fn panel() -> impl IntoView {
                 </form>
                 <Section title="Read aloud">
                     <div class="k-card"><Row title="Listen to agent replies" meta=Box::new(|| "Choose a local browser voice in General settings.".into_any())
-                        trailing=Box::new(|| view! { <a class="k-btn k-btn--sm k-btn--secondary" href=crate::settings::section_url("/settings/general", &crate::router::settings_return(&crate::router::current()))>"Open General"</a> }.into_any()) />
+                        trailing=Box::new(move || view! { <a class="k-btn k-btn--sm k-btn--secondary" href=general_url.get_value()>"Open General"</a> }.into_any()) />
                     </div>
                 </Section>
             </Show>

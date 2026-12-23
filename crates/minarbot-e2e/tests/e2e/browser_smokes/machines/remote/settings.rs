@@ -32,8 +32,8 @@ async fn settings_edits_only_the_selected_machine_even_after_reload() -> Result<
         value(page, "textbox", "Name", "Workshop").await?;
         page.wait_text("Logical cores").await?;
         page.gone("button", "Add machine").await?;
-        page.gone("button", "Backup").await?;
-        page.gone("button", "Vault").await?;
+        page.find("button", "Backup & restore").await?;
+        page.find("button", "Vault").await?;
         capture(page, "settings-owner").await?;
         page.fill("textbox", "Name", "Workshop West").await?;
         page.click("button", "Save name").await?;
@@ -64,7 +64,7 @@ async fn settings_edits_only_the_selected_machine_even_after_reload() -> Result<
         page.select("Settings for", "Workshop West").await?;
         page.click("button", "Providers").await?;
         page.find("textbox", "Display name").await?;
-        page.gone("link", "Decision model settings").await?;
+        page.find("link", "Decision model settings").await?;
         page.fill("textbox", "Display name", "Workshop Claude")
             .await?;
         page.click("button", "Save changes").await?;

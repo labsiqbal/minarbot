@@ -231,10 +231,57 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         ["api", "provider-instances"] => write,
         ["api", "provider-instances", "detected"] => read,
         ["api", "provider-instances", "background"] => read || write,
+        ["api", "provider-instances", "cli-updates"] => read,
+        ["api", "provider-instances", "cli-updates", "check" | "apply"] => write,
         ["api", "agents", id, "delete"] => write && crate::data::uuid(id),
         ["api", "provider-instances", id, "update" | "refresh" | "delete" | "test" | "sign-in" | "sign-in-code"] => {
             write && !id.is_empty()
         }
+        // Connected apps (Composio)
+        ["api", "connected-apps"] | ["api", "connected-apps", "accounts"] => read,
+        ["api", "connected-apps", "logo", id] => read && !id.is_empty(),
+        ["api", "connected-apps", "key"] => read || write,
+        ["api", "connected-apps", "key", "remove"] => write,
+        ["api", "connected-apps", "connect" | "disconnect" | "grant-all", id] => {
+            write && !id.is_empty()
+        }
+        // Skills, skill packs, and learning
+        ["api", "skills"] | ["api", "skill-packs"] => read || write,
+        ["api", "skills", "starters" | "inherited"] => read,
+        ["api", "skills", id] | ["api", "skill-packs", id] => (read || write) && !id.is_empty(),
+        ["api", "learning", "weights"] => read || write,
+        ["api", "learning", "proposals", id, "approve" | "reject" | "revert"] => {
+            write && !id.is_empty()
+        }
+        ["api", "agents", id, "learning"] => read && !id.is_empty(),
+        ["api", "agents", id, "learning", "run"] => write && !id.is_empty(),
+        // MCP connections (never mcp-server tokens)
+        ["api", "mcp"] => read || write,
+        ["api", "mcp", "inherited"] => read,
+        ["api", "mcp", "test"] => write,
+        ["api", "mcp", id] => (read || write) && !id.is_empty(),
+        ["api", "mcp", id, "remove"] => write && !id.is_empty(),
+        // Decision model and email settings (never inbound relay webhook)
+        ["api", "settings", "decisions"] => read || write,
+        ["api", "settings", "decisions", "check"] => write,
+        ["api", "email", "settings"] => read || write,
+        // Voice, browser device pairing, Computer setup, Shared data, Backup,
+        // External access, and Vault (keep machine pairing, backup restore, and
+        // interactive vault/respond local).
+        ["api", "voice"] => read || write,
+        ["api", "voice", "download" | "models"] => write,
+        ["api", "device-pairing"] => read || write,
+        ["api", "device-pairing", "code" | "revoke"] => write,
+        ["api", "settings", "computer"] => read || write,
+        ["api", "data"] => read,
+        ["api", "data", "query" | "drop"] => write,
+        ["api", "backup"] => read || write,
+        ["api", "backup", "clear" | "dismiss"] => write,
+        ["api", "backup", "file", token] => read && !token.is_empty(),
+        ["api", "mcp-server", "peer-tokens"] => read || write,
+        ["api", "mcp-server", "peer-tokens", id, "revoke"] => write && crate::data::uuid(id),
+        ["api", "vault"] => read || write,
+        ["api", "vault", "delete"] => write,
         _ => false,
     }
 }
@@ -250,16 +297,114 @@ mod tests {
             "/api/conversations/settings",
             "/api/settings/time-zone",
             "/api/provider-instances/work/update",
+            "/api/provider-instances/cli-updates/check",
+            "/api/provider-instances/cli-updates/apply",
             "/api/secret-requests/respond",
             "/api/guide/changes/11111111-1111-4111-8111-111111111111",
             "/api/agents/11111111-1111-4111-8111-111111111111/delete",
+            "/api/connected-apps/key",
+            "/api/connected-apps/key/remove",
+            "/api/connected-apps/connect/gmail",
+            "/api/connected-apps/disconnect/acc_1",
+            "/api/connected-apps/grant-all/gmail",
+            "/api/skills",
+            "/api/skills/s1",
+            "/api/skill-packs",
+            "/api/skill-packs/p1",
+            "/api/learning/weights",
+            "/api/learning/proposals/p1/approve",
+            "/api/learning/proposals/p1/reject",
+            "/api/learning/proposals/p1/revert",
+            "/api/agents/a1/learning/run",
+            "/api/mcp",
+            "/api/mcp/test",
+            "/api/mcp/m1",
+            "/api/mcp/m1/remove",
+            "/api/settings/decisions",
+            "/api/settings/decisions/check",
+            "/api/email/settings",
+            "/api/voice",
+            "/api/voice/download",
+            "/api/voice/models",
+            "/api/device-pairing",
+            "/api/device-pairing/code",
+            "/api/device-pairing/revoke",
+            "/api/settings/computer",
+            "/api/data/query",
+            "/api/data/drop",
+            "/api/backup",
+            "/api/backup/clear",
+            "/api/backup/dismiss",
+            "/api/mcp-server/peer-tokens",
+            "/api/mcp-server/peer-tokens/11111111-1111-4111-8111-111111111111/revoke",
+            "/api/vault",
+            "/api/vault/delete",
         ] {
             assert!(settings(&Method::POST, path), "{path}");
         }
-        assert!(!settings(
-            &Method::GET,
-            "/api/agents/11111111-1111-4111-8111-111111111111/delete"
-        ));
+        for path in [
+            "/api/provider-instances/cli-updates",
+            "/api/connected-apps",
+            "/api/connected-apps/accounts",
+            "/api/connected-apps/logo/gmail",
+            "/api/connected-apps/key",
+            "/api/skills",
+            "/api/skills/starters",
+            "/api/skills/inherited",
+            "/api/skills/s1",
+            "/api/skill-packs",
+            "/api/skill-packs/p1",
+            "/api/learning/weights",
+            "/api/agents/a1/learning",
+            "/api/mcp",
+            "/api/mcp/inherited",
+            "/api/mcp/m1",
+            "/api/settings/decisions",
+            "/api/email/settings",
+            "/api/voice",
+            "/api/device-pairing",
+            "/api/settings/computer",
+            "/api/data",
+            "/api/backup",
+            "/api/backup/file/tok123",
+            "/api/mcp-server/peer-tokens",
+            "/api/vault",
+        ] {
+            assert!(settings(&Method::GET, path), "GET {path}");
+        }
+        for (method, path) in [
+            (Method::POST, "/api/provider-instances/cli-updates"),
+            (Method::POST, "/api/skills/starters"),
+            (Method::POST, "/api/skills/inherited"),
+            (Method::POST, "/api/mcp/inherited"),
+            (Method::GET, "/api/mcp/test"),
+            (Method::GET, "/api/connected-apps/key/remove"),
+            (Method::POST, "/api/connected-apps/logo/gmail"),
+            (Method::GET, "/api/learning/proposals/p1/approve"),
+            (Method::POST, "/api/agents/a1/learning"),
+            (Method::GET, "/api/agents/a1/learning/run"),
+            (Method::GET, "/api/settings/decisions/check"),
+            (Method::POST, "/api/email/inbound"),
+            (Method::GET, "/api/email/inbound"),
+            (Method::POST, "/api/data"),
+            (Method::GET, "/api/data/query"),
+            (Method::GET, "/api/data/drop"),
+            (Method::GET, "/api/voice/download"),
+            (Method::GET, "/api/device-pairing/code"),
+            (Method::GET, "/api/backup/clear"),
+            (Method::POST, "/api/backup/file/tok123"),
+            (Method::GET, "/api/vault/delete"),
+            (
+                Method::POST,
+                "/api/mcp-server/peer-tokens/not-a-uuid/revoke",
+            ),
+            (
+                Method::GET,
+                "/api/agents/11111111-1111-4111-8111-111111111111/delete",
+            ),
+        ] {
+            assert!(!settings(&method, path), "{method} {path}");
+        }
         assert!(!settings(&Method::POST, "/api/agents/not-a-uuid/delete"));
         assert!(!settings(
             &Method::GET,
@@ -276,7 +421,6 @@ mod tests {
             "/api/machines",
             "/api/pairing-codes",
             "/api/machines/id/forward/environment",
-            "/api/vault",
             "/api/vault/respond",
             "/api/install/tokens",
             "/api/backup/restore",

@@ -2,7 +2,11 @@ use super::*;
 
 pub(super) fn pack_members(state: Library) -> impl IntoView {
     let cursor = Cursor::new(Vec::new());
-    let library = query::<Page>(move || format!("{SKILLS}{}", cursor_query(cursor)));
+    let library = query::<Page>(move || {
+        state
+            .journal
+            .endpoint(&format!("{SKILLS}{}", cursor_query(cursor)))
+    });
     let chosen = RwSignal::new(String::new());
     let version = RwSignal::new("1".to_owned());
     let members = Signal::derive(move || {
@@ -29,7 +33,9 @@ pub(super) fn pack_members(state: Library) -> impl IntoView {
         {
             return;
         }
-        let path = format!("{SKILLS}/{}?version={version}", encode(&id));
+        let path = state
+            .journal
+            .endpoint(&format!("{SKILLS}/{}?version={version}", encode(&id)));
         state.working.set(true);
         state.error.set(String::new());
         spawn_local(async move {

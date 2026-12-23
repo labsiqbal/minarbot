@@ -41,6 +41,8 @@ pub struct Config {
     #[serde(skip)]
     pub background_models: Arc<Mutex<super::background_model::Chosen>>,
     #[serde(skip)]
+    pub cli_updates: Arc<super::cli_updates::CliUpdateState>,
+    #[serde(skip)]
     clocks: Arc<SyncMutex<HashMap<String, TurnClock>>>,
 }
 

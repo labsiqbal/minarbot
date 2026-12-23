@@ -857,64 +857,7 @@ pub fn host(url: &str) -> String {
     web_sys::Url::new(url).map_or_else(|_| url.to_owned(), |url| url.host())
 }
 
-pub fn agent_options(hide_hidden: bool) -> Vec<(String, String)> {
-    local_agents()
-        .into_iter()
-        .filter(|agent| !hide_hidden || !agent.hidden)
-        .map(|agent| (agent.id, agent.name))
-        .collect()
-}
-
-pub fn scoped_agents(
-    hide_hidden: bool,
-    members: Option<StoredValue<Vec<String>>>,
-) -> Signal<Vec<(String, String)>> {
-    Signal::derive(move || {
-        agent_options(hide_hidden)
-            .into_iter()
-            .filter(|(id, _)| members.is_none_or(|m| m.with_value(|ids| ids.contains(id))))
-            .collect()
-    })
-}
-
-pub fn selected_agent(options: Signal<Vec<(String, String)>>) -> RwSignal<String> {
-    let agent = RwSignal::new(String::new());
-    Effect::new(move |_| {
-        let rows = options.get();
-        if agent.with_untracked(|id| !rows.iter().any(|(c, _)| c == id)) {
-            agent.set(
-                rows.into_iter()
-                    .next()
-                    .map_or_else(String::new, |(id, _)| id),
-            );
-        }
-    });
-    agent
-}
-
-pub fn agent_selection(hide_hidden: bool) -> RwSignal<String> {
-    let agent = RwSignal::new(String::new());
-    let directory = use_context::<ReadSignal<Option<Result<crate::shell::Directory, String>>>>();
-    Effect::new(move |_| {
-        let Some(Ok(rows)) = directory.and_then(|d| d.get()) else {
-            return;
-        };
-        let mut agents = rows
-            .agents
-            .into_iter()
-            .filter(|r| !hide_hidden || !r.hidden);
-        match agents.next() {
-            Some(first)
-                if agent.with_untracked(|id| id != &first.id && !agents.any(|r| &r.id == id)) =>
-            {
-                agent.set(first.id)
-            }
-            None => agent.set(String::new()),
-            _ => {}
-        }
-    });
-    agent
-}
+pub use crate::machine_scope::{agent_options, agent_selection, scoped_agents, selected_agent};
 
 pub type Cursor = RwSignal<Vec<String>>;
 

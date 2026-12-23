@@ -7,24 +7,32 @@ use crate::{data::one, web::Failure, AppState};
 use std::collections::HashMap;
 
 /// Words that mark a small model in an engine's model IDs, smallest first.
-const SMALL: [&str; 7] = ["nano", "mini", "haiku", "luna", "lite", "flash", "small"];
+const SMALL: [&str; 9] = [
+    "nano", "mini", "haiku", "luna", "lite", "flash", "hydrogen", "helium", "small",
+];
+
+fn has_word(id: &str, word: &str) -> bool {
+    id.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == word)
+}
 
 /// What each provider instance revision chose, so the engine's model list is
 /// read once per instance revision.
 pub type Chosen = HashMap<(String, i64), Option<String>>;
 
-/// The smallest model in `models`, the engine's own order deciding between
-/// two of the same size (newest first, in Codex and Claude Code).
+/// The smallest model in `models`, preferring a `low` thought-level variant
+/// within the same tier when listed, with the engine's own order breaking ties.
 pub(crate) fn smallest(models: &[String]) -> Option<String> {
     SMALL.iter().find_map(|word| {
-        models
-            .iter()
-            .find(|id| {
-                id.to_ascii_lowercase()
-                    .split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|part| part == *word)
-            })
-            .cloned()
+        let mut matches = models.iter().filter(|id| has_word(id, word)).peekable();
+        let first = (*matches.peek()?).clone();
+        Some(
+            matches
+                .find(|id| has_word(id, "low"))
+                .cloned()
+                .unwrap_or(first),
+        )
     })
 }
 
@@ -113,6 +121,27 @@ mod tests {
         assert_eq!(
             smallest(&ids(&["gpt-5", "gpt-5-mini", "gpt-5-nano"])).as_deref(),
             Some("gpt-5-nano")
+        );
+        // Antigravity lists high thought-level variants before low; prefer low.
+        assert_eq!(
+            smallest(&ids(&[
+                "gemini-4-neon-high",
+                "gemini-helium-high",
+                "gemini-helium-low",
+                "gemini-4-hydrogen-high",
+                "gemini-4-hydrogen-low",
+            ]))
+            .as_deref(),
+            Some("gemini-4-hydrogen-low")
+        );
+        assert_eq!(
+            smallest(&ids(&[
+                "gemini-4-neon-high",
+                "gemini-helium-high",
+                "gemini-helium-low",
+            ]))
+            .as_deref(),
+            Some("gemini-helium-low")
         );
         // A word inside another word does not count.
         assert_eq!(smallest(&ids(&["gemini-4-neon", "fixture"])), None);

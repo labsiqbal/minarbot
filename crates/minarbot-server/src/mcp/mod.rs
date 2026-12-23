@@ -117,6 +117,10 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         return connections::route(state, request).await;
     }
     let get = request.method() == Method::GET;
+    let forwarded = request
+        .extensions()
+        .get::<crate::computer::Forwarded>()
+        .cloned();
     let value = if get {
         json!({})
     } else {
@@ -140,6 +144,15 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
             peers
         }
         ["api", "mcp-server", "peer-tokens", id, "revoke"] => {
+            if forwarded
+                .as_ref()
+                .is_some_and(|peer| peer.token_id() == *id)
+            {
+                return Err(error(
+                    409,
+                    "Manage this machine pairing in Settings → Machines.",
+                ));
+            }
             registry::revoke_peer(state, &db.connection, id, &value)?
         }
         _ => return Err(error(404, "Route not found.")),

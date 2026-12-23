@@ -287,26 +287,38 @@ pub(super) fn BackgroundModelCard(providers: Signal<Vec<Instance>>) -> impl Into
         providers.with(|list| {
             list.iter()
                 .filter(|p| {
-                    p.enabled && matches!(p.kind.as_str(), "codex" | "claude" | "openai-compatible")
+                    p.enabled
+                        && matches!(
+                            p.kind.as_str(),
+                            "codex"
+                                | "claude"
+                                | "antigravity"
+                                | "pi"
+                                | "opencode"
+                                | "qwen"
+                                | "openai-compatible"
+                        )
                 })
                 .cloned()
                 .collect::<Vec<_>>()
         })
     });
 
-    let local = !crate::settings::remote();
+    let decisions_url = StoredValue::new(crate::settings::target_url(
+        "/settings/decisions",
+        &crate::router::settings_return(&crate::router::current()),
+        crate::settings::remote_id().as_deref().unwrap_or(""),
+    ));
     view! {
         <Section title="Background model" actions=Box::new(move || view! {
-            {local.then(|| view! {
-                <a class="k-btn k-btn--sm k-btn--secondary" href=crate::settings::section_url("/settings/decisions", &crate::router::settings_return(&crate::router::current()))>"Decision model settings"</a>
-            })}
+            <a class="k-btn k-btn--sm k-btn--secondary" href=decisions_url.get_value()>"Decision model settings"</a>
         }.into_any())>
             <div class="k-card">
                 <div class="k-row provider-bg-row">
                     <div class="k-row__main">
                         <span class="k-row__text">
                             <span class="k-row__title">"Use a dedicated background model"</span>
-                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a local or OpenAI-compatible endpoint so primary coding sessions keep their interactive quota. "{local.then_some("For quick routing checks, see Decision model.")}</span>
+                            <span class="k-row__meta">"Offload memory extraction, conversation compaction, and room routing to a dedicated provider or lightweight model so primary coding sessions keep their interactive quota. For quick routing checks, see Decision model."</span>
                         </span>
                     </div>
                     <span class="k-row__trailing">

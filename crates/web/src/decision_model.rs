@@ -40,7 +40,13 @@ fn label(provider: &str) -> &'static str {
 }
 
 pub fn panel() -> impl IntoView {
-    let settings = query::<Settings>(|| PATH.into());
+    let ep = crate::settings::endpoint(PATH);
+    let providers_url = crate::settings::target_url(
+        "/settings/providers",
+        &crate::router::settings_return(&crate::router::current()),
+        crate::settings::remote_id().as_deref().unwrap_or(""),
+    );
+    let settings = query::<Settings>(move || ep.get_value());
     let provider = RwSignal::new(String::from("auto"));
     let model = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -75,7 +81,7 @@ pub fn panel() -> impl IntoView {
         model_error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
-            match api::command::<Settings>(PATH, body).await {
+            match api::command::<Settings>(&ep.get_value(), body).await {
                 Ok(saved) => {
                     settings.data.try_set(Some(saved));
                     editing.try_set(None);
@@ -101,7 +107,7 @@ pub fn panel() -> impl IntoView {
         model_error.set(String::new());
         notice.set(String::new());
         spawn_local(async move {
-            match api::command::<Checked>(&format!("{PATH}/check"), json!({})).await {
+            match api::command::<Checked>(&format!("{}/check", ep.get_value()), json!({})).await {
                 Ok(checked) => {
                     let answer = match checked.yes {
                         Some(p) => format!("answered yes at {:.0}%", p * 100.0),
@@ -176,7 +182,7 @@ pub fn panel() -> impl IntoView {
                 <h1 tabindex="-1">"Decision model"</h1>
                 <p>"A small model that answers yes/no and pick-one questions in a fraction of a second, so Minarbot can skip a full model call. Whatever it is unsure of goes the usual way."</p>
             </div><div class="k-page-head__actions">
-                <a class="k-btn k-btn--sm k-btn--secondary" href="/settings/providers">"Background model settings"</a>
+                <a class="k-btn k-btn--sm k-btn--secondary" href=providers_url>"Background model settings"</a>
             </div></header>
             <ErrorNotice error=settings.error.into() retry=reload label="Reload settings" />
             // A save error shows in the key dialog while it is open.
