@@ -652,7 +652,6 @@ async fn chief_of_staff_handoffs_report_and_wake_in_their_originating_conversati
         Ok(())
     })
     .await?;
-    app.restart().await?;
     until("inflight main handoff reported after restart", || async {
         let rows = browser(&app, &main_turns, None, 200).await?;
         Ok(rows

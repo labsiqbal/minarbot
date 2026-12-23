@@ -524,6 +524,7 @@ async fn only_my_machine_can_answer_and_the_entry_lives_on_the_agent_host() -> R
     answer["username"] = json!(USER);
     answer["password"] = json!(PASSWORD);
     call(&client, &endpoint, Some(answer.clone()), 404).await?;
+    call(&client, &format!("{prefix}/vault"), None, 404).await?;
     ensure!(
         host.get("/api/vault").await? == json!([]),
         "shared peer saved a login"
@@ -545,7 +546,17 @@ async fn only_my_machine_can_answer_and_the_entry_lives_on_the_agent_host() -> R
         200,
     )
     .await?;
-    call(&client, &format!("{prefix}/vault"), None, 404).await?;
+    ensure!(
+        call(&client, &format!("{prefix}/vault"), None, 200).await? == json!([]),
+        "unexpected vault metadata before saving"
+    );
+    call(
+        &client,
+        &format!("{prefix}/vault/respond"),
+        Some(json!({})),
+        404,
+    )
+    .await?;
     call(
         &host,
         "/api/machines/agent-access",
@@ -582,6 +593,13 @@ async fn only_my_machine_can_answer_and_the_entry_lives_on_the_agent_host() -> R
     ensure!(
         entry[0]["name"] == "remote-login" && entry[0]["agents"] == json!([agent_id]),
         "wrong owner or grant"
+    );
+    let forwarded_vault = call(&client, &format!("{prefix}/vault"), None, 200).await?;
+    check_private(&serde_json::to_vec(&forwarded_vault)?)?;
+    ensure!(
+        forwarded_vault[0]["name"] == "remote-login"
+            && forwarded_vault[0]["agents"] == json!([agent_id]),
+        "owner-paired machine could not read host vault metadata"
     );
     let history = call(
         &client,
