@@ -149,6 +149,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         "git_commit" | "git_create_branch" | "git_create_worktree" => writable,
         _ => false,
     });
+    super::host_shell::adjust_specs(db, turn, writable, &mut specs)?;
     specs.extend(crate::automation::tools(db, turn)?);
     if super::goals::offer_tools(state, db, turn)? {
         specs.extend(super::goals::specs());

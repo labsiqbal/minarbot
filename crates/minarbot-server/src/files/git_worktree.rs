@@ -23,10 +23,11 @@ pub(super) async fn create(repo: &Repo, data_dir: &Path, name: &str) -> Result<V
         return Err(error(400,"Worktree creation requires a binding to the repository root; a subdirectory binding cannot copy sibling files."));
     }
     io(workspace::open_directory(data_dir))?;
-    if !data_dir.starts_with(repo.root.parent().ok_or_else(Failure::storage)?)
-        || data_dir.starts_with(&repo.directory)
-    {
-        return Err(error(400,"Managed data storage must be outside the workspace and inside the repository root parent. Host approval is required for another location."));
+    if data_dir.starts_with(&repo.directory) {
+        return Err(error(
+            400,
+            "Minarbot's data folder is inside this workspace, so a worktree cannot be kept there.",
+        ));
     }
     let head = repo
         .head

@@ -34,7 +34,7 @@ pub fn read(db: &Connection, id: &str) -> Result<Value> {
     )?
     .map(|row| row["kind"].clone())
     .unwrap_or(Value::Null);
-    agent["isolationMode"] = json!(isolation::get(db, id)?);
+    isolation::attach(db, &mut agent)?;
     swarm::attach(db, &mut agent)?;
     fallback::attach(db, &mut agent)?;
     agent["provider_account"] = json!("");
@@ -134,7 +134,7 @@ pub fn list(state: &AppState, db: &Connection) -> Result<Value> {
         a["runnable"] = json!(blocked_reason.is_none());
         a["blocked_reason"] = json!(blocked_reason);
         a["hidden"] = json!(hidden(db, &id)?);
-        a["isolationMode"] = json!(isolation::get(db, &id)?);
+        isolation::attach(db, a)?;
         swarm::attach(db, a)?;
         fallback::attach(db, a)?;
         a["providerInstance"] = a["provider_instance"].clone();
@@ -250,7 +250,7 @@ pub fn create(
     };
     let model_options =
         swarm::parse_model_options(v, "modelOptions", "Model options must be a JSON object.")?;
-    let isolation_mode = isolation::parse(v.get("isolationMode"))?;
+    let access = isolation::parse(v)?;
     let swarm_cfg = swarm::parse_update(db, v)?;
     let fallback_cfg = fallback::parse_update(db, v)?;
     bounds(v)?;
@@ -275,9 +275,7 @@ pub fn create(
     if let Some(options) = &model_options {
         request["modelOptions"] = serde_json::from_str(options).map_err(|_| Failure::storage())?;
     }
-    if let Some(mode) = isolation_mode {
-        request["isolationMode"] = json!(mode);
-    }
+    access.copy(&mut request);
     swarm::copy_request_fields(v, &mut request);
     fallback::copy_request_fields(v, &mut request);
     if let Some(old) = previous {
@@ -308,9 +306,7 @@ pub fn create(
     let image = avatar.get(input)?;
     super::agent_folders::ensure_managed(state, id)?;
     db.execute("INSERT INTO agents(id,name,role,model,instructions,thread_limit,tool_budget,provider_instance,model_options) VALUES(?,?,?,?,?,?,?,?,?)",rusqlite::params![id,name,role,model,instructions,v["threadLimit"].as_i64().unwrap_or(crate::turns::parallel::NO_LIMIT),v["toolBudget"].as_i64().unwrap_or(90),provider_instance.as_deref().unwrap_or(""),model_options.as_deref().unwrap_or("{}")])?;
-    if let Some(mode) = isolation_mode {
-        isolation::save(db, id, mode)?;
-    }
+    access.save(db, id)?;
     swarm::save_update(db, id, &swarm_cfg)?;
     let primary = provider_instance.as_deref().unwrap_or("");
     fallback::save_update(db, id, &fallback_cfg, primary)?;
@@ -373,7 +369,7 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     let provider_instance = provider_instance(v)?.map(str::to_owned);
     let model_options =
         swarm::parse_model_options(v, "modelOptions", "Model options must be a JSON object.")?;
-    let isolation_mode = isolation::parse(v.get("isolationMode"))?;
+    let access = isolation::parse(v)?;
     let swarm_cfg = swarm::parse_update(db, v)?;
     let fallback_cfg = fallback::parse_update(db, v)?;
     let instance_kind = provider_instance
@@ -435,12 +431,12 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
         "goalJudgeModel",
         "learnFromConversations",
         "memoryModel",
-        "isolationMode",
     ] {
         if let Some(value) = v.get(key) {
             request[key] = value.clone();
         }
     }
+    access.copy(&mut request);
     swarm::copy_request_fields(v, &mut request);
     fallback::copy_request_fields(v, &mut request);
     if let Some(old) = receipt(
@@ -482,14 +478,10 @@ pub fn edit(state: &AppState, db: &Connection, id: &str, v: &Value) -> Result<Va
     let instance_changed = provider_instance
         .as_deref()
         .is_some_and(|instance| instance != string(&current, "providerInstance"));
-    let isolation_changed =
-        isolation_mode.is_some_and(|mode| mode != string(&current, "isolationMode"));
-    if instance_changed || isolation_changed {
+    if instance_changed || access.changes_mode(&current) {
         reset_harness(db, id)?;
     }
-    if let Some(mode) = isolation_mode {
-        isolation::save(db, id, mode)?;
-    }
+    access.save(db, id)?;
     swarm::save_update(db, id, &swarm_cfg)?;
     let primary_instance = provider_instance
         .as_deref()

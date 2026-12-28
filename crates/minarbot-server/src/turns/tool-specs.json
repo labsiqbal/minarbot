@@ -1444,7 +1444,7 @@
     "type": "function",
     "function": {
       "name": "git_create_worktree",
-      "description": "Create a local branch/worktree under the Minarbot data directory. Storage outside the workspace root parent requires host approval and is refused. No remote or submodule commands run.",
+      "description": "Create a local branch/worktree under the Minarbot data directory. Returns its path. No remote or submodule commands run.",
       "parameters": {
         "type": "object",
         "properties": {

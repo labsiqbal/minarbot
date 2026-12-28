@@ -340,7 +340,15 @@ async fn run_start(
         tools::journal(&g.connection, turn, call, &unc)?;
     }
 
-    let result = match super::shell::approve_dev_server(state, turn, cmd_str, args).await? {
+    let result = match crate::harness::approve_machine(
+        state,
+        string(turn, "id"),
+        cmd_str,
+        "Start workspace dev server?",
+        args,
+    )
+    .await?
+    {
         crate::harness::ApprovalOutcome::DeclinedByOwner => {
             json!({"error": "Dev server command approval denied.", "uncertain": true})
         }

@@ -1,6 +1,7 @@
 pub(crate) mod browser;
 mod browser_view;
 pub(crate) mod cdp;
+pub(crate) mod jobs;
 
 use super::browser_actions;
 use crate::sync::Mutex;
@@ -32,6 +33,8 @@ pub(super) const PROXY: &str = "/run/minarbot/proxy.sock";
 pub(super) const BROWSER_CLASS: &str = "^(google-chrome(-stable)?|chromium(-browser)?)$";
 const CONTAINER_PROXY: &str = "/run/minarbot-proxy/proxy.sock";
 const HOME: &str = "/home/desktop";
+/// Set by the Dev Computer image.
+const DEV: &str = "MINARBOT_DEV_COMPUTER";
 const PROXY_URL: &str = "http://127.0.0.1:3128";
 const MAX_OUTPUT: u64 = 1024 * 1024;
 // 128 project values of 16 KiB each, with up to six bytes per JSON-escaped byte.
@@ -124,6 +127,8 @@ struct Supervisor {
     programs: Vec<Program>,
     connection: Option<cdp::Connection>,
     browser: Option<browser::Browser>,
+    /// The shell of a Dev Computer; nothing starts it in an ordinary one.
+    jobs: Option<jobs::Jobs>,
 }
 
 impl Supervisor {
@@ -138,6 +143,9 @@ impl Supervisor {
             return Err("Invalid desktop display.".into());
         }
         let mut environment = std::env::vars_os().collect::<BTreeMap<_, _>>();
+        // Its own network namespace makes loopback reach only this Computer.
+        let dev = environment.contains_key(std::ffi::OsStr::new(DEV));
+        let direct = if dev { "localhost,127.0.0.1,::1" } else { "" };
         for (name, value) in [
             ("DISPLAY", display),
             ("http_proxy", PROXY_URL),
@@ -145,8 +153,8 @@ impl Supervisor {
             ("HTTP_PROXY", PROXY_URL),
             ("HTTPS_PROXY", PROXY_URL),
             ("ALL_PROXY", PROXY_URL),
-            ("no_proxy", ""),
-            ("NO_PROXY", ""),
+            ("no_proxy", direct),
+            ("NO_PROXY", direct),
             ("XDG_CURRENT_DESKTOP", "XFCE"),
             ("XDG_SESSION_TYPE", "x11"),
             (
@@ -163,6 +171,7 @@ impl Supervisor {
             programs: Vec::new(),
             connection: None,
             browser: None,
+            jobs: dev.then(jobs::Jobs::default),
         })
     }
 
@@ -296,10 +305,12 @@ impl Supervisor {
             "--window-size=1280,800",
             "--start-maximized",
             "--proxy-server=http://127.0.0.1:3128",
-            "--proxy-bypass-list=<-loopback>",
             "--disable-quic",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ]);
+        if self.jobs.is_none() {
+            command.arg("--proxy-bypass-list=<-loopback>");
+        }
         if no_sandbox {
             command.arg("--no-sandbox");
         }
@@ -513,8 +524,28 @@ impl Supervisor {
                 let _ = tokio::fs::remove_file(&file).await;
                 result
             }
-            _ => Err("Unknown desktop helper command.".into()),
+            operation => self.shell(operation, &request.args),
         }
+    }
+
+    fn shell(&mut self, operation: &str, args: &[String]) -> Result<Vec<u8>> {
+        let command = self.command("bash");
+        let jobs = self
+            .jobs
+            .as_mut()
+            .ok_or("Unknown desktop helper command.")?;
+        let reply = match (operation, args) {
+            ("shell-start", [start]) => jobs
+                .start(command, &serde_json::from_str(start)?)
+                .map(|job| json!({"job":job})),
+            ("shell-status", [id]) => jobs.report(id.parse()?, false).map(|report| json!(report)),
+            ("shell-output", [id]) => jobs.report(id.parse()?, true).map(|report| json!(report)),
+            ("shell-stop", [id]) => jobs.stop(id.parse()?).map(|report| json!(report)),
+            ("shell-active", []) => Ok(json!({"active":jobs.active()})),
+            _ => return Err("Unknown desktop helper command.".into()),
+        };
+        let reply = reply.unwrap_or_else(|error| json!({"error":error.to_string()}));
+        Ok(serde_json::to_vec(&reply)?)
     }
 
     async fn stop(&mut self) {

@@ -316,6 +316,11 @@ pub async fn run_with_override(
     let live = super::background::Live::default();
     let known = secrets.clone();
     let interrupted = |failure| live.interrupted(state, turn_id, &known, failure);
+    let host_shell = if judging || memory || !binding.write {
+        None
+    } else {
+        super::approval::host_shell_mode(state, &turn, &profile)?
+    };
     let operation = |clock| {
         execute(
             TurnContext {
@@ -337,6 +342,7 @@ pub async fn run_with_override(
                 judging,
                 sandboxed,
                 live: live.clone(),
+                host_shell,
                 sandbox_origin: sandbox_origin.clone(),
             },
             Launch {

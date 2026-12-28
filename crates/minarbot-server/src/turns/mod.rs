@@ -18,6 +18,7 @@ pub(crate) mod execution;
 pub(crate) mod goals;
 pub(crate) mod harness;
 mod history;
+pub(crate) mod host_shell;
 pub(crate) use crate::media::images as media;
 pub(crate) use memory::scoped as canonical_memory;
 pub(crate) mod learning;

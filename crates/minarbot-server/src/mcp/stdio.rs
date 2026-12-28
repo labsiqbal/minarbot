@@ -127,9 +127,11 @@ impl Bridge {
             .bearer_auth(&self.token)
             .json(message);
         if message["method"] == "tools/call"
-            && message["params"]["name"]
-                .as_str()
-                .is_some_and(|name| crate::files::components::TOOLS.contains(&name))
+            && message["params"]["name"].as_str().is_some_and(|name| {
+                // These wait for the owner or for a long command.
+                matches!(name, "run_shell" | "dev_server")
+                    || crate::files::components::TOOLS.contains(&name)
+            })
         {
             request = request.timeout(std::time::Duration::from_secs(
                 crate::files::components::FORM_WAIT_SECONDS + 10,

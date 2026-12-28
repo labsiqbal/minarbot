@@ -328,6 +328,9 @@ fn prepare_dir(
                 "OPENCODE_CONFIG_DIR".into(),
                 config_dir.to_string_lossy().into_owned(),
             );
+            // OpenCode runs commands without asking unless told to; Minarbot
+            // answers for the agent's permission mode.
+            env.insert("OPENCODE_PERMISSION".into(), r#"{"bash":"ask"}"#.into());
         }
         "qwen" => {
             let src_dir =

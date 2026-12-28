@@ -117,7 +117,7 @@ impl Network {
                 proxy_listener,
                 proxy::Policy {
                     fixture,
-                    loopback: None,
+                    ..Default::default()
                 },
                 stopped.clone(),
             );

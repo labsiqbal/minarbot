@@ -82,6 +82,7 @@ mod rg_cli_harnesses;
 mod rg_codex_isolation;
 mod rg_craft_anything;
 mod rg_dev_server;
+mod rg_host_shell;
 mod rg_isolation;
 mod rg_mcp_feature_tools;
 mod rg_mcp_server;

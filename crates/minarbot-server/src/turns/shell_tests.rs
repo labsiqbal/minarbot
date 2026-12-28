@@ -72,6 +72,7 @@ async fn bypass_mode_auto_approves_writable_sandbox_shell_without_inserting_appr
         &writable_binding,
         "chmod +x build.sh && git checkout -b feature/synth",
         &json!({"command": "chmod +x build.sh && git checkout -b feature/synth"}),
+        false,
     )
     .await
     .map_err(|e| e.message)?;

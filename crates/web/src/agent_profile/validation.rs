@@ -113,6 +113,7 @@ pub(super) const CREATION_FIELDS: &[&str] = &[
     "backupModel",
     "backupModelOptions",
     "isolationMode",
+    "hostShell",
     "setup",
     "swarmEnabled",
     "swarmProviderInstance",
@@ -216,6 +217,7 @@ fn valid_base_with(value: &Value, require_instructions: bool) -> bool {
         && value
             .get("isolationMode")
             .is_none_or(|mode| matches!(mode.as_str(), Some("personal" | "sandboxed")))
+        && value.get("hostShell").is_none_or(Value::is_boolean)
         && valid_thread_limit(&value["threadLimit"])
         && value.get("toolBudget").is_none_or(|value| {
             value

@@ -68,6 +68,7 @@ impl DevServerFixture {
                     "name": "Builder",
                     "model": "fixture",
                     "instructions": "Build and preview web apps.",
+                    "hostShell": true,
                     "modelOptions": {"permissionMode": "bypass"}
                 }),
                 201,

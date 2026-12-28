@@ -432,6 +432,24 @@ pub async fn approve(
 ) -> Result<ApprovalOutcome> {
     store::approve(state, turn, kind, command, description, input, token).await
 }
+pub async fn approve_machine(
+    state: &AppState,
+    turn: &str,
+    command: &str,
+    description: &str,
+    input: &serde_json::Value,
+) -> Result<ApprovalOutcome> {
+    store::approve_machine(
+        state,
+        turn,
+        "command",
+        Some(command),
+        description,
+        input,
+        "",
+    )
+    .await
+}
 pub async fn approve_sandbox_command(
     state: &AppState,
     turn: &str,

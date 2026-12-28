@@ -13,7 +13,7 @@ fn db<T>(s: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T>
 fn tx<T>(s: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     db(s, |db| super::transaction(db, work))
 }
-fn permission(c: &Connection, agent: &str) -> Result<Value> {
+pub(super) fn permission(c: &Connection, agent: &str) -> Result<Value> {
     Ok(one(
         c,
         "SELECT enabled,revision,EXISTS(SELECT 1 FROM computer_shared_profiles WHERE agent=agent_computers.agent) shared_profile FROM agent_computers WHERE agent=?",
@@ -64,7 +64,7 @@ pub(super) async fn restore_always_on(s: &AppState) {
         }
     }
 }
-fn control(c: &Connection, agent: &str, now: i64) -> Result<Value> {
+pub(super) fn control(c: &Connection, agent: &str, now: i64) -> Result<Value> {
     c.execute(
         "INSERT OR IGNORE INTO computer_control VALUES(?,'agent',?,?,0)",
         params![agent, agent, timestamp(c, now)?],
@@ -76,7 +76,7 @@ fn control(c: &Connection, agent: &str, now: i64) -> Result<Value> {
     )?
     .ok_or_else(Failure::storage)
 }
-fn waits(c: &Connection, agent: &str) -> Result<Vec<Value>> {
+pub(super) fn waits(c: &Connection, agent: &str) -> Result<Vec<Value>> {
     rows(c,"SELECT w.*,v.entry AS secret_entry,v.origin AS secret_origin FROM computer_waits w JOIN turns t ON t.id=w.turn LEFT JOIN vault_requests v ON v.turn=w.turn AND v.call_id=w.call_id WHERE w.agent=? AND w.state='waiting' AND t.status NOT IN('done','cancelled')",[agent])
 }
 pub fn enabled(s: &AppState, agent: &str) -> Result<bool> {
@@ -119,6 +119,7 @@ fn read_db(s: &AppState, c: &Connection, agent: &str) -> Result<Value> {
     value["enabled"] = json!(p["enabled"] == 1);
     value["revision"] = p["revision"].clone();
     value["sharedProfile"] = json!(p["shared_profile"] == 1);
+    value["dev"] = json!(super::dev::enabled(c, agent)?);
     value["control"] = control(c, agent, s.config.now())?;
     value["requests"] = json!(waits(c, agent)?);
     Ok(value)
@@ -134,7 +135,7 @@ fn command_id(v: &Value) -> bool {
             .as_i64()
             .is_some_and(|v| (0..=9007199254740991).contains(&v))
 }
-fn prior(c: &Connection, v: &Value, request: &str) -> Result<Option<Value>> {
+pub(super) fn prior(c: &Connection, v: &Value, request: &str) -> Result<Option<Value>> {
     if let Some(p) = one(
         c,
         "SELECT * FROM computer_commands WHERE id=?",
@@ -445,9 +446,9 @@ pub async fn action(
     let gate = s.computer.control_gate(agent)?;
     let guard = gate.lock_owned().await;
     assert_enabled(s, agent)?;
-    let _ = sync_project_mounts(s, agent);
     db(s, |c| assert_recoverable(c, turn))?;
     let name = text(&call["function"], "name");
+    super::dev::prepare(s, agent, turn, call).await?;
     let (command, browser) = if name.starts_with("browser_") {
         (
             Vec::new(),

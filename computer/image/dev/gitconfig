@@ -1,0 +1,11 @@
+# Git over HTTPS goes through Minarbot, which adds the project's token outside
+# this Computer. No credential is stored or readable here.
+[url "http://git.minarbot.invalid/github.com/"]
+	insteadOf = https://github.com/
+[url "http://git.minarbot.invalid/gitlab.com/"]
+	insteadOf = https://gitlab.com/
+[user]
+	name = Minarbot agent
+	email = agent@minarbot.invalid
+[init]
+	defaultBranch = main

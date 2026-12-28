@@ -867,8 +867,8 @@ pub(super) mod tests {
         let root = Temporary(
             std::env::temp_dir().join(format!("minarbot-rust-git-{}", uuid::Uuid::new_v4())),
         );
-        io(fs::create_dir(&root.0))?;
-        let workspace = root.0.join("repo");
+        io(fs::create_dir_all(root.0.join("projects")))?;
+        let workspace = root.0.join("projects/repo");
         let data = root.0.join("data");
         io(fs::create_dir(&data))?;
         init_repository(&workspace).await?;
@@ -1035,7 +1035,7 @@ pub(super) mod tests {
         let repo = repository(&binding, true).await?;
         assert!(super::super::worktree::create(&repo, &workspace, "denied")
             .await
-            .is_err_and(|error| error.message.contains("Host approval")));
+            .is_err_and(|error| error.message.contains("inside this workspace")));
         io(std::os::unix::fs::symlink(
             "/etc/passwd",
             workspace.join("link"),

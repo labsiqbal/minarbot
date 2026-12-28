@@ -4,7 +4,7 @@
 
 use super::super::{
     actions, browser_actions::Action, browser_actions::Request, browser_preview::find_browser,
-    control, desktop_supervisor::cdp::Error, error, vault, Result,
+    control, desktop_supervisor::cdp::Error, dev, error, vault, Result,
 };
 use crate::{data::exists, files::text as string, web::Failure, AppState};
 use base64::Engine as _;
@@ -73,6 +73,10 @@ pub(crate) fn extend_specs(
     } else {
         Vec::new()
     };
+    if computer && dev::enabled(db, agent)? {
+        offered.retain(|spec| !dev::withheld(string(&spec["function"], "name")));
+        offered.extend(dev::shell::tools());
+    }
     if computer && panel {
         for spec in offered
             .iter_mut()
@@ -139,6 +143,12 @@ pub(crate) async fn run(
             count("coordination")?,
         )
     };
+    if dev::shell::is_tool(name) {
+        if !computer {
+            return Err(error(403, "Computer tools are disabled for this agent."));
+        }
+        return dev::shell::run(state, turn, call, &args).await;
+    }
     let in_panel = name.starts_with("browser_")
         && match requested.as_deref() {
             None => panel || !computer,

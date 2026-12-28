@@ -550,6 +550,7 @@ fn route(
             value
         }
         ["api", "agents"] if post => {
+            agents::isolation::authorize(db, None, v, headers, peer, state.config.now())?;
             let (status, v) = agents::create(state, db, v, avatar)?;
             return Ok(json_response(status, agents::public_profile(v)));
         }
@@ -567,6 +568,7 @@ fn route(
                     "Guide connection requires the local Owner in Minarbot.",
                 ));
             }
+            agents::isolation::authorize(db, Some(*id), v, headers, peer, state.config.now())?;
             agents::public_profile(agents::edit(state, db, id, v)?)
         }
         ["api", "agents", id, "visibility"] if post => {

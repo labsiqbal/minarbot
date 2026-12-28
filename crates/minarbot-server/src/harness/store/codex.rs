@@ -1,6 +1,6 @@
 //! The Codex app server: thread setup, prompts, approvals and stream events.
 
-use super::approval::{approve, ApprovalOutcome};
+use super::approval::{approve, approve_machine, ApprovalOutcome, PermissionMode};
 use super::execute::{Flow, Stream, TurnContext};
 use super::prepare::Prepared;
 use super::rpc::{rejected, response, rpc};
@@ -49,8 +49,14 @@ pub(super) fn additional_context(text: &str) -> Value {
 /// Codex thread-level sandbox mode. On macOS Sandboxed turns Minarbot's outer
 /// Seatbelt profile already confines the workspace (read-only or writable), so
 /// Codex must not attempt nested `sandbox-exec` (which fails with `rc=71`).
-pub(super) fn sandbox_mode(sandboxed: bool, macos: bool, write: bool) -> &'static str {
-    if sandboxed && macos {
+/// A shell that uses this machine in Bypass mode has no sandbox either; in the
+/// other modes Codex asks before it leaves its own.
+fn unconfined(sandboxed: bool, macos: bool, host_shell: Option<PermissionMode>) -> bool {
+    sandboxed && macos || host_shell == Some(PermissionMode::Bypass)
+}
+
+fn sandbox_mode(unconfined: bool, write: bool) -> &'static str {
+    if unconfined {
         "danger-full-access"
     } else if write {
         "workspace-write"
@@ -60,13 +66,8 @@ pub(super) fn sandbox_mode(sandboxed: bool, macos: bool, write: bool) -> &'stati
 }
 
 /// Codex turn-level `sandboxPolicy` matching [`sandbox_mode`].
-pub(super) fn turn_sandbox_policy(
-    sandboxed: bool,
-    macos: bool,
-    workspace: &std::path::Path,
-    write: bool,
-) -> Value {
-    if sandboxed && macos {
+fn turn_sandbox_policy(unconfined: bool, workspace: &std::path::Path, write: bool) -> Value {
+    if unconfined {
         json!({"type": "dangerFullAccess"})
     } else if write {
         json!({
@@ -119,8 +120,16 @@ pub(super) async fn start(
             string(turn, "agent"),
         )?
     };
-    let sandbox = sandbox_mode(ctx.sandboxed, cfg!(target_os = "macos"), binding.write);
+    let sandbox = sandbox_mode(
+        unconfined(ctx.sandboxed, cfg!(target_os = "macos"), ctx.host_shell),
+        binding.write,
+    );
     let mut params = json!({"cwd":workspace,"approvalPolicy":"on-request","sandbox":sandbox,"config":{"mcp_servers":{"minarbot":{"url":mcp_url,"bearer_token_env_var":"MINARBOT_MCP_TOKEN","tool_timeout_sec":crate::files::components::FORM_WAIT_SECONDS+10}},"approvals_reviewer":"user","project_doc_max_bytes":0,"shell_environment_policy.inherit":"none","shell_environment_policy.set":{"PATH":crate::harness::path(state),"LANG":"C.UTF-8","HOME":workspace},"shell_environment_policy.exclude":["MINARBOT_PROVIDER_KEY","MINARBOT_MCP_TOKEN","ANTHROPIC_API_KEY"]}});
+    if ctx.host_shell.is_some() {
+        for (key, value) in turns::host_shell::environment(state) {
+            params["config"]["shell_environment_policy.set"][key] = json!(value);
+        }
+    }
     if let Some(shell_env) = sandbox_shell_env {
         for key in [
             "PATH",
@@ -208,8 +217,7 @@ pub(super) async fn prompt(
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(super::images::codex(images));
     let sandbox_policy = turn_sandbox_policy(
-        ctx.sandboxed,
-        cfg!(target_os = "macos"),
+        unconfined(ctx.sandboxed, cfg!(target_os = "macos"), ctx.host_shell),
         workspace,
         binding.write,
     );
@@ -373,17 +381,17 @@ async fn request(
         } else {
             "command"
         };
-        let outcome = process
-            .unless_gone(approve(
-                state,
-                string(turn, "id"),
-                kind,
-                p["command"].as_str(),
-                p["reason"].as_str().unwrap_or("Allow Codex tool?"),
-                p,
-                token,
-            ))
-            .await??;
+        let id = string(turn, "id");
+        let command = p["command"].as_str();
+        let reason = p["reason"].as_str().unwrap_or("Allow Codex tool?");
+        // Granted permissions widen the sandbox of the commands that follow.
+        let outcome = if method.contains("permissions") {
+            let ask = approve_machine(state, id, kind, command, reason, p, token);
+            process.unless_gone(ask).await??
+        } else {
+            let ask = approve(state, id, kind, command, reason, p, token);
+            process.unless_gone(ask).await??
+        };
         if let ApprovalOutcome::BlockedByRule(reason) = outcome {
             if let Some(item_id) = p["itemId"].as_str().filter(|s| !s.is_empty()) {
                 stream.rule_blocked.insert(item_id.to_owned(), reason);
@@ -535,31 +543,36 @@ mod tests {
     }
 
     #[test]
-    fn codex_disables_nested_sandbox_only_for_macos_sandboxed_turns() {
+    fn codex_drops_its_sandbox_only_inside_another_or_when_the_owner_opened_the_machine() {
         let ws = std::path::Path::new("/tmp/workspace");
-        // macOS + Sandboxed -> outer Seatbelt carries read-only vs writable.
-        assert_eq!(sandbox_mode(true, true, true), "danger-full-access");
-        assert_eq!(sandbox_mode(true, true, false), "danger-full-access");
-        assert_eq!(
-            turn_sandbox_policy(true, true, ws, true),
-            json!({"type": "dangerFullAccess"})
-        );
-        assert_eq!(
-            turn_sandbox_policy(true, true, ws, false),
-            json!({"type": "dangerFullAccess"})
-        );
-        // Linux (sandboxed or personal) and macOS Personal keep Codex's own modes.
-        for (sandboxed, macos) in [(true, false), (false, false), (false, true)] {
-            assert_eq!(sandbox_mode(sandboxed, macos, true), "workspace-write");
-            assert_eq!(sandbox_mode(sandboxed, macos, false), "read-only");
+        for (sandboxed, macos, host_shell, expected) in [
+            // The outer Seatbelt profile carries read-only and writable.
+            (true, true, None, true),
+            (true, false, None, false),
+            (false, true, None, false),
+            (false, false, None, false),
+            (false, false, Some(PermissionMode::Bypass), true),
+            (false, false, Some(PermissionMode::AutoEdits), false),
+            (false, false, Some(PermissionMode::Ask), false),
+        ] {
+            assert_eq!(unconfined(sandboxed, macos, host_shell), expected);
+        }
+        for write in [true, false] {
+            assert_eq!(sandbox_mode(true, write), "danger-full-access");
             assert_eq!(
-                turn_sandbox_policy(sandboxed, macos, ws, true)["type"],
-                json!("workspaceWrite")
-            );
-            assert_eq!(
-                turn_sandbox_policy(sandboxed, macos, ws, false),
-                json!({"type": "readOnly"})
+                turn_sandbox_policy(true, ws, write),
+                json!({"type": "dangerFullAccess"})
             );
         }
+        assert_eq!(sandbox_mode(false, true), "workspace-write");
+        assert_eq!(sandbox_mode(false, false), "read-only");
+        assert_eq!(
+            turn_sandbox_policy(false, ws, true)["type"],
+            json!("workspaceWrite")
+        );
+        assert_eq!(
+            turn_sandbox_policy(false, ws, false),
+            json!({"type": "readOnly"})
+        );
     }
 }

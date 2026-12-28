@@ -1,10 +1,11 @@
+use super::access_fields::access_fields;
 use super::fallback_fields::{BackupSection, BackupState};
 use super::permission_fields::{
     default_model_options, ensure_default_permission_mode, reset_provider_options,
 };
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{
-    blocked_switch_row, model_section, number, switch_row, thread_limit_field, typed_thread_limit,
+    model_section, number, switch_row, thread_limit_field, typed_thread_limit,
     ModelSectionProps, SwarmState,
 };
 use super::validation::*;
@@ -173,6 +174,7 @@ pub(super) fn agent_form(
             .unwrap_or(profile.isolation_mode.as_str())
             == "sandboxed",
     );
+    let host_shell = RwSignal::new(saved["hostShell"].as_bool().unwrap_or(profile.host_shell));
     let model_edited = RwSignal::new(editing || !saved.is_null());
     let instances = query::<ProviderInstances>(move || lifecycle.api("/api/provider-instances"));
     let models = query_request::<Models, _>(move || {
@@ -482,6 +484,7 @@ pub(super) fn agent_form(
             } else {
                 "personal"
             });
+            body["hostShell"] = json!(host_shell.get_untracked() && !sandboxed.get_untracked());
             body["memoryModel"] = json!(memory.get_untracked().trim());
             let changed_goal = goal.get_untracked();
             if original.with_value(|agent| {
@@ -498,6 +501,8 @@ pub(super) fn agent_form(
         } else {
             if sandboxed.get_untracked() {
                 body["isolationMode"] = json!("sandboxed");
+            } else if host_shell.get_untracked() && !remote {
+                body["hostShell"] = json!(true);
             }
             if drafting {
                 body["setup"] = json!(true);
@@ -593,23 +598,12 @@ pub(super) fn agent_form(
     let backup_fields = view! {
         <BackupSection backup locked remote instances instance_options clear_error />
     };
-    let sandbox_unavailable = Signal::derive(move || {
-        instances.data.with(|data| {
-            data.as_ref()
-                .and_then(|data| data.sandbox_unavailable.clone())
-        })
-    });
     let limits = move || {
         view! {
             {thread_limit_field("threadLimit", threads, locked, clear_error)}
             {number("toolBudget", "Tool step limit", budget, 10, 200, locked, clear_error)}
             <Show when=move || !remote.get()>
-                <div class="k-stack">
-                    <Card>{blocked_switch_row("Sandboxed environment", sandboxed.into(), locked, sandbox_unavailable, Callback::new(move |value| { sandboxed.set(value); clear_error.run(()); }))}</Card>
-                    <Show when=move || sandbox_unavailable.with(Option::is_none)>
-                        <p class="k-field__hint">"Runs in a private home and OS sandbox, hiding personal files and confining network traffic. On macOS it is enforced with Seatbelt: file names and sizes outside the sandbox stay visible (contents do not), and local dev servers are not supported in Sandboxed mode."</p>
-                    </Show>
-                </div>
+                {access_fields(sandboxed, host_shell, model_options, provider_instance, instances, locked, clear_error)}
             </Show>
         }
     };

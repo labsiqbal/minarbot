@@ -153,6 +153,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
                 ));
         }
     }
+    super::host_shell::adjust_specs(db, turn, writable, &mut specs)?;
     if !super::library_docs::enabled(db, string(turn, "agent"))? {
         specs.retain(|t| {
             !matches!(

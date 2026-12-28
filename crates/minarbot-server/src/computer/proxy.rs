@@ -75,6 +75,13 @@ pub type Loopback = Arc<dyn Fn(u16) -> bool + Send + Sync>;
 pub struct Policy {
     pub fixture: Option<TestTarget>,
     pub loopback: Option<Loopback>,
+    /// A Dev Computer's Git broker. Its downloads may also take long.
+    pub git: Option<super::dev::git::Broker>,
+}
+impl Policy {
+    fn limit(&self) -> Duration {
+        Duration::from_secs(if self.git.is_some() { 3600 } else { 60 })
+    }
 }
 
 fn loopback_host(host: &str) -> bool {
@@ -167,8 +174,16 @@ pub fn serve(
 ) -> tokio::task::JoinHandle<()> {
     let policy = Policy {
         fixture,
-        loopback: None,
+        ..Default::default()
     };
+    serve_policy(listener, policy, stop)
+}
+
+pub fn serve_policy(
+    listener: UnixListener,
+    policy: Policy,
+    stop: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
     accept(listener, policy, stop)
 }
 
@@ -187,6 +202,7 @@ fn accept(
     mut stop: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     crate::supervisor::spawn("Computer proxy", async move {
+        let limit = policy.limit();
         let policy = Arc::new(policy);
         let slots = Arc::new(Semaphore::new(128));
         loop {
@@ -216,7 +232,7 @@ fn accept(
                         });
                         let connection = hyper::server::conn::http1::Builder::new()
                             .max_buf_size(16384).serve_connection(hyper_util::rt::TokioIo::new(socket),service).with_upgrades();
-                        tokio::select! { _ = stopped.changed() => {}, _ = tokio::time::timeout(Duration::from_secs(60),connection) => {} }
+                        tokio::select! { _ = stopped.changed() => {}, _ = tokio::time::timeout(limit,connection) => {} }
                     });
                 }
             }
@@ -235,7 +251,13 @@ async fn dial(addresses: &[SocketAddr]) -> std::io::Result<TcpStream> {
     Err(last)
 }
 fn response(status: u16, body: &'static str) -> hyper::Response<axum::body::Body> {
-    let mut response = hyper::Response::new(axum::body::Body::from(body));
+    text_response(status, body)
+}
+pub(super) fn text_response(
+    status: u16,
+    body: impl Into<axum::body::Body>,
+) -> hyper::Response<axum::body::Body> {
+    let mut response = hyper::Response::new(body.into());
     *response.status_mut() =
         hyper::StatusCode::from_u16(status).unwrap_or(hyper::StatusCode::BAD_GATEWAY);
     response.headers_mut().insert(
@@ -282,6 +304,12 @@ async fn handle(
     } else {
         request.uri().to_string()
     });
+    if let (Some(git), Ok(url), false) = (&policy.git, &url, connect) {
+        if url.host_str() == Some(super::dev::git::HOST) {
+            return Ok(git.forward(request, url).await);
+        }
+    }
+    let limit = policy.limit();
     let (url, address) = if let Ok(url) = url {
         let host = url
             .host_str()
@@ -313,7 +341,7 @@ async fn handle(
                 let mut client = hyper_util::rt::TokioIo::new(connection);
                 tokio::select! {
                     _ = stop.changed() => {},
-                    _ = tokio::time::timeout(Duration::from_secs(60),copy_bidirectional(&mut client, &mut upstream)) => {}
+                    _ = tokio::time::timeout(limit,copy_bidirectional(&mut client, &mut upstream)) => {}
                 }
             }
         });
@@ -345,7 +373,7 @@ async fn handle(
             .map_err(std::io::Error::other)?;
     crate::supervisor::spawn("Computer proxy", async move {
         let _slot = slot;
-        tokio::select! { _ = stop.changed() => {}, _ = tokio::time::timeout(Duration::from_secs(60),connection) => {} }
+        tokio::select! { _ = stop.changed() => {}, _ = tokio::time::timeout(limit,connection) => {} }
     });
     let mut response = sender
         .send_request(request)
@@ -443,6 +471,7 @@ mod tests {
         let policy = Policy {
             fixture: None,
             loopback: Some(Arc::new(move |port| port == allowed)),
+            ..Default::default()
         };
         let proxy = serve_tcp(listener, policy, stopped);
         for (target, status) in [

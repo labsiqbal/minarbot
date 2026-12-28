@@ -1,4 +1,7 @@
+#[cfg(not(feature = "hub"))]
+mod access_fields;
 mod avatar;
+mod dev_computer;
 #[cfg(not(feature = "hub"))]
 mod fallback_fields;
 #[cfg(not(feature = "hub"))]
@@ -66,6 +69,8 @@ pub(crate) struct Profile {
     pub learn_from_conversations: Option<u8>,
     #[serde(alias = "isolationMode")]
     pub isolation_mode: String,
+    #[serde(alias = "hostShell", deserialize_with = "bool_or_int")]
+    pub host_shell: bool,
     #[serde(alias = "swarmEnabled", deserialize_with = "bool_or_int")]
     pub swarm_enabled: bool,
     #[serde(alias = "swarmProviderInstance", deserialize_with = "string_or_null")]

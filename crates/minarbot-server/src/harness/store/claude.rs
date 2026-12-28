@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const CLAUDE_WORKSPACE_SHELL: &str = "Use mcp__minarbot__run_shell for workspace commands. If needed, load it first with ToolSearch (select:mcp__minarbot__run_shell). Use workspace-relative paths or a relative cwd. The sandbox has no host credentials or network.";
+const CLAUDE_HOST_SHELL: &str = "Bash and mcp__minarbot__run_shell run on this machine as the owner, with their tools, sign-ins and network. Approval follows your permission mode.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ClaudeTool {
@@ -58,6 +59,8 @@ pub(super) fn claude_tool(
                 ClaudeTool::Approve("file")
             }
         }
+        // Other tools that take a command, such as Monitor, run it too.
+        _ if args["command"].is_string() => ClaudeTool::Approve("command"),
         _ => ClaudeTool::Approve("tool"),
     }
 }
@@ -124,10 +127,15 @@ pub(super) fn args(
         json!({"mcpServers":{"minarbot":{"type":"stdio","command":shim,"args":["--mcp-stdio"]}}});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut mcp);
     let is_guide = ctx.turn["agent"] == crate::mcp::guide::ID;
-    let shell = if crate::sandbox::SUPPORTED {
-        CLAUDE_WORKSPACE_SHELL
+    let shell = if ctx.host_shell.is_some() {
+        CLAUDE_HOST_SHELL.to_owned()
     } else {
-        "Use Minarbot file tools for workspace tasks."
+        let workspace = if crate::sandbox::SUPPORTED {
+            CLAUDE_WORKSPACE_SHELL
+        } else {
+            "Use Minarbot file tools for workspace tasks."
+        };
+        format!("{workspace} Native host Bash requires explicit approval.")
     };
     let mut args = [
         "--print",
@@ -165,7 +173,7 @@ pub(super) fn args(
         } else if is_guide {
             format!("{instructions}\nDiscover tools needed for the task together; reuse loaded tools and their receipts.")
         } else {
-            format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")
+            format!("{instructions}\n{shell} Discover tools needed for the task together; reuse loaded tools and their receipts.")
         },
         "--mcp-config".into(),
         mcp.to_string(),
@@ -345,7 +353,7 @@ async fn control_request(
             &args,
             workspace,
             binding.write,
-            crate::sandbox::SUPPORTED && !worker_read_only && !is_guide,
+            crate::sandbox::SUPPORTED && !worker_read_only && !is_guide && ctx.host_shell.is_none(),
         );
         let outcome = if judging {
             ApprovalOutcome::BlockedByRule("Background completions cannot use tools.")

@@ -273,6 +273,7 @@ pub(crate) fn panel(
                 }).collect_view()}</div> }.into_any(),
             }}</div>
             <Section title="Agent computer">
+                <p class="k-muted">"Minarbot keeps GITHUB_TOKEN, GH_TOKEN and GITLAB_TOKEN out of agent processes. With this setting on, Dev Computer can use them for Git without seeing the values."</p>
                 {move || match editor.data.data.get() {
                     Some(data) => view! { <div class="k-card"><Row title="Expose environment to the agent computer" trailing=Box::new(move || view! {
                         <Switch label="Expose environment to the agent computer" checked=data.expose_computer disabled=locked
@@ -281,7 +282,7 @@ pub(crate) fn panel(
                                     json!({"revision":data.revision, "exposeComputer":enabled, "confirmed":enabled}));
                                 if enabled {
                                     confirm(editor.confirmation, "Expose project secrets to the agent computer?",
-                                        "Desktop applications and websites may access or display these values. Screenshots can reveal them, and text redaction cannot remove secrets from images. The desktop restarts before and after each exposed action.",
+                                        "Dev Computer gets Git access only. On a regular Computer, apps and websites may see other variables. Screenshots can reveal their values. The desktop restarts before and after each exposed action.",
                                         "Expose environment", true, UiAction::new(move |()| editor.execute(command.clone())));
                                 } else { editor.execute(command); }
                             }) />

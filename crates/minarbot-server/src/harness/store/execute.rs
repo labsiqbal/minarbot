@@ -42,6 +42,9 @@ pub(super) struct TurnContext<'a> {
     pub(super) sandboxed: bool,
     /// The background work the engine has running.
     pub(super) live: Live,
+    /// The permission mode of a shell that uses this machine; `None` while
+    /// the agent's switch is off.
+    pub(super) host_shell: Option<super::approval::PermissionMode>,
     /// Minarbot origin reachable from inside the sandbox, when sandboxed.
     pub(super) sandbox_origin: Option<String>,
 }

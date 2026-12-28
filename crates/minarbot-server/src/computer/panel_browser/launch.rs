@@ -130,6 +130,7 @@ pub(super) async fn launch(state: &AppState, agent: &str) -> Result<(Chrome, Pro
             .as_ref()
             .and_then(|desktop| desktop.test_only_proxy_target.clone()),
         loopback: Some(Arc::new(move |port| servers.ports(&owner).contains(&port))),
+        ..Default::default()
     };
     let (stop, stopped) = watch::channel(false);
     proxy::serve_tcp(listener, policy, stopped);

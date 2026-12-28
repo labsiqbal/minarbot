@@ -36,6 +36,7 @@ async fn chief_of_staff_full_access_default_and_stricter_approval_card_in_chat()
             "name": guide["name"],
             "model": "fixture",
             "instructions": "",
+            "hostShell": true,
             "providerInstance": "codex"
         }),
         200,

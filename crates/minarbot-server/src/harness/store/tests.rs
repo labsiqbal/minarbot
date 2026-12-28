@@ -175,6 +175,10 @@ fn claude_workspace_tools_and_host_approval_policy() -> crate::db::Result<()> {
         );
     }
     assert_eq!(
+        claude_tool("Monitor", &json!({"command":"ls"}), &workspace, true, true),
+        ClaudeTool::Approve("command")
+    );
+    assert_eq!(
         claude_tool("Bash", &json!({"command":"ls"}), &workspace, true, false),
         Approve("command")
     );
