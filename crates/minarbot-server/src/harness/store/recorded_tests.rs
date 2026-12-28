@@ -14,6 +14,7 @@ use crate::harness::process;
 use crate::{data, turns, AppState};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+use tokio::time::{sleep, Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -123,6 +124,42 @@ fn replay_script(lines: &[Value], received: &Path) -> String {
     script
 }
 
+/// Recorded engines may ask to leave the sandbox. Answer the specific
+/// command in the recording as the owner would, without a permanent grant.
+fn answer_card(state: &AppState, scenario: &str) -> Result<()> {
+    let db = state
+        .database
+        .lock()
+        .map_err(|_| "database lock poisoned")?;
+    let Some(card) = data::one(
+        &db.connection,
+        "SELECT id,kind,command,revision FROM harness_approvals WHERE turn='turn' AND state='approval' LIMIT 1",
+        [],
+    )
+    .map_err(|failure| failure.message)? else {
+        return Ok(());
+    };
+    let expected = match scenario {
+        "background" => "sleep 12; echo BUILD-$((7300+19))",
+        "approval" => "curl -sI https://example.com",
+        "start" => "echo minarbot-engine-smoke",
+        _ => return Err(format!("unexpected approval in {scenario}").into()),
+    };
+    ensure(
+        card["kind"] == "command" && card["command"] == expected,
+        || format!("unexpected {scenario} approval: {card}"),
+    )?;
+    let id = card["id"].as_str().ok_or("missing approval id")?;
+    turns::shell::decide(
+        &db.connection,
+        "turn",
+        id,
+        &json!({"id":id,"revision":card["revision"],"decision":"allow"}),
+    )
+    .map_err(|failure| failure.message)?;
+    Ok(())
+}
+
 /// Runs one answer of `kind` against the replayed `scenario` and returns its
 /// result with the turn's finished tool steps. Fails when Minarbot answered
 /// one of the engine's requests otherwise than in the recorded run.
@@ -199,7 +236,16 @@ async fn replay(
         trial_pending: Arc::default(),
     };
     let messages = [json!({"role": "user", "content": prompt})];
-    let result = run(&state, "turn", model, &messages, "answer", false).await;
+    let answer = run(&state, "turn", model, &messages, "answer", false);
+    let deadline = sleep(Duration::from_secs(30));
+    tokio::pin!(answer, deadline);
+    let result = loop {
+        tokio::select! {
+            result = &mut answer => break result,
+            _ = sleep(Duration::from_millis(20)) => answer_card(&state, scenario)?,
+            _ = &mut deadline => return Err(format!("{kind} {scenario}: engine replay timed out").into()),
+        }
+    };
     let text = std::fs::read_to_string(&received).unwrap_or_default();
     let written: Vec<Value> = text
         .lines()

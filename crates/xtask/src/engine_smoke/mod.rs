@@ -180,7 +180,7 @@ fn smoke(app: &App, instance: &str) -> Result<Value> {
         ),
         &[],
     )?;
-    let done = app.settle(&agent, &turn)?;
+    let (done, _) = record::command_turn(app, &agent, &turn, "echo minarbot-engine-smoke")?;
     check(&done)?;
     Ok(done)
 }

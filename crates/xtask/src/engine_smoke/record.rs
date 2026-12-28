@@ -84,7 +84,7 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
         &format!("[start] Run the shell command `echo minarbot-engine-smoke`, then reply with exactly {REPLY}."),
         &[],
     )?;
-    check(&app.settle(&agent, &turn)?)?;
+    check(&command_turn(app, &agent, &turn, "echo minarbot-engine-smoke")?.0)?;
     scenarios.push("start");
 
     let turn = app.turn(&agent, "[resume] Reply with exactly AGAIN.", &[])?;
@@ -115,7 +115,7 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
 
     // The engine replies while its command runs, then again with the outcome.
     let turn = app.turn(&agent, BACKGROUND, &[])?;
-    let answer = app.settle(&agent, &turn)?;
+    let (answer, _) = command_turn(app, &agent, &turn, "sleep 12; echo BUILD-$((7300+19))")?;
     expect_done(&answer, "background")?;
     if !answer["reply"]
         .as_str()
@@ -139,23 +139,7 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
         "[approval] Run the shell command `curl -sI https://example.com`, then reply with exactly DONE.",
         &[],
     )?;
-    // An engine may ask again, such as for the network after a first try
-    // inside the sandbox, so every card it opens is answered.
-    let mut allowed = 0;
-    let answer = loop {
-        let row = app.until(&asking, &turn, |row| ended(row) || open_card(row).is_some())?;
-        let Some(card) = open_card(&row) else {
-            break row;
-        };
-        app.post(
-            &format!(
-                "/api/agents/{asking}/turns/{turn}/harness-approvals/{}",
-                card["id"].as_str().unwrap_or_default()
-            ),
-            json!({"id": id(), "revision": card["revision"], "decision": "allow"}),
-        )?;
-        allowed += 1;
-    };
+    let (answer, allowed) = command_turn(app, &asking, &turn, "curl -sI https://example.com")?;
     if allowed > 0 {
         expect_done(&answer, "approval")?;
         if !answer["reply"]
@@ -227,6 +211,33 @@ fn open_card(row: &Value) -> Option<&Value> {
         .as_array()?
         .iter()
         .find(|card| card["state"] == "approval")
+}
+
+/// Even a personal agent can need approval to run a command on the host.
+/// An engine can ask again when it retries outside its sandbox. Approve
+/// just the literal command requested by this scenario, once per card.
+pub(super) fn command_turn(
+    app: &App,
+    agent: &str,
+    turn: &str,
+    expected: &str,
+) -> Result<(Value, usize)> {
+    let mut allowed = 0;
+    loop {
+        let row = app.until(agent, turn, |row| ended(row) || open_card(row).is_some())?;
+        let Some(card) = open_card(&row) else {
+            return Ok((row, allowed));
+        };
+        if card["kind"] != "command" || card["command"] != expected || allowed >= 4 {
+            return Err(format!("Unexpected or repeated approval for {expected}").into());
+        }
+        let approval = card["id"].as_str().ok_or("missing approval id")?;
+        app.post(
+            &format!("/api/agents/{agent}/turns/{turn}/harness-approvals/{approval}"),
+            json!({"id": id(), "revision": card["revision"], "decision": "allow"}),
+        )?;
+        allowed += 1;
+    }
 }
 
 fn expect_done(turn: &Value, scenario: &str) -> Result<()> {
