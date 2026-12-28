@@ -148,8 +148,13 @@ pub(super) async fn load(
         }
     }
     let on = |path: &str| crate::machine_scope::api_on(machine.as_deref(), path);
-    // The cache holds this machine's agents only.
-    let fresh = directory_cache.get_untracked().filter(|(loaded, agents)| {
+    // A device switch can unmount the conversation while either lookup
+    // above is in flight. Stop here before requesting data for a stale page.
+    // Only this machine's agents can come from the directory cache.
+    let cached = directory_cache
+        .try_get_untracked()
+        .ok_or_else(|| load_error("The conversation was closed."))?;
+    let fresh = cached.filter(|(loaded, agents)| {
         machine.is_none()
             && js_sys::Date::now() - loaded <= 10_000.0
             && match &route {
@@ -211,9 +216,15 @@ pub(super) async fn load(
                 .cloned()
                 .ok_or_else(|| load_error("Agent not found."))?;
             let thread = if let Some(id) = thread_id {
-                let cached = thread_cache.get_untracked().filter(|(loaded, thread)| {
-                    machine.is_none() && thread.id == id && js_sys::Date::now() - loaded <= 10_000.0
-                });
+                // The directory request can also outlive this conversation.
+                let cached = thread_cache
+                    .try_get_untracked()
+                    .ok_or_else(|| load_error("The conversation was closed."))?
+                    .filter(|(loaded, thread)| {
+                        machine.is_none()
+                            && thread.id == id
+                            && js_sys::Date::now() - loaded <= 10_000.0
+                    });
                 let thread = if let Some((_, thread)) = cached {
                     thread
                 } else {

@@ -255,12 +255,19 @@ async fn phone_switching_devices_then_tapping_projects_tab_does_not_crash() -> R
 
     browser::smoke("phone-device-switch", async |page: &Browser| {
         page.phone(390, 844).await?;
+        // A slow conversation lookup can finish after the user leaves the
+        // initial chat. Exercise that ordering even over fast loopback.
+        page.pause_requests("*/api/environment").await?;
         page.goto(&app.url("/")).await?;
         mark_document(page).await?;
         page.find("navigation", "Projects").await?;
         let devices = page.find("group", "Devices").await?;
         page.find_in("button", "Workshop", Some(devices)).await?;
         page.find_in("button", "Lab", Some(devices)).await?;
+        until("conversation environment lookup", || async {
+            Ok((!page.paused().is_empty()).then_some(()))
+        })
+        .await?;
         assert_no_crash(page, "initial phone projects list").await?;
 
         // Phone: pick another device in the Projects list (this device -> paired
@@ -272,11 +279,14 @@ async fn phone_switching_devices_then_tapping_projects_tab_does_not_crash() -> R
             ("Workshop", "Agents on Workshop", "Lab -> Workshop"),
         ];
 
-        for (chip, expected_heading, label) in phone_switches {
+        for (index, (chip, expected_heading, label)) in phone_switches.into_iter().enumerate() {
             let devices = page.find("group", "Devices").await?;
             let button = page.find_in("button", chip, Some(devices)).await?;
             page.click_element(button).await?;
             page.find("heading", expected_heading).await?;
+            if index == 0 {
+                page.stop_pausing().await?;
+            }
             // Wait for the remote Chief of Staff card to mount so the board's
             // reactive remote subscriptions are active before leaving.
             page.find("link", &format!("Vulp on {chip}")).await?;
