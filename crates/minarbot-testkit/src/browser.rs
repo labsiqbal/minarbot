@@ -471,28 +471,26 @@ impl Browser {
         }
     }
 
-    /// Choose the option of the `<select>` `name` whose value or label is `option`.
+    /// Wait for an enabled selection by value or label. Options can load after the field.
     pub async fn select(&self, name: &str, option: &str) -> Result<()> {
         let element = self.find("combobox", name).await?;
-        let chosen = self
-            .on(
-                element,
-                &format!(
-                    "function() {{ const want = {}; \
-                     const option = [...this.options].find(o => o.value === want || o.label === want); \
-                     if (!option) return [...this.options].map(o => o.label); \
-                     this.value = option.value; \
-                     this.dispatchEvent(new Event('input', {{bubbles: true}})); \
-                     this.dispatchEvent(new Event('change', {{bubbles: true}})); return true; }}",
-                    json!(option)
-                ),
-            )
-            .await?;
-        if chosen == true {
-            Ok(())
-        } else {
-            Err(format!("{name} has no option {option:?}; options: {chosen}").into())
-        }
+        let choose = format!(
+            "function() {{ const want = {}; \
+             const option = [...this.options].find(o => o.value === want || o.label === want); \
+             if (this.matches(':disabled') || !option || option.matches(':disabled')) \
+                 return [...this.options].map(o => o.label); \
+             this.value = option.value; \
+             this.dispatchEvent(new Event('input', {{bubbles: true}})); \
+             this.dispatchEvent(new Event('change', {{bubbles: true}})); return true; }}",
+            json!(option)
+        );
+        wait::until_value(
+            format!("enabled option {option:?} in {name}"),
+            || self.on(element, &choose),
+            |chosen| *chosen == true,
+        )
+        .await
+        .map(drop)
     }
 
     /// Press and release a named key (`Enter`, `Backspace`, `Escape`, `Tab`,

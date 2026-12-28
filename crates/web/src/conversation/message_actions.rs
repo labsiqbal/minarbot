@@ -81,6 +81,38 @@ struct Preview {
     left_out: Vec<LeftOut>,
     #[serde(default, rename = "leftOutCount")]
     left_out_count: usize,
+    /// Conversations that also worked in the folder after the checkpoint.
+    #[serde(default)]
+    others: Vec<OtherWork>,
+}
+
+#[derive(Clone, Deserialize)]
+struct OtherWork {
+    agent: String,
+    conversation: String,
+}
+
+/// Whose later work the restore undoes along with the turn's own.
+fn also_undone(preview: &Preview) -> Option<String> {
+    if preview.files.is_empty() || preview.others.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = preview
+        .others
+        .iter()
+        .take(3)
+        .map(|other| format!("{} ({})", other.agent, other.conversation))
+        .collect();
+    let more = preview.others.len() - named.len();
+    Some(format!(
+        "Restoring also undoes later changes to these files by: {}{}",
+        named.join(", "),
+        if more > 0 {
+            format!(", and {more} more")
+        } else {
+            String::new()
+        }
+    ))
 }
 
 #[derive(Clone, Deserialize)]
@@ -254,6 +286,7 @@ pub(super) fn checkpoint(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
                     <p role="alert" class="k-field__error" hidden=move || !invalid.get()>"Saved restoration request could not be read. Inspect workspace files before clearing it."</p>
                     <p role="status" class="k-alert k-alert--warn" hidden=move || pending.with(Option::is_none)>"Restoration was requested. Check its saved result before another write."</p>
                     <p role="status" hidden=move || !busy.get() || preview.with(Option::is_some)>"Loading checkpoint..."</p>
+                    {move || preview.with(|value| value.as_ref().and_then(also_undone)).map(|text| view! { <p role="status" class="k-alert k-alert--warn">{text}</p> })}
                     {move || preview.get().map(|value| if value.files.is_empty() {
                         view! { <div class="k-empty"><strong>"No files to restore"</strong><span>"Workspace already matches this checkpoint."</span></div> }.into_any()
                     } else {
@@ -349,6 +382,26 @@ mod tests {
         let complete: Preview =
             serde_json::from_value(serde_json::json!({"turn": "t", "digest": "d", "files": []}))?;
         assert_eq!(not_restored(&complete), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_restore_names_the_other_work_it_undoes() -> Result<(), serde_json::Error> {
+        let mut preview: Preview = serde_json::from_value(serde_json::json!({
+            "turn": "t", "digest": "d", "files": [{"path": "note", "action": "replace"}],
+            "others": [
+                {"agent": "Kira", "conversation": "Design"},
+                {"agent": "Kira", "conversation": "Build"},
+                {"agent": "Nadia", "conversation": "direct chat"},
+                {"agent": "Sora", "conversation": "Release"}
+            ]
+        }))?;
+        assert_eq!(
+            also_undone(&preview).as_deref(),
+            Some("Restoring also undoes later changes to these files by: Kira (Design), Kira (Build), Nadia (direct chat), and 1 more")
+        );
+        preview.files.clear();
+        assert_eq!(also_undone(&preview), None);
         Ok(())
     }
 }

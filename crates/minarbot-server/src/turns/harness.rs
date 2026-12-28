@@ -91,7 +91,19 @@ pub fn instructions(
         .replace(
             "Minarbot neither loads nor shows them there.",
             "Minarbot does not show them there, and other agents do not get them. Skills and MCP servers your CLI already has may also be available: use them when they fit, but show things in the conversation with Minarbot's tools.",
-        ),
+        ) + &background_work(state, runtime),
+    )
+}
+
+/// What becomes of a command, monitor or subagent the engine leaves running
+/// when it replies, for the engines whose turns wait for it.
+fn background_work(state: &AppState, runtime: &str) -> String {
+    if !matches!(runtime, "codex" | "claude" | "antigravity") {
+        return String::new();
+    }
+    format!(
+        "\n\nBackground work: your turn stays open while a command, monitor or subagent you left running works, and you continue when it ends; then report its result. Stop work that never ends before your last reply, and use dev_server for servers. After {} without activity, or at the turn's overall limit, the turn fails as interrupted and its processes are stopped. Asking the owner or waiting for a teammate can stop them too. Nothing wakes you after the turn ends, so timers and scheduled wakeups do not work.",
+        crate::data::providers::format_timeout(state.config.data.turn_idle_timeout())
     )
 }
 pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Value>> {
@@ -99,6 +111,8 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
         return Ok(Vec::new());
     }
     let writable = tools::workspace(state, db, turn)?.is_some_and(|b| b.write) && cfg!(unix);
+    let private = tools::private(db, turn)?;
+    let project = tools::project_context(db, turn)?.is_some() && state.auth.is_none();
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
     specs.retain(|t| {
@@ -125,8 +139,8 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
             "read_skill_file",
         ]
         .contains(&string(&t["function"], "name"))
-            || (writable && string(&t["function"], "name") == "dev_server")
-            || (turn["channel"].is_null() && string(&t["function"], "name") == "edit_profile")
+            || (private && string(&t["function"], "name") == "edit_profile")
+            || (project && string(&t["function"], "name") == "remember_project")
             || (crate::files::rich_html::available(state, turn)
                 && string(&t["function"], "name") == "html_render")
             || (crate::files::rich_html::preview_available(state, turn)
@@ -141,6 +155,7 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
                 ));
         }
     }
+    super::host_shell::adjust_specs(db, turn, writable, &mut specs)?;
     if !super::library_docs::enabled(db, string(turn, "agent"))? {
         specs.retain(|t| {
             !matches!(

@@ -24,6 +24,7 @@ use std::{
 };
 
 /// The URLs of one route group's modules.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Bundle {
     /// The start script the group's document loads.
     pub entry: String,

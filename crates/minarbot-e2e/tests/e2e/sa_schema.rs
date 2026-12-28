@@ -91,7 +91,12 @@ fn add_memory_schema(db: &Fixture, mode: Mode, phase2: bool) -> Result<()> {
     }
     if mode == Mode::Canonical {
         db.execute_batch(MEMORY_HISTORY_CANONICAL)?;
+    } else if phase2 {
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/memory-history-local.sql"
+        ))?;
     } else {
+        // The 0.16.4 fixture predates per-project conversation history.
         db.execute_batch(
             "CREATE VIEW memory_history_scope AS
               SELECT t.id, CASE WHEN t.channel IS NOT NULL THEN 'channels:'||t.channel
@@ -107,6 +112,9 @@ fn add_memory_schema(db: &Fixture, mode: Mode, phase2: bool) -> Result<()> {
             "ALTER TABLE agents ADD COLUMN learn_from_conversations INTEGER NOT NULL DEFAULT 1 CHECK(learn_from_conversations IN(0,1)); \
              ALTER TABLE agents ADD COLUMN memory_model TEXT NOT NULL DEFAULT '';",
         )?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/memory-learning-candidates.sql"
+        ))?;
         db.execute_batch(MEMORY_WORKER)?;
     }
     Ok(())
@@ -196,6 +204,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
     )?;
+    db.execute_batch(
+        "CREATE TABLE computer_dev(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE) STRICT;
+         CREATE TABLE agent_host_shell(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN(0,1))) STRICT;",
+    )?;
     // What each saved harness session has already received (#25).
     db.execute_batch(
         "CREATE TABLE harness_session_context(session TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(session,key)) STRICT;",
@@ -251,7 +263,7 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
              ALTER TABLE guide_changes ADD COLUMN followup_turn TEXT;
              ALTER TABLE guide_changes ADD COLUMN followup_data TEXT;
              CREATE TABLE guide_turn_sources( turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, machine TEXT NOT NULL, machine_name TEXT NOT NULL, token_id TEXT NOT NULL ) STRICT;
-             CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, UNIQUE(turn, request) ) STRICT;
+             CREATE TABLE vulp_handoffs( id TEXT PRIMARY KEY, turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE, request TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('project_section','project_thread','agent_thread')), project TEXT, project_name TEXT NOT NULL DEFAULT '', section TEXT, section_name TEXT NOT NULL DEFAULT '', thread TEXT, agent TEXT NOT NULL, agent_name TEXT NOT NULL DEFAULT '', target_turn TEXT NOT NULL, summary TEXT NOT NULL, url TEXT NOT NULL, created INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0, wake_on_complete INTEGER NOT NULL DEFAULT 0, seen TEXT NOT NULL DEFAULT '', UNIQUE(turn, request) ) STRICT;
              CREATE TABLE vulp_followups( handoff TEXT PRIMARY KEY REFERENCES vulp_handoffs(id) ON DELETE CASCADE, members TEXT NOT NULL, wake TEXT UNIQUE REFERENCES turns(id) ON DELETE CASCADE ) STRICT;",
         )?;
         // Agent self-learning, run scoring, feedback, and skill proposals (#1).
@@ -283,6 +295,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     )?;
     add_memory_schema(&db, mode, true)?;
     if mode == Mode::Local {
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/development/schema.sql"
+        ))?;
         // Last, as a start makes them: triggers on the tables above.
         db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
         // Every table a trigger is on exists once a server has started: a
@@ -439,6 +454,8 @@ async fn fresh_startup_extends_the_schema_and_reopens_its_data_unchanged(mode: M
         if mode == Mode::Local {
             fields.insert("learn_from_conversations".into(), json!(1));
             fields.insert("memory_model".into(), json!(""));
+            // The former default of 2 parallel chats became no limit.
+            fields.insert("thread_limit".into(), json!(0));
         }
     }
     ensure!(

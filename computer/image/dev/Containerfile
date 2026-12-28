@@ -1,0 +1,39 @@
+# The Dev Computer: the release's Computer image plus development tools.
+# Minarbot builds it on the owner's machine the first time an agent needs it.
+ARG BASE
+FROM ${BASE}
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential ca-certificates clang cmake curl fd-find file git jq less \
+        libssl-dev lld make nodejs npm patch pipx pkg-config procps python3 \
+        python3-dev python3-pip python3-venv ripgrep rsync rustup sqlite3 tini \
+        unzip xz-utils zip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Installs further tools (conda-forge) into the agent's home without root.
+RUN curl --fail --silent --show-error --location \
+        https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-1/micromamba-linux-64 \
+        --output /usr/local/bin/micromamba \
+    && echo "73ffc9f5294c552c6abf3c647a014e3076a19e6dccd01286302e923a1cba9d1d  /usr/local/bin/micromamba" \
+        | sha256sum --check --quiet \
+    && chmod 0755 /usr/local/bin/micromamba
+
+RUN RUSTUP_HOME=/opt/rustup CARGO_HOME=/tmp/cargo \
+        rustup toolchain install stable --profile minimal --component clippy,rustfmt \
+    && rm -rf /tmp/cargo \
+    && chmod -R a+rX /opt/rustup
+
+COPY gitconfig /etc/gitconfig
+COPY entry /usr/local/bin/minarbot-dev-entry
+RUN chmod 0644 /etc/gitconfig && chmod 0755 /usr/local/bin/minarbot-dev-entry
+# The server that starts this image, so both sides speak the same protocol.
+COPY --chmod=0755 minarbot-server /minarbot-server
+
+ENV MINARBOT_DEV_COMPUTER=1 \
+    RUSTUP_HOME=/home/desktop/.rustup CARGO_HOME=/home/desktop/.cargo \
+    CARGO_NET_GIT_FETCH_WITH_CLI=true GIT_TERMINAL_PROMPT=0 \
+    NPM_CONFIG_PREFIX=/home/desktop/.npm-global \
+    MAMBA_ROOT_PREFIX=/home/desktop/micromamba
+# tini reaps processes whose parent has exited.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/minarbot-dev-entry"]

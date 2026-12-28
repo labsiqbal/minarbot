@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const CLAUDE_WORKSPACE_SHELL: &str = "Use mcp__minarbot__run_shell for workspace commands. If needed, load it first with ToolSearch (select:mcp__minarbot__run_shell). Use workspace-relative paths or a relative cwd. The sandbox has no host credentials or network.";
+const CLAUDE_HOST_SHELL: &str = "Bash and mcp__minarbot__run_shell run on this machine as the owner, with their tools, sign-ins and network. Approval follows your permission mode.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ClaudeTool {
@@ -58,6 +59,8 @@ pub(super) fn claude_tool(
                 ClaudeTool::Approve("file")
             }
         }
+        // Other tools that take a command, such as Monitor, run it too.
+        _ if args["command"].is_string() => ClaudeTool::Approve("command"),
         _ => ClaudeTool::Approve("tool"),
     }
 }
@@ -124,10 +127,15 @@ pub(super) fn args(
         json!({"mcpServers":{"minarbot":{"type":"stdio","command":shim,"args":["--mcp-stdio"]}}});
     codegraph::Server::configure(codegraph.as_ref(), runtime, &mut mcp);
     let is_guide = ctx.turn["agent"] == crate::mcp::guide::ID;
-    let shell = if crate::sandbox::SUPPORTED {
-        CLAUDE_WORKSPACE_SHELL
+    let shell = if ctx.host_shell.is_some() {
+        CLAUDE_HOST_SHELL.to_owned()
     } else {
-        "Use Minarbot file tools for workspace tasks."
+        let workspace = if crate::sandbox::SUPPORTED {
+            CLAUDE_WORKSPACE_SHELL
+        } else {
+            "Use Minarbot file tools for workspace tasks."
+        };
+        format!("{workspace} Native host Bash requires explicit approval.")
     };
     let mut args = [
         "--print",
@@ -165,7 +173,7 @@ pub(super) fn args(
         } else if is_guide {
             format!("{instructions}\nDiscover tools needed for the task together; reuse loaded tools and their receipts.")
         } else {
-            format!("{instructions}\n{shell} Native host Bash requires explicit approval. Discover tools needed for the task together; reuse loaded tools and their receipts.")
+            format!("{instructions}\n{shell} Discover tools needed for the task together; reuse loaded tools and their receipts.")
         },
         "--mcp-config".into(),
         mcp.to_string(),
@@ -240,6 +248,7 @@ pub(super) async fn event(
 ) -> Result<Flow> {
     let TurnContext { state, turn, .. } = *ctx;
     let workspace = &ctx.binding.directory;
+    stream.background.claude(value);
     match string(value, "type") {
         "control_request" => control_request(ctx, process, stream, value).await?,
         "stream_event" => stream_event(stream, &value["event"])?,
@@ -250,6 +259,7 @@ pub(super) async fn event(
         "user" if value["isReplay"] == true => (),
         "user" => tool_results(ctx, stream, value)?,
         "command_lifecycle" if value["state"] == "started" => {
+            stream.background.replying();
             super::steer::answered(ctx, stream, string(value, "command_uuid"), true)?;
         }
         "result" => {
@@ -274,9 +284,11 @@ pub(super) async fn event(
                     .steering
                     .late
                     .get_or_insert_with(std::time::Instant::now);
-                return Ok(Flow::Next);
             }
-            return Ok(Flow::Done);
+            // Claude Code goes on by itself when background work finishes.
+            if stream.background.replied(ctx)? || stream.over() {
+                return Ok(Flow::Done);
+            }
         }
         _ => (),
     }
@@ -304,7 +316,13 @@ async fn control_request(
     let req = &value["request"];
     let input = &req["input"];
     let result = if input["hook_event_name"] == "Stop" {
-        if let Some(reason) = reminder(state, turn, profile, phase)? {
+        // A reply that only waits for background work is not the final one.
+        let reason = if stream.background.live.is_empty() {
+            reminder(state, turn, profile, phase)?
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             stream.snapshot.discard_unverified_reply()?;
             json!({"decision":"block","reason":reason})
         } else {
@@ -335,7 +353,7 @@ async fn control_request(
             &args,
             workspace,
             binding.write,
-            crate::sandbox::SUPPORTED && !worker_read_only && !is_guide,
+            crate::sandbox::SUPPORTED && !worker_read_only && !is_guide && ctx.host_shell.is_none(),
         );
         let outcome = if judging {
             ApprovalOutcome::BlockedByRule("Background completions cannot use tools.")
@@ -472,8 +490,12 @@ fn claude_step_kind(name: &str) -> Option<&'static str> {
 
 /// Records the text and tool calls of a complete or per-block assistant message.
 pub(super) fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
+    // A subagent's text goes to the agent that started it, not to the reply.
+    let subagent = value["parent_tool_use_id"].is_string();
     let raw_id = string(&value["message"], "id");
-    if !raw_id.is_empty() && raw_id != stream.claude_message {
+    if subagent {
+        // The reply it interleaves with keeps its place.
+    } else if !raw_id.is_empty() && raw_id != stream.claude_message {
         begin_claude_message(stream, raw_id);
     } else if stream.claude_message.is_empty() {
         begin_claude_message(stream, "");
@@ -483,7 +505,7 @@ pub(super) fn assistant(stream: &mut Stream, value: &Value) -> Result<()> {
         let multi = content.len() > 1;
         let mut local_text = 0usize;
         for block in content {
-            if block["type"] == "text" {
+            if block["type"] == "text" && !subagent {
                 let ordinal = if multi {
                     let pos = local_text;
                     local_text += 1;

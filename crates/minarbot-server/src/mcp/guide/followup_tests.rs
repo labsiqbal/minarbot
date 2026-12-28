@@ -8,7 +8,7 @@ use crate::web::Failure;
 fn fixture_db() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
     db.execute_batch(
-        "CREATE TABLE agents(id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', provider_instance TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}', web_access INTEGER NOT NULL DEFAULT 1) STRICT;
+        "CREATE TABLE agents(id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', thread_limit INTEGER NOT NULL DEFAULT 2, model TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '', provider_instance TEXT NOT NULL DEFAULT '', model_options TEXT NOT NULL DEFAULT '{}', web_access INTEGER NOT NULL DEFAULT 1) STRICT;
          CREATE TABLE agent_visibility(agent TEXT PRIMARY KEY, hidden INTEGER NOT NULL DEFAULT 0) STRICT;
          CREATE TABLE threads(id TEXT PRIMARY KEY, agent TEXT NOT NULL, name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0) STRICT;
          CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, agent TEXT NOT NULL, thread TEXT, channel TEXT, workflow_run TEXT, parent TEXT, origin TEXT, text TEXT NOT NULL, reply TEXT, status TEXT NOT NULL, error TEXT, created TEXT NOT NULL, stopped_at TEXT, paused INTEGER NOT NULL DEFAULT 0) STRICT;",

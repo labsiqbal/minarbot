@@ -24,6 +24,8 @@ struct Entry {
         skip_serializing_if = "Option::is_none"
     )]
     selection_locked: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attribution: Option<String>,
 }
 
 impl Entry {
@@ -541,7 +543,8 @@ pub(super) fn panel(
                     Some(page) => view! { <kit::Card>{page.items.into_iter().map(|entry| {
                         let pin = if entry.essential != 0 { "Pinned" } else { "Searchable" };
                         let selection = if entry.selection_locked == Some(0) { "Selection managed by agent" } else { "Selection locked by user" };
-                        view! { <kit::Row title=kit::text(entry.text.clone()) meta=kit::content(move || view! { {pin}" · "{selection} })
+                        let attribution=entry.attribution.clone().map(|source|format!("{source} · ")).unwrap_or_default();
+                        view! { <kit::Row title=kit::text(entry.text.clone()) meta=kit::content(move || view! { {attribution.clone()}{pin}" · "{selection} })
                             trailing=kit::content(move || view! {
                                 <kit::Button label=kit::text("Edit note") size="sm" disabled=stale on_click=move || choose.run(Some(entry.clone())) />
                             }) />

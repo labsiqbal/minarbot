@@ -251,7 +251,8 @@ fn differences(engine: &str, fake: &Shapes) -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// Codex's default turn and an accepted command approval.
+/// Codex's default turn, an accepted command approval and a command that
+/// outlives its turn.
 async fn codex_session(workspace: &TempWorkspace) -> Result<(Vec<Value>, Vec<Value>)> {
     let mut peer = codex(workspace, &[]).await?;
     let mut sent = vec![
@@ -268,10 +269,29 @@ async fn codex_session(workspace: &TempWorkspace) -> Result<(Vec<Value>, Vec<Val
     peer.send(json!({"id": "approval-native", "result": {"decision": "accept"}}))
         .await?;
     peer.expect("completed", method("turn/completed")).await?;
+    codex_turn(&mut peer, 5, "BACKGROUND_TASK").await?;
+    sent.push(json!({"id": 5, "method": "turn/start"}));
+    peer.expect("completed", method("turn/completed")).await?;
+    release(workspace)?;
+    peer.expect("command end", |v| {
+        v["method"] == "item/completed" && v["params"]["item"]["id"] == "build"
+    })
+    .await?;
     Ok((std::mem::take(&mut peer.seen), sent))
 }
 
-/// Claude's default turn and an allowed `PreToolUse` hook.
+/// Lets the command a `BACKGROUND_TASK` turn left running end.
+fn release(workspace: &TempWorkspace) -> Result<()> {
+    Ok(std::fs::write(
+        workspace
+            .path()
+            .join(minarbot_testkit::fake::native::RELEASE),
+        "",
+    )?)
+}
+
+/// Claude's default turn, an allowed `PreToolUse` hook and a command that
+/// outlives the reply.
 async fn claude_session(workspace: &TempWorkspace) -> Result<(Vec<Value>, Vec<Value>)> {
     let mut peer = claude(workspace, &["--session-id", "session-1"], &stdio_config()).await?;
     let sent = vec![json!({"type": "control_request", "request_id": "init",
@@ -287,6 +307,11 @@ async fn claude_session(workspace: &TempWorkspace) -> Result<(Vec<Value>, Vec<Va
     )
     .await?;
     peer.expect("result", |v| v["type"] == "result").await?;
+    user(&mut peer, "BACKGROUND_TASK").await?;
+    peer.expect("result", |v| v["type"] == "result").await?;
+    release(workspace)?;
+    peer.expect("report", |v| v["origin"]["kind"] == "task-notification")
+        .await?;
     Ok((std::mem::take(&mut peer.seen), sent))
 }
 

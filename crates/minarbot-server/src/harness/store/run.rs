@@ -313,6 +313,14 @@ pub async fn run_with_override(
     let sandbox_origin = sandbox_network
         .as_ref()
         .map(crate::harness::sandbox::network::Network::origin);
+    let live = super::background::Live::default();
+    let known = secrets.clone();
+    let interrupted = |failure| live.interrupted(state, turn_id, &known, failure);
+    let host_shell = if judging || memory || !binding.write {
+        None
+    } else {
+        super::approval::host_shell_mode(state, &turn, &profile)?
+    };
     let operation = |clock| {
         execute(
             TurnContext {
@@ -333,6 +341,8 @@ pub async fn run_with_override(
                 memory,
                 judging,
                 sandboxed,
+                live: live.clone(),
+                host_shell,
                 sandbox_origin: sandbox_origin.clone(),
             },
             Launch {
@@ -356,12 +366,12 @@ pub async fn run_with_override(
             .await
             .unwrap_or_else(|_| Err(error(502, "Memory engine timed out.")))
     } else if let Some(ms) = state.config.data.timeout {
-        tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Agent engine timed out. Check workspace changes before retrying; this turn was not replayed."))?
+        tokio::time::timeout(Duration::from_millis(ms), operation(None)).await.map_err(|_|error(502,"Agent engine timed out. Check workspace changes before retrying; this turn was not replayed.")).map_err(&interrupted)?
     } else {
         let active = config::ActiveClock::new(state, turn_id)?;
         let result = tokio::select! {
             biased;
-            failure = active.clock.expired() => return Err(failure),
+            failure = active.clock.expired() => return Err(interrupted(failure)),
             result = operation(Some(active.clock.clone())) => result,
             never = super::stall::watch(state, turn_id, &active.clock) => match never {},
         };
@@ -370,6 +380,7 @@ pub async fn run_with_override(
         }
         result
     };
+    let result = result.map_err(interrupted);
     let result = metered(state, turn_id, meter.as_ref(), result)?;
     drop(meter);
     if codex_home
@@ -416,7 +427,7 @@ fn load(
         rusqlite::params![turn_id, memory],
     )?
     .ok_or_else(|| error(409, "Task has stopped."))?;
-    let profile = agents::read(db, string(&turn, "agent"))?;
+    let profile = agents::isolation::profile(db, &turn)?;
     if judge_home.is_none() && turns::profile::setup(db, &turn)? {
         *judge_home = Some(process::ProbeHome::new().map_err(|_| Failure::storage())?);
     }

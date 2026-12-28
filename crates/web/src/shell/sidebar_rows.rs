@@ -20,28 +20,9 @@ pub(super) fn vulpine_brand_crest() -> impl IntoView {
 pub(super) fn device_switcher(
     selected_device: RwSignal<DeviceFilter>,
     machines: RwSignal<Option<Result<Machines, String>>>,
-    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
     add_machine_href: impl Fn() -> String + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let select_device = move |next: DeviceFilter| {
-        let path = route_path();
-        let current = machine_from_path(&path);
-        // Never leave the composer pointing at a different machine from
-        // the one the owner just selected.
-        let nav_target = match &next {
-            DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
-                Some(format!("/machines/{id}/agents"))
-            }
-            DeviceFilter::All | DeviceFilter::ThisDevice if current.is_some() => {
-                Some("/agents".to_owned())
-            }
-            _ => None,
-        };
-        selected_device.set(next);
-        if let Some(target) = nav_target {
-            crate::router::open(&target);
-        }
-    };
+    let select_device = move |next| switch_device(Some(selected_device), next);
     view! {
         <div class="sidebar__devices" role="group" aria-label="Devices">
             {move || {
@@ -435,25 +416,12 @@ fn render_project_item(
         machine_name,
         project,
     } = entry;
-    let is_local = machine_id.is_none();
     let scope = machine_id.as_deref();
-    let channel_needs_you = |section: &crate::projects::Section| {
-        section.needs_you
-            || (is_local
-                && notices
-                    .into_iter()
-                    .flatten()
-                    .any(|notice| notice.channel.as_deref() == Some(section.id.as_str())))
-    };
-    let thread_needs_you = |thread: &crate::projects::Thread| {
-        !thread.archived
-            && (thread.needs_you
-                || (is_local
-                    && notices
-                        .into_iter()
-                        .flatten()
-                        .any(|notice| notice.thread.as_deref() == Some(thread.id.as_str()))))
-    };
+    let live = needs_you::live(scope, notices);
+    let channel_needs_you =
+        |section: &crate::projects::Section| needs_you::section_waits(section, live);
+    let thread_needs_you = |thread: &crate::projects::Thread| needs_you::thread_waits(thread, live);
+    let waiting = needs_you::count(&project, live);
     let device_haystack = machine_name.as_deref().unwrap_or_default();
     let name_matches = format!("{} {} {device_haystack}", project.name, project.description)
         .to_lowercase()
@@ -488,13 +456,15 @@ fn render_project_item(
             let path = page_on(scope, &format!("/rooms/{}", section.id));
             let current = route_path() == path;
             let unread = section.activity > section.read_position;
+            let waits = channel_needs_you(section);
             view! {
                 <div class="project-navigation__section" class:is-selected=current>
                     <a class="project-navigation__room" class:is-selected=current href=path aria-current=current.then_some("page")
-                        aria-label=format!("# {} in {}{}", section.name, project.name, if unread { " - Unread" } else { "" })>
+                        aria-label=format!("# {} in {}{}{}", section.name, project.name, if waits { " - Needs you" } else { "" }, if unread { " - Unread" } else { "" })>
                         <span class="appearance-icon" inner_html=section_icon.get_value()></span>
                         <span>{section.name.clone()}</span>
-                        {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Unread"></span> })}
+                        {waits.then(needs_you::mark)}
+                        {(unread && !waits).then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Unread"></span> })}
                     </a>
                     {management::section_menu_on(project_commands, machine_id.clone(), project.clone(), section.clone())}
                 </div>
@@ -511,7 +481,7 @@ fn render_project_item(
                 &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
             );
             let current = route_path() == path;
-            let unread = thread_needs_you(thread);
+            let waits = thread_needs_you(thread);
             let title = if thread.name.trim().is_empty() {
                 "Project conversation".to_owned()
             } else {
@@ -520,7 +490,7 @@ fn render_project_item(
             let label = format!(
                 "{title} in {}{}",
                 project.name,
-                if unread { " - Needs you" } else { "" }
+                if waits { " - Needs you" } else { "" }
             );
             view! {
                 <div class="project-navigation__section" class:is-selected=current>
@@ -532,7 +502,7 @@ fn render_project_item(
                             </svg>
                         </span>
                         <span>{title}</span>
-                        {unread.then(|| view! { <span class="project-navigation__unread" role="img" aria-label="Needs you"></span> })}
+                        {waits.then(needs_you::mark)}
                     </a>
                 </div>
             }
@@ -553,11 +523,17 @@ fn render_project_item(
         expanded.set(show);
         key.with_value(|key| save_preference(key, if show { "open" } else { "closed" }));
     };
+    // The number alone says little when read aloud.
+    let label = (waiting > 0).then(|| {
+        let device = machine_name.as_deref().map(|name| format!(", on {name}"));
+        let device = device.unwrap_or_default();
+        format!("{}{device}, {}", project.name, needs_you::phrase(waiting))
+    });
     Some(
         view! {
             <div class="project-navigation__project">
                 <div class="project-navigation__header" class:is-selected=current>
-                    <button type="button" class="project-navigation__name"
+                    <button type="button" class="project-navigation__name" aria-label=label
                         aria-expanded=move || if open() { "true" } else { "false" }
                         on:click=move |_| change(!expanded.get_untracked())
                         on:keydown=move |event: web_sys::KeyboardEvent| match event.key().as_str() {
@@ -569,6 +545,9 @@ fn render_project_item(
                         <span>{project.name.clone()}</span>
                         {machine_name.map(|device| view! {
                             <span class="project-navigation__device" title=format!("On {device}")>{device.clone()}</span>
+                        })}
+                        {(waiting > 0).then(|| view! {
+                            <span class="k-badge is-warn project-navigation__needs-you" title=needs_you::phrase(waiting)>{waiting}</span>
                         })}
                     </button>
                     {management::project_menu_on(project_commands, machine_id, project)}

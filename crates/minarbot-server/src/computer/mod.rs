@@ -7,6 +7,7 @@ pub(crate) mod craft;
 mod desktop;
 mod desktop_secret;
 pub(crate) mod desktop_supervisor;
+pub(crate) mod dev;
 pub mod devices;
 pub mod host_metrics;
 pub mod hub;
@@ -99,6 +100,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/settings/craft-anything", any(entry))
         .route("/api/settings/craft-anything/{action}", any(entry))
         .route("/api/agents/{id}/computer", any(entry))
+        .route("/api/agents/{id}/computer/dev", any(entry))
         .route("/api/agents/{id}/computer/start", any(entry))
         .route("/api/agents/{id}/computer/stop", any(entry))
         .route("/api/agents/{id}/computer/screenshot", any(entry))
@@ -280,8 +282,10 @@ pub async fn desktops(desktop: AppState) {
         if !crate::updates::pending(&desktop) {
             if restore && desktop.computer.enabled() {
                 restore = false;
+                dev::warm(&desktop);
                 control::restore_always_on(&desktop).await;
             }
+            dev::shell::stop_cancelled(&desktop).await;
             let _ = desktop
                 .computer
                 .maintain(desktop.config.now(), |agent| {
@@ -364,6 +368,9 @@ async fn handle_computer(state: &AppState, request: Request) -> Result<Response>
         return Err(error(400, "Computer routes do not accept parameters."));
     }
     crate::files::origin(state, &request)?;
+    if operation == "dev" {
+        return dev::handle(state, agent, request).await;
+    }
     if request.method() == Method::GET && operation.is_empty() {
         return Ok(crate::json_response(200, control::read(state, agent)?));
     }

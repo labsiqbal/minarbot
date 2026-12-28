@@ -16,9 +16,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -34,6 +33,9 @@ use tokio::{
     sync::{watch, Mutex as AsyncMutex, Semaphore},
 };
 
+mod profile;
+mod storage;
+
 pub fn directory(path: &Path) -> Result<()> {
     if let Ok(m) = fs::symlink_metadata(path) {
         if !m.is_dir() || m.is_symlink() {
@@ -43,18 +45,6 @@ pub fn directory(path: &Path) -> Result<()> {
     fs::create_dir_all(path)
         .map_err(|_| error(503, "Desktop storage must use real directories."))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|_| Failure::storage())
-}
-fn safe_read(path: &Path) -> Result<Vec<u8>> {
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-        .map_err(|_| error(503, "Desktop file is unavailable or unsafe."))?;
-    let mut b = Vec::new();
-    f.take(16 * 1024 * 1024)
-        .read_to_end(&mut b)
-        .map_err(|_| Failure::storage())?;
-    Ok(b)
 }
 fn birth(pid: u32) -> Option<String> {
     crate::platform::process_identity(pid).map(|(_, start)| start)
@@ -85,13 +75,16 @@ struct Fixture {
     id: String,
 }
 pub struct Desktop {
-    id: String,
+    pub(super) id: String,
+    pub(super) dir: PathBuf,
     env_hash: Option<[u8; 32]>,
     sensitive: AtomicBool,
     /// Held while this Computer writes the shared browser profile. `stop`
     /// releases it at once: other `Arc` holders (a reservation, a request in
     /// flight) can outlive the stop by a moment.
     profile_lock: crate::sync::Mutex<Option<fs::File>>,
+    /// A Dev Computer's own proxy, closed when it stops.
+    dev: Mutex<Option<super::dev::Session>>,
     fixture: Option<Fixture>,
     helper: AsyncMutex<Helper>,
     gate: AsyncMutex<()>,
@@ -109,6 +102,8 @@ pub struct Manager {
     pub(super) ssh: super::ssh::Machines,
     pub(crate) tailscale: super::tailscale::Access,
     pub(crate) craft: super::craft::Sessions,
+    pub(crate) dev: super::dev::State,
+    pub(crate) dev_limits: super::dev::limits::Limits,
     pub viewers: super::vnc::Viewers,
     pub hub: super::hub::Hub,
     pub metrics: Mutex<super::host_metrics::Metrics>,
@@ -159,6 +154,12 @@ impl Manager {
             ssh: Default::default(),
             tailscale: Default::default(),
             craft: Default::default(),
+            dev: Default::default(),
+            dev_limits: super::dev::limits::Limits::new(
+                d.max.unwrap_or(2),
+                d.dev_memory_mb,
+                d.dev_cpus,
+            ),
             viewers: super::vnc::Viewers::default(),
             hub: super::hub::Hub::default(),
             metrics: Mutex::new(super::host_metrics::Metrics::default()),
@@ -418,7 +419,7 @@ impl Manager {
             self.set_shared_profile(&id?, true)
                 .map_err(|error| error.message)?;
         }
-        Ok(())
+        self.dev.load(db)
     }
     pub fn set_shared_profile(&self, agent: &str, shared: bool) -> Result<()> {
         let mut agents = self.shared_profiles.lock();
@@ -426,85 +427,6 @@ impl Manager {
             agents.insert(agent.to_owned());
         } else {
             agents.remove(agent);
-        }
-        Ok(())
-    }
-    fn browser_profile(&self, agent: &str) -> Result<(PathBuf, Option<fs::File>)> {
-        if !self.shared_profiles.lock().contains(agent) {
-            return Ok((self.root.join(agent).join("chrome"), None));
-        }
-        directory(&self.root)?;
-        let guard = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(self.root.join("owner-chrome.lock"))
-            .map_err(|_| Failure::storage())?;
-        rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(
-            |_| {
-                error(
-                    409,
-                    "Another Computer is using the shared browser profile. Stop it first.",
-                )
-            },
-        )?;
-        Ok((self.root.join("owner-chrome"), Some(guard)))
-    }
-    fn prepare(&self, agent: &str, profile: &Path, display: i64) -> Result<()> {
-        directory(&self.root)?;
-        let dir = self.root.join(agent);
-        for p in [
-            &dir,
-            profile,
-            &dir.join("home"),
-            &dir.join("x11"),
-            &profile.join("Default"),
-        ] {
-            directory(p)?;
-        }
-        let preferences = profile.join("Default/Preferences");
-        let mut v: Value = if fs::symlink_metadata(&preferences).is_ok() {
-            serde_json::from_slice(&safe_read(&preferences)?)
-                .map_err(|_| error(503, "Desktop file is unavailable or unsafe."))?
-        } else {
-            json!({})
-        };
-        for (k, x) in [
-            ("signin", json!({"allowed":false})),
-            // The supervisor restores tabs with their Minarbot IDs.
-            ("session", json!({"restore_on_startup":5})),
-            (
-                "profile",
-                json!({"password_manager_enabled":false,"exit_type":"Normal","exited_cleanly":true}),
-            ),
-            (
-                "download",
-                json!({"default_directory":"/home/desktop/Downloads","prompt_for_download":true}),
-            ),
-            ("custom_handlers", json!({"enabled":false})),
-        ] {
-            if !v[k].is_object() {
-                v[k] = json!({});
-            }
-            for (key, value) in x.as_object().into_iter().flatten() {
-                v[k][key] = value.clone();
-            }
-        }
-        v["credentials_enable_service"] = false.into();
-        let tmp = profile.join(format!("Default/Preferences-{}", uuid::Uuid::new_v4()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|_| Failure::storage())?;
-        file.write_all(v.to_string().as_bytes())
-            .map_err(|_| Failure::storage())?;
-        fs::rename(&tmp, &preferences).map_err(|_| Failure::storage())?;
-        for p in ["vnc.sock".into(), format!("X{display}")] {
-            let _ = fs::remove_file(dir.join("x11").join(p));
         }
         Ok(())
     }
@@ -535,14 +457,21 @@ impl Manager {
             .entry(agent.to_owned())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
-        let mounts = self
-            .project_mounts
-            .lock()
-            .get(agent)
-            .cloned()
-            .unwrap_or_default();
-        let want = super::project_mounts::fingerprint(environment, &mounts);
         let _starting = gate.lock().await;
+        let dev = self.dev.binding(agent);
+        let mounts = if dev.is_some() {
+            Vec::new()
+        } else {
+            self.project_mounts
+                .lock()
+                .get(agent)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let want = match &dev {
+            Some(dev) => Some(dev.mark()),
+            None => super::project_mounts::fingerprint(environment, &mounts),
+        };
         if let Some(d) = self.get(agent)? {
             if d.stopped.load(Ordering::SeqCst) {
                 return Err(error(
@@ -555,8 +484,17 @@ impl Manager {
             }
             self.stop(agent).await?;
         }
-        let (profile, profile_lock) = self.browser_profile(agent)?;
-        let dir = self.root.join(agent);
+        let backend = match (backend, &dev) {
+            (Backend::Container { runtime, .. }, Some(_)) => Backend::Container {
+                runtime,
+                image: self.dev.image.tag()?,
+            },
+            (Backend::Host, Some(_)) => {
+                return Err(error(409, "Dev Computer needs rootless Podman or Docker."))
+            }
+            (backend, None) => backend,
+        };
+        let (dir, profile, profile_lock) = self.storage(agent, dev.as_ref())?;
         let display = self.reserve(agent)?;
         let mut reservation = StartReservation {
             manager: self,
@@ -564,7 +502,21 @@ impl Manager {
             desktop: None,
             ready: false,
         };
-        let proxy = self.proxy_path.get().ok_or_else(Failure::storage)?;
+        let home = super::dev::home(dev.is_some());
+        let session = dev
+            .map(|dev| {
+                super::dev::Session::open(
+                    &self.lease_dir,
+                    dev,
+                    self.dev.client()?,
+                    self.proxy_target.clone(),
+                )
+            })
+            .transpose()?;
+        let proxy = match &session {
+            Some(session) => session.socket(),
+            None => self.proxy_path.get().ok_or_else(Failure::storage)?,
+        };
         let container = match &backend {
             Backend::Host => None,
             Backend::Container { runtime, .. } => {
@@ -581,10 +533,7 @@ impl Manager {
                 Some((runtime.clone(), name))
             }
         };
-        self.prepare(agent, &profile, display)?;
-        if container.is_some() {
-            directory(&dir.join("home").join("chrome"))?;
-        }
+        storage::prepare(&dir, home, &profile, display)?;
         let launcher = Path::new("/usr/bin/bwrap");
         #[cfg(test)]
         let launcher = self.launcher.as_deref().unwrap_or(launcher);
@@ -593,7 +542,8 @@ impl Manager {
         let mut command = if let (Backend::Container { image, .. }, Some((runtime, name))) =
             (backend, &container)
         {
-            let mut command = runtime.launch(name, &dir, &profile, proxy, &mounts)?;
+            let dev = session.as_ref().map(|_| self.dev_limits);
+            let mut command = runtime.launch(name, &dir, &profile, proxy, &mounts, dev)?;
             command.args([
                 "--env",
                 &format!("DISPLAY={display_env}"),
@@ -674,9 +624,11 @@ impl Manager {
         };
         let d = Arc::new(Desktop {
             id: uuid::Uuid::new_v4().to_string(),
+            dir,
             env_hash: want,
             sensitive: AtomicBool::new(false),
             profile_lock: crate::sync::Mutex::new(profile_lock),
+            dev: Mutex::new(session),
             fixture,
             helper: AsyncMutex::new(helper),
             gate: AsyncMutex::new(()),
@@ -787,14 +739,15 @@ impl Manager {
             }
         }
         for file in ["vnc.sock".into(), format!("X{}", d.display)] {
-            let _ = fs::remove_file(self.root.join(agent).join("x11").join(file));
+            let _ = fs::remove_file(d.dir.join("x11").join(file));
         }
         d.profile_lock.lock().take();
+        d.dev.lock().take();
         self.release(agent)?;
         self.desktops.lock().remove(agent);
         Ok(())
     }
-    async fn request(d: &Desktop, operation: &str, args: &[String]) -> Result<Vec<u8>> {
+    pub(super) async fn request(d: &Desktop, operation: &str, args: &[String]) -> Result<Vec<u8>> {
         if d.stopped.load(Ordering::SeqCst) {
             return Err(error(409, "Computer was stopped."));
         }
@@ -1163,12 +1116,14 @@ impl Manager {
                         .is_some_and(|child| child.try_wait().ok().flatten().is_some())
                 })
             };
+            let dev = d.dev.lock().is_some();
             if exited
                 || d.stopped.load(Ordering::SeqCst)
                 || (!d.starting.load(Ordering::SeqCst)
                     && d.busy.load(Ordering::SeqCst) == 0
                     && now - d.activity.load(Ordering::SeqCst) >= self.idle
-                    && !always_on(&agent)?)
+                    && !always_on(&agent)?
+                    && !super::dev::shell::active(&d, dev).await)
             {
                 self.stop(&agent).await?;
             }
@@ -1182,6 +1137,7 @@ impl Manager {
         for agent in agents {
             let _ = self.stop(&agent).await;
         }
+        self.dev.close();
         let _ = self.proxy_stop.send(true);
         if let Some(p) = self.proxy_path.get().and_then(|path| path.parent()) {
             let _ = fs::remove_dir_all(p);

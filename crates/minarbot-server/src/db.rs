@@ -12,6 +12,28 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// SQLite preserves the first definition of a view. Update it only when
+/// the stored definition changes so reopening leaves schema_version alone.
+/// Both the name and CREATE VIEW statement are internal schema constants.
+pub(crate) fn ensure_view(
+    db: &Connection,
+    name: &'static str,
+    definition: &'static str,
+) -> rusqlite::Result<()> {
+    let wanted = definition.trim().trim_end_matches(';');
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='view' AND name=?",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if stored.as_deref() != Some(wanted) {
+        db.execute_batch(&format!("DROP VIEW IF EXISTS {name};{wanted}"))?;
+    }
+    Ok(())
+}
+
 // Keep released ledger rows readable by existing servers and backups.
 const BASELINE_LEDGER: &[(&str, &str)] = &[
     (
@@ -48,7 +70,10 @@ const PROVIDER_INSTANCE_MIGRATION: &str = concat!(
 const CANONICAL_MIGRATIONS: &[(&str, &str)] =
     &[("v7_provider_instances", PROVIDER_INSTANCE_MIGRATION)];
 pub const SCHEMA_VERSION: i64 = BASELINE_VERSION + CANONICAL_MIGRATIONS.len() as i64;
-const LOCAL_MIGRATIONS: &[&str] = &[PROVIDER_INSTANCE_MIGRATION];
+/// Agents still at the former default of 2 parallel chats get no limit; any
+/// other number is the owner's choice and stays.
+const UNLIMITED_PARALLEL_CHATS: &str = "UPDATE agents SET thread_limit=0 WHERE thread_limit=2";
+const LOCAL_MIGRATIONS: &[&str] = &[PROVIDER_INSTANCE_MIGRATION, UNLIMITED_PARALLEL_CHATS];
 
 const PROVIDER_INSTANCES: &str = include_str!("data/provider-instances.sql");
 const CANONICAL_SCHEMA: &str = concat!(
@@ -496,6 +521,32 @@ mod tests {
         assert!(migrate(&db, 2, SCHEMA_VERSION)
             .is_err_and(|error| error.to_string() == "Unsupported canonical database version"));
         assert!(db.is_autocommit());
+        Ok(())
+    }
+
+    #[test]
+    fn agents_at_the_former_default_get_no_parallel_chats_limit_once() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        local(&db)?;
+        db.pragma_update(None, "user_version", 1)?;
+        for limit in [1, 2, 3, 32] {
+            db.execute(
+                "INSERT INTO agents(id,name,model,instructions,thread_limit) VALUES(?1,'A','m','',?1)",
+                [limit],
+            )?;
+        }
+        let limits = |db: &Connection| -> Result<Vec<i64>> {
+            Ok(db
+                .prepare("SELECT thread_limit FROM agents ORDER BY rowid")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        local(&db)?;
+        assert_eq!(limits(&db)?, [1, 0, 3, 32]);
+        // A 2 the owner sets afterwards stays.
+        db.execute("UPDATE agents SET thread_limit=2 WHERE id='1'", [])?;
+        local(&db)?;
+        assert_eq!(limits(&db)?, [2, 0, 3, 32]);
         Ok(())
     }
 

@@ -433,6 +433,94 @@ async fn a_large_new_file_is_left_out_and_a_restore_still_saves_what_it_overwrit
     Ok(())
 }
 
+/// Two turns side by side in one folder: whichever is restored, the preview
+/// names the other's work, and a restore confirmed before more work started
+/// is refused. A turn in another worktree is not named.
+#[tokio::test]
+async fn a_restore_names_the_other_turns_whose_work_it_undoes() -> Result<()> {
+    let f = fixture().await?;
+    let (first, second) = (f.turn()?, f.turn()?);
+    db(&f.state, |db| {
+        db.execute_batch(
+            "INSERT INTO channels(id,name,instructions) VALUES('design','Design',''),('build','Build','')",
+        )?;
+        for (turn, channel) in [(&first, "design"), (&second, "build")] {
+            db.execute(
+                "UPDATE turns SET channel=?,status='running' WHERE id=?",
+                [channel, turn],
+            )?;
+        }
+        Ok(())
+    })?;
+    capture(&f.state, &f.binding, &first).await?;
+    io(fs::write(f.workspace.join("note"), "first\n"))?;
+    capture(&f.state, &f.binding, &second).await?;
+    io(fs::write(f.workspace.join("other"), "second\n"))?;
+    let finish = |turn: &str| {
+        db(&f.state, |db| {
+            let now = crate::data::iso(db, crate::config::now())?;
+            db.execute("INSERT INTO provider_calls(turn,agent,model,origin,purpose,phase,family,account,status,created,finished) VALUES(?,?,'fixture','local-harness','completion','answer','codex','','received',?,?)", [turn, &f.binding.agent, &now, &now])?;
+            db.execute("UPDATE turns SET status='done' WHERE id=?", [turn])?;
+            Ok(())
+        })
+    };
+    finish(&first)?;
+    finish(&second)?;
+    let named = |conversation: &str| json!([{"agent":"Fixture","conversation":conversation}]);
+    let earlier = preview(&f.state, &f.binding, &first).await?;
+    assert_eq!(earlier["others"], named("Build"));
+    assert_eq!(earlier["files"].as_array().map(Vec::len), Some(2));
+    // The first turn was still writing when the second one's was saved.
+    let later = preview(&f.state, &f.binding, &second).await?;
+    assert_eq!(later["others"], named("Design"));
+
+    // Work that starts after the preview makes the confirmation stale, even
+    // before it changes a file.
+    // It is in a conversation the preview already names.
+    let third = f.turn()?;
+    db(&f.state, |db| {
+        db.execute("UPDATE turns SET channel='build' WHERE id=?", [&third])?;
+        Ok(())
+    })?;
+    capture(&f.state, &f.binding, &third).await?;
+    let stale = restore(
+        &f.state,
+        &f.binding,
+        &uuid::Uuid::new_v4().to_string(),
+        &json!({"checkpointId":first,"digest":earlier["digest"]}),
+    )
+    .await?;
+    assert!(
+        text(&stale, "error").starts_with("Workspace changed after confirmation."),
+        "{stale}"
+    );
+    assert_eq!(read(f.workspace.join("other"))?, b"second\n");
+
+    // A worktree beside the folder keeps its files apart.
+    let beside = f._dir.0.join("beside");
+    let path = beside.to_str().ok_or_else(Failure::storage)?;
+    command(
+        &f.workspace,
+        &args(&["worktree", "add", "-q", "--detach", path]),
+        &[],
+        &[],
+    )
+    .await?;
+    let elsewhere = WorkspaceConfig {
+        agent: f.binding.agent.clone(),
+        directory: beside.clone(),
+        write: true,
+        managed: false,
+    };
+    let apart = f.turn()?;
+    capture(&f.state, &elsewhere, &apart).await?;
+    assert_eq!(
+        preview(&f.state, &elsewhere, &apart).await?["others"],
+        json!([])
+    );
+    Ok(())
+}
+
 /// A folder that is not usable as a repository still runs its turn, and the
 /// conversation says there is no checkpoint.
 #[tokio::test]

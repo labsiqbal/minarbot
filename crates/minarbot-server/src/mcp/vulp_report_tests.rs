@@ -62,6 +62,27 @@ fn notify_outcome_reports_done_and_failed_once_with_zero_loop() -> Result<()> {
 }
 
 #[test]
+fn a_task_that_ended_with_work_still_running_is_not_reported_completed() -> Result<()> {
+    let db = fixture_db()?;
+    db.execute(
+        "UPDATE turns SET error='Interrupted: a background task was still running and stopped with this turn. No activity for 10 min.' WHERE id='child-fail'",
+        [],
+    )?;
+    assert!(notify_outcome_in_db(&db, 1_700_000_000_000, "child-fail")?);
+    let report = one(
+        &db,
+        "SELECT reply FROM turns WHERE agent=? AND id<>'vulp-turn'",
+        [guide::ID],
+    )?
+    .ok_or_else(crate::web::Failure::storage)?;
+    let reply = string(&report, "reply");
+    assert!(!reply.contains("Handoff completed"));
+    assert!(reply.contains("Handoff failed"));
+    assert!(reply.contains("Interrupted: a background task was still running"));
+    Ok(())
+}
+
+#[test]
 fn wake_on_complete_queues_vulp_followup_and_enforces_chain_limit() -> Result<()> {
     let db = fixture_db()?;
     db.execute(

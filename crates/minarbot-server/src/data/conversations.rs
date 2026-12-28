@@ -456,6 +456,7 @@ pub fn fork(
         "INSERT INTO threads(id,agent,name) VALUES(?,?,'New conversation')",
         [target.as_str(), string(&cutoff, "agent")],
     )?;
+    project_scope::inherit(db, &cutoff, &target, string(&cutoff, "agent"))?;
     db.execute(
         "INSERT INTO context_transfers VALUES(?,?,?,?,?,?,?,?,?)",
         rusqlite::params![
@@ -474,8 +475,7 @@ pub fn fork(
             string(v, "id")
         ],
     )?;
-    let mut result = thread(db, &target)?;
-    result["fork"] = fork_header(db, &target)?;
+    let result = thread_info(db, &target)?;
     save_receipt(db, "fork_commands", string(v, "id"), &request, &result)?;
     Ok(result)
 }

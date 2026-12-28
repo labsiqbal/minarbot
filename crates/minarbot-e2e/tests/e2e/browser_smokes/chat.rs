@@ -6,9 +6,11 @@ mod agent_browser;
 mod any_text;
 mod chief_of_staff_approvals;
 mod chief_of_staff_conversations;
+mod composer_size;
 mod computer;
 mod continue_after_apply;
 mod copy;
+mod development;
 mod drafts;
 mod find;
 mod frames;
@@ -17,11 +19,14 @@ mod learning;
 mod links;
 mod markdown;
 mod monitor;
+mod needs_you;
 mod notices;
+mod parallel;
 mod private_inputs;
 mod remote;
 mod send_stop;
 mod steps;
+mod tasks;
 mod timeline;
 mod transcript;
 mod transfer;
@@ -513,6 +518,28 @@ async fn a2ui_surface_renders_takes_input_and_sends_its_action() -> Result<()> {
         page.evaluate("document.querySelector('.a2ui-surface').scrollIntoView({block: 'center'})")
             .await?;
         capture_themes(page, &artifacts, "a2ui-surface").await?;
+        page.phone(360, 800).await?;
+        page.evaluate("document.querySelector('.a2ui-choices').scrollIntoView({block:'center'})")
+            .await?;
+        fits(page, "interactive form on a phone").await?;
+        capture_themes(page, &artifacts, "a2ui-phone").await?;
+        let fits_choices = page
+            .evaluate(
+                r#"(() => {
+            const choices = document.querySelector('.a2ui-choices');
+            const legend = choices.querySelector('legend').getBoundingClientRect();
+            const list = choices.querySelector('.a2ui-choice-list');
+            return list.getBoundingClientRect().top - legend.bottom === 8 &&
+                list.scrollWidth <= list.clientWidth && choices.scrollWidth <= choices.clientWidth;
+        })()"#,
+            )
+            .await?;
+        ensure!(fits_choices == true, "choice picker spacing or overflow");
+        page.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width": 1280, "height": 1180, "deviceScaleFactor": 1, "mobile": false}),
+        )
+        .await?;
         page.click("button", "Plan trip").await?;
         page.wait_text("Planning the trip now.").await?;
         page.wait_text("Sent").await?;

@@ -28,36 +28,16 @@ impl PhonePage {
 pub(crate) fn phone_tabs() -> impl IntoView {
     use crate::router::RouteKind;
     let icons = use_context::<Icons>().unwrap_or_default();
-    let phone_projects = use_context::<PhoneProjects>().map(|p| p.0);
     let selected_device = use_context::<SelectedDevice>().map(|d| d.0);
     let router = crate::router::get();
-    let projects_open = move || phone_projects.is_some_and(|sig| sig.get());
     let current = move |active: fn(&RouteKind) -> bool| {
-        if projects_open() {
-            return None;
-        }
         router
             .and_then(crate::router::Router::kind)
             .is_some_and(|kind| active(&kind))
             .then_some("page")
     };
-    let projects_active = move || {
-        let on_settings = router
-            .and_then(crate::router::Router::kind)
-            .is_some_and(|kind| matches!(kind, RouteKind::Settings(_)));
-        if on_settings {
-            return None;
-        }
-        let on_home = router
-            .and_then(crate::router::Router::kind)
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    RouteKind::AgentList | RouteKind::Root | RouteKind::Project(..)
-                )
-            });
-        (projects_open() || on_home).then_some("page")
-    };
+    let projects: fn(&RouteKind) -> bool =
+        |kind| matches!(kind, RouteKind::ProjectList | RouteKind::Project(..));
     let agents_href = move || match selected_device.map(|sig| sig.get()) {
         Some(DeviceFilter::Remote(machine)) => format!("/machines/{machine}/agents"),
         _ => "/agents".to_owned(),
@@ -89,23 +69,18 @@ pub(crate) fn phone_tabs() -> impl IntoView {
     };
     let automation: fn(&RouteKind) -> bool = |kind| matches!(kind, RouteKind::Automation);
     let settings_page: fn(&RouteKind) -> bool = |kind| matches!(kind, RouteKind::Settings(_));
-    let close_projects = move |_| {
-        if let Some(sig) = phone_projects {
-            sig.set(false);
-        }
-    };
     view! {
         <nav class="phone-tabs" aria-label="Main">
-            <a class="phone-tabs__tab" href="/" aria-current=projects_active on:click=close_projects>
+            <a class="phone-tabs__tab" href="/" aria-current=move || current(projects)>
                 {tab("Projects", icons.folder)}
             </a>
-            <a class="phone-tabs__tab" href=agents_href aria-current=move || current(agents) on:click=close_projects>
+            <a class="phone-tabs__tab" href=agents_href aria-current=move || current(agents)>
                 {tab("Agents", icons.message)}
             </a>
-            <a class="phone-tabs__tab" href="/routines" aria-current=move || current(automation) on:click=close_projects>
+            <a class="phone-tabs__tab" href="/routines" aria-current=move || current(automation)>
                 {tab("Automations", icons.routines)}
             </a>
-            <a class="phone-tabs__tab" href=settings_href aria-current=move || current(settings_page) on:click=close_projects>
+            <a class="phone-tabs__tab" href=settings_href aria-current=move || current(settings_page)>
                 {tab("Settings", icons.settings)}
             </a>
         </nav>

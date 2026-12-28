@@ -104,7 +104,8 @@ pub fn run(command: &str, database: &Path, destination: &Path) -> Result<()> {
 pub fn follow_launcher() {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-        eprintln!("[minarbot-launcher] The launcher stopped during this step.");
+        // The launcher also reads stderr. A write to its closed pipe can panic
+        // this thread and leave the worker holding the database lease.
         std::process::exit(1);
     });
 }

@@ -152,8 +152,11 @@ fn outlet(router: Router, error_icon: StoredValue<String>) -> impl IntoView {
             RouteKind::AgentsBoard(machine) => {
                 lazy_view::load("agents", move || agents_board(machine.clone())).into_any()
             }
-            RouteKind::AgentList => {
-                lazy_view::load("agents", move || agents_board(None)).into_any()
+            RouteKind::ProjectList => {
+                // The shell already shows Projects. A hidden Agents board
+                // would take focus, set the title and subscribe to every peer.
+                document().set_title("Projects · Minarbot");
+                ().into_any()
             }
             RouteKind::Project(machine, id) => lazy_view::load("project", move || {
                 project(machine.clone(), id.clone(), error_icon.get_value())

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Prepares the agent's own storage, then starts the desktop. A home the agent
+# has damaged must not keep its Computer from starting.
+mkdir -p "$HOME/.rustup/toolchains" "$HOME/.cargo" "$HOME/.local/bin" "$HOME/repos" 2>/dev/null
+for toolchain in /opt/rustup/toolchains/stable-*; do
+  ln -sfn "$toolchain" "$HOME/.rustup/toolchains/image" 2>/dev/null
+done
+[ -e "$HOME/.rustup/settings.toml" ] ||
+  printf 'version = "12"\ndefault_toolchain = "image"\n' >"$HOME/.rustup/settings.toml" 2>/dev/null
+exec /minarbot-server --desktop-supervisor /run/minarbot-proxy/proxy.sock

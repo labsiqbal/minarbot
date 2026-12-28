@@ -169,6 +169,9 @@ pub(super) fn header(
                     <span class="appearance-icon chat__pill-chev" inner_html=icons.chevron></span>
                 </summary>
                 <nav class="k-pop chat-pilot-menu__items" aria-label=format!("Menu {title}")>
+                    {project.as_ref().map(|id| view! {
+                        <a class="k-menu__item" href=chat.page(&format!("/projects/{id}?projectTab=memory"))>{crate::system::kit::icon(icons.book.clone())}"Project memory"</a>
+                    })}
                     {project.map(|id| view! { <a class="k-menu__item" href=chat.page(&format!("/projects/{id}"))><crate::connection_ui::Icon name="arrow-left" />"Back to project"</a> })}
                     {section_settings.then(|| view! {
                         <button type="button" class="k-menu__item" on:click=move |_| {
@@ -278,7 +281,7 @@ pub(super) fn header(
                 open=Signal::from(settings) on_close=move || settings.set(false)>
                 <div class="k-stack">
                     <button type="button" class="k-btn k-btn--secondary k-btn--md" on:click=move |_| { settings.set(false); memory_open.set(true); }>
-                        {crate::system::kit::icon(icons.book)}"Agent memory"
+                        {crate::system::kit::icon(icons.book)}{if has_project { "Conversation memory" } else { "Agent memory" }}
                     </button>
                     <button type="button" class="k-btn k-btn--secondary k-btn--md" on:click=move |_| { settings.set(false); summary_open.set(true); }>
                         {crate::system::kit::icon(icons.summary)}"History summary"

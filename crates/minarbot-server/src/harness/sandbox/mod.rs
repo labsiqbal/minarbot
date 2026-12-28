@@ -216,6 +216,22 @@ pub fn prepare_home(
         .or_else(std::env::home_dir)
         .filter(|p| p.is_absolute());
 
+    #[cfg(target_os = "linux")]
+    {
+        // The toolchain is already mounted read-only. Rustup otherwise
+        // tries to download it into every conversation's empty home.
+        environment.insert(
+            "CARGO_HOME".into(),
+            path.join(".cargo").to_string_lossy().into_owned(),
+        );
+        if let Some(rustup) = std::env::home_dir()
+            .map(|p| p.join(".rustup"))
+            .filter(|p| p.is_dir())
+        {
+            environment.insert("RUSTUP_HOME".into(), rustup.to_string_lossy().into_owned());
+        }
+    }
+
     match runtime {
         "codex" => {
             let source_home = existing_env
@@ -477,7 +493,7 @@ fn bind_executable(
 
 /// The engine's command line under the sandbox: `supervisor` (this server's
 /// binary) starts first in it and runs `executable` with `inner_args`.
-/// `sockets` are mounted read-only, each at its path inside.
+/// The proxy sockets and optional project index are mounted read-only.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 fn build_wrap_args(
@@ -489,12 +505,15 @@ fn build_wrap_args(
     env: &HashMap<String, String>,
     host_home: Option<&Path>,
     supervisor: &Path,
-    sockets: &[(PathBuf, &str)],
+    mounts: &[(PathBuf, &str)],
 ) -> Option<Vec<String>> {
     let mut args = vec!["--die-with-parent".to_owned()];
     args.extend(UNSHARE.map(str::to_owned));
     for root_dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
         push_root_entry(&mut args, root_dir);
+    }
+    for (link, target) in crate::sandbox::bwrap::compiler_links() {
+        args.extend(["--symlink".into(), target.to_str()?.into(), link.into()]);
     }
     for etc_entry in [
         "/etc/resolv.conf",
@@ -552,10 +571,10 @@ fn build_wrap_args(
     bind_executable(&mut args, executable, &ro_dirs, &mut bound)?;
     bind_executable(&mut args, supervisor, &ro_dirs, &mut bound)?;
     args.extend(["--dir".into(), "/run/minarbot".into()]);
-    for (socket, inside) in sockets {
+    for (source, inside) in mounts {
         args.extend([
             "--ro-bind".into(),
-            socket.to_str()?.to_owned(),
+            source.to_str()?.to_owned(),
             (*inside).to_owned(),
         ]);
     }
@@ -610,7 +629,10 @@ pub fn wrap_command(
     env: &HashMap<String, String>,
     network: &network::Network,
     opencode_port: Option<u16>,
+    codegraph: Option<&crate::mcp::codegraph::Server>,
 ) -> Option<WrappedCommand> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = codegraph;
     if !available() {
         return None;
     }
@@ -649,6 +671,28 @@ pub fn wrap_command(
             &current_exe,
             &network.mounts(),
         )?;
+        if let Some(server) = codegraph {
+            // Bubblewrap cannot open another process's /proc descriptors
+            // after it changes namespaces. Open the pinned file first, just
+            // as the standalone indexer does. The engine receives no fd.
+            let (source, dest) = server.engine_mount();
+            let mut command = vec![
+                "-c".into(),
+                r#"exec 3<"$1" || exit; shift; exec "$@""#.into(),
+                "minarbot-sandbox".into(),
+                source.to_str()?.to_owned(),
+                BWRAP.into(),
+                "--ro-bind-fd".into(),
+                "3".into(),
+                dest.into(),
+            ];
+            command.extend(args);
+            return Some(WrappedCommand {
+                program: PathBuf::from("/bin/sh"),
+                args: command,
+                env: None,
+            });
+        }
         Some(WrappedCommand {
             program: PathBuf::from(BWRAP),
             args,

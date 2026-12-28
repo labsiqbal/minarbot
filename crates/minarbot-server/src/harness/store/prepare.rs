@@ -67,7 +67,13 @@ fn instructions(ctx: &TurnContext<'_>, native_model: &str) -> Result<String> {
             native_model,
             offered,
         )?;
-        redact(&instructions, secrets, false)
+        let own_shell = match (runtime, ctx.host_shell.is_some()) {
+            _ if ctx.sandboxed || !ctx.binding.write => "",
+            ("pi" | "antigravity" | "opencode" | "qwen", false) => "\nUse run_shell for workspace commands. Your own shell tool leaves the sandbox, so it asks the owner each time.",
+            ("antigravity" | "opencode" | "qwen", true) => "\nrun_shell runs on this machine with the owner's sign-ins. Your own shell tool has a separate home without them.",
+            _ => "",
+        };
+        redact(&format!("{instructions}{own_shell}"), secrets, false)
     };
     Ok(instructions)
 }
@@ -103,7 +109,7 @@ async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Ser
             }
         };
         match project {
-            Some(project) => match project.prepare().await {
+            Some(project) => match project.prepare(ctx.sandboxed).await {
                 Ok(server) => Some(server),
                 Err(e) => {
                     eprintln!("[server] {}", e.message);

@@ -171,6 +171,59 @@ impl Runtime {
         Ok(())
     }
 
+    pub async fn has_tag(&self, tag: &str) -> bool {
+        let args = ["image", "inspect", "--format", "{{.Id}}", tag];
+        output(self.command(), &args).await.is_some()
+    }
+
+    /// Builds `tag` from the folder `context`, on top of the image `base`.
+    pub async fn build(&self, tag: &str, base: &str, context: &Path) -> Result<()> {
+        let status = tokio::time::timeout(
+            Duration::from_secs(60 * 60),
+            self.command()
+                .args(["build", "--build-arg"])
+                .arg(format!("BASE={base}"))
+                .args(["--tag", tag, "--file"])
+                .arg(context.join("Containerfile"))
+                .arg(context)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status(),
+        )
+        .await;
+        if status.is_ok_and(|status| status.is_ok_and(|status| status.success())) {
+            return Ok(());
+        }
+        Err(error(
+            503,
+            format!(
+                "{} could not build the Dev Computer image. Check the internet connection and free disk space, then try again.",
+                self.label()
+            ),
+        ))
+    }
+
+    /// Removes this install's older images in `repository`.
+    pub async fn prune(&self, repository: &str, keep: &str) {
+        let args = [
+            "image",
+            "ls",
+            "--format",
+            "{{.Repository}}:{{.Tag}}",
+            repository,
+        ];
+        let listed = output(self.command(), &args).await.unwrap_or_default();
+        for tag in listed.lines().filter(|tag| {
+            *tag != keep
+                && tag
+                    .strip_prefix(repository)
+                    .is_some_and(|rest| rest.starts_with(':'))
+        }) {
+            let _ = output(self.command(), &["image", "rm", tag]).await;
+        }
+    }
+
     pub async fn remove(&self, name: &str) -> bool {
         let filter = format!("name=^/?{name}$");
         let list = ["ps", "-aq", "--filter", &filter];
@@ -204,6 +257,7 @@ impl Runtime {
         profile: &Path,
         proxy: &Path,
         mounts: &[super::project_mounts::ProjectMount],
+        dev: Option<super::dev::limits::Limits>,
     ) -> Result<Command> {
         let mut command = self.command();
         command.args([
@@ -225,6 +279,9 @@ impl Runtime {
             "--name",
             name,
         ]);
+        if let Some(limits) = dev {
+            limits.apply(&mut command);
+        }
         if matches!(self, Self::Podman(_)) {
             command.arg("--userns=keep-id");
         }
@@ -255,7 +312,7 @@ impl Runtime {
             .parent()
             .ok_or_else(|| error(503, "Invalid proxy path."))?;
         for (source, target) in [
-            (dir.join("home"), "/home/desktop:Z"),
+            (dir.join(super::dev::home(dev.is_some())), "/home/desktop:Z"),
             (profile.to_owned(), "/home/desktop/chrome:Z"),
             (dir.join("x11"), "/run/minarbot:Z"),
             (proxy_dir.to_owned(), "/run/minarbot-proxy:ro,z"),

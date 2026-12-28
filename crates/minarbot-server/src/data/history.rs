@@ -282,6 +282,12 @@ fn decorate(
         rusqlite::params![id, crate::config::now()]
     )?
     .is_null());
+    // Hosted servers schedule no turns of their own.
+    if state.auth.is_none() && table(db, "swarm_workers")? {
+        if let Some(limit) = crate::turns::parallel::waits_for_limit(db, turn)? {
+            turn["parallelLimit"] = json!(limit);
+        }
+    }
     turn["panelFile"]=row(db,"flow_tool_calls","SELECT f.seq,files.id,files.name,files.deleted,json_extract(f.result,'$.openedAt') AS openedAt FROM flow_tool_calls f JOIN files ON files.id=json_extract(f.result,'$.id') WHERE f.turn=? AND json_extract(f.call,'$.function.name')='open_file_in_panel' ORDER BY f.seq DESC LIMIT 1",[&id])?;
     let attachments = json(&turn["attachments"])?;
     let mut files = Vec::new();

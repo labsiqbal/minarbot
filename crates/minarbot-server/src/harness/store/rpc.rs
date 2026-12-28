@@ -12,7 +12,18 @@ pub(in crate::harness) async fn rpc(
     method: &str,
     params: Value,
 ) -> Result<Value> {
-    let value = response(process, seq, method, params).await?;
+    rpc_keeping(process, seq, method, params, &mut Vec::new()).await
+}
+
+/// Like [`rpc`], and keeps what the engine wrote before it answered.
+pub(super) async fn rpc_keeping(
+    process: &mut Process,
+    seq: &mut i64,
+    method: &str,
+    params: Value,
+    early: &mut Vec<Value>,
+) -> Result<Value> {
+    let value = exchange(process, seq, method, params, early).await?;
     if let Some(failure) = value.get("error") {
         return Err(rejected(method, failure));
     }
@@ -25,6 +36,16 @@ pub(in crate::harness) async fn response(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    exchange(process, seq, method, params, &mut Vec::new()).await
+}
+
+async fn exchange(
+    process: &mut Process,
+    seq: &mut i64,
+    method: &str,
+    params: Value,
+    early: &mut Vec<Value>,
+) -> Result<Value> {
     *seq += 1;
     let id = *seq;
     process
@@ -36,6 +57,7 @@ pub(in crate::harness) async fn response(
             if value["id"] == id {
                 return Ok(value);
             }
+            early.push(value);
         }
     })
     .await

@@ -22,13 +22,28 @@
 .project-navigation__room > svg { flex-shrink: 0; }
 .project-navigation__room.is-selected { background: transparent; color: var(--color-ink); font-weight: 600; }
 .project-navigation__unread { width: 6px; height: 6px; border-radius: 50%; background: var(--color-brand); flex-shrink: 0; margin-left: auto; }
+/* How many conversations wait for the owner. The mark on a row inside adds up to it. */
+.project-navigation__needs-you { flex-shrink: 0; justify-content: center; min-width: 18px; margin-left: auto; padding: 0 5px; }
+.project-navigation__device + .project-navigation__needs-you { margin-left: 0; }
+
+.needs-you { display: flex; flex-direction: column; gap: 2px; }
+.needs-you__row { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; min-height: 44px; padding: 5px 8px; border-radius: 8px; color: var(--color-ink); text-decoration: none; }
+.needs-you__row:hover { background: var(--color-bg-hover); }
+.needs-you__row:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: -2px; }
+.needs-you__head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.needs-you__head > .k-badge { flex-shrink: 0; }
+.needs-you__title { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; }
+.needs-you__title, .needs-you__place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.needs-you__place { color: var(--color-text-secondary); font-size: 12px; }
 .project-navigation__new { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 8px; padding: 4px 8px; border-radius: 8px; border: 0; background: transparent; color: var(--color-text-secondary); font-size: 13px; text-align: left; cursor: pointer; }
 .project-navigation__new:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-ink); }
 .project-navigation__new:disabled { opacity: 0.45; cursor: not-allowed; }
-.project-navigation__header > .k-icon-btn[aria-haspopup="menu"], .project-navigation__section > .k-icon-btn { opacity: 0; }
-.project-navigation__header:hover > .k-icon-btn, .project-navigation__header:focus-within > .k-icon-btn, .project-navigation__section:hover > .k-icon-btn, .project-navigation__section:focus-within > .k-icon-btn, .project-navigation .k-icon-btn[data-state="open"], .project-navigation .k-icon-btn[aria-expanded="true"] { opacity: 1; }
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .project-navigation__header > .k-icon-btn, .project-navigation__section > .k-icon-btn { opacity: 0; }
+  .project-navigation :is(.project-navigation__header, .project-navigation__section):is(:hover, :focus-within) > .k-icon-btn,
+  .project-navigation .k-icon-btn:is([data-state="open"], [aria-expanded="true"]) { opacity: 1; }
+}
 .project-navigation__section:has(.is-selected) { background: var(--color-bg-active); }
-@media (hover: none) { .project-navigation .k-icon-btn { opacity: 1; } }
 
 .project-navigation__section:has(.is-selected) > .k-icon-btn:not(:hover) { background: transparent; }
 
@@ -542,7 +557,8 @@ a.device-pill.device-pill--add:hover { color: var(--color-ink); background: var(
   button.phone-tabs__tab {
     border: 0; background: transparent; font: inherit; cursor: pointer;
   }
-  .leptos-workspace[data-phone-page] :is(button.device-pill, a.device-pill) { min-height: 34px; font-size: 12.5px; }
+  .leptos-workspace[data-phone-page] :is(button.device-pill, a.device-pill) { min-width: 44px; min-height: 44px; font-size: 12.5px; }
+  .project-home .k-section__head, .project-home .k-section__actions { flex-wrap: wrap; row-gap: 6px; }
   .leptos-workspace[data-phone-page] .sidebar__agents-nav { min-height: 44px; font-size: 14px; }
 }
 

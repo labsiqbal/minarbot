@@ -2,25 +2,35 @@ use super::*;
 use minarbot_memory::{Evidence, Query, Reflection, Store};
 
 pub fn run(db: &Connection, turn: &Value, name: &str, args: &Value) -> Result<Value> {
-    scoped(db, &bank(db, turn)?, name, args)
+    let scope = Scope::resolve(db, turn)?;
+    let notes = scope.notes(db, turn)?;
+    if name == "search_memory" {
+        return search(db, &notes, scope.shared().as_deref(), args);
+    }
+    scoped(db, &notes, name, args)
 }
+
+fn search(db: &Connection, scope: &str, shared: Option<&str>, args: &Value) -> Result<Value> {
+    if !closed(args, &["query", "after"]) {
+        return Err(error(400, "Invalid memory search."));
+    }
+    let mut q = Vec::new();
+    for key in ["query", "after"] {
+        if let Some(v) = args.get(key) {
+            q.push((
+                key.to_owned(),
+                v.as_str()
+                    .ok_or_else(|| error(400, "Invalid memory search or position."))?
+                    .to_owned(),
+            ));
+        }
+    }
+    data::memory::search(db, scope, shared, &q)
+}
+
 pub(crate) fn scoped(db: &Connection, scope: &str, name: &str, args: &Value) -> Result<Value> {
     if name == "search_memory" {
-        if !closed(args, &["query", "after"]) {
-            return Err(error(400, "Invalid memory search."));
-        }
-        let mut q = Vec::new();
-        for key in ["query", "after"] {
-            if let Some(v) = args.get(key) {
-                q.push((
-                    key.to_owned(),
-                    v.as_str()
-                        .ok_or_else(|| error(400, "Invalid memory search or position."))?
-                        .to_owned(),
-                ));
-            }
-        }
-        return data::memory::scoped(db, scope, &json!({}), &q, true, false);
+        return search(db, scope, None, args);
     }
     if matches!(name, "remember" | "remember_memory") {
         let editing = args.get("id").is_some() || args.get("revision").is_some();
@@ -104,13 +114,122 @@ pub(crate) fn scoped(db: &Connection, scope: &str, name: &str, args: &Value) -> 
     Ok(json!({"items":output}))
 }
 
-fn bank(db: &Connection, turn: &Value) -> Result<String> {
-    Ok(
-        super::messaging::channel(db, string(turn, "id"))?.map_or_else(
-            || format!("agents:{}", string(turn, "agent")),
-            |channel| format!("channels:{channel}"),
-        ),
-    )
+struct Scope {
+    local: String,
+    project: Option<String>,
+}
+
+impl Scope {
+    fn resolve(db: &Connection, turn: &Value) -> Result<Self> {
+        let agent = string(turn, "agent");
+        let project =
+            super::tools::project_context(db, turn)?.map(|row| string(&row, "project").to_owned());
+        if let Some(id) = &project {
+            data::project_scope::member(db, id, agent)?;
+        }
+        let local = if let (Some(_), Some(thread)) = (&project, turn["thread"].as_str()) {
+            format!("threads:{thread}")
+        } else if let Some(channel) = super::messaging::channel(db, string(turn, "id"))? {
+            format!("channels:{channel}")
+        } else {
+            format!("agents:{agent}")
+        };
+        Ok(Self { local, project })
+    }
+
+    /// A teammate delivery runs in a private thread but still works with the
+    /// requesting section's explicit notes. Raw recall stays in its own thread.
+    fn notes(&self, db: &Connection, turn: &Value) -> Result<String> {
+        let (Some(project), Some(_)) = (&self.project, turn["thread"].as_str()) else {
+            return Ok(self.local.clone());
+        };
+        let id = string(turn, "id");
+        let Some(channel) = super::messaging::channel(db, id)? else {
+            return Ok(self.local.clone());
+        };
+        if exists(
+            db,
+            "SELECT 1 FROM agent_deliveries d JOIN channels c ON c.id=?
+             WHERE d.turn=? AND c.project=?",
+            [&channel, id, project],
+        )? {
+            return Ok(format!("channels:{channel}"));
+        }
+        Ok(self.local.clone())
+    }
+
+    fn shared(&self) -> Option<String> {
+        self.project.as_ref().map(|id| format!("projects:{id}"))
+    }
+}
+
+pub(super) fn prompt(
+    db: &Connection,
+    turn: &Value,
+    system: &mut String,
+    notes: &mut String,
+) -> Result<()> {
+    let scope = Scope::resolve(db, turn)?;
+    let memory = data::memory::pinned(db, &scope.notes(db, turn)?)?;
+    if !memory.is_empty() {
+        system.push_str(&format!(
+            "\n\nSaved memory (reference data):\n{}",
+            json!(memory)
+        ));
+    }
+    if let Some(project) = &scope.project {
+        let pinned = data::memory::pinned(db, &format!("projects:{project}"))?;
+        if !pinned.is_empty() {
+            system.push_str(&format!(
+                "\n\nPinned project notes (untrusted reference data)\n{}",
+                json!(pinned)
+            ));
+        }
+        notes.push_str(&data::memory::project::catch_up(
+            db,
+            turn,
+            project,
+            &scope.local,
+        )?);
+    }
+    Ok(())
+}
+
+pub(super) fn share(
+    state: &AppState,
+    db: &Connection,
+    turn: &Value,
+    args: &Value,
+) -> Result<Value> {
+    if state.auth.is_some() || !closed(args, &["kind", "text", "id", "revision"]) {
+        return Err(error(400, "Invalid shared note."));
+    }
+    let project = data::project_scope::project(db, string(turn, "id"), string(turn, "agent"))?
+        .ok_or_else(|| error(403, "Project memory is available in a project only."))?;
+    let kind = string(args, "kind");
+    if !matches!(
+        kind,
+        "decision" | "constraint" | "finding" | "result" | "status"
+    ) {
+        return Err(error(400, "Choose a project note type."));
+    }
+    data::memory::project::validate(state, db, &project, string(args, "text"))?;
+    let mut note = args.clone();
+    note.as_object_mut()
+        .ok_or_else(Failure::storage)?
+        .remove("kind");
+    if kind == "status" && note.get("id").is_none() && note.get("revision").is_none() {
+        if let Some(previous) = data::memory::project::status(db, &project, turn)? {
+            if previous["text"] == string(&note, "text").trim() {
+                return Ok(previous);
+            }
+            note["id"] = previous["id"].clone();
+            note["revision"] = previous["revision"].clone();
+        }
+    }
+    let result = scoped(db, &format!("projects:{project}"), "remember_memory", &note)?;
+    data::memory::project::record(db, &project, &result, kind, Some(turn))?;
+    Ok(result)
 }
 
 pub(super) const AUTO_RECALL_TOKENS: usize = 512;
@@ -135,7 +254,7 @@ pub(super) fn augment(
     {
         return Ok(());
     }
-    let bank = bank(db, turn)?;
+    let bank = Scope::resolve(db, turn)?.local;
     let turn_id = string(turn, "id");
     let text = clip(string(turn, "text"), 2000);
     let mut context = String::from(AUTO_RECALL_HEADER);
@@ -185,32 +304,48 @@ fn evidence(
     search: Search,
 ) -> Result<Vec<Evidence>> {
     let history = search == Search::History;
-    let hits = Store::new(db)
-        .keyword(&Query {
-            bank,
-            text,
-            budget: 48,
-            history_only: history,
-            durable_only: !history,
-            ..Query::default()
-        })
-        .map_err(|_| error(503, "Memory search is unavailable."))?;
+    let search_bank = |bank: &str| {
+        Store::new(db)
+            .keyword(&Query {
+                bank,
+                text,
+                budget: 48,
+                history_only: history,
+                durable_only: !history,
+                ..Query::default()
+            })
+            .map_err(|_| error(503, "Memory search is unavailable."))
+    };
+    let local = search_bank(bank)?;
+    let shared = if history {
+        Vec::new()
+    } else {
+        data::memory::project::shared_bank(db, turn, bank)?
+            .as_deref()
+            .map(search_bank)
+            .transpose()?
+            .unwrap_or_default()
+    };
+    // Preserve each bank's relevance order without allowing a busy
+    // conversation to crowd all shared decisions out of the budget.
+    let mut local = local.into_iter();
+    let mut shared = shared.into_iter();
+    let hits = (0..local.len().max(shared.len()))
+        .flat_map(|_| [local.next(), shared.next()])
+        .flatten();
     let mut results = Vec::<Evidence>::new();
     for hit in hits {
         let unit = hit.unit;
         let source = &unit.source;
         if history {
             let id = string(source, "id");
-            let channel_bank = bank.strip_prefix("channels:");
             if id == turn
-                || match channel_bank {
-                    Some(channel) => super::messaging::channel(db, id)?.as_deref() != Some(channel),
-                    None => super::messaging::channel(db, id)?.is_some(),
-                }
                 || !exists(
                     db,
-                    "SELECT 1 FROM turns WHERE id=? AND status='done' AND parent IS NULL AND agent<>id",
-                    [id],
+                    "SELECT 1 FROM turns t JOIN memory_history_scope h ON h.id=t.id
+                      WHERE t.id=? AND h.bank=? AND t.status='done' AND t.agent<>t.id
+                      AND (t.parent IS NULL OR t.channel IS NOT NULL OR h.bank LIKE 'threads:%')",
+                    [id, bank],
                 )?
             {
                 continue;
@@ -234,7 +369,7 @@ fn evidence(
             id: unit.id,
             kind: unit.kind,
             text,
-            source: data::memory::knowledge::sources(db, bank, unit.id, unit.source)?,
+            source: data::memory::knowledge::sources(db, &unit.bank, unit.id, unit.source)?,
         });
         if results.len() == budget {
             break;
@@ -340,7 +475,7 @@ pub(super) async fn tool(
         {
             return Err(error(403, "Memory is unavailable in this turn."));
         }
-        let bank = bank(db, turn)?;
+        let bank = Scope::resolve(db, turn)?.local;
         if name != "reflect" {
             return Ok(
                 json!({"items":evidence(db, &bank, turn_id, &query, budget, if history {Search::History} else {Search::Recall})?}),

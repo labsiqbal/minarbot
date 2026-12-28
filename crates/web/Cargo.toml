@@ -49,7 +49,7 @@ web-sys = { version = "=0.3.107", features = [
     "ReadableStream", "ReadableStreamDefaultReader", "RecordingState", "Request", "RequestInit", "ResizeObserver", "Response", "ScrollIntoViewOptions",
     "ScrollLogicalPosition", "ScrollToOptions", "Selection", "SpeechSynthesis", "SpeechSynthesisUtterance",
     "SpeechSynthesisVoice", "Storage", "StorageEvent", "SubmitEvent", "SubtleCrypto", "SvgElement", "Url",
-    "UrlSearchParams", "VisibilityState", "WebSocket", "WheelEvent", "WheelEventInit",
+    "UrlSearchParams", "ValidityState", "VisibilityState", "WebSocket", "WheelEvent", "WheelEventInit",
 ] }
 
 [dev-dependencies]
@@ -64,6 +64,11 @@ lto = false
 codegen-units = 256
 incremental = true
 panic = "abort"
+
+# Rebuild the edited application without running LLVM optimizations over
+# every view. Dependencies stay optimized across edits.
+[profile.wasm-dev.package.minarbot-web]
+opt-level = 0
 
 [profile.wasm-release]
 inherits = "release"

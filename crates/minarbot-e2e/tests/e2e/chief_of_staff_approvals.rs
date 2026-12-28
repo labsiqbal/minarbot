@@ -1,5 +1,5 @@
-//! Chief of Staff permissions (full access by default, stricter profile
-//! choices honoured with approval cards) and rule-based declines across engines.
+//! Chief of Staff permissions with "Shell uses this machine" on (full access in
+//! Bypass, stricter profile choices honoured with approval cards) and rule-based declines across engines.
 
 use minarbot_testkit::{
     fakes::{self, Fake},
@@ -34,7 +34,8 @@ async fn setup_chief_of_staff(runtime: &str) -> Result<(TestRoot, Server)> {
         "Chief of Staff agent missing: {agents}"
     );
     let rev = guide["revision"].as_i64().unwrap_or(1);
-    // Leave modelOptions unset so Chief of Staff runs with its default permission mode.
+    // The switch is off by default, so every command outside the sandbox asks
+    // (`rg_host_shell`). Leave modelOptions unset so Chief of Staff runs with its default permission mode.
     app.post_expect(
         &format!("/api/agents/{CHIEF_OF_STAFF}/edit"),
         json!({
@@ -43,6 +44,7 @@ async fn setup_chief_of_staff(runtime: &str) -> Result<(TestRoot, Server)> {
             "name": guide["name"],
             "model": "fixture",
             "instructions": "",
+            "hostShell": true,
             "providerInstance": runtime
         }),
         200,
@@ -103,7 +105,7 @@ async fn verify_chief_of_staff_permissions(runtime: &str) -> Result<()> {
     let (root, app) = setup_chief_of_staff(runtime).await?;
     let turns = format!("/api/agents/{CHIEF_OF_STAFF}/turns");
 
-    // 1. Default setting (full access): reading a file, running a command that needs
+    // 1. Bypass, the default mode: reading a file, running a command that needs
     //    the network, and writing a file outside its own folder all succeed with
     //    ZERO approval cards.
     let default_prompts: &[&str] = if runtime == "claude" {

@@ -9,7 +9,9 @@ use crate::mcp::validate::valid;
 use crate::turns::{harness, messaging};
 use axum::{extract::Request, http::Method, response::Response};
 use serde_json::{json, Value};
-static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(48);
+/// Tool requests from agents at once. A waiting tool holds its place for
+/// minutes, so this leaves room for many turns side by side.
+static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(512);
 
 fn tools() -> Value {
     json!([
@@ -125,7 +127,8 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
             [string(caller, "turn")],
         )?
         .ok_or_else(|| error(403, "MCP authorization failed."))?;
-        if crate::turns::messaging::channel(&guard.connection, string(&turn, "id"))?.is_some() {
+        let private = crate::turns::tools::private(&guard.connection, &turn)?;
+        if !private {
             specs.retain(|t| {
                 t["native"] == true
                     || !crate::turns::tools::PRIVATE_TOOLS.contains(&string(t, "name"))
@@ -160,7 +163,6 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         // Match `turns::tools::offered`: deliveries from a channel get no
         // private tools, and no-reply notices cannot message or stop others.
         let id = string(&turn, "id");
-        let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
         let swarm_worker = crate::swarm::worker_tool_policy(&guard.connection, id)?;
         specs.retain(|spec| {
@@ -407,7 +409,15 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
             if name == "read_skill_file" {
                 Ok(v)
             } else if v["error"].is_string() {
-                Err(error(400, string(&v, "error")))
+                // Keep a project's repository error actionable across
+                // the native MCP bridge as well as direct tool calls.
+                let status = v["status"]
+                    .as_u64()
+                    .filter(|status| {
+                        crate::data::development::is_tool(name) && (400..600).contains(status)
+                    })
+                    .map_or(400, |status| status as u16);
+                Err(error(status, string(&v, "error")))
             } else {
                 Ok(v)
             }

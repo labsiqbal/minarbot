@@ -475,6 +475,7 @@ fn every_table_a_page_reads_notes_its_changes() -> TestResult {
         "agent_fallback",
         "agent_swarm_configs",
         "agent_isolation",
+        "agent_host_shell",
         "agent_visibility",
         "provider_instances",
         // No longer written; older databases keep it.

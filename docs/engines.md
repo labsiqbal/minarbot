@@ -28,9 +28,29 @@ Minarbot is an independent open source project. It is not affiliated with, endor
 - **CLI sign-in:** Sign in from **Settings > Providers**. Minarbot launches `codex login --device-auth`, `claude auth login`, or `agy acp --login`. Antigravity can also authenticate via `GEMINI_API_KEY` in the provider's environment variables.
 - **OpenAI-compatible keys:** Base URL (`OPENAI_BASE_URL`), optional API key (`OPENAI_API_KEY`), and optional fallback model (`OPENAI_DEFAULT_MODEL`) are stored on the provider instance. Secret values are encrypted at rest with AES-256-GCM (`provider_store`) and automatically redacted from browser responses and transcripts.
 - **Personal vs. Sandboxed agent isolation:**
-  - **Personal mode (default):** Zero-setup reuse of your engine's home and local developer toolchain (`git`, `gh`, `cargo`, `mise`). Minarbot never uploads or forwards your engine tokens.
+  - **Personal mode (default):** Reuses your engine's sign-in. Your developer toolchain and its sign-ins (`git`, `gh`, `cargo`, `mise`) are available to commands only as [Where commands run](#where-commands-run) describes. Minarbot never uploads or forwards your engine tokens.
   - **Sandboxed mode (per-agent toggle in Advanced settings):** Runs the engine inside a private per-agent home copying only minimal auth credentials (`auth.json` / `.credentials.json` / Antigravity's `antigravity-oauth-token`—never personal skills, MCP configs, or custom instructions; on macOS, if Claude Code or Codex keeps its login in the macOS Keychain, Minarbot reads it outside the sandbox and writes it with mode `0600` into the private home without granting the sandbox Keychain access). On Linux this uses a `bubblewrap` (`bwrap`) mount, PID, IPC, and network namespace that blanks `$HOME` with `--tmpfs` so `~/.ssh`, `~/.kube`, `~/.docker`, `~/.claude`, `~/.codex`, and ungranted host folders are unreachable. On macOS it is enforced with Seatbelt (`/usr/bin/sandbox-exec`): file names and sizes outside the sandbox stay visible (contents do not), CodeGraph is unavailable in Sandboxed turns, and local dev servers are not supported in Sandboxed mode. On both systems, the engine and every command it runs reach the public internet (ports 80 and 443) only through Minarbot's filtering proxy, which refuses this machine, its private networks and the tailnet, and reach only Minarbot's tools for their own turn and nothing else of Minarbot. Programs that ignore the `HTTPS_PROXY` environment variable, and direct DNS, SSH or other raw connections, have no network there; Minarbot's `dev_server` tool is for Personal agents. Linux requires `/usr/bin/bwrap` (for example `sudo apt install bubblewrap`) and unprivileged user, network and process namespaces; macOS requires `/usr/bin/sandbox-exec`. Where any of these is missing, the agent form shows the switch off with the reason, and a Sandboxed agent's turn is refused with a message saying what is missing; it never runs without the sandbox.
 - Minarbot never calls a provider's private account, quota, or billing endpoints. Token usage comes strictly from what the engine or `/chat/completions` response reports.
+
+## Where commands run
+
+Each Personal agent has a **Shell uses this machine** switch in **Advanced**. It is off for every agent until you turn it on, including Chief of Staff and agents made before the switch existed. It is not available to a Sandboxed agent, and only the owner can turn it on.
+
+- **Off:** Minarbot's `run_shell` runs in a sandbox with the workspace folder and system tools, and without your home, sign-ins or network, for up to 60 seconds. A command that would run outside a sandbox shows you a card with the command and waits, in every permission mode, Bypass included. Such a card has no **Always allow**, and saved **Always allow** rules do not answer it. Starting a `dev_server` asks the same way, because it runs on this machine. Subagents cannot ask, so theirs are refused.
+- **On:** `run_shell` and the engine's own shell run as you, with your files, sign-ins and network. `run_shell` may take up to 9 minutes. The agent's permission mode decides what asks: with Bypass, nothing does. Commands that use a secret from `request_secret` still run in the sandbox. Changing the switch clears the agent's **Always allow** rules.
+
+Not every engine can follow this fully:
+
+| Engine | Off | On |
+| --- | --- | --- |
+| **Claude Code** | Its own Bash is sent to `run_shell`. A request to leave the sandbox shows a card. | Bash and `run_shell` run on this machine. |
+| **Codex** | Commands run in Codex's own sandbox: no network, writes only in the workspace, but files elsewhere on this machine can be read. Leaving it shows a card. | With Bypass, Codex runs without its sandbox. In the other modes it keeps it, and asks to leave it. |
+| **Pi** | Every use of its own shell shows a card; `run_shell` does not need one. | Both run on this machine. |
+| **OpenCode** | Minarbot tells OpenCode to ask before every command of its own shell, which shows a card. A workspace's own OpenCode agent settings can override that. | Its own shell has a separate home without your sign-ins; `run_shell` has them. |
+| **Antigravity**, **Qwen Code** | They decide which commands of their own shell to ask about. What they ask shows a card; what they do not ask runs on this machine without one, in a separate home. | Their own shell keeps its separate home; `run_shell` has your sign-ins. |
+| **OpenAI-Compatible** | Only `run_shell`. | Only `run_shell`. |
+
+The switch is about commands. An engine's file tools follow the permission mode, so with Bypass they can read and write files outside the workspace without a card. For a boundary around everything an agent does, use Sandboxed mode.
 
 ## Background work
 

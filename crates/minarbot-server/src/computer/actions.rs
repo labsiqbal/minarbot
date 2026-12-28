@@ -194,6 +194,7 @@ pub(crate) fn is_read_tool(name: &str) -> bool {
     matches!(
         name,
         "computer_screenshot"
+            | "computer_shell_status"
             | "browser_snapshot"
             | "browser_wait"
             | "browser_extract"

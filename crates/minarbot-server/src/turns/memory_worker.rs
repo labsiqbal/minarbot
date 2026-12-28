@@ -3,7 +3,14 @@ use minarbot_memory::Store;
 use tokio::time::{interval, Duration, MissedTickBehavior};
 
 pub fn initialize(db: &Connection) -> crate::db::Result<()> {
-    db.execute_batch(include_str!("../data/memory-worker.sql"))?;
+    let transaction = db.unchecked_transaction()?;
+    crate::db::ensure_view(
+        &transaction,
+        "memory_learning_candidates",
+        include_str!("../data/memory-learning-candidates.sql"),
+    )?;
+    transaction.execute_batch(include_str!("../data/memory-worker.sql"))?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -217,12 +224,16 @@ async fn refresh_question(state: &AppState) -> Result<()> {
     let now = state.config.now();
     let row = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        // Start from the bank's indexed transcript rows. A reverse scan of
+        // all turns can walk the entire installation for one quiet project.
         one(
             &guard.connection,
             "SELECT m.bank,m.id,m.revision,m.question,coalesce(g.generation,0) AS generation,
-                    (SELECT t.id FROM memory_learning_candidates r JOIN turns t ON t.id=r.id
+                    (SELECT t.id FROM memory_units u CROSS JOIN turns t ON t.id=u.source_id
+                     JOIN memory_learning_candidates r ON r.id=t.id
                      JOIN memory_history_scope scope ON scope.id=t.id
-                     WHERE scope.bank=m.bank ORDER BY t.seq DESC LIMIT 1) AS turn
+                     WHERE u.bank=m.bank AND u.origin IN ('prompt','reply') AND u.removed=0
+                       AND scope.bank=m.bank ORDER BY t.seq DESC LIMIT 1) AS turn
              FROM memory_mental_models m LEFT JOIN memory_bank_generations g ON g.bank=m.bank
              WHERE m.removed=0 AND m.generation<>coalesce(g.generation,0) AND m.retry_at<=?
                AND turn IS NOT NULL ORDER BY m.retry_at,m.id LIMIT 1",

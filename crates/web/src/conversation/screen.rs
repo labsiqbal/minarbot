@@ -13,7 +13,11 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
     let (has_earlier, earlier_messages) = remote::earlier(chat);
     let memory_open = RwSignal::new(false);
     let summary_open = RwSignal::new(false);
-    let memory_path = StoredValue::new(if config.channel {
+    let project_side = config
+        .thread
+        .as_ref()
+        .is_some_and(|thread| thread.project.is_some());
+    let memory_path = StoredValue::new(if config.channel || project_side {
         format!("{}/memory", config.base)
     } else {
         config
@@ -23,7 +27,7 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
             .unwrap_or_default()
     });
     let channel = config.channel;
-    let archived = channel && config.archived;
+    let archived = (channel || project_side) && config.archived;
     let context = memory::context_dialog(config.base.clone(), summary_open);
     let workspace = StoredValue::new(
         config
@@ -67,6 +71,18 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         );
     });
     read_aloud::playback();
+    let focus_request = window_event_listener(
+        leptos::ev::Custom::<web_sys::Event>::new("minarbot:focus-request"),
+        // After the route settles: a conversation being left is gone by then.
+        move |_| {
+            request_animation_frame(move || {
+                if !chat.focus.is_disposed() {
+                    chat.focus_requested();
+                }
+            });
+        },
+    );
+    on_cleanup(move || focus_request.remove());
     if config.agent.as_ref().is_some_and(|agent| !agent.hidden) {
         let create = move || {
             chat.new_thread.set(true);

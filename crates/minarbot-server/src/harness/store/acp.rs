@@ -576,6 +576,9 @@ async fn request(
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(&fallback_prompt);
+    let command = ["command", "CommandLine", "cmd"]
+        .into_iter()
+        .find_map(|key| input["rawInput"][key].as_str());
     let outcome = if own_tool(state, token, input).await {
         ApprovalOutcome::Allowed
     } else {
@@ -586,10 +589,11 @@ async fn request(
                 match string(input, "kind") {
                     "execute" => "command",
                     "fetch" => "network",
+                    "other" if command.is_some() => "command",
                     "other" | "switch_mode" => "tool",
                     _ => "file",
                 },
-                input["rawInput"]["command"].as_str(),
+                command,
                 description,
                 input,
                 token,

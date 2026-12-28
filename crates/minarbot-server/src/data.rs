@@ -8,6 +8,7 @@ pub(crate) mod changes;
 pub(crate) mod conversations;
 mod deletion;
 pub(crate) mod delivery;
+pub(crate) mod development;
 pub(crate) mod device_pairing;
 pub(crate) mod environment;
 mod folders;
@@ -18,6 +19,7 @@ pub(crate) mod logins;
 pub(crate) mod memory;
 pub mod options;
 mod panel;
+pub(crate) mod project_scope;
 pub(crate) mod projects;
 pub(crate) mod provider_instances;
 mod provider_sign_in;
@@ -29,6 +31,7 @@ pub(crate) mod sidebar;
 pub(crate) mod sync;
 pub(crate) mod tables;
 pub(crate) mod vulp_monitor;
+mod vulp_tasks;
 pub(crate) use sync::append_device;
 mod sync_projection;
 pub(crate) mod wire;
@@ -305,7 +308,9 @@ pub fn handles(path: &str) -> bool {
             "cli-updates",
             "check" | "apply"
         ] | ["api", "agents", "board"]
-            | ["api", "vulp", "monitor"]
+            | ["api", "vulp", "monitor" | "tasks"]
+            | ["api", "vulp", "tasks", "seen"]
+            | ["api", "vulp", "tasks", _, "report"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
             | ["api", "settings", "library-docs" | "decisions"]
@@ -318,7 +323,8 @@ pub fn handles(path: &str) -> bool {
                 _,
                 "edit" | "archive" | "restore" | "delete" | "thread" | "sections"
             ]
-            | ["api", "projects", _, "environment"]
+            | ["api", "projects" | "threads", _, "memory"]
+            | ["api", "projects", _, "environment" | "development"]
             | ["api", "projects", _, "environment", "remove" | "settings"]
             | ["api", "projects", _, "sections", _, "edit"]
             | [
@@ -343,7 +349,7 @@ pub fn handles(path: &str) -> bool {
             | ["api", "agents" | "channels", _, "history", "search"]
             | [
                 "api",
-                "agents" | "channels",
+                "agents" | "channels" | "projects" | "threads",
                 _,
                 "memory",
                 "knowledge" | "questions"
@@ -454,7 +460,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         .get(1)
         .is_some_and(|v| matches!(*v, "projects" | "project-folders"));
     let result = avatar::run(state, |db, avatar| {
-        if write && !project {
+        if write && (!project || matches!(parts.get(3), Some(&"memory" | &"development"))) {
             transaction(db, || {
                 route(
                     state,
@@ -516,6 +522,9 @@ fn route(
         ));
     }
     let value = match p {
+        ["api", "projects", project, "development"] if (get || post) && q.is_empty() => {
+            development::route(state, db, project, headers, get, v, peer.is_some())?
+        }
         ["api", "projects", project, "environment", ..] => environment::route(
             state,
             db,
@@ -531,6 +540,9 @@ fn route(
         ["api", "vulp", "monitor"] if get => {
             return vulp_monitor::response(state, db, q, headers);
         }
+        ["api", "vulp", "tasks", rest @ ..] => {
+            return vulp_tasks::route(state, db, rest, get, q, headers, peer.is_some(), v);
+        }
         ["api", "agents"] if get => {
             let mut value = agents::list(state, db)?;
             if let Some(items) = value["agents"].as_array_mut() {
@@ -544,6 +556,7 @@ fn route(
             value
         }
         ["api", "agents"] if post => {
+            agents::isolation::authorize(db, None, v, headers, peer, state.config.now())?;
             let (status, v) = agents::create(state, db, v, avatar)?;
             return Ok(json_response(status, agents::public_profile(v)));
         }
@@ -561,6 +574,7 @@ fn route(
                     "Guide connection requires the local Owner in Minarbot.",
                 ));
             }
+            agents::isolation::authorize(db, Some(*id), v, headers, peer, state.config.now())?;
             agents::public_profile(agents::edit(state, db, id, v)?)
         }
         ["api", "agents", id, "visibility"] if post => {
@@ -577,10 +591,23 @@ fn route(
         ["api", "agents", id, "avatar", "image"] if get => {
             return agents::avatar_image(state, db, id, headers)
         }
-        ["api", kind, id, "memory"] if ["agents", "channels"].contains(kind) => {
+        ["api", kind @ ("agents" | "channels" | "projects" | "threads"), id, "memory"] => {
+            if matches!(*kind, "projects" | "threads")
+                && (state.auth.is_some()
+                    || headers.contains_key("authorization")
+                    || headers.contains_key("origin") && !origin(state, headers))
+            {
+                return Err(error(
+                    403,
+                    "Project memory requires the local owner in Minarbot.",
+                ));
+            }
+            if post && *kind == "projects" {
+                memory::project::validate(state, db, id, string(v, "text"))?;
+            }
             memory::route(db, kind, id, v, q, get)?
         }
-        ["api", kind @ ("agents" | "channels"), id, "memory", view @ ("knowledge" | "questions")] =>
+        ["api", kind @ ("agents" | "channels" | "projects" | "threads"), id, "memory", view @ ("knowledge" | "questions")] =>
         {
             if state.auth.is_some()
                 || headers.contains_key("authorization")
@@ -676,6 +703,7 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}/agents/{agent}/response-policy",
             any(crate::dispatch),
         )
+        .route("/api/projects/{id}/development", any(crate::dispatch))
         .route("/api/projects/{id}/environment", any(crate::dispatch))
         .route(
             "/api/projects/{id}/environment/remove",
@@ -698,6 +726,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/project-folders", any(crate::dispatch))
         .route("/api/agents/board", any(crate::dispatch))
         .route("/api/vulp/monitor", any(crate::dispatch))
+        .route("/api/vulp/tasks", any(crate::dispatch))
+        .route("/api/vulp/tasks/seen", any(crate::dispatch))
+        .route("/api/vulp/tasks/{id}/report", any(crate::dispatch))
         .route("/api/agents/{id}/edit", any(crate::dispatch))
         .route("/api/agents/{id}/folder", any(crate::dispatch))
         .route("/api/agents/{id}/folder/reset", any(crate::dispatch))

@@ -1,10 +1,12 @@
+use super::access_fields::access_fields;
 use super::fallback_fields::{BackupSection, BackupState};
 use super::permission_fields::{
     default_model_options, ensure_default_permission_mode, reset_provider_options,
 };
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{
-    blocked_switch_row, model_section, number, switch_row, ModelSectionProps, SwarmState,
+    model_section, number, switch_row, thread_limit_field, typed_thread_limit, ModelSectionProps,
+    SwarmState,
 };
 use super::validation::*;
 use super::*;
@@ -143,13 +145,12 @@ pub(super) fn agent_form(
         profile.goal_judge_model.unwrap_or_default(),
     ));
     let memory = RwSignal::new(initial("memoryModel", profile.memory_model));
-    let threads = RwSignal::new(
+    let threads = RwSignal::new(thread_limit_text(
         saved["threadLimit"]
             .as_u64()
             .or(profile.thread_limit)
-            .unwrap_or(DEFAULT_THREAD_LIMIT)
-            .to_string(),
-    );
+            .unwrap_or(NO_THREAD_LIMIT),
+    ));
     let budget = RwSignal::new(
         saved["toolBudget"]
             .as_u64()
@@ -173,6 +174,7 @@ pub(super) fn agent_form(
             .unwrap_or(profile.isolation_mode.as_str())
             == "sandboxed",
     );
+    let host_shell = RwSignal::new(saved["hostShell"].as_bool().unwrap_or(profile.host_shell));
     let model_edited = RwSignal::new(editing || !saved.is_null());
     let instances = query::<ProviderInstances>(move || lifecycle.api("/api/provider-instances"));
     let models = query_request::<Models, _>(move || {
@@ -360,10 +362,10 @@ pub(super) fn agent_form(
                     let mut agent = command.clone();
                     if let Some(agent) = agent.as_object_mut() {
                         agent.remove("environmentId");
-                        // ponytail: Older peers use these same defaults. Send only
-                        // changed limits until all supported peers accept both fields.
+                        // Send only changed limits: older peers refuse these
+                        // fields, or a Parallel chats of 0 (no limit).
                         for (key, default) in [
-                            ("threadLimit", DEFAULT_THREAD_LIMIT),
+                            ("threadLimit", NO_THREAD_LIMIT),
                             ("toolBudget", DEFAULT_TOOL_BUDGET),
                         ] {
                             if agent.get(key).and_then(Value::as_u64) == Some(default) {
@@ -412,7 +414,7 @@ pub(super) fn agent_form(
             brief = "Help the user complete their tasks.".into();
         }
         let (thread_limit, tool_budget) = (
-            threads.get_untracked().parse::<u64>().ok(),
+            typed_thread_limit("threadLimit", &threads.get_untracked()),
             budget.get_untracked().parse::<u64>().ok(),
         );
         let model_value = model.get_untracked().trim().to_owned();
@@ -432,8 +434,12 @@ pub(super) fn agent_form(
             .flatten()
         {
             Some(err)
-        } else if !thread_limit.is_some_and(|value| (1..=32).contains(&value)) {
-            Some(("threadLimit", "advanced", "Use 1–32 parallel chats."))
+        } else if thread_limit.is_none() {
+            Some((
+                "threadLimit",
+                "advanced",
+                "Use 1–32 parallel chats, or leave it empty for no limit.",
+            ))
         } else if !tool_budget.is_some_and(|value| (10..=200).contains(&value)) {
             Some(("toolBudget", "advanced", "Use a tool step limit of 10–200."))
         } else {
@@ -478,6 +484,7 @@ pub(super) fn agent_form(
             } else {
                 "personal"
             });
+            body["hostShell"] = json!(host_shell.get_untracked() && !sandboxed.get_untracked());
             body["memoryModel"] = json!(memory.get_untracked().trim());
             let changed_goal = goal.get_untracked();
             if original.with_value(|agent| {
@@ -494,6 +501,8 @@ pub(super) fn agent_form(
         } else {
             if sandboxed.get_untracked() {
                 body["isolationMode"] = json!("sandboxed");
+            } else if host_shell.get_untracked() && !remote {
+                body["hostShell"] = json!(true);
             }
             if drafting {
                 body["setup"] = json!(true);
@@ -589,23 +598,12 @@ pub(super) fn agent_form(
     let backup_fields = view! {
         <BackupSection backup locked remote instances instance_options clear_error />
     };
-    let sandbox_unavailable = Signal::derive(move || {
-        instances.data.with(|data| {
-            data.as_ref()
-                .and_then(|data| data.sandbox_unavailable.clone())
-        })
-    });
     let limits = move || {
         view! {
-            {number("threadLimit", "Parallel chats", threads, 1, 32, locked, clear_error)}
+            {thread_limit_field("threadLimit", threads, locked, clear_error)}
             {number("toolBudget", "Tool step limit", budget, 10, 200, locked, clear_error)}
             <Show when=move || !remote.get()>
-                <div class="k-stack">
-                    <Card>{blocked_switch_row("Sandboxed environment", sandboxed.into(), locked, sandbox_unavailable, Callback::new(move |value| { sandboxed.set(value); clear_error.run(()); }))}</Card>
-                    <Show when=move || sandbox_unavailable.with(Option::is_none)>
-                        <p class="k-field__hint">"Runs in a private home and OS sandbox, hiding personal files and confining network traffic. On macOS it is enforced with Seatbelt: file names and sizes outside the sandbox stay visible (contents do not), and local dev servers are not supported in Sandboxed mode."</p>
-                    </Show>
-                </div>
+                {access_fields(sandboxed, host_shell, model_options, provider_instance, instances, locked, clear_error)}
             </Show>
         }
     };

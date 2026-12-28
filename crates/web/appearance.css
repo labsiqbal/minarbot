@@ -382,13 +382,14 @@ dialog.k-dialog:modal { overflow: visible; }
 .project-home .k-empty__icon :is(.lucide-key-round, .lucide-plug) { width: 18px; height: 18px; }
 .bs-set3-apps .k-empty__icon .lucide-blocks { width: 20px; height: 20px; }
 .bs-set3-apps .k-row__chev, .project-home .k-row__chev { display: flex; }
-.project-section--archived { position: relative; }
-.project-section__actions { position: absolute; inset-inline-end: 4px; opacity: 0; }
-.project-section--archived:is(:hover, :focus-within) .project-section__actions { opacity: 1; }
-.project-section--archived:is(:hover, :focus-within) .k-row__chev { visibility: hidden; }
-@media (hover: none) {
-  .project-section__actions { opacity: 1; }
-  .project-section--archived .k-row__chev { visibility: hidden; }
+.project-section__actions { display: flex; flex: none; }
+.project-home .project-section .k-row__chev { display: none; }
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  .project-section { position: relative; }
+  .project-section__actions { position: absolute; inset-inline-end: 4px; opacity: 0; }
+  .project-home .project-section .k-row__chev { display: flex; }
+  .project-section:is(:hover, :focus-within, :has([aria-expanded="true"])) .project-section__actions { opacity: 1; }
+  .project-section:is(:hover, :focus-within, :has([aria-expanded="true"])) .k-row__chev { visibility: hidden; }
 }
 .project-home .bs-set3-environment .lucide-refresh-cw { width: 15px; height: 15px; }
 .project-home #mcp-connection .lucide-info { width: 14px; height: 14px; }

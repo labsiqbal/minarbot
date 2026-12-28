@@ -273,6 +273,7 @@ pub(crate) fn panel(
                 }).collect_view()}</div> }.into_any(),
             }}</div>
             <Section title="Agent computer">
+                <p class="k-field__hint">"GitHub access is managed in Development. For GitLab, turn this on to let Dev Computer use GITLAB_TOKEN for Git. Agents never receive these repository tokens as environment variables."</p>
                 {move || match editor.data.data.get() {
                     Some(data) => view! { <div class="k-card"><Row title="Expose environment to the agent computer" trailing=Box::new(move || view! {
                         <Switch label="Expose environment to the agent computer" checked=data.expose_computer disabled=locked
@@ -281,7 +282,7 @@ pub(crate) fn panel(
                                     json!({"revision":data.revision, "exposeComputer":enabled, "confirmed":enabled}));
                                 if enabled {
                                     confirm(editor.confirmation, "Expose project secrets to the agent computer?",
-                                        "Desktop applications and websites may access or display these values. Screenshots can reveal them, and text redaction cannot remove secrets from images. The desktop restarts before and after each exposed action.",
+                                        "Dev Computer can use the GitLab login for Git. On a regular Computer, apps and websites may see other variables. Screenshots can reveal their values. The desktop restarts before and after each exposed action.",
                                         "Expose environment", true, UiAction::new(move |()| editor.execute(command.clone())));
                                 } else { editor.execute(command); }
                             }) />

@@ -14,16 +14,22 @@ pub(crate) mod agents_board;
 mod attention;
 #[cfg(feature = "workspace")]
 mod minarbots;
+mod needs_you;
 mod phone;
 mod remote_guide;
 mod remote_projects;
+#[cfg(feature = "workspace")]
+mod request_pulse;
 mod sidebar_rows;
 mod switcher;
 mod workspace;
 
+pub(crate) use needs_you::watch as needs_you;
 pub(crate) use phone::phone_tabs;
 #[cfg(feature = "workspace")]
 pub(crate) use phone::track_editing;
+#[cfg(feature = "workspace")]
+pub(crate) use request_pulse::follow_requests;
 // Hosted Hub links the shell module without the workspace app.
 #[cfg_attr(feature = "hub", allow(unused_imports))]
 pub(crate) use workspace::WorkspaceShell;
@@ -48,8 +54,34 @@ pub(crate) enum DeviceFilter {
 #[derive(Clone, Copy)]
 pub(crate) struct SelectedDevice(pub RwSignal<DeviceFilter>);
 
-#[derive(Clone, Copy)]
-pub(crate) struct PhoneProjects(pub RwSignal<bool>);
+fn is_project_list(path: &str) -> bool {
+    crate::router::get()
+        .is_some_and(|r| r.kind_of(path) == Some(crate::router::RouteKind::ProjectList))
+}
+
+/// In the phone's Projects list, switching devices only filters the list.
+/// Elsewhere, leave any open composer before showing a different machine.
+fn switch_device(selected: Option<RwSignal<DeviceFilter>>, next: DeviceFilter) {
+    let router = crate::router::get();
+    let path = router.map_or_else(crate::router::current, crate::router::Router::page_path);
+    let current = machine_from_path(&path);
+    let target = match &next {
+        _ if is_project_list(&path) => None,
+        DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
+            Some(format!("/machines/{id}/agents"))
+        }
+        DeviceFilter::All | DeviceFilter::ThisDevice if current.is_some() => {
+            Some("/agents".to_owned())
+        }
+        _ => None,
+    };
+    if let Some(selected) = selected {
+        selected.set(next);
+    }
+    if let Some(target) = target {
+        crate::router::open(&target);
+    }
+}
 
 pub(crate) fn machine_from_path(path: &str) -> Option<String> {
     let rest = path.strip_prefix("/machines/")?;

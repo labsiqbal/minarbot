@@ -1,6 +1,7 @@
 //! One harness call for a turn, in stages: prepare, launch, start the harness
 //! session, stream the reply, then persist it.
 
+use super::background::{Background, Live};
 use super::images::Image;
 use super::launch;
 use super::prepare::{self, Prepared, Prompt};
@@ -39,6 +40,11 @@ pub(super) struct TurnContext<'a> {
     pub(super) judging: bool,
     /// The engine runs in a Sandboxed agent's sandbox.
     pub(super) sandboxed: bool,
+    /// The background work the engine has running.
+    pub(super) live: Live,
+    /// The permission mode of a shell that uses this machine; `None` while
+    /// the agent's switch is off.
+    pub(super) host_shell: Option<super::approval::PermissionMode>,
     /// Minarbot origin reachable from inside the sandbox, when sandboxed.
     pub(super) sandbox_origin: Option<String>,
 }
@@ -109,10 +115,20 @@ pub(super) struct Stream {
     pub(super) rule_blocked: HashMap<String, &'static str>,
     /// Messages the owner sends into the running turn.
     pub(super) steering: steer::Steering,
+    pub(super) background: Background,
+    /// What the engine wrote before it answered the prompt request.
+    pub(super) early: Vec<Value>,
     /// The tool calls an ACP engine made, each one more model call.
     pub(super) tool_calls: i64,
     /// The engine summarized the session during this call.
     pub(super) compacted: bool,
+}
+
+impl Stream {
+    /// Whether the engine has nothing left to say or do for this prompt.
+    pub(super) fn over(&self) -> bool {
+        self.background.settled() && (!self.steering.pending() || self.steering.gave_up())
+    }
 }
 
 /// Whether the reply to the current prompt is complete.
@@ -130,7 +146,7 @@ pub(super) enum Flow {
 /// the harness cancel, then the CodeGraph server stops.
 pub(super) async fn execute(
     ctx: TurnContext<'_>,
-    launch: Launch<'_>,
+    mut launch: Launch<'_>,
     clock: Option<config::TurnClock>,
 ) -> Result<String> {
     if ctx.runtime == crate::data::provider_instances::openai::KIND {
@@ -168,7 +184,7 @@ pub(super) async fn execute(
         &ctx,
         &prepared,
         &session,
-        launch.args,
+        launch.args.take(),
         resolved_acp_args,
         launch.sandbox_home.as_deref(),
         opencode_port,
@@ -177,9 +193,8 @@ pub(super) async fn execute(
         &ctx,
         executable,
         &args,
-        &launch.env,
-        launch.sandbox_home.as_deref(),
-        launch.sandbox_network,
+        &mut launch,
+        &prepared,
         opencode_port,
     )?;
     let sandbox_shell_env = child.sandbox_shell_env.clone();
@@ -278,6 +293,8 @@ pub(super) async fn execute(
         claude_tools: HashMap::new(),
         rule_blocked: HashMap::new(),
         steering: steer::Steering::default(),
+        background: Background::new(ctx.live.clone()),
+        early: Vec::new(),
         tool_calls: 0,
         compacted: false,
     };
@@ -309,8 +326,9 @@ pub(super) async fn execute(
     finish(&ctx, stream.snapshot, usage, estimated_input)
 }
 
-/// Sends the prompt and its images and reads the reply, then once more with
-/// the done-check reminder if the agent stopped early. Returns the summed
+/// Sends the prompt and its images and reads the reply, then again with the
+/// outcome of background work Codex left running, and once with the
+/// done-check reminder if the agent stopped early. Returns the summed
 /// usage and the bytes of instructions and prompts sent.
 async fn prompts(
     ctx: &TurnContext<'_>,
@@ -331,11 +349,12 @@ async fn prompts(
     let turn_id = string(turn, "id");
     let mut usage = None;
     let mut sent = 0;
+    let (mut first, mut reminded) = (true, false);
     let Prompt {
         text: mut prompt,
         mut images,
     } = prompt;
-    for pass in 0..2 {
+    loop {
         if meter.is_none() {
             let effect = crate::computer::hub::before_effect(
                 state,
@@ -349,13 +368,20 @@ async fn prompts(
         sent += instructions.len() + prompt.len();
         let prompt_id = send_prompt(ctx, process, stream, instructions, &prompt, &images).await?;
         (stream.usage, stream.codex_start) = (None, None);
+        stream.background.replying();
         read_reply(ctx, process, stream, &prompt_id).await?;
-        usage = if pass == 0 {
+        usage = if std::mem::take(&mut first) {
             stream.usage
         } else {
             usage.zip(stream.usage).map(|(a, b)| a + b)
         };
-        if pass == 0 {
+        if let Some(report) = stream.background.report() {
+            prompt = report;
+            images.clear();
+            continue;
+        }
+        if !reminded {
+            reminded = true;
             if let Some(reason) = reminder(state, turn, profile, phase)? {
                 stream.snapshot.discard_unverified_reply()?;
                 prompt = reason;
@@ -455,10 +481,14 @@ async fn read_reply(
             steered = std::time::Instant::now();
             steer::deliver(ctx, process, stream).await?;
         }
-        if stream.steering.gave_up() {
+        if stream.over() {
             return Ok(());
         }
-        let value = tokio::select! {value=process.next()=>value?,_=tokio::time::sleep(Duration::from_millis(40))=>{stream.snapshot.flush()?;continue;}};
+        let value = if stream.early.is_empty() {
+            tokio::select! {value=process.next()=>value?,_=tokio::time::sleep(Duration::from_millis(40))=>{stream.snapshot.flush()?;continue;}}
+        } else {
+            stream.early.remove(0)
+        };
         let flow = match ctx.runtime {
             "codex" => codex::event(ctx, process, stream, &value).await?,
             "claude" => claude::event(ctx, process, stream, &value).await?,

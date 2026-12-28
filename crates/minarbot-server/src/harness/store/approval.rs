@@ -215,7 +215,81 @@ pub async fn approve(
         description,
         input,
         token,
-        false,
+        // An engine's own shell is not in Minarbot's sandbox.
+        if kind == "command" {
+            Reach::Machine
+        } else {
+            Reach::Engine
+        },
+    )
+    .await
+}
+
+/// Where an approved action runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// In the engine: a file, network or other tool.
+    Engine,
+    /// In `run_shell`'s sandbox.
+    Sandbox,
+    /// On this machine, outside every sandbox.
+    Machine,
+}
+
+const OUTSIDE: &str = "Runs on this machine, outside the sandbox.";
+const WORKER_OUTSIDE: &str = "Commands outside the sandbox need the owner's approval, and background swarm workers cannot ask for it. Use run_shell instead.";
+
+/// Whether the owner lets this turn's shell use this machine. A swarm worker
+/// needs the starting agent's switch too.
+pub(crate) fn host_shell(db: &Connection, turn: &Value) -> Result<bool> {
+    if !agents::isolation::host_shell(db, string(turn, "agent"))?
+        || agents::isolation::project_sandbox(db, turn)?
+    {
+        return Ok(false);
+    }
+    match crate::swarm::worker_permission_info(db, string(turn, "id"))? {
+        Some(worker) if !worker.agent.is_empty() => {
+            agents::isolation::host_shell(db, &worker.agent)
+        }
+        _ => Ok(true),
+    }
+}
+
+/// The mode this turn's shell uses this machine in, or `None` while the
+/// switch is off.
+pub(super) fn host_shell_mode(
+    state: &AppState,
+    turn: &Value,
+    profile: &Value,
+) -> Result<Option<PermissionMode>> {
+    let guard = state.database.lock().map_err(|_| Failure::storage())?;
+    let db = &guard.connection;
+    host_shell(db, turn)?
+        .then(|| effective_permission_mode(db, turn, profile))
+        .transpose()
+}
+
+/// Approves something that runs on this machine or lets later commands do so.
+/// The owner is asked in every permission mode, unless they turned on "Shell
+/// uses this machine" for the agent.
+pub async fn approve_machine(
+    state: &AppState,
+    turn_id: &str,
+    kind: &str,
+    command: Option<&str>,
+    description: &str,
+    input: &Value,
+    token: &str,
+) -> Result<ApprovalOutcome> {
+    approve_inner(
+        state,
+        turn_id,
+        kind,
+        command,
+        description,
+        input,
+        token,
+        Reach::Machine,
     )
     .await
 }
@@ -238,7 +312,7 @@ pub async fn approve_sandbox_command(
         description,
         input,
         "",
-        true,
+        Reach::Sandbox,
     )
     .await
 }
@@ -252,7 +326,7 @@ async fn approve_inner(
     description: &str,
     input: &Value,
     token: &str,
-    sandboxed: bool,
+    reach: Reach,
 ) -> Result<ApprovalOutcome> {
     let id = uuid::Uuid::new_v4().to_string();
     let mut changes = state.events.subscribe();
@@ -275,7 +349,7 @@ async fn approve_inner(
             };
             return Ok(ApprovalOutcome::BlockedByRule(reason));
         }
-        let profile = agents::read(db, string(&turn, "agent"))?;
+        let profile = agents::isolation::profile(db, &turn)?;
         let binding = if kind == "craft" {
             None
         } else {
@@ -283,7 +357,7 @@ async fn approve_inner(
                 .ok_or_else(|| error(403, "Shell requires a workspace."))?;
             if !binding.write
                 && turns::harness::restricted(db, &turn)?
-                && !(sandboxed && crate::sandbox::SUPPORTED)
+                && !(reach == Reach::Sandbox && crate::sandbox::SUPPORTED)
             {
                 return Ok(ApprovalOutcome::BlockedByRule(
                     "This agent has read-only access to the project workspace.",
@@ -291,11 +365,19 @@ async fn approve_inner(
             }
             Some(binding)
         };
+        // A Sandboxed agent's engine is itself confined.
+        let must_ask = reach == Reach::Machine
+            && profile["isolationMode"] == agents::isolation::PERSONAL
+            && !host_shell(db, &turn)?;
+        if must_ask && is_swarm_worker {
+            return Ok(ApprovalOutcome::BlockedByRule(WORKER_OUTSIDE));
+        }
         let mode = effective_permission_mode(db, &turn, &profile)?;
-        if mode == PermissionMode::Bypass && binding.as_ref().is_none_or(|b| b.write) {
+        if !must_ask && mode == PermissionMode::Bypass && binding.as_ref().is_none_or(|b| b.write) {
             return Ok(ApprovalOutcome::Allowed);
         }
-        if mode == PermissionMode::AutoEdits
+        if !must_ask
+            && mode == PermissionMode::AutoEdits
             && kind == "file"
             && binding.as_ref().is_some_and(|b| {
                 b.write
@@ -327,7 +409,7 @@ async fn approve_inner(
             secrets.extend(instance.3.into_values().filter(|value| !value.is_empty()));
         }
         let prefix = command
-            .filter(|_| kind == "command")
+            .filter(|_| kind == "command" && !must_ask)
             .filter(|c| !secrets.iter().any(|s| c.contains(s)))
             .and_then(command_prefix);
         if !turns::harness::peer(db, turn_id)? {
@@ -346,9 +428,14 @@ async fn approve_inner(
                 false,
             )
         };
+        let description = if must_ask {
+            format!("{}\n{OUTSIDE}", clean(description))
+        } else {
+            clean(description)
+        };
         let serialized = format_approval_input(input, &clean);
         let wait = config::CardWait::start(state, turn_id)?;
-        db.execute("INSERT INTO harness_approvals(id,turn,agent,runtime,workspace,kind,description,command,prefix,input,state) VALUES(?,?,?,?,?,?,?,?,?,?,'approval')",rusqlite::params![id,turn_id,turn["agent"].as_str(),profile["runtime"].as_str(),workspace,kind,clean(description),command.map(clean),prefix,serialized])?;
+        db.execute("INSERT INTO harness_approvals(id,turn,agent,runtime,workspace,kind,description,command,prefix,input,state) VALUES(?,?,?,?,?,?,?,?,?,?,'approval')",rusqlite::params![id,turn_id,turn["agent"].as_str(),profile["runtime"].as_str(),workspace,kind,description,command.map(clean),prefix,serialized])?;
         wait
     };
     loop {

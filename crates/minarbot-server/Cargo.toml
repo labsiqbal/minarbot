@@ -12,7 +12,7 @@ minarbot-launcher = { path = "../minarbot-launcher" }
 minarbot-memory = { path = "../minarbot-memory" }
 minarbot-codegraph = { path = "../minarbot-codegraph" }
 flate2 = "1"
-ammonia = "4"
+ammonia = "4.2.7"
 mail-parser = "0.11"
 html5ever = "0.40"
 regex = "1"
@@ -65,7 +65,7 @@ chrono-tz = "0.10.4"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service is reached over D-Bus in Rust (zbus), so the server does
 # not link the system libdbus and starts on machines without it.
-keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
+keyring = "4.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # keyring's native backend uses Apple Keychain via security-framework (MIT OR Apache-2.0).

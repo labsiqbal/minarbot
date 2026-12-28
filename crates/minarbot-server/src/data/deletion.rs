@@ -90,7 +90,7 @@ pub(crate) async fn cleanup(state: &AppState, agent: &str) -> Result<()> {
             Ok(meta) if !meta.is_dir() => {
                 Err(error(409, "Desktop storage must use real directories."))
             }
-            Ok(_) => match std::fs::remove_dir_all(&target) {
+            Ok(_) => match crate::computer::dev::storage::remove(&target) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(_) => Err(Failure::storage()),

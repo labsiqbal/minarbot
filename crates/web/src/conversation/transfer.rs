@@ -274,8 +274,8 @@ pub(crate) fn download_blob(blob: &Blob, name: &str) -> Result<(), JsValue> {
 }
 
 /// Posts JSON `body` to `path` in a request the browser finishes even while
-/// the page unloads. Its outcome is not needed.
-pub(super) fn post_keepalive(path: &str, body: &str) {
+/// the page unloads. Start the request synchronously, before navigation.
+pub(super) fn post_keepalive(path: &str, body: &str, complete: impl FnOnce(bool) + 'static) {
     let init = RequestInit::new();
     init.set_method("POST");
     if let Ok(headers) = Headers::new() {
@@ -286,8 +286,15 @@ pub(super) fn post_keepalive(path: &str, body: &str) {
     let _ = js_sys::Reflect::set(&init, &"keepalive".into(), &JsValue::TRUE);
     if let Some(request) = fetch(path, Some(&init)) {
         leptos::task::spawn_local(async move {
-            let _ = JsFuture::from(request).await;
+            let saved = JsFuture::from(request)
+                .await
+                .ok()
+                .and_then(|value| value.dyn_into::<web_sys::Response>().ok())
+                .is_some_and(|response| response.ok() && !response.redirected());
+            complete(saved);
         });
+    } else {
+        complete(false);
     }
 }
 

@@ -79,7 +79,7 @@ pub(crate) fn route(
     q: &[(String, String)],
     get: bool,
 ) -> Result<Value> {
-    let owner = conversations::owner(db, kind, id)?;
+    let archived = super::archived(db, kind, id)?;
     let bank = format!("{kind}:{id}");
     if get {
         return if models {
@@ -94,8 +94,11 @@ pub(crate) fn route(
     if !q.is_empty() {
         return Err(error(400, "Invalid memory parameters."));
     }
-    if kind == "channels" && owner["archived"] == 1 {
-        return Err(error(409, "Restore the section before changing memory."));
+    if archived {
+        return Err(error(
+            409,
+            "Restore this conversation or project before changing memory.",
+        ));
     }
     let command = serde_json::from_value::<Change>(request.clone())
         .map_err(|_| error(400, "Invalid memory change."))?;

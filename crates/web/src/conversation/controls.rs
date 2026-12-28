@@ -1,4 +1,5 @@
 mod dialogs;
+mod input_height;
 mod primary;
 mod slash;
 
@@ -238,29 +239,7 @@ pub fn composer(chat: Chat, rows: Memo<Vec<Turn>>) -> impl IntoView {
             .unwrap_or_else(|| chat.draft.get())
     };
     let swarm_active = Signal::derive(move || slash::is_swarm_mode(&value()));
-    Effect::new(move |_| {
-        let empty = value().is_empty();
-        if let Some(element) = input.get() {
-            if empty {
-                // CSS already supplies the empty editor's height. Measuring it
-                // on route mount forces a layout before the first frame.
-                let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
-                let _ = style.remove_property("height");
-                let _ = style.set_property("overflow-y", "hidden");
-                return;
-            }
-            request_animation_frame(move || {
-                if let Some(element) = input.try_get_untracked().flatten() {
-                    let style = element.unchecked_ref::<web_sys::HtmlElement>().style();
-                    let _ = style.set_property("height", "0px");
-                    let height = element.scroll_height();
-                    let _ = style.set_property("height", &format!("{}px", height.min(200)));
-                    let _ = style
-                        .set_property("overflow-y", if height > 200 { "auto" } else { "hidden" });
-                }
-            });
-        }
-    });
+    input_height::follow(input, value);
     let enter = move |steer| {
         let commands = slash_commands.get_untracked();
         if !commands.is_empty() {

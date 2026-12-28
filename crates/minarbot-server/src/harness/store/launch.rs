@@ -78,8 +78,7 @@ pub(super) struct TurnProcess<'a> {
     pub(super) process: Option<Process>,
     /// Sent to cancel the harness session when the turn stops early.
     pub(super) notification: Option<Value>,
-    /// Sanitized environment applied to a macOS Sandboxed engine, reused by
-    /// Codex's `shell_environment_policy.set`.
+    /// Sandboxed shell variables for Codex's `shell_environment_policy.set`.
     pub(super) sandbox_shell_env: Option<HashMap<String, String>>,
     config: &'a config::Config,
     turn: &'a str,
@@ -106,11 +105,13 @@ pub(super) fn spawn<'a>(
     ctx: &TurnContext<'a>,
     executable: &Path,
     args: &[String],
-    env: &HashMap<String, String>,
-    sandbox_home: Option<&Path>,
-    sandbox_network: Option<crate::harness::sandbox::network::Network>,
+    launch: &mut super::execute::Launch<'_>,
+    prepared: &Prepared,
     opencode_port: Option<u16>,
 ) -> Result<TurnProcess<'a>> {
+    let env = &launch.env;
+    let sandbox_home = launch.sandbox_home.as_deref();
+    let sandbox_network = launch.sandbox_network.take();
     let TurnContext {
         state,
         turn,
@@ -140,6 +141,7 @@ pub(super) fn spawn<'a>(
                     env,
                     &network,
                     opencode_port,
+                    prepared.codegraph.as_ref(),
                 ),
                 missing(),
             )?;
@@ -180,7 +182,16 @@ pub(super) fn spawn<'a>(
             }
         }),
         notification: None,
-        sandbox_shell_env,
+        sandbox_shell_env: sandbox_shell_env.or_else(|| {
+            // Linux Codex shells have an explicit environment and a
+            // workspace HOME. Forward only the isolated toolchain roots.
+            (ctx.sandboxed && ctx.runtime == "codex").then(|| {
+                ["CARGO_HOME", "RUSTUP_HOME"]
+                    .into_iter()
+                    .filter_map(|name| env.get(name).map(|value| (name.to_owned(), value.clone())))
+                    .collect()
+            })
+        }),
         config: &state.config.harness,
         turn: turn_id,
     })

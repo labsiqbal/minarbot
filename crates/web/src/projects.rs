@@ -81,6 +81,15 @@ struct Member {
     write: bool,
 }
 
+/// What a waiting section or conversation asks the owner for.
+#[derive(Clone, PartialEq, Deserialize)]
+pub(crate) struct Request {
+    pub(crate) agent: String,
+    /// The message that shows it.
+    pub(crate) focus: String,
+    pub(crate) kind: String,
+}
+
 #[derive(Clone, PartialEq, Deserialize)]
 pub(crate) struct Section {
     pub id: String,
@@ -94,6 +103,8 @@ pub(crate) struct Section {
     pub read_position: u64,
     #[serde(default, deserialize_with = "bool_or_int")]
     pub needs_you: bool,
+    #[serde(default)]
+    pub(crate) requests: Vec<Request>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -105,6 +116,8 @@ pub(crate) struct Thread {
     pub(crate) folder: Option<String>,
     #[serde(default, deserialize_with = "bool_or_int")]
     pub(crate) needs_you: bool,
+    #[serde(default)]
+    pub(crate) requests: Vec<Request>,
     #[serde(default, deserialize_with = "bool_or_int")]
     pub(crate) archived: bool,
 }
@@ -150,9 +163,13 @@ pub(crate) fn avatar_on(machine: Option<&str>, agent: shell::Agent) -> impl Into
 
 const TABS: &[(&str, &str)] = &[
     ("overview", "Overview"),
+    #[cfg(feature = "workspace")]
+    ("memory", "Memory"),
     ("calendar", "Calendar"),
     ("apps", "Connected apps"),
     ("environment", "Environment"),
+    #[cfg(feature = "workspace")]
+    ("development", "Development"),
     ("mcp", "MCP"),
     ("skills", "Skills"),
 ];
@@ -198,6 +215,22 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
     };
     let tab = RwSignal::new(current_tab());
     let visible = shell::workspace_visible();
+    let tabs = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        let id = tab.get();
+        if visible.get() {
+            if let Some(button) = tabs.get().and_then(|list| {
+                list.query_selector(&format!("#project-{id}-tab"))
+                    .ok()
+                    .flatten()
+            }) {
+                let options = web_sys::ScrollIntoViewOptions::new();
+                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+                button.scroll_into_view_with_scroll_into_view_options(&options);
+            }
+        }
+    });
     let project_url = StoredValue::new(project_url);
     let select_tab = move |next: &'static str| {
         if archived || next == tab.get_untracked() {
@@ -469,7 +502,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
             </header>
             {commands.recovery()}
             <div class="k-tabs">
-                <div class="k-tabs__list" role="tablist" aria-label="Project sections"
+                <div class="k-tabs__list" node_ref=tabs role="tablist" aria-label="Project sections"
                     on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
                     {TABS.iter().map(|&(id, label)| {
                         let selected = move || tab.get() == id;
@@ -497,7 +530,11 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                                 locked: Signal::derive(locked),
                                 catalog: apps_catalog,
                             })).into_any(),
+                            #[cfg(feature = "workspace")]
+                            "memory" => crate::memory::panel(crate::machine_scope::api(&format!("/api/projects/{}/memory",project_id())), false, archived, Callback::new(move |()|select_tab("overview"))).into_any(),
                             "environment" => crate::project_integrations::environment::panel(project_id(), archived, environment_data).into_any(),
+                            #[cfg(feature = "workspace")]
+                            "development" => crate::project_integrations::development::panel(project_id()).into_any(),
                             "mcp" => crate::mcp_connections::scoped_panel(Some(project_id()), Some(members()), Some(mcp_first_page)).into_any(),
                             "skills" => crate::skills_extras::project_skills_panel(project_id()).into_any(),
                             _ => return ().into_any(),
@@ -643,7 +680,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
             <section class="k-section">
                 <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2>
                     <div class="k-section__actions">
-                        {project.with_value(|project| project.codegraph_index.as_ref().map(|idx| {
+                        {project.with_value(|project| project.codegraph_index.as_ref().filter(|idx| idx.state != "noFolders").map(|idx| {
                             let (tone, label) = if idx.errors > 0 {
                                 ("is-danger", format!("CodeGraph: {} errors", idx.errors))
                             } else if idx.state == "ready" {
@@ -676,18 +713,20 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                 <div class="k-section__head"><h2 class="k-section__title">"Sections"</h2>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| show("sections")>
                         <crate::connection_ui::Icon name="plus" />"New section"</button></div>
-                <p class="k-field__hint">"Shared rooms where project agents collaborate together. Each section keeps its own memory separate from direct agent DMs."</p>
+                <p class="k-field__hint">"Use sections for separate discussions. Save decisions in project memory so every section can catch up."</p>
                 <div class="k-card">{project.with_value(|project| project.sections.iter().map(|section| {
                     let room_href = crate::machine_scope::page_on(
                         machine.get_value().as_deref(),
                         &format!("/rooms/{}", section.id),
                     );
+                    let needs_you = shell::needs_you(machine.get_value(), section.id.clone(), section.needs_you);
                     view! {
-                    <div class="k-row is-clickable" class:project-section--archived=section.archived><a class="k-row__main" href=room_href>
+                    <div class="k-row is-clickable project-section"><a class="k-row__main" href=room_href>
                         <span class="k-row__leading" inner_html=hash.get_value()></span><span class="k-row__text">
                         <span class="k-row__title">{section.name.clone()}</span>
                         {section.archived.then(|| view! { <span class="k-row__meta">"Archived"</span> })}
-                    </span><span class="k-row__chev" inner_html=chevron.get_value()></span></a>
+                    </span>{move || needs_you.get().then(|| view! { <span class="k-badge is-warn">"Needs you"</span> })}
+                    <span class="k-row__chev" inner_html=chevron.get_value()></span></a>
                     <div class="project-section__actions">{management::section_menu_on(commands, machine.get_value(), project.clone(), section.clone())}</div>
                     </div>
                 }}).collect_view())}</div>

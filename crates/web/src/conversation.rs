@@ -343,6 +343,9 @@ struct Turn {
     #[serde(rename = "routineReport")]
     routine_report: Option<routines::Report>,
     waiting_for: Option<String>,
+    /// The agent's Parallel chats limit, when the queued turn waits for it.
+    #[serde(default, rename = "parallelLimit")]
+    parallel_limit: Option<u64>,
     workflow_run: Option<String>,
     routing: Option<String>,
     #[serde(default)]

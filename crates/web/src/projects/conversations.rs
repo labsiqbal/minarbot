@@ -221,7 +221,8 @@ pub(super) fn section(
     let has_archived = project.with_value(|project| project.threads.iter().any(|t| t.archived));
     let render_row = move |thread: &Thread| {
         let archived = thread.archived;
-        let needs_you = thread.needs_you;
+        let needs_you =
+            crate::shell::needs_you(machine.get_value(), thread.id.clone(), thread.needs_you);
         let mut meta = member_name(&thread.agent);
         if let Some(dir) = thread.folder.as_deref().filter(|dir| !dir.is_empty()) {
             meta.push_str(" · ");
@@ -257,7 +258,7 @@ pub(super) fn section(
             &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
         );
         view! {
-            <div class="k-row is-clickable" class:project-section--archived=archived>
+            <div class="k-row is-clickable project-section">
                 <a class="k-row__main" href=thread_href>
                     <span class="k-row__text">
                         <span class="k-row__title">{thread.name.clone()}</span>
@@ -266,7 +267,7 @@ pub(super) fn section(
                             {archived.then(|| view! { <span class="k-badge is-neutral">"Archived"</span> })}
                         </span>
                     </span>
-                    {needs_you.then(|| view! { <span class="k-badge is-warn">"Needs you"</span> })}
+                    {move || needs_you.get().then(|| view! { <span class="k-badge is-warn">"Needs you"</span> })}
                 </a>
                 <div class="project-section__actions">
                     <Menu label=menu_label items=items disabled=move || locked() || busy.get() />

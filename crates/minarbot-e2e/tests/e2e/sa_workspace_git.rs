@@ -501,7 +501,8 @@ async fn a_large_project_shows_its_changes_and_gets_a_worktree() -> Result<()> {
         )
     });
     let root = TestRoot::new()?;
-    let repo = root.dir("repo")?;
+    // The data folder is elsewhere, as it is for an installed Minarbot.
+    let repo = root.dir("projects/repo")?;
     repository(&repo)?;
     for group in 0..30 {
         let folder = repo.join(format!("src/part{group}"));

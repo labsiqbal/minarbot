@@ -4,6 +4,9 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(target_os = "linux")]
+mod rustup;
+
 static COMMAND_REQUIRING_APPROVAL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)(?:\b(?:rm|rmdir|shred|dd|mkfs|sudo|su|mount|umount|chmod|chown|kill|pkill|killall|curl|wget|ssh|scp|sftp|sendmail|mail)\b|\bgit\s+(?:push|reset|clean|restore|checkout)\b|\bnpm\s+(?:publish|unpublish|login|token)\b|\b(?:printenv|env)\b|\.(?:ssh|aws|codex)|credentials|secrets?\b)").unwrap_or_else(|_| unreachable!())
 });
@@ -76,7 +79,7 @@ pub fn decide(db: &Connection, turn: &str, approval: &str, v: &Value) -> Result<
     data::save_receipt(db, "harness_decisions", string(v, "id"), &request, &result)?;
     Ok(result)
 }
-pub(super) fn bypass_permission(state: &AppState, turn: &Value) -> Result<bool> {
+fn bypass_permission(state: &AppState, turn: &Value) -> Result<bool> {
     let guard = state.database.lock().map_err(|_| Failure::storage())?;
     let db = &guard.connection;
     let turn_id = string(turn, "id");
@@ -88,25 +91,6 @@ pub(super) fn bypass_permission(state: &AppState, turn: &Value) -> Result<bool> 
         crate::harness::store::approval::effective_permission_mode(db, turn, &profile)?
             == crate::harness::store::approval::PermissionMode::Bypass,
     )
-}
-
-pub(super) async fn approve_dev_server(
-    state: &AppState,
-    turn: &Value,
-    command: &str,
-    args: &Value,
-) -> Result<crate::harness::ApprovalOutcome> {
-    if bypass_permission(state, turn)? {
-        return Ok(crate::harness::ApprovalOutcome::Allowed);
-    }
-    crate::harness::approve_sandbox_command(
-        state,
-        string(turn, "id"),
-        command,
-        "Start workspace dev server?",
-        args,
-    )
-    .await
 }
 
 pub(super) fn read_workspace(
@@ -262,7 +246,18 @@ async fn approval(
     binding: &crate::config::WorkspaceConfig,
     command: &str,
     args: &Value,
+    host: bool,
 ) -> Result<crate::harness::ApprovalOutcome> {
+    if host {
+        return crate::harness::approve_machine(
+            state,
+            string(turn, "id"),
+            command,
+            "Run shell command on this machine?",
+            args,
+        )
+        .await;
+    }
     if binding.write
         && (!COMMAND_REQUIRING_APPROVAL.is_match(command) || bypass_permission(state, turn)?)
     {
@@ -285,7 +280,7 @@ async fn approval(
 /// - No network access (no TCP, UDP, ICMP, or DNS).
 /// - No read of the owner's home directory, host credentials (`~/.ssh`,
 ///   `~/.aws`, `~/.codex`, `~/.claude`, Keychain), other agents' files, or
-///   Minarbot's data directory; only system tools/libraries, the bound
+///   Minarbot's data directory; only installed tools/libraries, the bound
 ///   workspace directory, and the private scratch directory are readable.
 /// - No write outside the private scratch directory (`HOME`/`TMPDIR`) and,
 ///   when `writable` is true, the bound workspace directory. When `writable`
@@ -368,6 +363,13 @@ pub(crate) fn shell_sandbox_policy_with_tools(
         },
     ];
 
+    for (link, target) in crate::sandbox::bwrap::compiler_links() {
+        policy.linux_mounts.push(LinuxMount::Symlink {
+            target,
+            link: link.into(),
+        });
+    }
+
     if cfg!(target_os = "macos") {
         let scratch_str = scratch.to_string_lossy().into_owned();
         let path_env =
@@ -398,12 +400,16 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     if !crate::sandbox::SUPPORTED {
         return Err(error(503, "Shell sandbox is unavailable on this platform."));
     }
-    let (binding, worker) = {
+    let private = args.get("secretRef").is_some();
+    let (binding, worker, host) = {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         let binding = tools::workspace(state, &guard.connection, turn)?
             .ok_or_else(|| error(403, "Shell access is not granted for this conversation."))?;
         let worker = crate::swarm::is_worker_turn(&guard.connection, string(turn, "id"))?;
-        (binding, worker)
+        let host = binding.write
+            && !private
+            && crate::harness::store::approval::host_shell(&guard.connection, turn)?;
+        (binding, worker, host)
     };
     if worker && !binding.write {
         return Err(error(
@@ -413,8 +419,11 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
     }
     let command = string(&args, "command");
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or("");
-    let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(15000));
-    let private = args.get("secretRef").is_some();
+    let timeout = args.get("timeoutMs").cloned().unwrap_or(json!(if host {
+        host_shell::DEFAULT_TIMEOUT_MS
+    } else {
+        15000
+    }));
     if !closed(
         &args,
         &["command", "check", "cwd", "timeoutMs", "secretRef"],
@@ -426,7 +435,15 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         || command.encode_utf16().count() > 16000
         || args.get("check").is_some_and(|v| !v.is_boolean())
         || args.get("cwd").is_some_and(|v| !v.is_string())
-        || !integer(&timeout, 100, 60000)
+        || !integer(
+            &timeout,
+            100,
+            if host {
+                host_shell::MAX_TIMEOUT_MS
+            } else {
+                60000
+            },
+        )
     {
         return Err(error(400, "Invalid shell command or workspace cwd."));
     }
@@ -441,7 +458,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
         tools::journal(&guard.connection, turn, call, &uncertain)?;
     }
-    let result = match approval(state, turn, &binding, command, &args).await? {
+    let result = match approval(state, turn, &binding, command, &args, host).await? {
         crate::harness::ApprovalOutcome::DeclinedByOwner => {
             json!({"error":"Shell command approval denied.","uncertain":true})
         }
@@ -463,7 +480,13 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                 writer.try_clone().map_err(|_| Failure::storage())?.into();
             let stderr: std::os::fd::OwnedFd = writer.into();
             let _scratch_guard;
-            let (mut sandbox, input) = {
+            let (mut sandbox, input) = if host {
+                _scratch_guard = None::<crate::sandbox::macos_tools::PrivateScratch>;
+                (
+                    host_shell::command(state, &actual_cwd),
+                    format!("{command}\n").into_bytes(),
+                )
+            } else {
                 #[cfg(target_os = "linux")]
                 {
                     use std::os::fd::AsRawFd;
@@ -483,6 +506,14 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                         binding.write,
                         std::path::Path::new("/tmp"),
                     );
+                    let policy = {
+                        let db = state.database.lock().map_err(|_| Failure::storage())?;
+                        if crate::data::agents::isolation::project_sandbox(&db.connection, turn)? {
+                            rustup::with_toolchain(policy)
+                        } else {
+                            policy
+                        }
+                    };
                     let (sh_args, input) = if private {
                         let (wrapper, input) = state
                             .turns
@@ -694,7 +725,8 @@ pub(crate) fn dev_test_state(
         "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
          INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
              VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');
-         INSERT INTO turns(id,agent,text,status,created) VALUES('t-dev','kira','Serve','running','');",
+         INSERT INTO turns(id,agent,text,status,created) VALUES('t-dev','kira','Serve','running','');
+         INSERT INTO agent_host_shell(agent,enabled) VALUES('kira',1);",
     )?;
     let state = AppState {
         computer: std::sync::Arc::new(crate::computer::Manager::new(&cfg)?),

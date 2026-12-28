@@ -323,10 +323,7 @@ pub fn inspect(
          WHERE turn=? ORDER BY seq DESC LIMIT 1",
         [id],
     )?;
-    let isolation_mode = turn["agent"]
-        .as_str()
-        .and_then(|agent| crate::data::agents::isolation::get(db, agent).ok())
-        .unwrap_or(crate::data::agents::isolation::PERSONAL);
+    let isolation_mode = crate::data::agents::isolation::for_turn(db, &turn)?;
     let filesystem_sandbox = isolation_mode == crate::data::agents::isolation::SANDBOXED
         && crate::harness::sandbox::available();
     Ok(crate::json_response(

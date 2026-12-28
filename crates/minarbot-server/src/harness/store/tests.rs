@@ -175,6 +175,10 @@ fn claude_workspace_tools_and_host_approval_policy() -> crate::db::Result<()> {
         );
     }
     assert_eq!(
+        claude_tool("Monitor", &json!({"command":"ls"}), &workspace, true, true),
+        ClaudeTool::Approve("command")
+    );
+    assert_eq!(
         claude_tool("Bash", &json!({"command":"ls"}), &workspace, true, false),
         Approve("command")
     );
@@ -399,6 +403,8 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         claude_tools: HashMap::new(),
         rule_blocked: HashMap::new(),
         steering: super::steer::Steering::default(),
+        background: super::background::Background::default(),
+        early: Vec::new(),
         tool_calls: 0,
         compacted: false,
     };

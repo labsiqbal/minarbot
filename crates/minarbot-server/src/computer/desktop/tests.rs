@@ -1,8 +1,8 @@
 use super::*;
 use crate::db::Result as TestResult;
 
-const FIRST: &str = "10000000-0000-4000-8000-000000000001";
-const SECOND: &str = "10000000-0000-4000-8000-000000000002";
+pub(crate) const FIRST: &str = "10000000-0000-4000-8000-000000000001";
+pub(crate) const SECOND: &str = "10000000-0000-4000-8000-000000000002";
 const THIRD: &str = "10000000-0000-4000-8000-000000000003";
 
 pub(in crate::computer) struct Scratch(pub(in crate::computer) PathBuf);
@@ -13,7 +13,7 @@ impl Scratch {
         Ok(Self(path))
     }
 
-    fn script(&self, body: &str) -> TestResult<PathBuf> {
+    pub(crate) fn script(&self, body: &str) -> TestResult<PathBuf> {
         let path = self.0.join("launcher");
         fs::write(
             &path,
@@ -23,7 +23,7 @@ impl Scratch {
         Ok(path)
     }
 
-    fn manager(&self, launcher: &Path, max: usize) -> TestResult<Manager> {
+    pub(crate) fn manager(&self, launcher: &Path, max: usize) -> TestResult<Manager> {
         let config = serde_json::from_value(json!({
             "database": self.0.join("db.sqlite"),
             "desktop": {"enabled": true, "leaseDir": self.0.join("leases"), "idleMs": 1000, "max": max}
@@ -722,7 +722,7 @@ async fn project_environment_is_cleared_after_success_error_and_cancellation() -
     Ok(())
 }
 
-fn viewer_state(scratch: &Scratch, manager: Manager) -> TestResult<crate::AppState> {
+pub(crate) fn viewer_state(scratch: &Scratch, manager: Manager) -> TestResult<crate::AppState> {
     let config = serde_json::from_value(json!({
         "database": scratch.0.join("state.sqlite"), "fixedClock": 0
     }))?;

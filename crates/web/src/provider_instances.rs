@@ -348,9 +348,11 @@ pub(crate) fn setup_panel(next: Option<Callback<String>>) -> impl IntoView {
                                             <span class="provider-instance-row__icon"><ProviderMark kind=provider.kind.clone() /></span>
                                             <span class="provider-instance-row__main">
                                                 <strong>{provider.display_name.clone()}</strong>
-                                                <small>{row_version.map(|v| format!("v{v}")).unwrap_or_else(|| kind_label(&provider.kind).into())}</small>
+                                                <small class="provider-version">
+                                                    {row_version.map(|v| format!("v{v}")).unwrap_or_else(|| kind_label(&provider.kind).into())}
+                                                    {move || update_badge().map(|text| view! { <span class="provider-update-badge">{text}</span> })}
+                                                </small>
                                                 <small class:is-expired=row_expired title=row_tip>{row_status}</small>
-                                                {move || update_badge().map(|text| view! { <span class="k-badge is-brand provider-update-badge">{text}</span> })}
                                             </span>
                                         </button>
                                         <Switch label=format!("Enable {}", provider.display_name) checked=Signal::stored(provider.enabled)
@@ -606,22 +608,6 @@ fn detail(
             </div>
             <Section title="Status" actions=Box::new(move || view! { <div class="provider-detail-actions"><Button label="Re-check" icon="refresh" busy=busy click=refresh />{is_openai.then(|| view! { <Button label="Test connection" icon="server" busy=busy click=check_conn /> })}{can_sign_in.then(|| view! { <Button label=detail_sign_in_label icon="key" busy=busy click=sign_in /> })}</div> }.into_any())>
                 <div class="provider-status-card"><span class="provider-status-dot" class:is-ready=is_ready class:is-expired=is_expired></span><div><strong>{status}</strong>{show_reason.then(|| view! { <p>{auth_reason.clone()}</p> })}</div></div>
-                {move || (!is_openai).then(|| {
-                    cli_updates_data
-                        .and_then(|data| {
-                            data.with(|opt| {
-                                opt.as_ref()
-                                    .and_then(|env| crate::cli_updates::find(&env.engines, &cli_kind))
-                                    .filter(|engine| engine.installed)
-                                    .cloned()
-                            })
-                        })
-                        .map(|engine| {
-                            view! {
-                                <cli_update_ui::ProviderCliUpdateCard engine path reload error saved busy />
-                            }
-                        })
-                })}
             </Section>
             <form class="provider-detail-form" on:submit=move |event| { event.prevent_default(); save.run(()); }>
                 <Section title="Configuration">
@@ -659,6 +645,23 @@ fn detail(
                 </Section>
                 <div class="provider-detail-footer"><span role="status">{saved}</span><Button label="Save changes" variant="primary" submit=true busy=busy /><Button label="Delete instance" variant="danger" click=delete disabled=busy /></div>
             </form>
+            // A late version check must not move the form under the pointer.
+            {move || (!is_openai).then(|| {
+                cli_updates_data
+                    .and_then(|data| {
+                        data.with(|opt| {
+                            opt.as_ref()
+                                .and_then(|env| crate::cli_updates::find(&env.engines, &cli_kind))
+                                .filter(|engine| engine.installed)
+                                .cloned()
+                        })
+                    })
+                    .map(|engine| {
+                        view! {
+                            <cli_update_ui::ProviderCliUpdateCard engine path reload error saved busy />
+                        }
+                    })
+            })}
             <Show when=move || confirm_open.get()>
                 <Modal title="Delete provider instance?".to_owned() description="Agents using this instance will need another provider before they can run.".to_owned() confirm=true close=UiAction::new(move |()| confirm_open.set(false))
                     footer=Box::new(move || view! { <Button label="Cancel" click=UiAction::new(move |()| confirm_open.set(false)) /><Button label="Delete instance" variant="danger" click=delete_request /> }.into_any()) />

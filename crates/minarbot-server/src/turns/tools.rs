@@ -1,23 +1,13 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(crate) fn project_context(db: &Connection, turn: &Value) -> Result<Option<Value>> {
-    if turn["thread"].is_string() {
-        one(
-            db,
-            "SELECT project,folder FROM local_project_threads WHERE thread=?",
-            [string(turn, "thread")],
-        )
-    } else if turn["channel"].is_string() {
-        one(
-            db,
-            "SELECT project FROM channels WHERE id=? AND project IS NOT NULL",
-            [string(turn, "channel")],
-        )
-    } else {
-        Ok(None)
-    }
+pub(crate) use crate::data::project_scope::binding as project_context;
+
+pub(crate) fn private(db: &Connection, turn: &Value) -> Result<bool> {
+    Ok(project_context(db, turn)?.is_none()
+        && super::messaging::channel(db, string(turn, "id"))?.is_none())
 }
+
 /// Resolves the effective workspace binding for `turn`.
 /// Swarm subagent workers always receive their parent-bounded workspace (or
 /// detached worktree) with the enforced read-only ceiling before project or
@@ -105,12 +95,13 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     }
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
-    let private = super::messaging::channel(db, string(turn, "id"))?.is_none();
+    let private = private(db, turn)?;
+    let project = project_context(db, turn)?.is_some();
     let binding = workspace(state, db, turn)?;
     let bound = binding.is_some();
     // A dev server listens on this machine's network, which a Sandboxed
     // agent's commands do not reach.
-    let sandboxed = crate::data::agents::isolation::get(db, string(turn, "agent"))?
+    let sandboxed = crate::data::agents::isolation::for_turn(db, turn)?
         == crate::data::agents::isolation::SANDBOXED;
     let writable = bound && binding.as_ref().is_some_and(|b| b.write);
     let web_access = super::web::access(db, string(turn, "agent"))?;
@@ -124,6 +115,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         "web_fetch" => web_access.offered(string(&t["function"], "name")),
         "html_render" => crate::files::rich_html::available(state, turn),
         "html_preview" => crate::files::rich_html::preview_available(state, turn),
+        "remember_project" => project && state.auth.is_none(),
         "read_provider_settings" => private,
         "generate_image" => state.config.media.image_provider.is_some(),
         "list_agents" | "send_message" | "delegate_task" | "task_status" | "wait_task"
@@ -149,7 +141,11 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         "git_commit" | "git_create_branch" | "git_create_worktree" => writable,
         _ => false,
     });
+    super::host_shell::adjust_specs(db, turn, writable, &mut specs)?;
     specs.extend(crate::automation::tools(db, turn)?);
+    if project {
+        data::development::offer(state, db, turn, &mut specs)?;
+    }
     if super::goals::offer_tools(state, db, turn)? {
         specs.extend(super::goals::specs());
     }
@@ -236,6 +232,15 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     }
     if matches!(name, "recall" | "reflect" | "search_history") {
         return super::memory::tool(state, turn, name, &args).await;
+    }
+    if data::development::is_tool(name) {
+        let result = match data::development::run(state, turn, name, &args).await {
+            Err(e) if e.status != 403 => json!({"error":e.message,"status":e.status}),
+            other => other?,
+        };
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        journal(&guard.connection, turn, call, &result)?;
+        return Ok(result);
     }
     if ["project_stack", "library_docs"].contains(&name) {
         let result = match super::library_docs::tool(state, turn, name, &args).await {
@@ -472,7 +477,7 @@ pub(super) fn dispatch(
             super::history::read(db, turn, name, args)
         }
         "read_provider_settings" => {
-            if !turn["channel"].is_null() {
+            if !private(db, turn)? {
                 return Err(error(
                     403,
                     "Provider settings are only available in the agent's private conversation.",
@@ -490,6 +495,7 @@ pub(super) fn dispatch(
                 json!({"revision":a["revision"],"providerInstance":instance,"model":a["model"],"configured":!instance.is_empty()}),
             )
         }
+        "remember_project" => super::memory::share(state, db, turn, args),
         "search_memory" | "remember_memory" | "remember" | "select_memory" => {
             super::memory::run(db, turn, name, args)
         }

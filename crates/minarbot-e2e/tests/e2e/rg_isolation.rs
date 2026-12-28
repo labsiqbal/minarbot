@@ -23,7 +23,7 @@ async fn agents_default_to_personal_and_sandboxed_mode_isolates_home_and_host_fi
     let probe_dir = root.dir("probe-bin")?;
     let probe = probe_dir.join("probe-agy");
     let script = r#"#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys, time, urllib.request
 
 if "--version" in sys.argv:
     print("agy 1.5.25")
@@ -33,6 +33,7 @@ if "--help" in sys.argv or "-h" in sys.argv:
     sys.exit(0)
 
 session = "probe-session"
+servers = {}
 for raw in sys.stdin:
     raw = raw.strip()
     if not raw:
@@ -45,10 +46,13 @@ for raw in sys.stdin:
     elif method == "session/list":
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessions": []}}), flush=True)
     elif method in ("session/new", "session/load"):
+        servers = {s["name"]: s for s in msg["params"].get("mcpServers", [])}
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": session, "models": {"currentModelId": "probe-1", "availableModels": [{"modelId": "probe-1", "name": "Probe"}]}, "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}]}}}), flush=True)
     elif method in ("session/set_mode", "session/set_model"):
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
     elif method == "session/prompt":
+        while os.path.isfile("holding"):
+            time.sleep(0.05)
         ungranted_path = os.environ.get("PROBE_UNGRANTED", "")
         owner_home = os.environ.get("PROBE_OWNER_HOME", "")
         report = {
@@ -58,6 +62,36 @@ for raw in sys.stdin:
             "owner_ssh_visible": bool(owner_home and os.path.exists(os.path.join(owner_home, ".ssh"))),
             "owner_claude_visible": bool(owner_home and os.path.exists(os.path.join(owner_home, ".claude"))),
         }
+        if os.path.isfile("probe.rs"):
+            mcp = servers["minarbot"]
+            headers = {h["name"]: h["value"] for h in mcp["headers"]}
+            headers["Content-Type"] = "application/json"
+            request = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/list"}).encode()
+            with urllib.request.urlopen(urllib.request.Request(mcp["url"], request, headers), timeout=5) as r:
+                tools = json.load(r)["result"]["tools"]
+                report["shell"] = any(t["name"] == "run_shell" for t in tools)
+            if sys.platform == "linux":
+                report["toolchain"] = os.path.isdir(os.path.join(os.getenv("RUSTUP_HOME", ""), "toolchains"))
+                report["private_cargo"] = os.getenv("CARGO_HOME") == os.path.join(os.environ["HOME"], ".cargo")
+                # Rust invokes cc for the final link. A working Rustup shim alone
+                # cannot verify that the system compiler resolves in either sandbox.
+                command = "echo 'int main(void){return 0;}' | cc -x c - -o /tmp/link-test && /tmp/link-test"
+                linked = subprocess.run(["/bin/sh","-c",command], capture_output=True, timeout=10)
+                report["linked"] = linked.returncode == 0
+                probe = {"name":"run_shell","arguments":{"command":command + " && cargo --version"}}
+                body = {"jsonrpc":"2.0","id":3,"method":"tools/call","params":probe}
+                req = urllib.request.Request(mcp["url"], json.dumps(body).encode(), headers)
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    report["cargo"] = "rustup-ok" in r.read().decode()
+            if "codegraph" in servers:
+                graph = servers["codegraph"]
+                index = graph["args"][-1]
+                report["read_only"] = bool(os.statvfs(index).f_flag & os.ST_RDONLY)
+                query = {"name":"codegraph_search","arguments":{"query":"SandboxSymbol"}}
+                message = {"jsonrpc":"2.0","id":2,"method":"tools/call","params":query}
+                call = subprocess.run([graph["command"], *graph["args"]], capture_output=True,
+                                      text=True, input=json.dumps(message) + "\n", timeout=10)
+                report["found_symbol"] = call.returncode == 0 and "probe.rs" in call.stdout
         print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": json.dumps(report)}}}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
 "#;
@@ -68,6 +102,18 @@ for raw in sys.stdin:
     let sandboxed_id = new_id();
     let codex_agent_id = new_id();
     let codex_ws = root.dir("codex-sandbox-ws")?;
+    #[cfg(target_os = "linux")]
+    {
+        root.dir("home/.rustup/toolchains")?;
+        let rustup = root.dir("home/.cargo/bin")?.join("rustup");
+        fs::write(
+            &rustup,
+            "#!/bin/sh\ntest -d \"$RUSTUP_HOME/toolchains\" && test -n \"$CARGO_HOME\" && test ! -f \"$CARGO_HOME/credentials.toml\" && echo rustup-ok\n",
+        )?;
+        fs::set_permissions(&rustup, fs::Permissions::from_mode(0o755))?;
+        std::os::unix::fs::symlink("rustup", root.path().join("home/.cargo/bin/cargo"))?;
+        fs::write(root.path().join("home/.cargo/credentials.toml"), "private")?;
+    }
     let app = root
         .start(
             ServerConfig::new()
@@ -129,6 +175,96 @@ for raw in sys.stdin:
     ensure!(
         inspect1["isolationMode"] == "personal" && inspect1["filesystemSandbox"] == false,
         "personal turn inspect: {inspect1}"
+    );
+
+    // A project with its own sandbox must not inherit the machine's
+    // account files even when the member normally works in Personal mode.
+    let project = app
+        .post(
+            "/api/projects",
+            json!({
+                "id":new_id(),"name":"Compiler","confirmWrite":true,
+                "members":[{"agent":personal_id,"write":true}],"folders":[{"mode":"new"}]
+            }),
+        )
+        .await?;
+    let project_id = project["id"].as_str().ok_or("missing project")?;
+    let directory = std::path::Path::new(project["folders"][0].as_str().ok_or("missing folder")?);
+    let section = project["sections"][0]["id"]
+        .as_str()
+        .ok_or("missing section")?;
+    let turns = format!("/api/channels/{section}/turns");
+    let api = format!("/api/projects/{project_id}/development");
+    let settings = json!({
+            "id":new_id(),"revision":0,"repo":"team/app","base":"main",
+            "github":false,"sandbox":true,"prefixes":"agents/",
+            "members":[{"agent":personal_id,"git":"off"}]
+    });
+    // A Personal engine already running in this project must not suddenly
+    // survive a change to its isolation boundary.
+    fs::write(directory.join("holding"), "")?;
+    let before = new_id();
+    app.post(
+        &turns,
+        json!({"id":before,"recipient":personal_id,"text":"Before sandbox"}),
+    )
+    .await?;
+    app.wait_row(&turns, &before, |row| row["status"] == "running")
+        .await?;
+    let gated = app.post_expect(&api, settings.clone(), 409).await;
+    fs::remove_file(directory.join("holding"))?;
+    gated?;
+    app.wait_row(&turns, &before, |row| row["status"] == "done")
+        .await?;
+    fs::write(directory.join("probe.rs"), "pub struct SandboxSymbol;")?;
+    app.post(&api, settings).await?;
+    let task = new_id();
+    app.post(
+        &turns,
+        json!({"id":task,"recipient":personal_id,"text":"Probe project"}),
+    )
+    .await?;
+    let result = app
+        .wait_row(&turns, &task, |row| {
+            row["status"] == "done" || row["status"] == "failed"
+        })
+        .await?;
+    ensure!(
+        result["status"] == "done",
+        "project turn failed: {}",
+        result["error"]
+    );
+    let report: Value =
+        serde_json::from_str(result["reply"].as_str().ok_or("missing project reply")?)?;
+    ensure!(
+        report["ungranted_visible"] == false
+            && report["home"] != report1["home"]
+            && report["workspace_ok"] == false,
+        "project used personal files: {report}"
+    );
+    ensure!(report["shell"] == true, "shell tool unavailable: {report}");
+    #[cfg(target_os = "linux")]
+    ensure!(
+        report["read_only"] == true && report["found_symbol"] == true,
+        "the engine could not query the read-only project index: {report}"
+    );
+    #[cfg(target_os = "linux")]
+    ensure!(
+        report["toolchain"] == true
+            && report["private_cargo"] == true
+            && report["linked"] == true
+            && report["cargo"] == true,
+        "toolchains should work without the owner's Cargo home: {report}"
+    );
+    let inspect = app.get(&format!("/api/turns/{task}/inspect")).await?;
+    ensure!(
+        inspect["filesystemSandbox"] == true && inspect["isolationMode"] == "sandboxed",
+        "project sandbox missing: {inspect}"
+    );
+    let inspect = app.get(&format!("/api/turns/{t1}/inspect")).await?;
+    ensure!(
+        inspect["isolationMode"] == "personal",
+        "project changed unrelated DM"
     );
 
     // 2. Agent created or edited with `isolationMode: "sandboxed"` isolates HOME and mounts bwrap.

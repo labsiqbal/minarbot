@@ -6,11 +6,12 @@ use super::providers::{
     catalog_options, recommended_model, ModelSelect, Models, ProviderInstances,
 };
 use super::validation::{
-    option_label, value_label, ModelOption, DEFAULT_SWARM_MAX_PARALLEL, MAX_SWARM_MAX_PARALLEL,
-    MIN_SWARM_MAX_PARALLEL,
+    option_label, thread_limit, value_label, ModelOption, DEFAULT_SWARM_MAX_PARALLEL,
+    MAX_SWARM_MAX_PARALLEL, MAX_THREAD_LIMIT, MIN_SWARM_MAX_PARALLEL,
 };
 use super::*;
 use crate::connection_ui::{self as ui, query_request, ErrorNotice, Query, Switch};
+use wasm_bindgen::JsCast;
 
 const FALLBACK_EFFORT_OPTIONS: &[(&str, &str)] = &[
     ("low", "Low"),
@@ -37,6 +38,34 @@ pub(super) fn number(
             } />
         </label>
     }
+}
+
+/// The Parallel chats field: a number, or empty for no limit.
+pub(super) fn thread_limit_field(
+    id: &'static str,
+    value: RwSignal<String>,
+    locked: Signal<bool>,
+    changed: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <label class="k-field" for=id><span class="k-field__label">"Parallel chats"</span>
+          <input id=id name=id type="number" class="k-input" readonly=locked min="1" max=MAX_THREAD_LIMIT.to_string()
+            step="1" placeholder="No limit" prop:value=value on:input=move |event| {
+                value.set(event_target_value(&event));
+                changed.run(());
+            } />
+        </label>
+    }
+}
+
+/// The limit typed into the field `id`. A browser reports text that is not a
+/// number as an empty value, which must not turn into no limit.
+pub(super) fn typed_thread_limit(id: &str, text: &str) -> Option<u64> {
+    let unreadable = document()
+        .get_element_by_id(id)
+        .and_then(|field| field.dyn_into::<web_sys::HtmlInputElement>().ok())
+        .is_some_and(|field| field.validity().bad_input());
+    (!unreadable).then(|| thread_limit(text)).flatten()
 }
 
 pub(super) fn switch_row(

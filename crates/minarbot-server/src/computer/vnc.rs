@@ -103,11 +103,11 @@ impl Viewers {
     }
 }
 #[cfg(target_os = "linux")]
-fn socket(s: &AppState, agent: &str) -> Result<File> {
+fn socket(dir: &std::path::Path) -> Result<File> {
     use rustix::fs::{open, openat, Mode, OFlags};
     use std::os::unix::fs::FileTypeExt;
     let directory = open(
-        s.computer.root.join(agent).join("x11"),
+        dir.join("x11"),
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
         Mode::empty(),
     )
@@ -131,7 +131,7 @@ fn socket(s: &AppState, agent: &str) -> Result<File> {
     Ok(file)
 }
 #[cfg(target_os = "macos")]
-fn socket(_: &AppState, _: &str) -> Result<File> {
+fn socket(_: &std::path::Path) -> Result<File> {
     Err(error(503, crate::platform::COMPUTER_UNAVAILABLE))
 }
 pub async fn upgrade(s: AppState, request: Request, agent: String) -> Result<Response> {
@@ -169,7 +169,7 @@ pub async fn upgrade(s: AppState, request: Request, agent: String) -> Result<Res
         if desktop.stopped.load(Ordering::SeqCst) {
             return Err(desktop_stopped());
         }
-        let file = socket(&s, &agent)?;
+        let file = socket(&desktop.dir)?;
         let backend =
             tokio::net::UnixStream::connect(format!("/proc/self/fd/{}", file.as_raw_fd()))
                 .await

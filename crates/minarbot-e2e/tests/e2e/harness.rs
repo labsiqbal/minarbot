@@ -595,6 +595,11 @@ async fn durable_approval_allow_deny_prefix_grant_and_scoped_receipt(
     runtime: &'static str,
 ) -> Result<()> {
     let f = Harness::new(runtime, Options::default()).await?;
+    // "Always allow" exists only while the shell uses this machine.
+    let on = json!({"id": new_id(), "revision": 2, "hostShell": true});
+    f.app
+        .post(&format!("{}/edit", f.path), with(on, profile()))
+        .await?;
     for decision in ["deny", "allow", "always"] {
         let id = f.send("APPROVE").await?;
         let row = f
@@ -608,16 +613,8 @@ async fn durable_approval_allow_deny_prefix_grant_and_scoped_receipt(
         f.post_decision(&id, &card, body, 200).await?;
         let done = f.settled(&id).await?;
         ensure!(status(&done) == "done", "{decision}: {}", done["error"]);
-        ensure!(
-            done["reply"]
-                == if decision == "deny" {
-                    "denied"
-                } else {
-                    "finished"
-                },
-            "{decision}: {}",
-            done["reply"]
-        );
+        let reply = ["finished", "denied"][usize::from(decision == "deny")];
+        ensure!(done["reply"] == reply, "{decision}: {}", done["reply"]);
     }
     let fourth = f.send("APPROVE").await?;
     let fourth = f.settled(&fourth).await?;

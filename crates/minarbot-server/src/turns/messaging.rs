@@ -110,96 +110,8 @@ pub fn roster(db: &Connection, turn: &Value, after: &str) -> Result<Vec<Value>> 
     eligible_agents(db, turn, after, None)
 }
 
-fn eligible_agents(
-    db: &Connection,
-    turn: &Value,
-    after: &str,
-    recipients: Option<&[String]>,
-) -> Result<Vec<Value>> {
-    let lineage = ancestors(db, string(turn, "id"))?;
-    let channel = lineage.iter().find_map(|r| r["channel"].as_str());
-    let room = exists(
-        db,
-        "SELECT 1 FROM room_turns WHERE turn=?",
-        [string(turn, "id")],
-    )?;
-    let excluded: Vec<_> = lineage
-        .iter()
-        .take(if room { 1 } else { lineage.len() })
-        .map(|r| r["agent"].clone())
-        .collect();
-    // Check explicit recipients against the same eligibility rules before paging.
-    let recipients_json = recipients.map(|ids| json!(ids).to_string());
-    let mut rows = all(
-        db,
-        "SELECT id,name,role,substr(instructions,1,300) AS description FROM agents
-         WHERE id>? AND id<>? AND id NOT IN(SELECT value FROM json_each(?))
-         AND NOT EXISTS(SELECT 1 FROM agent_visibility WHERE agent=agents.id AND hidden=1)
-         AND (? IS NULL OR id IN(SELECT agent FROM channel_members WHERE channel=?))
-         AND (?6 IS NULL OR id IN(SELECT value FROM json_each(?6)))
-         ORDER BY id LIMIT 11",
-        params![
-            after,
-            crate::mcp::guide::ID,
-            json!(excluded).to_string(),
-            channel,
-            channel,
-            recipients_json
-        ],
-    )?;
-    for row in &mut rows {
-        let active=all(db,"SELECT status,channel FROM turns WHERE agent=?1 AND status IN('queued','running') UNION ALL SELECT status,channel FROM turns WHERE agent=?1 AND paused=1 AND status NOT IN('queued','running')",[string(row,"id")])?;
-        row["status"] = json!(if active.iter().any(|r| r["status"] == "running") {
-            "working"
-        } else if active.is_empty() {
-            "idle"
-        } else {
-            "waiting"
-        });
-        let queued = all(
-            db,
-            "SELECT id FROM turns WHERE agent=? AND status='queued' AND channel IS NULL",
-            [string(row, "id")],
-        )?;
-        let mut count = 0;
-        for item in queued {
-            if ancestors(db, string(&item, "id"))?
-                .iter()
-                .all(|r| r["channel"].is_null())
-            {
-                count += 1;
-            }
-        }
-        row["queuedMessages"] = json!(count);
-    }
-    if channel.is_none() {
-        for mut row in crate::computer::remote::roster(db, true)? {
-            let id = string(&row, "id");
-            if id > after && recipients.is_none_or(|ids| ids.iter().any(|value| value == id)) {
-                row["queuedMessages"] = json!(0);
-                rows.push(row);
-            }
-        }
-    }
-    rows.sort_by(|a, b| string(a, "id").cmp(string(b, "id")));
-    rows.truncate(11);
-    Ok(rows)
-}
-fn resolve(db: &Connection, name: &str) -> Result<Option<String>> {
-    if !name.contains('@') {
-        let rows = all(
-            db,
-            "SELECT id FROM agents WHERE id<>? AND (id=? OR lower(name)=lower(?)) ORDER BY (id=?) DESC LIMIT 2",
-            [crate::mcp::guide::ID, name, name, name],
-        )?;
-        if !rows.is_empty() {
-            return Ok((rows.len() == 1 || rows[0]["id"] == name)
-                .then(|| string(&rows[0], "id").to_owned()));
-        }
-    }
-    Ok(crate::computer::remote::resolve_flexible(db, name, None)?
-        .map(|r| format!("{}@{}", string(&r, "agent"), string(&r, "machine"))))
-}
+mod roster;
+use roster::{eligible_agents, resolve};
 
 fn enforce(state: &AppState, db: &Connection, turn: &Value, count: usize) -> Result<()> {
     let rows = ancestors(db, string(turn, "id"))?;
@@ -329,24 +241,12 @@ fn delivery(
             data::delivery::name(string(&sender, "name"), text, None)?
         ],
     )?;
+    data::project_scope::inherit(db, turn, &thread, recipient)?;
     db.execute("INSERT INTO turns(id,agent,thread,parent,text,status,created,message_depth,paused) VALUES(?,?,?,?,?,'queued',?,?,?)",params![id,recipient,thread,string(turn,"id"),text.trim(),iso(db,state.config.now())?,depth,i64::from(remote.is_some())])?;
     db.execute(
         "INSERT INTO delivery_conversations(thread,sender,machine,activity) VALUES(?,?,NULL,?)",
         params![thread, string(&sender, "name"), state.config.now()],
     )?;
-    if remote.is_none() {
-        // Inherit parent project binding so Can edit keeps workspace/env/MCPs and Read only keeps write=false.
-        if let Some(ctx) = super::tools::project_context(db, turn)? {
-            let project = string(&ctx, "project");
-            let folder = ctx["folder"].as_str().unwrap_or("");
-            db.execute(
-                "INSERT INTO local_project_threads(thread,project,folder)
-                 SELECT ?,?,coalesce(nullif(?,''),(SELECT directory FROM local_project_folders WHERE project=? ORDER BY rowid LIMIT 1),'')
-                 WHERE EXISTS(SELECT 1 FROM local_project_members WHERE project=? AND agent=?)",
-                params![thread, project, folder, project, project, recipient],
-            )?;
-        }
-    }
     if let Some(mut remote) = remote {
         remote["name"] = one(db, "SELECT json_extract(a.value,'$.name') AS agent,m.name AS machine FROM paired_machines m,json_each(m.agents) a WHERE m.environment_id=? AND json_extract(a.value,'$.id')=?", [string(&remote, "machine"), string(&remote, "agent")])?
             .map(|row| json!(format!("{} on {}", string(&row, "agent"), string(&row, "machine"))))
@@ -557,7 +457,7 @@ pub fn run(
             let recipient = string(args, "recipient").to_owned();
             let reason = field(args, "reason", 2000)?;
             if !closed(args, &["recipient", "reason"])
-                || !turn["channel"].is_null()
+                || !super::tools::private(db, turn)?
                 || !allowed(db, string(turn, "id"))?
                 || eligible_agents(db, turn, "", Some(std::slice::from_ref(&recipient)))?.is_empty()
             {
@@ -566,7 +466,7 @@ pub fn run(
                     "You can only stop teammate work you requested in a private conversation.",
                 ));
             }
-            let rows = all(db,"SELECT t.id FROM agent_deliveries d JOIN agent_requests r ON r.id=d.request JOIN turns source ON source.id=r.turn JOIN turns t ON t.id=d.turn WHERE source.agent=? AND t.agent=? AND (t.status IN('queued','running') OR t.paused=1) AND r.settled=0 AND t.channel IS NULL",[string(turn,"agent"),&recipient])?;
+            let rows = all(db,"SELECT t.id FROM agent_deliveries d JOIN agent_requests r ON r.id=d.request JOIN turns source ON source.id=r.turn JOIN turns t ON t.id=d.turn WHERE source.agent=? AND t.agent=? AND (t.status IN('queued','running') OR t.paused=1) AND r.settled=0 AND t.channel IS NULL AND NOT EXISTS(SELECT 1 FROM local_project_threads WHERE thread=t.thread OR thread=source.thread)",[string(turn,"agent"),&recipient])?;
             if rows.is_empty() {
                 return Err(error(409, "You have no active work for this recipient."));
             }

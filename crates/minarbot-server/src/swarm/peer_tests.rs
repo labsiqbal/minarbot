@@ -8,6 +8,10 @@ fn setup_peer_db() -> Result<Connection> {
         "CREATE TABLE provider_instances(id TEXT PRIMARY KEY,kind TEXT NOT NULL,display_name TEXT NOT NULL DEFAULT '',enabled INTEGER NOT NULL DEFAULT 1);
          CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL DEFAULT '',model TEXT NOT NULL,instructions TEXT NOT NULL,thread_limit INTEGER NOT NULL DEFAULT 2,tool_budget INTEGER NOT NULL DEFAULT 90,provider_instance TEXT NOT NULL DEFAULT '',model_options TEXT NOT NULL DEFAULT '{}',revision INTEGER NOT NULL DEFAULT 1);
          CREATE TABLE threads(id TEXT PRIMARY KEY,agent TEXT NOT NULL,name TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE local_projects(id TEXT PRIMARY KEY,archived INTEGER,deleted INTEGER);
+         CREATE TABLE local_project_folders(project TEXT,directory TEXT);
+         CREATE TABLE local_project_members(project TEXT,agent TEXT,write INTEGER);
+         CREATE TABLE local_project_threads(thread TEXT PRIMARY KEY,project TEXT,folder TEXT);
          CREATE TABLE turns(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,agent TEXT NOT NULL,thread TEXT,channel TEXT,parent TEXT,text TEXT NOT NULL DEFAULT '',attachments TEXT NOT NULL DEFAULT '[]',reply TEXT,status TEXT NOT NULL DEFAULT 'queued',error TEXT,created TEXT NOT NULL DEFAULT '',started_at TEXT,stopped_at TEXT);
          INSERT INTO provider_instances VALUES('claude','claude','Claude Code',1);
          INSERT INTO agents(id,name,role,model,instructions,provider_instance,model_options)
@@ -28,6 +32,15 @@ fn setup_peer_db() -> Result<Connection> {
 fn tier_one_worker_spawns_depth_two_helper_and_serializes_detail() -> Result<()> {
     let db = setup_peer_db()?;
     let now = 1_700_000_000_000;
+    db.execute_batch(
+        "INSERT INTO local_projects VALUES('pulse',0,0);
+         INSERT INTO local_project_members VALUES('pulse','kira',1);
+         INSERT INTO local_project_folders VALUES('pulse','/tmp/default');
+         INSERT INTO local_project_folders VALUES('pulse','/tmp/pulse');
+         INSERT INTO threads(id,agent,name) VALUES('root-thread','kira','Pulse');
+         INSERT INTO local_project_threads VALUES('root-thread','pulse','/tmp/pulse');
+         UPDATE turns SET thread='root-thread' WHERE id='coord-turn';",
+    )?;
 
     // Coordinator spawns depth-1 worker `ui-lead`.
     let coord_turn = json!({"id": "coord-turn", "agent": "kira", "text": "Build Pulse"});
@@ -94,6 +107,17 @@ fn tier_one_worker_spawns_depth_two_helper_and_serializes_detail() -> Result<()>
     assert_eq!(launches2[0].depth, 2);
     assert_eq!(events2[0]["sender"], "ui-lead");
     assert_eq!(events2[0]["mentions"], json!(["tokens-sub"]));
+    // Both levels keep the coordinator's chosen folder, even when the
+    // project's first folder is different.
+    for turn in [&ui_lead_turn, &launches2[0].worker_turn] {
+        let scope: (String, String) = db.query_row(
+            "SELECT p.project,p.folder FROM local_project_threads p
+             JOIN turns t ON t.thread=p.thread WHERE t.id=?",
+            [turn],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(scope, ("pulse".to_owned(), "/tmp/pulse".to_owned()));
+    }
 
     // Depth-2 helper attempting to spawn depth-3 must be rejected with 403.
     let sub_turn =

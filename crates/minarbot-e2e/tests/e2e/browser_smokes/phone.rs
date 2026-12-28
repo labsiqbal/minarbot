@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The phone layout at 390 x 844: the agent list with bottom tabs, a chat
+/// The phone layout at 390 x 844: the project list with bottom tabs, a chat
 /// as its own page, the details sheet, the agent menu as a bottom sheet,
 /// Automations and a Settings section, all in one document and none wider
 /// than the screen. `minarbot:back` is the phone app's Back button and
@@ -179,12 +179,79 @@ async fn assert_no_crash(page: &Browser, step: &str) -> Result<()> {
     Ok(())
 }
 
-/// On a phone with paired machines, switching devices in the Projects list
-/// opens that device's Agents page, and tapping the Projects tab returns to
-/// the Projects list without crashing — both between this device and a paired
-/// machine, and between two paired machines in either direction.
+async fn tap(page: &Browser, element: Element) -> Result<()> {
+    let point = page
+        .on(
+            element,
+            "function() {
+        this.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        const rect = this.getBoundingClientRect();
+        return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
+    }",
+        )
+        .await?;
+    page.call(
+        "Input.dispatchTouchEvent",
+        json!({"type": "touchStart", "touchPoints": [point]}),
+    )
+    .await?;
+    page.call(
+        "Input.dispatchTouchEvent",
+        json!({"type": "touchEnd", "touchPoints": []}),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn tap_tab(page: &Browser, name: &str) -> Result<()> {
+    let tabs = page.find("navigation", "Main").await?;
+    tap(page, page.find_in("link", name, Some(tabs)).await?).await
+}
+
+async fn phone_projects_on(page: &Browser, device: &str, project: &str) -> Result<()> {
+    let list = page.find("navigation", "Projects").await?;
+    page.find_in("button", project, Some(list)).await?;
+    assert_eq!(
+        page.evaluate("document.title").await?,
+        "Projects · Minarbot"
+    );
+    let tabs = page.find("navigation", "Main").await?;
+    let tab = page.find_in("link", "Projects", Some(tabs)).await?;
+    assert_eq!(
+        page.on(
+            tab,
+            "function() { return this.getAttribute('aria-current') }"
+        )
+        .await?,
+        "page",
+        "Projects should stay active on {device}"
+    );
+    let devices = page.find("group", "Devices").await?;
+    let chip = page.find_in("button", device, Some(devices)).await?;
+    assert_eq!(
+        page.on(
+            chip,
+            "function() { return this.getAttribute('aria-pressed') }"
+        )
+        .await?,
+        "true",
+        "selected device in Projects"
+    );
+    let names = page
+        .query("button", None, Some(list))
+        .await?
+        .into_iter()
+        .map(|(_, name)| name)
+        .filter(|name| name.contains(" Project") && !name.starts_with("Menu "))
+        .collect::<Vec<_>>();
+    assert_eq!(names, [project], "projects on {device}");
+    assert_no_crash(page, &format!("Projects on {device}")).await
+}
+
+/// The phone's device filter stays on Projects. Agents follows the same device
+/// and the return trip must restore that device's projects even after a slow load.
 #[tokio::test(flavor = "multi_thread")]
-async fn phone_switching_devices_then_tapping_projects_tab_does_not_crash() -> Result<()> {
+async fn phone_switching_devices_keeps_projects_and_returns_from_agents() -> Result<()> {
     use minarbot_testkit::{providers::AgentSpec, server::Servers};
 
     let slots = Servers::reserve(3).await?;
@@ -257,59 +324,117 @@ async fn phone_switching_devices_then_tapping_projects_tab_does_not_crash() -> R
         page.phone(390, 844).await?;
         page.goto(&app.url("/")).await?;
         mark_document(page).await?;
-        page.find("navigation", "Projects").await?;
+        let list = page.find("navigation", "Projects").await?;
         let devices = page.find("group", "Devices").await?;
         page.find_in("button", "Workshop", Some(devices)).await?;
         page.find_in("button", "Lab", Some(devices)).await?;
+        // Leave a room with its environment lookup still in flight, then
+        // let the reply arrive after switching to a paired device.
+        page.pause_requests("*/api/environment").await?;
+        tap(
+            page,
+            page.find_in("link", "# general in Studio Project", Some(list))
+                .await?,
+        )
+        .await?;
+        page.find("button", "Back").await?;
+        until("conversation environment lookup", || async {
+            Ok((!page.paused().is_empty()).then_some(()))
+        })
+        .await?;
+        ensure!(
+            phone_back(page).await?,
+            "Back did not leave the loading room"
+        );
+        page.find("navigation", "Projects").await?;
         assert_no_crash(page, "initial phone projects list").await?;
 
-        // Phone: pick another device in the Projects list (this device -> paired
-        // machine, one paired machine -> another, and the reverse direction),
-        // land on its Agents page, then tap the Projects tab.
-        let phone_switches = [
-            ("Workshop", "Agents on Workshop", "this device -> Workshop"),
-            ("Lab", "Agents on Lab", "Workshop -> Lab"),
-            ("Workshop", "Agents on Workshop", "Lab -> Workshop"),
-        ];
-
-        for (chip, expected_heading, label) in phone_switches {
+        for (index, chip) in ["Workshop", "Lab", "Workshop"].into_iter().enumerate() {
             let devices = page.find("group", "Devices").await?;
-            let button = page.find_in("button", chip, Some(devices)).await?;
-            page.click_element(button).await?;
-            page.find("heading", expected_heading).await?;
+            tap(page, page.find_in("button", chip, Some(devices)).await?).await?;
+            let project = format!("{chip} Project");
+            phone_projects_on(page, chip, &project).await?;
+            tap_tab(page, "Agents").await?;
+            page.find("heading", &format!("Agents on {chip}")).await?;
+            if index == 0 {
+                page.stop_pausing().await?;
+            }
             // Wait for the remote Chief of Staff card to mount so the board's
             // reactive remote subscriptions are active before leaving.
             page.find("link", &format!("Vulp on {chip}")).await?;
-            assert_no_crash(page, &format!("{label} landed on Agents")).await?;
-
-            let tabs = page.find("navigation", "Main").await?;
-            let projects_tab = page.find_in("link", "Projects", Some(tabs)).await?;
-            page.click_element(projects_tab).await?;
-            page.find("navigation", "Projects").await?;
-            assert_no_crash(page, &format!("{label} tapped Projects tab")).await?;
+            assert_no_crash(page, &format!("Agents on {chip}")).await?;
+            tap_tab(page, "Projects").await?;
+            phone_projects_on(page, chip, &project).await?;
+        }
+        let room = page.find("link", "# general in Workshop Project").await?;
+        let path = page.on(room, "function() { return this.pathname }").await?;
+        ensure!(
+            path.as_str()
+                .is_some_and(|url| url.starts_with("/machines/")),
+            "remote section missing its machine"
+        );
+        tap(page, room).await?;
+        page.find("textbox", "Message #general").await?;
+        assert_eq!(page.evaluate("location.pathname").await?, path);
+        tap(page, page.find("button", "Back").await?).await?;
+        phone_projects_on(page, "Workshop", "Workshop Project").await?;
+        // A menu that needs mouse hover is unreachable on a touchscreen.
+        let menu = page.find("button", "Menu project Workshop Project").await?;
+        ensure!(
+            page.on(
+                menu,
+                "function() { return this.checkVisibility({checkOpacity: true}) }"
+            )
+            .await?
+                == true,
+            "project menu is invisible without hover"
+        );
+        tap(page, menu).await?;
+        tap(page, page.find("menuitem", "Open project").await?).await?;
+        page.find("button", "Manage members & folders").await?;
+        fits(page, "paired project").await?;
+        tap(page, page.find("button", "Back").await?).await?;
+        phone_projects_on(page, "Workshop", "Workshop Project").await?;
+        tap_tab(page, "Agents").await?;
+        let filters = page.find("group", "Filter agents by device").await?;
+        tap(page, page.find_in("button", "Lab", Some(filters)).await?).await?;
+        page.find("heading", "Agents on Lab").await?;
+        tap_tab(page, "Projects").await?;
+        phone_projects_on(page, "Lab", "Lab Project").await?;
+        let devices = page.find("group", "Devices").await?;
+        tap(
+            page,
+            page.find_in("button", "This device", Some(devices)).await?,
+        )
+        .await?;
+        phone_projects_on(page, "This device", "Studio Project").await?;
+        let devices = page.find("group", "Devices").await?;
+        tap(page, page.find_in("button", "All", Some(devices)).await?).await?;
+        let list = page.find("navigation", "Projects").await?;
+        for project in [
+            "Studio Project",
+            "Workshop Project Workshop",
+            "Lab Project Lab",
+        ] {
+            page.find_in("button", project, Some(list)).await?;
         }
 
         // Phone: leaving a paired machine's Agents page via the Automations tab,
         // and leaving This device's Agents page via the Projects tab.
         let devices = page.find("group", "Devices").await?;
-        page.click_element(page.find_in("button", "Lab", Some(devices)).await?)
-            .await?;
+        tap(page, page.find_in("button", "Lab", Some(devices)).await?).await?;
+        phone_projects_on(page, "Lab", "Lab Project").await?;
+        tap_tab(page, "Agents").await?;
         page.find("heading", "Agents on Lab").await?;
         page.find("link", "Vulp on Lab").await?;
-        let tabs = page.find("navigation", "Main").await?;
-        page.click_element(page.find_in("link", "Automations", Some(tabs)).await?)
-            .await?;
+        tap_tab(page, "Automations").await?;
         page.find("heading", "Routines").await?;
         assert_no_crash(page, "Lab -> Automations tab").await?;
 
-        let tabs = page.find("navigation", "Main").await?;
-        page.click_element(page.find_in("link", "Agents", Some(tabs)).await?)
-            .await?;
+        tap_tab(page, "Agents").await?;
         page.find("heading", "Agents on This device").await?;
-        let tabs = page.find("navigation", "Main").await?;
-        page.click_element(page.find_in("link", "Projects", Some(tabs)).await?)
-            .await?;
-        page.find("navigation", "Projects").await?;
+        tap_tab(page, "Projects").await?;
+        phone_projects_on(page, "This device", "Studio Project").await?;
         assert_no_crash(page, "This device Agents -> Projects tab").await?;
 
         // Desktop sidebar & Quick Switcher neighbouring paths.

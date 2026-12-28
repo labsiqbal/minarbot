@@ -419,6 +419,12 @@ pub(crate) fn insert_spawned_workers(
                 "INSERT INTO threads(id,agent,name,archived,deleted) VALUES(?,?,?,1,0)",
                 params![worker_thread, ctx.agent_id, thread_title],
             )?;
+            crate::data::project_scope::worker(
+                db,
+                &ctx.parent_turn,
+                &worker_thread,
+                &ctx.agent_id,
+            )?;
             let prompt = build_worker_prompt(&item.worker, &ctx.spawned_by, ctx.child_depth);
             db.execute(
                 "INSERT INTO turns(id,agent,thread,parent,text,attachments,status,created)
@@ -580,6 +586,7 @@ pub(crate) fn prepare_mention_wakeups(
                     "INSERT INTO threads(id,agent,name,archived,deleted) VALUES(?,?,?,1,0)",
                     params![worker_thread, agent_id, title],
                 )?;
+                crate::data::project_scope::worker(db, &parent_turn, &worker_thread, &agent_id)?;
             }
             let spawned_by = worker["spawned_by"]
                 .as_str()

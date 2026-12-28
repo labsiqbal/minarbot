@@ -367,6 +367,31 @@ async fn a_return_that_cannot_put_the_newer_data_back_starts_no_release() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn backup_worker_exits_when_the_launcher_closes_both_pipes() -> Result<()> {
+    let f = Fixture::new(false)?;
+    let database = f.data.join(DATABASE_NAME);
+    // Keep the worker waiting for the lease so it cannot finish on its own.
+    let lock = files::sidecar(&database, ".server-lock.sqlite");
+    let _lease = files::lease(&lock, "test database is busy")?;
+    let mut worker = tokio::process::Command::new(BIN)
+        .args(["--backup", "restore"])
+        .arg(&database)
+        .arg(f.data.join("snapshot.sqlite"))
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    // A killed launcher can close the diagnostic reader before the worker sees EOF.
+    drop(worker.stderr.take().ok_or("missing stderr reader")?);
+    drop(worker.stdin.take().ok_or("missing stdin writer")?);
+    let exit = tokio::time::timeout(Duration::from_secs(3), worker.wait())
+        .await
+        .map_err(|_| "the worker outlived its launcher with a closed diagnostic pipe")??;
+    assert_eq!(exit.code(), Some(1));
+    Ok(())
+}
+
 /// Killing the launcher alone, as the desktop app does when it stops, also ends the
 /// worker that is replacing the data. The next launcher then finds the database free
 /// and finishes the return, instead of failing it against a worker still at work.

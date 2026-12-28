@@ -45,12 +45,14 @@ fn make_approval_test_state(
     crate::turns::initialize(&database.connection).map_err(|e| e.message)?;
     crate::swarm::initialize(&database.connection)?;
     crate::mcp::guide::initialize(&database.connection).map_err(|e| e.message)?;
+    crate::harness::initialize(&database.connection).map_err(|e| e.message)?;
     database.connection.execute_batch(
         "INSERT INTO provider_instances(id,kind,display_name,enabled) VALUES('claude','claude','Claude Code',1);
          INSERT INTO agents(id,name,model,instructions,provider_instance,model_options)
              VALUES('kira','Kira','claude-sonnet-4-6','','claude','{}');
          UPDATE agents SET model='claude-sonnet-4-6', provider_instance='claude', model_options='{\"permissionMode\":\"bypass\"}'
-             WHERE id='00000000-0000-4000-8000-000000000005';",
+             WHERE id='00000000-0000-4000-8000-000000000005';
+         INSERT INTO agent_host_shell(agent,enabled) SELECT id,1 FROM agents;",
     )?;
     Ok(AppState {
         computer: Arc::new(crate::computer::Manager::new(&config)?),
@@ -682,3 +684,6 @@ async fn read_only_project_workspace_blocks_by_rule_without_creating_card() -> c
     assert_eq!(count, 0);
     Ok(())
 }
+
+#[path = "approval_tests/host_shell.rs"]
+mod host_shell;

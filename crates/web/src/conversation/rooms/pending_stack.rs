@@ -91,7 +91,11 @@ pub(super) fn summarize(entries: &[StackEntrySummary]) -> StackSummary {
     } else if !queued.is_empty() {
         StackSummary {
             bold_names: queued.join(", "),
-            status: "Queued".to_owned(),
+            // One agent's label also says how long it waits and why.
+            status: match entries {
+                [only] => only.status_label.clone(),
+                _ => "Queued".to_owned(),
+            },
             queued_suffix: None,
         }
     } else {

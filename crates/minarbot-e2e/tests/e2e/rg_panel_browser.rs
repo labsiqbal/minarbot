@@ -121,7 +121,7 @@ async fn agent_browses_in_the_browser_panel_the_owner_watches() -> Result<()> {
         "/api/agents",
         json!({"id": agent, "name": "Designer", "model": "fixture",
                "instructions": "Check web pages.",
-               "modelOptions": {"permissionMode": "bypass"}}),
+               "hostShell": true, "modelOptions": {"permissionMode": "bypass"}}),
         201,
     )
     .await?;

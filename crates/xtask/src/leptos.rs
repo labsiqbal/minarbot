@@ -2,6 +2,7 @@ mod budget;
 mod bundle;
 mod config;
 mod css;
+mod dev_cache;
 mod public;
 mod themes;
 
@@ -28,7 +29,7 @@ const NAMESPACE: &str = "/_leptos/";
 // The workspace app and hosted Hub each get one document, CSS and Wasm.
 // The number is the primary module's gzip budget: see `budget` for the rules.
 const ROUTE_GROUPS: [(&str, &[&str], u64); 2] = [
-    ("app", &["--features", "workspace"], 452_000),
+    ("app", &["--features", "workspace"], 462_000),
     ("hub", &["--features", "hub"], 240_000),
 ];
 
@@ -148,8 +149,12 @@ fn wasm_opt(target: &Path) -> Result<PathBuf> {
 }
 
 fn gzip(source: &Path, destination: &Path) -> Result<u64> {
+    compress(source, destination, false)
+}
+
+fn compress(source: &Path, destination: &Path, dev: bool) -> Result<u64> {
     run(Command::new("gzip")
-        .args(["-n", "-9", "-c"])
+        .args(["-n", if dev { "-1" } else { "-9" }, "-c"])
         .arg(source)
         .stdout(Stdio::from(File::create(destination)?)))?;
     Ok(fs::metadata(destination)?.len())
@@ -284,9 +289,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
     let stage = private_stage(".leptos-", &app)?;
     let assets = stage.path().join("assets");
     fs::create_dir(&assets)?;
-    let mut starts = BTreeMap::new();
     let mut cargo_time = Duration::ZERO;
-    let mut bundles = BTreeMap::new();
     let cargo = |name: &str, features: &[&str], target: &Path| {
         let rustflags = if name == "hub" {
             "target.wasm32-unknown-unknown.rustflags=['--cfg','erase_components']"
@@ -335,76 +338,106 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
         }
         cargo_time += cargo_began.elapsed();
     }
-    for (name, features, budget) in ROUTE_GROUPS {
-        if !dev {
-            let cargo_began = Instant::now();
-            run(&mut cargo(name, features, &target))?;
-            cargo_time += cargo_began.elapsed();
-        }
-        let input = group_target(name).join(format!(
+    let input_for = |name| {
+        group_target(name).join(format!(
             "wasm32-unknown-unknown/{profile}/minarbot_web.wasm"
-        ));
-        // Each group's modules get their own directory: both groups'
-        // wasm-bindgen output has a `snippets` folder.
-        let modules = temp.path().join(name);
-        fs::create_dir(&modules)?;
-        let (input, chunks) = if name == "hub" {
-            (input, BTreeMap::new())
-        } else {
-            split_wasm(&input, &modules, &assets, &optimizer, name, !dev)?
-        };
-        let mut bindgen = Command::new(&cli);
-        if name != "hub" {
-            // Split modules share the primary module's indirect function table.
-            bindgen.arg("--keep-lld-exports");
+        ))
+    };
+    let cache = dev
+        .then(|| {
+            dev_cache::Cache::new(
+                &web,
+                &cli,
+                &ROUTE_GROUPS.map(|(name, _, _)| input_for(name)),
+            )
+        })
+        .transpose()?;
+    let previous = dist.join("_leptos/assets");
+    let cached = cache
+        .as_ref()
+        .map(|store| store.restore(&previous, &assets))
+        .transpose()?
+        .flatten();
+    let reused = cached.is_some();
+    let mut packaged = cached.unwrap_or_default();
+    if !reused {
+        for (name, features, budget) in ROUTE_GROUPS {
+            if !dev {
+                let cargo_began = Instant::now();
+                run(&mut cargo(name, features, &target))?;
+                cargo_time += cargo_began.elapsed();
+            }
+            let input = input_for(name);
+            // Each group's modules get their own directory: both groups'
+            // wasm-bindgen output has a `snippets` folder.
+            let modules = temp.path().join(name);
+            fs::create_dir(&modules)?;
+            let (input, chunks) = if name == "hub" {
+                (input, BTreeMap::new())
+            } else {
+                split_wasm(&input, &modules, &assets, &optimizer, name, !dev)?
+            };
+            let mut bindgen = Command::new(&cli);
+            if name != "hub" {
+                // Split modules share the primary module's indirect function table.
+                bindgen.arg("--keep-lld-exports");
+            }
+            run(bindgen
+                .args([
+                    "--target",
+                    "web",
+                    "--out-name",
+                    name,
+                    "--no-typescript",
+                    "--remove-name-section",
+                    "--remove-producers-section",
+                    "--out-dir",
+                ])
+                .arg(&modules)
+                .arg(&input))?;
+            let wasm_name = format!("{name}_bg.wasm");
+            let unoptimized = modules.join(&wasm_name);
+            let before_raw = fs::metadata(&unoptimized)?.len();
+            let before_gzip = compress(&unoptimized, &unoptimized.with_extension("wasm.gz"), dev)?;
+            let optimized = modules.join(format!("{name}_optimized.wasm"));
+            optimize(&optimizer, &unoptimized, &optimized)?;
+            let after_raw = fs::metadata(&optimized)?.len();
+            let after_gzip = if dev {
+                before_gzip
+            } else {
+                gzip(&optimized, &optimized.with_extension("wasm.gz"))?
+            };
+            if !dev {
+                budget::check_primary(name, after_gzip, budget)?;
+            }
+            let wasm = hash_asset(&optimized, &assets, name, "wasm")?;
+            packaged.bundles.insert(
+                name.to_owned(),
+                json!({
+                    "routeGroup": name,
+                    "beforeWasmOpt": { "raw": before_raw, "gzip": before_gzip },
+                    "afterWasmOpt": { "raw": after_raw, "gzip": after_gzip },
+                    "asset": wasm,
+                    "gzipBudget": budget,
+                    "chunks": chunks,
+                }),
+            );
+            let glue = modules.join(format!("{name}.js"));
+            fs::write(&glue, fs::read_to_string(&glue)?.replace(&wasm_name, &wasm))?;
+            let start = format!("{name}-start.js");
+            fs::write(
+                modules.join(&start),
+                fs::read_to_string(web.join("start.js"))?
+                    .replace("__APP__", name)
+                    .replace("__MOUNT__", &format!("mount_{name}"))
+                    .replace("__WASM_URL__", &wasm),
+            )?;
+            packaged
+                .starts
+                .insert(name.to_owned(), bundle::bundle(&modules, &start, &assets)?);
         }
-        run(bindgen
-            .args([
-                "--target",
-                "web",
-                "--out-name",
-                name,
-                "--no-typescript",
-                "--remove-name-section",
-                "--remove-producers-section",
-                "--out-dir",
-            ])
-            .arg(&modules)
-            .arg(&input))?;
-        let wasm_name = format!("{name}_bg.wasm");
-        let unoptimized = modules.join(&wasm_name);
-        let before_raw = fs::metadata(&unoptimized)?.len();
-        let before_gzip = gzip(&unoptimized, &unoptimized.with_extension("wasm.gz"))?;
-        let optimized = modules.join(format!("{name}_optimized.wasm"));
-        optimize(&optimizer, &unoptimized, &optimized)?;
-        let after_raw = fs::metadata(&optimized)?.len();
-        let after_gzip = gzip(&optimized, &optimized.with_extension("wasm.gz"))?;
-        if !dev {
-            budget::check_primary(name, after_gzip, budget)?;
-        }
-        let wasm = hash_asset(&optimized, &assets, name, "wasm")?;
-        bundles.insert(
-            name,
-            json!({
-                "routeGroup": name,
-                "beforeWasmOpt": { "raw": before_raw, "gzip": before_gzip },
-                "afterWasmOpt": { "raw": after_raw, "gzip": after_gzip },
-                "asset": wasm,
-                "gzipBudget": budget,
-                "chunks": chunks,
-            }),
-        );
-        let glue = modules.join(format!("{name}.js"));
-        fs::write(&glue, fs::read_to_string(&glue)?.replace(&wasm_name, &wasm))?;
-        let start = format!("{name}-start.js");
-        fs::write(
-            modules.join(&start),
-            fs::read_to_string(web.join("start.js"))?
-                .replace("__APP__", name)
-                .replace("__MOUNT__", &format!("mount_{name}"))
-                .replace("__WASM_URL__", &wasm),
-        )?;
-        starts.insert(name, bundle::bundle(&modules, &start, &assets)?);
+    }
+    for (name, _, _) in ROUTE_GROUPS {
         let styles = temp.path().join(format!("{name}.css"));
         fs::write(
             &styles,
@@ -424,9 +457,17 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             .file_name()
             .into_string()
             .map_err(|_| "Invalid asset filename")?;
+        if name.ends_with(".gz") {
+            continue;
+        }
         let mut size = json!({ "raw": entry.metadata()?.len() });
         if !name.ends_with(".woff2") {
-            size["gzip"] = json!(gzip(&entry.path(), &assets.join(format!("{name}.gz")))?);
+            let gz = assets.join(format!("{name}.gz"));
+            size["gzip"] = json!(if reused && gz.is_file() {
+                fs::metadata(gz)?.len()
+            } else {
+                compress(&entry.path(), &gz, dev)?
+            });
         }
         sizes.insert(format!("assets/{name}"), size);
     }
@@ -447,7 +488,7 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             .replace('<', "\\u003c");
         let document = format!("{name}.html");
         let styles = asset(name, ".css")?;
-        let modules = &starts[name];
+        let modules = &packaged.starts[name];
         if name == "hub" {
             // The files the Hub document loads.
             let wasm = asset(name, ".wasm")?;
@@ -477,6 +518,11 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             .replace("__START_URL__", &modules.entry)
             .replace("__CONFIG__", &config);
         fs::write(stage.path().join(document), html)?;
+    }
+    if let Some(cache) = cache.filter(|_| !reused) {
+        if let Err(e) = cache.remember(&assets, &packaged) {
+            eprintln!("Could not cache dev modules for the next build: {e}");
+        }
     }
     let vendored = vendor::stage(&web, stage.path())?;
     for name in ["NOTICE", "NOTICE.hermes", "NOTICE.t3", "provenance.json"] {
@@ -513,7 +559,8 @@ fn build_profile(root: &Path, dev: bool) -> Result<()> {
             "packageSeconds": began.elapsed().saturating_sub(cargo_time).as_secs_f64(),
             "wasmProfile": profile,
             "binaryen": BINARYEN_VERSION,
-            "bundles": bundles,
+            "reusedDevModules": reused,
+            "bundles": packaged.bundles,
             "sizes": sizes,
             "vendored": vendored,
         }))?

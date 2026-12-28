@@ -7,8 +7,10 @@ use std::{
 };
 use tokio::{net::TcpStream, process::Child};
 
-const MAX_PER_AGENT: usize = 4;
-const MAX_GLOBAL: usize = 16;
+/// Dev servers outlive their turn, so forgotten ones pile up. The caps leave
+/// room for an agent serving a preview in each of many conversations.
+const MAX_PER_AGENT: usize = 16;
+const MAX_GLOBAL: usize = 64;
 const LOG_CAP_BYTES: usize = 65_536;
 
 struct ManagedServer {
@@ -265,7 +267,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
 
     let (binding, ro_worker) = {
         let g = state.database.lock().map_err(|_| Failure::storage())?;
-        if crate::data::agents::isolation::get(&g.connection, string(turn, "agent"))?
+        if crate::data::agents::isolation::for_turn(&g.connection, turn)?
             == crate::data::agents::isolation::SANDBOXED
         {
             return Err(error(
@@ -338,7 +340,15 @@ async fn run_start(
         tools::journal(&g.connection, turn, call, &unc)?;
     }
 
-    let result = match super::shell::approve_dev_server(state, turn, cmd_str, args).await? {
+    let result = match crate::harness::approve_machine(
+        state,
+        string(turn, "id"),
+        cmd_str,
+        "Start workspace dev server?",
+        args,
+    )
+    .await?
+    {
         crate::harness::ApprovalOutcome::DeclinedByOwner => {
             json!({"error": "Dev server command approval denied.", "uncertain": true})
         }

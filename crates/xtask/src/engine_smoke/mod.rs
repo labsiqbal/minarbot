@@ -13,8 +13,8 @@
 //! Everything it started stops when it ends.
 //!
 //! `--engine <kind>` runs one engine only. `--record <dir>` also runs the
-//! turns the test kit's fakes are held to (resume, an image, an approval, a
-//! cancel, a missing session) through a recording shim and writes the
+//! turns the test kit's fakes are held to (resume, an image, background
+//! work, an approval, a cancel, a missing session) through a recording shim and writes the
 //! scrubbed exchanges to `<dir>/<engine>/`.
 
 mod record;
@@ -180,7 +180,7 @@ fn smoke(app: &App, instance: &str) -> Result<Value> {
         ),
         &[],
     )?;
-    let done = app.settle(&agent, &turn)?;
+    let (done, _) = record::command_turn(app, &agent, &turn, "echo minarbot-engine-smoke")?;
     check(&done)?;
     Ok(done)
 }

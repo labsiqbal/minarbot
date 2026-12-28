@@ -1,6 +1,6 @@
 # Agents
 
-Open **New agent** from the Create new menu. Choose **Manual** or **Draft with AI**. Draft with AI turns the instructions into a brief: **Create and draft** creates the agent, and its first turn writes its own name, role and instructions. Fields: Name, Role (shown under the name), Instructions (up to 8,000 characters), Machine (when machines are paired), **Provider**, **Model** and model options such as reasoning effort. Advanced: **Parallel chats** (1-32) and **Tool step limit** (10-200).
+Open **New agent** from the Create new menu. Choose **Manual** or **Draft with AI**. Draft with AI turns the instructions into a brief: **Create and draft** creates the agent, and its first turn writes its own name, role and instructions. Fields: Name, Role (shown under the name), Instructions (up to 8,000 characters), Machine (when machines are paired), **Provider**, **Model** and model options such as reasoning effort. Advanced: **Parallel chats** (empty for no limit, or 1-32) and **Tool step limit** (10-200).
 
 An agent's sidebar menu has **Edit**, **Inbox**, **Hide** or **Restore**, and **Delete**. Vulp's menu has **Edit profile** and **Hide** (cannot be deleted). Hiding pauses the agent's queue and rejects new messages. **Restore**, in the Hidden group or the quick switcher, resumes it, and missed schedules do not run again. **Delete agent** permanently removes its data and access.
 
@@ -10,7 +10,13 @@ The profile has three tabs:
 
 - **Profile**: name, role, instructions and avatar. Choose a look, or **Upload image** (PNG, JPEG or WebP up to 512 KiB).
 - **Model**: provider, model, an optional **Goal judge model**, and **Learn from conversations**.
-- **Advanced**: limits, **Web access** (the `web_fetch` tool and the Browser panel), and **Sandboxed environment** (switches an agent from default **Personal** mode to a private home and OS sandbox — Linux `bwrap` or macOS Seatbelt — hiding personal files and confining network access; on macOS, file names and sizes outside the sandbox stay visible while contents do not, CodeGraph is unavailable in Sandboxed turns, and local dev servers are not supported in Sandboxed mode). It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
+- **Advanced**: limits, **Web access** (the `web_fetch` tool and the Browser panel), and **Sandboxed environment** (switches an agent from default **Personal** mode to a private home and OS sandbox — Linux `bwrap` or macOS Seatbelt — hiding personal files and confining network access; on macOS, file names and sizes outside the sandbox stay visible while contents do not, CodeGraph is unavailable in Sandboxed turns, and local dev servers are not supported in Sandboxed mode). **Shell uses this machine** is off by default: `run_shell` works in a sandbox without the owner's sign-ins or network, and a command outside it asks the owner first in every permission mode, Bypass included (Antigravity and Qwen Code decide themselves which of their own commands to ask about). On, commands run as the owner, with their files, sign-ins and network, and the permission mode decides what asks. Only the owner can turn it on, and a Sandboxed agent cannot use it. It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
+
+### Where commands run
+
+**Shell uses this machine** gives the agent access to host commands under its permission mode. Host tools can use the owner's account logins. Leave it off for project work. A sandboxed engine uses a private home and has access to its assigned workspace. Project isolation applies even when a member normally works in Personal mode.
+
+**Dev Computer** adds a separate desktop with Git, a shell and build tools. The agent keeps a different home and browser profile in each project. Returning to a project restores its files. Finish active desktop work before switching projects. Deleting Dev Computer storage removes those saved files across the agent's projects.
 
 ## Templates
 
@@ -26,7 +32,11 @@ Adapt each starter's instructions to the user's work. Ask for their goal and des
 
 ## Memory
 
-The **Minarbot Memory** dialog holds an agent's private memory, or a project section's shared memory. Tabs:
+Open **Memory** on the project to share decisions, constraints, results and handoffs with every section and side conversation. A pinned note goes into every reply. Other updates appear when each agent next works in a conversation. The agent can find them again later. If a turn fails, the next attempt receives the updates again.
+
+Agents can save a project note with its source when you ask them to share a decision or handoff. A new status replaces that agent's previous status in the same conversation. Keep credentials in **Environment**.
+
+The **Minarbot Memory** dialog in a chat holds the agent's private notes in direct chats, or the current conversation's notes inside a project. Each section or side conversation keeps its own learned history. Forks stay in the same project. The dialog includes these tabs.
 
 - **Notes**: **New note**, **Pin to context**, **Allow agent to manage context selection**, and Forget.
 - **Learned**: facts the agent learned, each with Pin, Edit, Forget and Sources. Learning follows **Learn from conversations**.

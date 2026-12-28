@@ -83,6 +83,15 @@ base64url MCP token, so scripted partial text that a test matches exactly
 ends in a character outside that alphabet (`.` or a space). `crates/minarbot-e2e/tests/e2e/main.rs` is the only test binary, with
 one module per area.
 
+## Local preview
+
+Run `cargo xtask preview --local --port 4417` for a separate preview without setting up Tailscale. Use an unused port. The first run builds both the server and the web client. Run subsequent commands from the same checkout and pass the same port.
+
+- Add `--web-only` for interface changes. It keeps the server binary built in this checkout.
+- Add `--server-only` for server changes. It keeps the existing web client in `app/dist`.
+- Run the full preview after changing a shared API. Add `--stop` to stop the preview.
+- For browser smokes alone, use `cargo xtask leptos --dev`. Cargo checks both web groups. With unchanged Wasm and start scripts, the packager verifies the existing module files, then rebuilds styles, configuration and documents. Missing or changed modules cause a fresh package. Optimized builds never use this preview cache.
+
 ## Keeping CI and releases quick
 
 A change that adds a test, a crate, a top-level folder, a CI job or a release
@@ -160,7 +169,9 @@ the first installed and signed-in one with Codex ahead, which is the gateway
 when a model is configured; bind another with `providerInstance` or
 `AgentSpec::instance`. Agents run in the production permission mode, Bypass,
 unless a test sets `modelOptions.permissionMode` (`"ask"` for approval
-cards).
+cards). `hostShell` ("Shell uses this machine") is off, so a command outside
+the sandbox and a `dev_server` start raise a card in Bypass too, and only
+`hostShell: true` offers "Always allow".
 
 ## Worked example
 
@@ -284,6 +295,7 @@ name) and, where listed, end to end by an e2e module.
 | N35 | Codex `model/list` answers one page with the one model `fixture`, marked default. | - |
 | N36 | Claude stores a conversation under `CLAUDE_CONFIG_DIR` (else `~/.claude`) by working folder once it takes a message while signed in; `--resume` of one it never stored writes an `error_during_execution` result, "No conversation found with session ID: <id>", before answering `initialize`, and exits 1. | `harness::claude_error_result_shows_its_reason` |
 | N37 | Every message fake Codex and fake Claude write has a kind and fields the real engine writes, and each field the server reads that the engine always writes; N33 and N36 fail as the recorded engines do. Checked against `recordings/` (below). | - |
+| N38 | `BACKGROUND_TASK`: a reply that leaves a command running. After `stream-release` it ends (exit code 2 with `FAILS`): Codex completes the item it left open, Claude reports the task and starts one more reply by itself. With `ENDLESS` it is a logged descendant that never ends. | `harness::lifecycle::background::*` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |
@@ -317,8 +329,8 @@ requests) before it exits.
 Codex, Claude Code and Antigravity sessions: the launch arguments, then each
 message Minarbot sent (`in`) and the engine wrote (`out`). The server's unit
 tests (`harness::store::recorded_tests`) replay them through its engine
-parsers: a turn, a resumed turn, an image, an approved tool call and a
-missing session. Each replay asks for the recorded model, resumes the
+parsers: a turn, a resumed turn, an image, a command that outlives the
+reply, an approved tool call and a missing session. Each replay asks for the recorded model, resumes the
 recorded session, and fails when Minarbot answers one of the engine's
 requests otherwise than it did. The fakes' N37 test compares the fakes with
 them. Record them again after an engine changes its protocol, with the
@@ -368,6 +380,7 @@ Each says why in `#[ignore = "..."]` and runs with the command below:
 | --- | --- | --- |
 | `minarbot-memory` `model_benchmark` | Downloads the pinned models and measures release-build inference | The command in [crates/minarbot-memory/README.md](../crates/minarbot-memory/README.md#checks) |
 | `minarbot-server` `container_desktop_proxy_profile_and_idle` | A container runtime and the Computer image | `scripts/test-computer-image.sh` |
+| `minarbot-server` `dev_computer_develops_and_stays_isolated` | A container runtime, the Dev Computer image, `git` and `openssl` | `scripts/test-computer-image.sh` |
 | `minarbot-server` `chrome_fills_only_the_original_focused_field` | Installed Google Chrome | `cargo test -p minarbot-server chrome_fills_only_the_original_focused_field -- --ignored` |
 | `minarbot-server` `browser_computer` | Chrome, XFCE, Xvnc, unprivileged `bwrap` and the testkit gateway | `cargo build -p minarbot-testkit && cargo test -p minarbot-server --test browser_computer -- --ignored` |
 | `minarbot-e2e` `private_inputs::site` | Linux, Chrome, XFCE, Xvnc, unprivileged `bwrap`, `certutil`, OpenSSL 3, `stdbuf` and the UI smoke prerequisites | `cargo test -p minarbot-e2e --test e2e private_inputs::site:: -- --ignored --test-threads=1` |

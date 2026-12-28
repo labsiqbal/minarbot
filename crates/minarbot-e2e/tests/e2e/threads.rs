@@ -415,7 +415,7 @@ async fn configured_concurrency_limits_side_threads_and_validates_before_opening
         "calls: {:?}",
         texts(&model)
     );
-    ensure!(agent["thread_limit"] == 2, "default thread limit: {agent}");
+    ensure!(agent["thread_limit"] == 0, "default thread limit: {agent}");
     let mut edit = agent.clone();
     edit["id"] = json!(new_id());
     edit["threadLimit"] = json!(1);
@@ -463,7 +463,7 @@ async fn configured_concurrency_limits_side_threads_and_validates_before_opening
     )
     .await?;
     app.wait_status(&other_path, &queued, "done").await?;
-    for limit in [json!(0), json!(33), json!(1.5), json!(null), json!("2")] {
+    for limit in [json!(-1), json!(33), json!(1.5), json!(null), json!("2")] {
         app.post_expect(
             "/api/agents",
             json!({"id": new_id(), "name": "Invalid", "model": "fixture", "instructions": "Help.",
