@@ -1,6 +1,5 @@
 -- History stays local even when an agent belongs to several projects.
-DROP VIEW IF EXISTS memory_history_scope;
-CREATE VIEW memory_history_scope AS
+CREATE VIEW IF NOT EXISTS memory_history_scope AS
 SELECT t.id, CASE
     WHEN t.channel IS NOT NULL THEN 'channels:'||t.channel
     WHEN p.thread IS NOT NULL THEN 'threads:'||t.thread

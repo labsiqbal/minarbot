@@ -91,7 +91,12 @@ fn add_memory_schema(db: &Fixture, mode: Mode, phase2: bool) -> Result<()> {
     }
     if mode == Mode::Canonical {
         db.execute_batch(MEMORY_HISTORY_CANONICAL)?;
+    } else if phase2 {
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/memory-history-local.sql"
+        ))?;
     } else {
+        // The 0.16.4 fixture predates per-project conversation history.
         db.execute_batch(
             "CREATE VIEW memory_history_scope AS
               SELECT t.id, CASE WHEN t.channel IS NOT NULL THEN 'channels:'||t.channel
@@ -107,6 +112,9 @@ fn add_memory_schema(db: &Fixture, mode: Mode, phase2: bool) -> Result<()> {
             "ALTER TABLE agents ADD COLUMN learn_from_conversations INTEGER NOT NULL DEFAULT 1 CHECK(learn_from_conversations IN(0,1)); \
              ALTER TABLE agents ADD COLUMN memory_model TEXT NOT NULL DEFAULT '';",
         )?;
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/memory-learning-candidates.sql"
+        ))?;
         db.execute_batch(MEMORY_WORKER)?;
     }
     Ok(())
@@ -196,6 +204,10 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     db.execute_batch(
         "CREATE TABLE computer_peer_access(token_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL) STRICT;",
     )?;
+    db.execute_batch(
+        "CREATE TABLE computer_dev(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE) STRICT;
+         CREATE TABLE agent_host_shell(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN(0,1))) STRICT;",
+    )?;
     // What each saved harness session has already received (#25).
     db.execute_batch(
         "CREATE TABLE harness_session_context(session TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(session,key)) STRICT;",
@@ -283,6 +295,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
     )?;
     add_memory_schema(&db, mode, true)?;
     if mode == Mode::Local {
+        db.execute_batch(include_str!(
+            "../../../minarbot-server/src/data/development/schema.sql"
+        ))?;
         // Last, as a start makes them: triggers on the tables above.
         db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
         // Every table a trigger is on exists once a server has started: a

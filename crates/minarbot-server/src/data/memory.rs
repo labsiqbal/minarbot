@@ -238,12 +238,6 @@ pub(crate) fn check_pinned(db: &Connection, bank: &str) -> Result<()> {
 
 pub(super) fn initialize(db: &Connection, canonical: bool) -> crate::db::Result<()> {
     minarbot_memory::initialize(db)?;
-    if canonical {
-        db.execute_batch(include_str!("memory-history-canonical.sql"))?;
-    } else {
-        db.execute_batch(include_str!("memory-history-local.sql"))?;
-    }
-    db.execute_batch(include_str!("memory-import.sql"))?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS memory_imports(version INTEGER PRIMARY KEY) STRICT;",
     )?;
@@ -251,19 +245,29 @@ pub(super) fn initialize(db: &Connection, canonical: bool) -> crate::db::Result<
         "INSERT INTO memory_imports VALUES(1) ON CONFLICT DO NOTHING",
         [],
     )? != 0;
+    let project_upgrade = !canonical
+        && db.execute(
+            "INSERT INTO memory_imports VALUES(2) ON CONFLICT DO NOTHING",
+            [],
+        )? != 0;
+    if canonical {
+        db.execute_batch(include_str!("memory-history-canonical.sql"))?;
+    } else {
+        // Replace the old agent-only view once, in the same schema
+        // transaction as the import. Reopening must leave the schema intact.
+        if project_upgrade {
+            db.execute_batch("DROP VIEW IF EXISTS memory_history_scope;")?;
+        }
+        db.execute_batch(include_str!("memory-history-local.sql"))?;
+    }
+    db.execute_batch(include_str!("memory-import.sql"))?;
     if fresh {
         db.execute_batch(
             "INSERT INTO memory_import SELECT * FROM memory_legacy_rows;
              INSERT INTO memory_import SELECT * FROM memory_history_rows;",
         )?;
     }
-    if !canonical
-        && db.execute(
-            "INSERT INTO memory_imports VALUES(2) ON CONFLICT DO NOTHING",
-            [],
-        )? != 0
-        && !fresh
-    {
+    if project_upgrade && !fresh {
         db.execute_batch(include_str!("memory-move-table.sql"))?;
         db.execute_batch(include_str!("memory-project-upgrade.sql"))?;
         if db.query_row(

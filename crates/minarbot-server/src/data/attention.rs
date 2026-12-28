@@ -2,7 +2,7 @@
 //! `conversation_attention` view that the sidebar, the conversation lists and
 //! push notifications read.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 const VIEW: &str = include_str!("attention-view.sql");
 
@@ -11,20 +11,7 @@ const VIEW: &str = include_str!("attention-view.sql");
 /// that finds the current view leaves the schema alone.
 pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(include_str!("attention.sql"))?;
-    let wanted = VIEW.trim().trim_end_matches(';');
-    let stored: Option<String> = db
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type='view' AND name='conversation_attention'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if stored.as_deref() != Some(wanted) {
-        db.execute_batch(&format!(
-            "DROP VIEW IF EXISTS conversation_attention;{wanted}"
-        ))?;
-    }
-    Ok(())
+    crate::db::ensure_view(db, "conversation_attention", VIEW)
 }
 
 #[cfg(test)]

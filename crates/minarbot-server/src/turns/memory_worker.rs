@@ -3,7 +3,14 @@ use minarbot_memory::Store;
 use tokio::time::{interval, Duration, MissedTickBehavior};
 
 pub fn initialize(db: &Connection) -> crate::db::Result<()> {
-    db.execute_batch(include_str!("../data/memory-worker.sql"))?;
+    let transaction = db.unchecked_transaction()?;
+    crate::db::ensure_view(
+        &transaction,
+        "memory_learning_candidates",
+        include_str!("../data/memory-learning-candidates.sql"),
+    )?;
+    transaction.execute_batch(include_str!("../data/memory-worker.sql"))?;
+    transaction.commit()?;
     Ok(())
 }
 

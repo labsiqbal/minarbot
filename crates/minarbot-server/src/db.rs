@@ -12,6 +12,28 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// SQLite preserves the first definition of a view. Update it only when
+/// the stored definition changes so reopening leaves schema_version alone.
+/// Both the name and CREATE VIEW statement are internal schema constants.
+pub(crate) fn ensure_view(
+    db: &Connection,
+    name: &'static str,
+    definition: &'static str,
+) -> rusqlite::Result<()> {
+    let wanted = definition.trim().trim_end_matches(';');
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='view' AND name=?",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if stored.as_deref() != Some(wanted) {
+        db.execute_batch(&format!("DROP VIEW IF EXISTS {name};{wanted}"))?;
+    }
+    Ok(())
+}
+
 // Keep released ledger rows readable by existing servers and backups.
 const BASELINE_LEDGER: &[(&str, &str)] = &[
     (
