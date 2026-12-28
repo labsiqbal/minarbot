@@ -17,7 +17,7 @@ if ! command -v runtime >/dev/null || ! runtime info >/dev/null 2>&1; then
 fi
 slot="$HOME/.cache/minarbot-cargo-slot.sh"
 if [ ! -x "$slot" ]; then
-  slot=env
+  slot="env"
 fi
 stage=$(mktemp -d)
 tag=localhost/minarbot-computer-test:$(basename "$stage" | tr '[:upper:]' '[:lower:]')
