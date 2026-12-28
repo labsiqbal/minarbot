@@ -140,7 +140,7 @@ impl Session {
         let git = match binding.broker {
             Some(broker) => broker,
             None => git::Broker {
-                access: Arc::new(|_, push| {
+                access: Arc::new(|_, _, push| {
                     if push {
                         Err(NO_PROJECT.into())
                     } else {
@@ -172,7 +172,7 @@ impl Drop for Session {
 }
 
 const NO_PROJECT: &str =
-    "Push works only while the agent works in a project whose Environment holds the token.";
+    "Push needs an active project task and the owner's Git access for that repository.";
 
 pub(crate) fn enabled(db: &Connection, agent: &str) -> Result<bool> {
     Ok(crate::data::table(db, "computer_dev")?
@@ -195,13 +195,14 @@ fn credential(
     agent: &str,
     project: &str,
     forge: &git::Forge,
+    repository: &str,
     push: bool,
-) -> Result<Option<String>> {
+) -> Result<Option<git::Credential>> {
     let refuse = |message: &str| Err(error(403, message));
     if !enabled(db, agent)?
         || !exists(
             db,
-            "SELECT 1 FROM turns t LEFT JOIN local_project_threads p ON p.thread=t.thread LEFT JOIN channels c ON c.id=t.channel JOIN local_projects l ON l.id=coalesce(p.project,c.project) WHERE t.agent=? AND t.status='running' AND l.id=? AND l.deleted=0 AND l.archived=0",
+            "SELECT 1 FROM turns t LEFT JOIN local_project_threads p ON p.thread=t.thread LEFT JOIN channels c ON c.id=t.channel JOIN local_projects l ON l.id=coalesce(p.project,c.project) WHERE t.agent=? AND t.status='running' AND t.paused=0 AND t.routing IS NOT 'pending' AND l.id=? AND l.deleted=0 AND l.archived=0",
             [agent, project],
         )?
     {
@@ -220,6 +221,20 @@ fn credential(
             "This agent has Read only access to the project. Ask the owner for Can edit to push.",
         );
     }
+    if forge.host == "github.com" {
+        let grant = crate::data::development::access(db, project, agent)?;
+        if let Some(grant) = grant.filter(|g| g.allows_git(repository, push)) {
+            let token = crate::data::development::github::token(state, db, project)?;
+            return Ok(token.map(|token| git::Credential {
+                token,
+                prefixes: grant.prefixes,
+            }));
+        }
+        if push {
+            return refuse("GitHub push is off for this repository or project member.");
+        }
+        return Ok(None);
+    }
     if !exists(
         db,
         "SELECT 1 FROM project_environment_settings WHERE project=? AND expose_computer=1",
@@ -233,7 +248,10 @@ fn credential(
             "SELECT name,ciphertext FROM project_environment WHERE project=? AND name=?",
             [project, name],
         )? {
-            return environment::decrypt(state, &row, project).map(Some);
+            return Ok(Some(git::Credential {
+                token: environment::decrypt(state, &row, project)?,
+                prefixes: String::new(),
+            }));
         }
     }
     Ok(None)
@@ -241,13 +259,21 @@ fn credential(
 
 fn access(state: &AppState, agent: &str, project: &str) -> git::Access {
     let (state, agent, project) = (state.clone(), agent.to_owned(), project.to_owned());
-    Arc::new(move |forge, push| {
+    Arc::new(move |forge, repository, push| {
         let guard = state
             .database
             .lock()
             .map_err(|_| "Git access could not be checked.".to_owned())?;
-        credential(&state, &guard.connection, &agent, &project, forge, push)
-            .map_err(|failure| failure.message)
+        credential(
+            &state,
+            &guard.connection,
+            &agent,
+            &project,
+            forge,
+            repository,
+            push,
+        )
+        .map_err(|failure| failure.message)
     })
 }
 

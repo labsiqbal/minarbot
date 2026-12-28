@@ -8,6 +8,7 @@ pub(crate) mod changes;
 pub(crate) mod conversations;
 mod deletion;
 pub(crate) mod delivery;
+pub(crate) mod development;
 pub(crate) mod device_pairing;
 pub(crate) mod environment;
 mod folders;
@@ -323,7 +324,7 @@ pub fn handles(path: &str) -> bool {
                 "edit" | "archive" | "restore" | "delete" | "thread" | "sections"
             ]
             | ["api", "projects" | "threads", _, "memory"]
-            | ["api", "projects", _, "environment"]
+            | ["api", "projects", _, "environment" | "development"]
             | ["api", "projects", _, "environment", "remove" | "settings"]
             | ["api", "projects", _, "sections", _, "edit"]
             | [
@@ -459,7 +460,7 @@ pub async fn local(state: &AppState, request: Request) -> Result<Response> {
         .get(1)
         .is_some_and(|v| matches!(*v, "projects" | "project-folders"));
     let result = avatar::run(state, |db, avatar| {
-        if write && !project {
+        if write && (!project || matches!(parts.get(3), Some(&"memory" | &"development"))) {
             transaction(db, || {
                 route(
                     state,
@@ -521,6 +522,9 @@ fn route(
         ));
     }
     let value = match p {
+        ["api", "projects", project, "development"] if (get || post) && q.is_empty() => {
+            development::route(state, db, project, headers, get, v, peer.is_some())?
+        }
         ["api", "projects", project, "environment", ..] => environment::route(
             state,
             db,
@@ -699,6 +703,7 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}/agents/{agent}/response-policy",
             any(crate::dispatch),
         )
+        .route("/api/projects/{id}/development", any(crate::dispatch))
         .route("/api/projects/{id}/environment", any(crate::dispatch))
         .route(
             "/api/projects/{id}/environment/remove",

@@ -140,6 +140,7 @@ fn set_members(db: &Connection, id: &str, members: &[Value]) -> Result<()> {
         db.execute("INSERT INTO channel_members SELECT channel,? FROM local_project_sections WHERE project=?",[string(m,"agent"),id])?;
     }
     db.execute("UPDATE channels SET lead=?,revision=revision+1 WHERE id IN(SELECT channel FROM local_project_sections WHERE project=?)",rusqlite::params![members.first().and_then(|v|v["agent"].as_str()),id])?;
+    development::revoke(db, id)?;
     Ok(())
 }
 /// The folder a "new" project folder gets: the project name as a slug under the projects root.
@@ -342,6 +343,7 @@ fn edit(state: &AppState, db: &Connection, pid: &str, op: &str, v: &Value) -> Re
                     ));
                 }
                 if op == "delete" {
+                    db.execute("DELETE FROM project_development WHERE project=?", [pid])?;
                     db.execute("DELETE FROM project_environment WHERE project=?", [pid])?;
                     db.execute(
                         "DELETE FROM project_environment_settings WHERE project=?",

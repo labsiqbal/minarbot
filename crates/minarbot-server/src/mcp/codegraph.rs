@@ -16,6 +16,8 @@ const CACHE: &str = "codegraph-v1";
 const DATABASE: &str = "/index/codegraph.db";
 #[cfg(target_os = "linux")]
 const SYNC_DATABASE: &str = "/index/codegraph.sync.db";
+#[cfg(target_os = "linux")]
+const ENGINE_INDEX: &str = "/run/minarbot/codegraph.db";
 const STATUS: &str = "status.json";
 const PROJECT: &str = "/workspace";
 const PREPARE_BUDGET: Duration = Duration::from_millis(1500);
@@ -92,7 +94,7 @@ impl Project {
         Self { directory, cache }
     }
 
-    pub async fn prepare(&self) -> Result<Server> {
+    pub async fn prepare(&self, sandboxed: bool) -> Result<Server> {
         let ready = self.cache.join("codegraph.db").is_file();
         let project = self.clone();
         let refresh =
@@ -104,7 +106,50 @@ impl Project {
         } else {
             refresh.await.map_err(|_| unavailable())??;
         }
+        #[cfg(target_os = "linux")]
+        if sandboxed {
+            return self.in_engine();
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = sandboxed;
         self.launch("stdio")
+    }
+
+    /// The engine's private PID namespace cannot open the server's /proc
+    /// descriptors. Mount only this project's published index in the outer
+    /// sandbox. A refresh replaces it by rename, so pin the file until exit.
+    #[cfg(target_os = "linux")]
+    fn in_engine(&self) -> Result<Server> {
+        use rustix::fs::{openat, Mode, OFlags};
+        let root = open_directory(&self.directory).map_err(|_| unavailable())?;
+        let cache = open_directory(&self.cache).map_err(|_| unavailable())?;
+        let index = openat(
+            cache,
+            "codegraph.db",
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map(File::from)
+        .map_err(|_| unavailable())?;
+        if !index.metadata().is_ok_and(|m| m.is_file()) {
+            return Err(unavailable());
+        }
+        let binary = executable().ok_or_else(unavailable)?;
+        let args = vec![
+            "-c".into(),
+            r#"exec /usr/bin/env -i "$@""#.into(),
+            "minarbot-codegraph".into(),
+            binary.to_str().ok_or_else(unavailable)?.to_owned(),
+            "codegraph".into(),
+            "stdio".into(),
+            self.directory.to_str().ok_or_else(unavailable)?.to_owned(),
+            ENGINE_INDEX.into(),
+        ];
+        Ok(Server {
+            args,
+            _mounts: [root, index],
+            _scratch: None,
+        })
     }
 
     async fn sync(&self, first_index: bool) -> Result<()> {
@@ -502,6 +547,16 @@ pub(crate) fn codegraph_sandbox_policy(
 }
 
 impl Server {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn engine_mount(&self) -> (PathBuf, &'static str) {
+        use std::os::fd::AsRawFd;
+        let fd = self._mounts[1].as_raw_fd();
+        (
+            PathBuf::from(format!("/proc/{}/fd/{fd}", std::process::id())),
+            ENGINE_INDEX,
+        )
+    }
+
     pub fn configure(server: Option<&Self>, runtime: &str, config: &mut Value) {
         let Some(server) = server else {
             return;

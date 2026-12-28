@@ -146,7 +146,7 @@ pub(super) enum Flow {
 /// the harness cancel, then the CodeGraph server stops.
 pub(super) async fn execute(
     ctx: TurnContext<'_>,
-    launch: Launch<'_>,
+    mut launch: Launch<'_>,
     clock: Option<config::TurnClock>,
 ) -> Result<String> {
     if ctx.runtime == crate::data::provider_instances::openai::KIND {
@@ -184,7 +184,7 @@ pub(super) async fn execute(
         &ctx,
         &prepared,
         &session,
-        launch.args,
+        launch.args.take(),
         resolved_acp_args,
         launch.sandbox_home.as_deref(),
         opencode_port,
@@ -193,9 +193,8 @@ pub(super) async fn execute(
         &ctx,
         executable,
         &args,
-        &launch.env,
-        launch.sandbox_home.as_deref(),
-        launch.sandbox_network,
+        &mut launch,
+        &prepared,
         opencode_port,
     )?;
     let sandbox_shell_env = child.sandbox_shell_env.clone();

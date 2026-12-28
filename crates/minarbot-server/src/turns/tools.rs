@@ -101,7 +101,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     let bound = binding.is_some();
     // A dev server listens on this machine's network, which a Sandboxed
     // agent's commands do not reach.
-    let sandboxed = crate::data::agents::isolation::get(db, string(turn, "agent"))?
+    let sandboxed = crate::data::agents::isolation::for_turn(db, turn)?
         == crate::data::agents::isolation::SANDBOXED;
     let writable = bound && binding.as_ref().is_some_and(|b| b.write);
     let web_access = super::web::access(db, string(turn, "agent"))?;
@@ -143,6 +143,9 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     });
     super::host_shell::adjust_specs(db, turn, writable, &mut specs)?;
     specs.extend(crate::automation::tools(db, turn)?);
+    if project {
+        data::development::offer(state, db, turn, &mut specs)?;
+    }
     if super::goals::offer_tools(state, db, turn)? {
         specs.extend(super::goals::specs());
     }
@@ -229,6 +232,15 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value) -> Result<Value> 
     }
     if matches!(name, "recall" | "reflect" | "search_history") {
         return super::memory::tool(state, turn, name, &args).await;
+    }
+    if data::development::is_tool(name) {
+        let result = match data::development::run(state, turn, name, &args).await {
+            Err(e) if e.status != 403 => json!({"error":e.message,"status":e.status}),
+            other => other?,
+        };
+        let guard = state.database.lock().map_err(|_| Failure::storage())?;
+        journal(&guard.connection, turn, call, &result)?;
+        return Ok(result);
     }
     if ["project_stack", "library_docs"].contains(&name) {
         let result = match super::library_docs::tool(state, turn, name, &args).await {

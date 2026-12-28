@@ -10,6 +10,7 @@ mod composer_size;
 mod computer;
 mod continue_after_apply;
 mod copy;
+mod development;
 mod drafts;
 mod find;
 mod frames;

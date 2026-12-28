@@ -242,7 +242,9 @@ const WORKER_OUTSIDE: &str = "Commands outside the sandbox need the owner's appr
 /// Whether the owner lets this turn's shell use this machine. A swarm worker
 /// needs the starting agent's switch too.
 pub(crate) fn host_shell(db: &Connection, turn: &Value) -> Result<bool> {
-    if !agents::isolation::host_shell(db, string(turn, "agent"))? {
+    if !agents::isolation::host_shell(db, string(turn, "agent"))?
+        || agents::isolation::project_sandbox(db, turn)?
+    {
         return Ok(false);
     }
     match crate::swarm::worker_permission_info(db, string(turn, "id"))? {
@@ -347,7 +349,7 @@ async fn approve_inner(
             };
             return Ok(ApprovalOutcome::BlockedByRule(reason));
         }
-        let profile = agents::read(db, string(&turn, "agent"))?;
+        let profile = agents::isolation::profile(db, &turn)?;
         let binding = if kind == "craft" {
             None
         } else {

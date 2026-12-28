@@ -80,6 +80,39 @@ pub fn attach(db: &Connection, agent: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// A project grant is meaningful only when the engine cannot fall back to
+/// the owner's machine accounts. This never changes the member's profile.
+pub fn project_sandbox(db: &Connection, turn: &Value) -> Result<bool> {
+    if !table(db, "project_development")? {
+        return Ok(false);
+    }
+    let Some(scope) = project_scope::binding(db, turn)? else {
+        return Ok(false);
+    };
+    exists(
+        db,
+        "SELECT 1 FROM project_development WHERE project=? AND sandbox=1",
+        [string(&scope, "project")],
+    )
+}
+
+pub fn for_turn(db: &Connection, turn: &Value) -> Result<&'static str> {
+    if project_sandbox(db, turn)? {
+        Ok(SANDBOXED)
+    } else {
+        get(db, string(turn, "agent"))
+    }
+}
+
+pub fn profile(db: &Connection, turn: &Value) -> Result<Value> {
+    let mut agent = agents::read(db, string(turn, "agent"))?;
+    if project_sandbox(db, turn)? {
+        agent["isolationMode"] = json!(SANDBOXED);
+        agent["hostShell"] = json!(false);
+    }
+    Ok(agent)
+}
+
 /// Whether the owner lets the agent's shell use this machine.
 pub fn host_shell(db: &Connection, agent: &str) -> Result<bool> {
     Ok(table(db, "agent_host_shell")?

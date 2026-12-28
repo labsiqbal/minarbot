@@ -273,7 +273,7 @@ pub fn computer_values(
     turn: &str,
     agent: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
-    // A Dev Computer keeps what programs write, across projects.
+    // Programs can persist their environment in the Dev Computer's home.
     if crate::computer::dev::enabled(db, agent)? {
         return Ok(Default::default());
     }

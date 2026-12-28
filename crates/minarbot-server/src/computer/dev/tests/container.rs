@@ -203,13 +203,10 @@ async fn fails(state: &AppState, turn: &str, command: &str) -> TestResult<String
     Ok(output)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires a local container runtime and image; run scripts/test-computer-image.sh"]
-async fn dev_computer_develops_and_stays_isolated() -> TestResult<()> {
+pub(super) async fn exercise(image: String) -> TestResult<()> {
     let runtime = Runtime::detect()
         .await
         .ok_or("Rootless Podman or local Docker is required")?;
-    let image = std::env::var("MINARBOT_TEST_DEV_COMPUTER_IMAGE")?;
     let scratch = Scratch::new()?;
     let state = state(&scratch, Backend::Container { runtime, image })?;
     let remote = remote(scratch.0.join("remote")).await?;
@@ -244,15 +241,27 @@ async fn develops(state: &AppState, remote: &Remote) -> TestResult<()> {
     passes(
         state,
         turn,
-        "cd ~/repos/alpha && git switch -c agent/work && echo '// from the Dev Computer' >> src/lib.rs && cargo build 2>&1 && git commit -qam 'Agent change' && git push -u origin agent/work 2>&1",
+        "cd ~/repos/alpha && git switch -c topic/work && echo '// from the Dev Computer' >> src/lib.rs && cargo build 2>&1 && git commit -qam 'Agent change' && git push -u origin topic/work 2>&1",
     )
     .await?;
     let bare = remote.root.join("team/alpha.git");
     assert_eq!(
-        git(&bare, &["log", "-1", "--format=%s", "agent/work"])?,
+        git(&bare, &["log", "-1", "--format=%s", "topic/work"])?,
         "Agent change"
     );
-    assert!(git(&bare, &["show", "agent/work:src/lib.rs"])?.contains("from the Dev Computer"));
+    assert!(git(&bare, &["show", "topic/work:src/lib.rs"])?.contains("from the Dev Computer"));
+    let refused = fails(
+        state,
+        turn,
+        "cd ~/repos/alpha && git push origin HEAD:main 2>&1",
+    )
+    .await?;
+    // send-pack reports only the HTTP status for a rejected POST.
+    assert!(
+        refused.contains("HTTP 403") || refused.contains("task branch"),
+        "{refused}"
+    );
+    assert_eq!(git(&bare, &["log", "-1", "--format=%s", "main"])?, "Start");
     passes(
         state,
         turn,
@@ -407,10 +416,7 @@ async fn keeps_projects_apart(state: &AppState) -> TestResult<()> {
         "git ls-remote https://github.com/team/alpha.git 2>&1",
     )
     .await?;
-    assert!(
-        refused.contains("refused this project's token"),
-        "{refused}"
-    );
+    assert!(refused.contains("needs access"), "{refused}");
     // The planted program never ran in B. Its token stayed with the broker.
     let encoded = STANDARD.encode(BETA_TOKEN);
     passes(

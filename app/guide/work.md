@@ -32,12 +32,23 @@ Open the **Projects** sidebar tab and choose **New project**. Add folders: **Cre
 
 A project starts with a **general** section. A section is a group chat with every member; add more with **New section**. Section settings hold its name, purpose, members and a **Lead** who replies when everyone stays quiet. The composer's member picker addresses one member or **Everyone**. **New conversation** starts a side conversation with one member, optionally in one folder. An agent works in several sections and conversations side by side, one reply at a time in each; **Parallel chats** in its profile sets a limit. Replies side by side in one folder share its files, so the last save of a file wins; give them separate worktrees when they change the same files. Agents in a project save files in its folders, and the Overview shows each folder's source control.
 
-Project tabs:
+Open **Memory** to share a decision, constraint, finding, result or status with the project. Pin a note when everyone needs it on each turn. Other sections receive updates when an agent next works there. Conversation history stays in the section or side conversation where it was written.
 
-- **Calendar**: the project's automations.
-- **Connected apps**: app accounts the project uses, with **Allow global apps** and **Allow all members**.
-- **Environment**: secret variables used in project runs, optionally exposed to the agent computer.
-- **MCP**: MCP connections only this project uses.
+**Calendar** lists the project's automations. **Connected apps** manages the accounts available to the project. **MCP** lists its tool connections. Use **Environment** for secrets and review the separate Computer setting before sharing variables with desktop apps.
+
+## Development
+
+Open **Development** on the machine that owns the project. Turn on **Project sandbox** to give each member a private engine home and limit file access to its workspace and installed tools. Host shell stays off for these tasks. A member keeps its usual profile in other projects and private chats.
+
+### GitHub
+
+1. Create a fine-grained token for this repository alone. For a reviewer, grant read access to Contents and Pull requests. Allow writes to both for a contributor. Reading checks also needs access to check runs.
+2. Save the token as `GITHUB_TOKEN` in **Environment**. Leave **Expose environment to the agent computer** off for GitHub. The server handles the credential. Removing or replacing it turns access off.
+3. In **Development**, enter the repository as `owner/repository`, the base branch and the branch prefixes members may push to. Separate prefixes with commas and end each one with a slash. For example, `feature/, fix/` allows `fix/login`. The base branch must be outside those prefixes.
+4. Turn on **GitHub access**, choose the least access each member needs and save. This also turns on the project sandbox. Only editors can push or open draft pull requests.
+5. For Git operations, enable **Dev Computer** in the agent profile. Use a branch with an allowed prefix. The GitHub connection rejects pushes to other branches, tags and deletions.
+
+Ask the contributor to push a branch, open a draft with the exact commit SHA, and share the number and SHA in project memory. Ask the reviewer to check that SHA and record findings there. The project tools leave merge and publication to the owner.
 
 The project menu has Edit project and Archive project. Archiving makes sections and conversations read-only, and **Restore project** reverses it.
 

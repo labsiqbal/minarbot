@@ -267,7 +267,7 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
 
     let (binding, ro_worker) = {
         let g = state.database.lock().map_err(|_| Failure::storage())?;
-        if crate::data::agents::isolation::get(&g.connection, string(turn, "agent"))?
+        if crate::data::agents::isolation::for_turn(&g.connection, turn)?
             == crate::data::agents::isolation::SANDBOXED
         {
             return Err(error(

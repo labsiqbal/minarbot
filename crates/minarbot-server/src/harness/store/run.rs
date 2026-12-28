@@ -427,7 +427,7 @@ fn load(
         rusqlite::params![turn_id, memory],
     )?
     .ok_or_else(|| error(409, "Task has stopped."))?;
-    let profile = agents::read(db, string(&turn, "agent"))?;
+    let profile = agents::isolation::profile(db, &turn)?;
     if judge_home.is_none() && turns::profile::setup(db, &turn)? {
         *judge_home = Some(process::ProbeHome::new().map_err(|_| Failure::storage())?);
     }

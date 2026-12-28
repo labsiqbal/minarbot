@@ -139,7 +139,6 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
             "read_skill_file",
         ]
         .contains(&string(&t["function"], "name"))
-            || (writable && string(&t["function"], "name") == "dev_server")
             || (private && string(&t["function"], "name") == "edit_profile")
             || (project && string(&t["function"], "name") == "remember_project")
             || (crate::files::rich_html::available(state, turn)

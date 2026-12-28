@@ -75,6 +75,9 @@ fn initialize_mode(database: &Database, canonical: bool) -> crate::db::Result<()
         }
         provider_instances::migrate_legacy(db)?;
         environment::initialize(db)?;
+        if !canonical {
+            development::initialize(db)?;
+        }
         for (table, name, definition) in [
             (
                 "agents",

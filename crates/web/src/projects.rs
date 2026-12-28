@@ -168,6 +168,8 @@ const TABS: &[(&str, &str)] = &[
     ("calendar", "Calendar"),
     ("apps", "Connected apps"),
     ("environment", "Environment"),
+    #[cfg(feature = "workspace")]
+    ("development", "Development"),
     ("mcp", "MCP"),
     ("skills", "Skills"),
 ];
@@ -213,6 +215,22 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
     };
     let tab = RwSignal::new(current_tab());
     let visible = shell::workspace_visible();
+    let tabs = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        let id = tab.get();
+        if visible.get() {
+            if let Some(button) = tabs.get().and_then(|list| {
+                list.query_selector(&format!("#project-{id}-tab"))
+                    .ok()
+                    .flatten()
+            }) {
+                let options = web_sys::ScrollIntoViewOptions::new();
+                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                options.set_inline(web_sys::ScrollLogicalPosition::Nearest);
+                button.scroll_into_view_with_scroll_into_view_options(&options);
+            }
+        }
+    });
     let project_url = StoredValue::new(project_url);
     let select_tab = move |next: &'static str| {
         if archived || next == tab.get_untracked() {
@@ -484,7 +502,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
             </header>
             {commands.recovery()}
             <div class="k-tabs">
-                <div class="k-tabs__list" role="tablist" aria-label="Project sections"
+                <div class="k-tabs__list" node_ref=tabs role="tablist" aria-label="Project sections"
                     on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
                     {TABS.iter().map(|&(id, label)| {
                         let selected = move || tab.get() == id;
@@ -515,6 +533,8 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                             #[cfg(feature = "workspace")]
                             "memory" => crate::memory::panel(crate::machine_scope::api(&format!("/api/projects/{}/memory",project_id())), false, archived, Callback::new(move |()|select_tab("overview"))).into_any(),
                             "environment" => crate::project_integrations::environment::panel(project_id(), archived, environment_data).into_any(),
+                            #[cfg(feature = "workspace")]
+                            "development" => crate::project_integrations::development::panel(project_id()).into_any(),
                             "mcp" => crate::mcp_connections::scoped_panel(Some(project_id()), Some(members()), Some(mcp_first_page)).into_any(),
                             "skills" => crate::skills_extras::project_skills_panel(project_id()).into_any(),
                             _ => return ().into_any(),

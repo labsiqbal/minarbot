@@ -10,12 +10,18 @@ use crate::{
 
 mod container;
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a local container runtime and image; run scripts/test-computer-image.sh"]
+async fn dev_computer_develops_and_stays_isolated() -> TestResult<()> {
+    container::exercise(std::env::var("MINARBOT_TEST_DEV_COMPUTER_IMAGE")?).await
+}
+
 const ALPHA: &str = "a0000000-0000-4000-8000-000000000001";
 const BETA: &str = "b0000000-0000-4000-8000-000000000001";
 const ALPHA_TURN: &str = "a0000000-0000-4000-8000-000000000002";
 const BETA_TURN: &str = "b0000000-0000-4000-8000-000000000002";
-const ALPHA_TOKEN: &str = "ghp_alphaSynthetic0123456789";
-const BETA_TOKEN: &str = "ghp_betaSynthetic9876543210";
+const ALPHA_TOKEN: &str = "github_pat_alphaSynthetic0123456789";
+const BETA_TOKEN: &str = "github_pat_betaSynthetic9876543210";
 
 fn check<T>(result: Result<T>) -> TestResult<T> {
     result.map_err(|error| format!("{error:?}").into())
@@ -74,7 +80,9 @@ fn state(scratch: &Scratch, backend: Backend) -> TestResult<AppState> {
             &state,
             &format!(
                 "INSERT INTO project_environment VALUES('{project}','GITHUB_TOKEN','{sealed}',1);
-                 INSERT INTO project_environment_redactions VALUES('{project}','GITHUB_TOKEN','{sealed}');"
+                 INSERT INTO project_environment_redactions VALUES('{project}','GITHUB_TOKEN','{sealed}');
+                 INSERT INTO project_development VALUES('{project}',lower('team/{name}'),'main',1,1,'topic/,fix/',1);
+                 INSERT INTO project_developers VALUES('{project}','{FIRST}','write');"
             ),
         )?;
     }
@@ -272,7 +280,13 @@ fn a_token_serves_only_a_running_task_of_its_own_project() -> TestResult<()> {
     let gitlab = forge("gitlab.com").ok_or("gitlab")?;
     let ask = |agent: &str, project: &str, forge: &git::Forge, push: bool| {
         let guard = state.database.lock().map_err(|_| Failure::storage())?;
-        credential(&state, &guard.connection, agent, project, forge, push)
+        let repo = if project == ALPHA {
+            "team/alpha"
+        } else {
+            "team/beta"
+        };
+        credential(&state, &guard.connection, agent, project, forge, repo, push)
+            .map(|grant| grant.map(|g| g.token))
     };
     let token = |project: &str| check(ask(FIRST, project, github, true));
     assert_eq!(token(ALPHA)?.as_deref(), Some(ALPHA_TOKEN));
@@ -296,6 +310,8 @@ fn a_token_serves_only_a_running_task_of_its_own_project() -> TestResult<()> {
         &state,
         "UPDATE project_environment_settings SET expose_computer=0",
     )?;
+    assert!(check(ask(FIRST, ALPHA, github, false))?.is_some());
+    sql(&state, "UPDATE project_development SET github=0")?;
     assert_eq!(check(ask(FIRST, ALPHA, github, false))?, None);
     sql(&state, "UPDATE local_projects SET archived=1")?;
     assert!(ask(FIRST, ALPHA, github, false).is_err());

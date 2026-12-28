@@ -4,6 +4,9 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[cfg(target_os = "linux")]
+mod rustup;
+
 static COMMAND_REQUIRING_APPROVAL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?i)(?:\b(?:rm|rmdir|shred|dd|mkfs|sudo|su|mount|umount|chmod|chown|kill|pkill|killall|curl|wget|ssh|scp|sftp|sendmail|mail)\b|\bgit\s+(?:push|reset|clean|restore|checkout)\b|\bnpm\s+(?:publish|unpublish|login|token)\b|\b(?:printenv|env)\b|\.(?:ssh|aws|codex)|credentials|secrets?\b)").unwrap_or_else(|_| unreachable!())
 });
@@ -277,7 +280,7 @@ async fn approval(
 /// - No network access (no TCP, UDP, ICMP, or DNS).
 /// - No read of the owner's home directory, host credentials (`~/.ssh`,
 ///   `~/.aws`, `~/.codex`, `~/.claude`, Keychain), other agents' files, or
-///   Minarbot's data directory; only system tools/libraries, the bound
+///   Minarbot's data directory; only installed tools/libraries, the bound
 ///   workspace directory, and the private scratch directory are readable.
 /// - No write outside the private scratch directory (`HOME`/`TMPDIR`) and,
 ///   when `writable` is true, the bound workspace directory. When `writable`
@@ -496,6 +499,14 @@ pub async fn run(state: &AppState, turn: &Value, call: &Value, args: Value) -> R
                         binding.write,
                         std::path::Path::new("/tmp"),
                     );
+                    let policy = {
+                        let db = state.database.lock().map_err(|_| Failure::storage())?;
+                        if crate::data::agents::isolation::project_sandbox(&db.connection, turn)? {
+                            rustup::with_toolchain(policy)
+                        } else {
+                            policy
+                        }
+                    };
                     let (sh_args, input) = if private {
                         let (wrapper, input) = state
                             .turns

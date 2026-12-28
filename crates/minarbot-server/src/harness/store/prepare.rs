@@ -109,7 +109,7 @@ async fn codegraph_server(ctx: &TurnContext<'_>) -> Result<Option<codegraph::Ser
             }
         };
         match project {
-            Some(project) => match project.prepare().await {
+            Some(project) => match project.prepare(ctx.sandboxed).await {
                 Ok(server) => Some(server),
                 Err(e) => {
                     eprintln!("[server] {}", e.message);

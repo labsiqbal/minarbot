@@ -7,6 +7,7 @@ use crate::computer::proxy::{denied, text_response};
 use axum::body::Body;
 use hyper::{header, Method, StatusCode};
 use std::sync::Arc;
+mod push;
 
 /// The name `/etc/gitconfig` in the dev image rewrites Git hosts to.
 pub(crate) const HOST: &str = "git.minarbot.invalid";
@@ -32,13 +33,23 @@ pub(crate) const FORGES: &[Forge] = &[
     },
 ];
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct Credential {
+    pub token: String,
+    pub prefixes: String,
+}
+
 /// Whether a request may use the project's token, asked for every request:
 /// the token, nothing for an anonymous read, or the reason for a refusal.
-pub(crate) type Access =
-    Arc<dyn Fn(&'static Forge, bool) -> std::result::Result<Option<String>, String> + Send + Sync>;
+pub(crate) type Access = Arc<
+    dyn Fn(&'static Forge, &str, bool) -> std::result::Result<Option<Credential>, String>
+        + Send
+        + Sync,
+>;
 
 struct Target {
     forge: &'static Forge,
+    repository: String,
     path: String,
     push: bool,
 }
@@ -70,9 +81,14 @@ fn target(method: &Method, path: &str, query: Option<&str>) -> Option<Target> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
     };
-    ((2..=20).contains(&repository.len()) && repository.iter().all(|part| valid(part))).then(|| {
+    if forge.host == "github.com" && repository.len() != 2 {
+        return None;
+    }
+    ((2..=20).contains(&repository.len()) && repository.iter().all(valid)).then(|| {
+        let name = repository.join("/").to_ascii_lowercase();
         Target {
             forge,
+            repository: name.strip_suffix(".git").unwrap_or(&name).to_owned(),
             path: parts.join("/"),
             push,
         }
@@ -110,7 +126,7 @@ pub(crate) struct Broker {
     pub client: reqwest::Client,
 }
 
-const NO_TOKEN: &str = "This repository needs a token. Ask the owner to add GITHUB_TOKEN (or GITLAB_TOKEN) to this project's Environment and to turn on \"Expose environment to the agent computer\".";
+const NO_TOKEN: &str = "This repository needs access. Ask the owner to check this project's Development and Environment settings.";
 const REFUSED: &str = "The Git host refused this project's token. Ask the owner to check that it is valid and covers this repository.";
 
 impl Broker {
@@ -123,7 +139,7 @@ impl Broker {
         let Some(target) = target(request.method(), url.path(), url.query()) else {
             return text_response(403, "Only Git fetch and push are available here.");
         };
-        let token = match (self.access)(target.forge, target.push) {
+        let token = match (self.access)(target.forge, &target.repository, target.push) {
             Ok(token) => token,
             Err(reason) => return text_response(403, reason),
         };
@@ -137,6 +153,12 @@ impl Broker {
         );
         let (parts, body) = request.into_parts();
         let mut outgoing = self.client.request(parts.method.clone(), upstream);
+        if target.push
+            && target.forge.host == "github.com"
+            && (token.is_none() || parts.headers.contains_key(header::CONTENT_ENCODING))
+        {
+            return text_response(403, "GitHub push requires an authorized project repository and an uncompressed command list.");
+        }
         for name in [
             header::ACCEPT,
             header::CONTENT_TYPE,
@@ -148,14 +170,30 @@ impl Broker {
                 outgoing = outgoing.header(name, value);
             }
         }
+        if parts.method == Method::POST {
+            let body = if target.push && target.forge.host == "github.com" {
+                let Some(grant) = &token else {
+                    return text_response(403, NO_TOKEN);
+                };
+                let Some(stream) = push::checked(Body::new(body), &grant.prefixes).await else {
+                    return text_response(403,"Push only to a task branch with a prefix allowed by this project. Tags and deletions are disabled.");
+                };
+                // A task may have ended while receiving the command list.
+                if !matches!(
+                    (self.access)(target.forge, &target.repository, true),
+                    Ok(ref current) if current == &token
+                ) {
+                    return text_response(403, "Git access ended before this push.");
+                }
+                stream
+            } else {
+                reqwest::Body::wrap_stream(Body::new(body).into_data_stream())
+            };
+            outgoing = outgoing.body(body);
+        }
         let authenticated = token.is_some();
         if let Some(token) = token {
-            outgoing = outgoing.basic_auth(target.forge.user, Some(token));
-        }
-        if parts.method == Method::POST {
-            outgoing = outgoing.body(reqwest::Body::wrap_stream(
-                Body::new(body).into_data_stream(),
-            ));
+            outgoing = outgoing.basic_auth(target.forge.user, Some(token.token));
         }
         let Ok(reply) = outgoing.send().await else {
             return text_response(502, "The Git host could not be reached.");

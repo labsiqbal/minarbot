@@ -12,6 +12,12 @@ The profile has three tabs:
 - **Model**: provider, model, an optional **Goal judge model**, and **Learn from conversations**.
 - **Advanced**: limits, **Web access** (the `web_fetch` tool and the Browser panel), and **Sandboxed environment** (switches an agent from default **Personal** mode to a private home and OS sandbox — Linux `bwrap` or macOS Seatbelt — hiding personal files and confining network access; on macOS, file names and sizes outside the sandbox stay visible while contents do not, CodeGraph is unavailable in Sandboxed turns, and local dev servers are not supported in Sandboxed mode). **Shell uses this machine** is off by default: `run_shell` works in a sandbox without the owner's sign-ins or network, and a command outside it asks the owner first in every permission mode, Bypass included (Antigravity and Qwen Code decide themselves which of their own commands to ask about). On, commands run as the owner, with their files, sign-ins and network, and the permission mode decides what asks. Only the owner can turn it on, and a Sandboxed agent cannot use it. It also holds the **Computer** switch (needs Computer setup), **Always-on Computer**, **Shared browser profile**, and **Working folder**, an absolute path with Read only or Read and write access. **Agent memory**, **History summary** and **Agent sites** are here too.
 
+### Where commands run
+
+**Shell uses this machine** gives the agent access to host commands under its permission mode. Host tools can use the owner's account logins. Leave it off for project work. A sandboxed engine uses a private home and has access to its assigned workspace. Project isolation applies even when a member normally works in Personal mode.
+
+**Dev Computer** adds a separate desktop with Git, a shell and build tools. The agent keeps a different home and browser profile in each project. Returning to a project restores its files. Finish active desktop work before switching projects. Deleting Dev Computer storage removes those saved files across the agent's projects.
+
 ## Templates
 
 **Export template** in the conversation or profile menu saves the profile and avatar, without history, files or provider credentials. Preview it, then **Download reviewed template**. **Import template** takes a file up to 750 KB, with **Omit avatar** and options to choose a provider and model. Model IDs from another computer may be unavailable there, so pick an available provider and model during import.

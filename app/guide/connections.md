@@ -16,7 +16,7 @@ Open [[settings.connected-apps]] to set up Composio, choose an app, and sign in 
 
 # MCP connections
 
-Open [[settings.mcp]] and choose **Add connection** to add a remote MCP server. It needs an HTTPS URL (or loopback HTTP) and an optional bearer token, entered separately from the URL. Test and save it, then grant each agent the specific tools, resources and prompts it may use. A project's **MCP** tab adds connections that only that project's conversations use. Local stdio servers need an HTTP bridge first. Agents reach granted MCP tools through `list_mcp_tools` and `call_mcp_tool`. MCP servers added to a provider's own config (`.mcp.json`, `~/.claude`, Codex `config.toml`) are not managed by Minarbot.
+Open [[settings.mcp]] and choose **Add connection** to add a remote MCP server. It needs an HTTPS URL (or loopback HTTP) and an optional bearer token, entered separately from the URL. Test and save it, then grant each agent the specific tools, resources and prompts it may use. A project's **MCP** tab adds connections that only that project's conversations use. For a trusted local program, choose **Local command (stdio)** and enter the full executable path. Minarbot starts it under the server account, so review the program before you connect it. Agents reach granted MCP tools through `list_mcp_tools` and `call_mcp_tool`. MCP servers added to a provider's own config (`.mcp.json`, `~/.claude`, Codex `config.toml`) are not managed by Minarbot.
 
 # External access
 

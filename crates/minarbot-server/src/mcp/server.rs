@@ -409,7 +409,15 @@ pub async fn rpc(state: &AppState, request: Request) -> Result<Response> {
             if name == "read_skill_file" {
                 Ok(v)
             } else if v["error"].is_string() {
-                Err(error(400, string(&v, "error")))
+                // Keep a project's repository error actionable across
+                // the native MCP bridge as well as direct tool calls.
+                let status = v["status"]
+                    .as_u64()
+                    .filter(|status| {
+                        crate::data::development::is_tool(name) && (400..600).contains(status)
+                    })
+                    .map_or(400, |status| status as u16);
+                Err(error(status, string(&v, "error")))
             } else {
                 Ok(v)
             }
