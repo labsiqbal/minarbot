@@ -4,6 +4,17 @@ use super::{isolate_process_group, LinuxMount, NetworkPolicy, ResourceLimits, Sa
 use std::path::Path;
 use tokio::process::Command;
 
+/// Debian's /usr/bin/cc and c++ can point through /etc/alternatives.
+/// Recreate only those links whose destinations are already inside /usr.
+pub(crate) fn compiler_links() -> impl Iterator<Item = (&'static str, std::path::PathBuf)> {
+    ["/etc/alternatives/cc", "/etc/alternatives/c++"]
+        .into_iter()
+        .filter_map(|link| {
+            let target = Path::new(link).canonicalize().ok()?;
+            (target.starts_with("/usr") && target.is_file()).then_some((link, target))
+        })
+}
+
 /// Renders the exact `bwrap` argument list for `policy` followed by `program`
 /// and `program_args`.
 pub(crate) fn args(policy: &SandboxPolicy, program: &str, program_args: &[String]) -> Vec<String> {

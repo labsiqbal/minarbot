@@ -363,6 +363,13 @@ pub(crate) fn shell_sandbox_policy_with_tools(
         },
     ];
 
+    for (link, target) in crate::sandbox::bwrap::compiler_links() {
+        policy.linux_mounts.push(LinuxMount::Symlink {
+            target,
+            link: link.into(),
+        });
+    }
+
     if cfg!(target_os = "macos") {
         let scratch_str = scratch.to_string_lossy().into_owned();
         let path_env =

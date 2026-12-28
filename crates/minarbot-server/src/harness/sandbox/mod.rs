@@ -512,6 +512,9 @@ fn build_wrap_args(
     for root_dir in ["/usr", "/bin", "/sbin", "/lib", "/lib64"] {
         push_root_entry(&mut args, root_dir);
     }
+    for (link, target) in crate::sandbox::bwrap::compiler_links() {
+        args.extend(["--symlink".into(), target.to_str()?.into(), link.into()]);
+    }
     for etc_entry in [
         "/etc/resolv.conf",
         "/etc/hosts",

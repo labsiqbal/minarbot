@@ -73,7 +73,12 @@ for raw in sys.stdin:
             if sys.platform == "linux":
                 report["toolchain"] = os.path.isdir(os.path.join(os.getenv("RUSTUP_HOME", ""), "toolchains"))
                 report["private_cargo"] = os.getenv("CARGO_HOME") == os.path.join(os.environ["HOME"], ".cargo")
-                probe = {"name":"run_shell","arguments":{"command":"cargo --version"}}
+                # Rust invokes cc for the final link. A working Rustup shim alone
+                # cannot verify that the system compiler resolves in either sandbox.
+                command = "echo 'int main(void){return 0;}' | cc -x c - -o /tmp/link-test && /tmp/link-test"
+                linked = subprocess.run(["/bin/sh","-c",command], capture_output=True, timeout=10)
+                report["linked"] = linked.returncode == 0
+                probe = {"name":"run_shell","arguments":{"command":command + " && cargo --version"}}
                 body = {"jsonrpc":"2.0","id":3,"method":"tools/call","params":probe}
                 req = urllib.request.Request(mcp["url"], json.dumps(body).encode(), headers)
                 with urllib.request.urlopen(req, timeout=10) as r:
@@ -245,7 +250,10 @@ for raw in sys.stdin:
     );
     #[cfg(target_os = "linux")]
     ensure!(
-        report["toolchain"] == true && report["private_cargo"] == true && report["cargo"] == true,
+        report["toolchain"] == true
+            && report["private_cargo"] == true
+            && report["linked"] == true
+            && report["cargo"] == true,
         "toolchains should work without the owner's Cargo home: {report}"
     );
     let inspect = app.get(&format!("/api/turns/{task}/inspect")).await?;
