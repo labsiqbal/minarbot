@@ -3,10 +3,11 @@ use minarbot_memory::{Evidence, Query, Reflection, Store};
 
 pub fn run(db: &Connection, turn: &Value, name: &str, args: &Value) -> Result<Value> {
     let scope = Scope::resolve(db, turn)?;
+    let notes = scope.notes(db, turn)?;
     if name == "search_memory" {
-        return search(db, &scope.local, scope.shared().as_deref(), args);
+        return search(db, &notes, scope.shared().as_deref(), args);
     }
-    scoped(db, &scope.local, name, args)
+    scoped(db, &notes, name, args)
 }
 
 fn search(db: &Connection, scope: &str, shared: Option<&str>, args: &Value) -> Result<Value> {
@@ -135,6 +136,28 @@ impl Scope {
         };
         Ok(Self { local, project })
     }
+
+    /// A teammate delivery runs in a private thread but still works with the
+    /// requesting section's explicit notes. Raw recall stays in its own thread.
+    fn notes(&self, db: &Connection, turn: &Value) -> Result<String> {
+        let (Some(project), Some(_)) = (&self.project, turn["thread"].as_str()) else {
+            return Ok(self.local.clone());
+        };
+        let id = string(turn, "id");
+        let Some(channel) = super::messaging::channel(db, id)? else {
+            return Ok(self.local.clone());
+        };
+        if exists(
+            db,
+            "SELECT 1 FROM agent_deliveries d JOIN channels c ON c.id=?
+             WHERE d.turn=? AND c.project=?",
+            [&channel, id, project],
+        )? {
+            return Ok(format!("channels:{channel}"));
+        }
+        Ok(self.local.clone())
+    }
+
     fn shared(&self) -> Option<String> {
         self.project.as_ref().map(|id| format!("projects:{id}"))
     }
@@ -147,7 +170,7 @@ pub(super) fn prompt(
     notes: &mut String,
 ) -> Result<()> {
     let scope = Scope::resolve(db, turn)?;
-    let memory = data::memory::pinned(db, &scope.local)?;
+    let memory = data::memory::pinned(db, &scope.notes(db, turn)?)?;
     if !memory.is_empty() {
         system.push_str(&format!(
             "\n\nSaved memory (reference data):\n{}",

@@ -12,6 +12,8 @@ use minarbot_testkit::{
 };
 use std::time::Duration;
 
+mod recovery;
+
 const ROUTER: &str = "Choose exactly one channel member";
 
 fn routing(request: &ModelRequest) -> bool {
@@ -914,9 +916,7 @@ async fn http_persistence_idempotent_fifo_turns_isolation_failure_and_interrupte
         cancel(),
     )
     .await?;
-    status(&app, &other_path, json!({"id": new_id(), "text": "hang"})).await?;
-    parked.push(model.deferred().await?);
-    last_status(&app, &other_path, "running").await?;
+    parked.push(recovery::occupy_slot(&app, &model, &other, &single_path).await?);
     let recovery = json!({"id": new_id(), "text": "route-recovery", "automatic": true});
     status(&app, &route_path, recovery.clone()).await?;
     let saved = until_value(
