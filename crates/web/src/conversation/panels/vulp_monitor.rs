@@ -210,6 +210,21 @@ pub(super) fn panel(
     computer_popup: ComputerPopup,
     profile: Callback<()>,
 ) -> impl IntoView {
+    crate::lazy_view::load("monitor", move || {
+        monitor_chunk(chat, computer_popup, profile)
+    })
+}
+
+#[leptos::wasm_split::wasm_split(vulp_monitor, wasm_split_path = leptos::wasm_split, fallible)]
+fn monitor_chunk(
+    chat: Chat,
+    computer_popup: ComputerPopup,
+    profile: Callback<()>,
+) -> crate::lazy_view::ChunkView {
+    Ok(body(chat, computer_popup, profile).into_any())
+}
+
+fn body(chat: Chat, computer_popup: ComputerPopup, profile: Callback<()>) -> impl IntoView {
     let data = RwSignal::new(None::<Result<MonitorSnapshot, String>>);
     let selected = RwSignal::new(SelectedNode::None);
     let live = RwSignal::new(true);

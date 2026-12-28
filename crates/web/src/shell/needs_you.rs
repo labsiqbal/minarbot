@@ -234,8 +234,19 @@ fn listed_rows(
     rows
 }
 
-/// The "Needs you" list for the selected device. It is gone when nothing
-/// waits.
+#[derive(Clone, Copy)]
+struct Sources {
+    selected_device: RwSignal<DeviceFilter>,
+    pending: Pending,
+    directory: RwSignal<Option<Result<Directory, String>>>,
+    projects: RwSignal<Option<Result<Projects, String>>>,
+    remote_projects: RwSignal<RemoteProjectsMap>,
+    machines: RwSignal<Option<Result<Machines, String>>>,
+    on_navigate: Callback<()>,
+}
+
+/// The project badges stay in the sidebar. Download the detailed list
+/// only after a conversation first needs the owner, on any device.
 pub(super) fn list(
     selected_device: RwSignal<DeviceFilter>,
     pending: Pending,
@@ -245,6 +256,54 @@ pub(super) fn list(
     machines: RwSignal<Option<Result<Machines, String>>>,
     on_navigate: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
+    let sources = Sources {
+        selected_device,
+        pending,
+        directory,
+        projects,
+        remote_projects,
+        machines,
+        on_navigate: Callback::new(move |()| on_navigate()),
+    };
+    let needed = Memo::new(move |loaded: Option<&bool>| {
+        let waiting = |projects: &Projects| projects.projects.iter().any(|p| count(p, None) != 0);
+        loaded == Some(&true)
+            || pending.with(|notices| match notices {
+                Some(notices) => !notices.is_empty(),
+                None => projects
+                    .with(|data| data.as_ref().is_some_and(|p| p.as_ref().is_ok_and(waiting))),
+            })
+            || remote_projects.with(|map| map.values().any(|data| data.as_ref().is_ok_and(waiting)))
+    });
+    view! {
+        <Show when=move || needed.get()>
+            {
+                #[cfg(not(feature = "hub"))]
+                {move || crate::lazy_view::load("waiting conversations", move || requests_chunk(sources))}
+                #[cfg(feature = "hub")]
+                {requests(sources)}
+            }
+        </Show>
+    }
+}
+
+#[cfg(not(feature = "hub"))]
+#[leptos::wasm_split::wasm_split(sidebar_needs_you, wasm_split_path = leptos::wasm_split, fallible)]
+fn requests_chunk(sources: Sources) -> crate::lazy_view::ChunkView {
+    Ok(requests(sources).into_any())
+}
+
+fn requests(sources: Sources) -> impl IntoView {
+    let Sources {
+        selected_device,
+        pending,
+        directory,
+        projects,
+        remote_projects,
+        machines,
+        on_navigate,
+    } = sources;
+    let on_navigate = move || on_navigate.run(());
     let rows = Memo::new(move |_| {
         let filter = selected_device.get();
         let mut rows = Vec::new();

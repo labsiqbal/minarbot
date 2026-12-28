@@ -323,6 +323,16 @@ pub(super) fn tab_badge(tasks: Tasks) -> impl IntoView {
 }
 
 pub(super) fn panel(tasks: Tasks) -> impl IntoView {
+    // Keep the unread badge live without downloading the list and request editors.
+    crate::lazy_view::load("tasks", move || tasks_chunk(tasks))
+}
+
+#[leptos::wasm_split::wasm_split(vulp_tasks, wasm_split_path = leptos::wasm_split, fallible)]
+fn tasks_chunk(tasks: Tasks) -> crate::lazy_view::ChunkView {
+    Ok(body(tasks).into_any())
+}
+
+fn body(tasks: Tasks) -> impl IntoView {
     let open = Memo::new(move |_| {
         let id = tasks.selected.get()?;
         tasks.listing.with(|listing| {
