@@ -24,6 +24,38 @@ pub(super) async fn selected(page: &Browser, expected: &str) -> Result<()> {
     }).await
 }
 
+async fn save_during_version_check(page: &Browser) -> Result<()> {
+    // The version check can finish after the pointer is already on Save.
+    until("provider version request", || async {
+        Ok((!page.paused().is_empty()).then_some(()))
+    })
+    .await?;
+    let save = page.find("button", "Save changes").await?;
+    let point = page
+        .on(
+            save,
+            "function() {
+                this.scrollIntoView({block: 'center'});
+                const box = this.getBoundingClientRect();
+                return {x: box.left + box.width / 2, y: box.top + box.height / 2};
+            }",
+        )
+        .await?;
+    for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+        page.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": kind, "x": point["x"], "y": point["y"],
+                   "button": "left", "buttons": buttons, "clickCount": 1}),
+        )
+        .await?;
+        if kind == "mouseMoved" {
+            page.stop_pausing().await?;
+            page.wait_text("Update available:").await?;
+        }
+    }
+    page.wait_text("Saved").await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_edits_only_the_selected_machine_even_after_reload() -> Result<()> {
     paired("owner-settings", true, async |page, other, _| {
@@ -62,13 +94,14 @@ async fn settings_edits_only_the_selected_machine_even_after_reload() -> Result<
         page.key("Escape").await?;
         page.gone("dialog", "This device").await?;
         page.select("Settings for", "Workshop West").await?;
+        page.pause_requests("*/forward/provider-instances/cli-updates")
+            .await?;
         page.click("button", "Providers").await?;
         page.find("textbox", "Display name").await?;
         page.find("link", "Decision model settings").await?;
         page.fill("textbox", "Display name", "Workshop Claude")
             .await?;
-        page.click("button", "Save changes").await?;
-        page.wait_text("Saved").await?;
+        save_during_version_check(page).await?;
         other.click("button", "Providers").await?;
         value(other, "textbox", "Display name", "Workshop Claude").await?;
         page.click("button", "Usage").await?;

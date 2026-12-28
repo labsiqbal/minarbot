@@ -1,5 +1,4 @@
-//! Compact CLI update banner shown inside a CLI provider's Status section on
-//! `Settings > Providers`.
+//! CLI version and update controls below the provider form in Settings.
 
 use crate::{
     api,

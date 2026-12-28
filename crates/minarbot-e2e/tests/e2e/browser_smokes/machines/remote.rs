@@ -1,6 +1,9 @@
 //! Two clean installations. All setup and permissions go through their screens.
 use super::*;
-use minarbot_testkit::server::start_pair;
+use minarbot_testkit::{
+    http_stub::{HttpStub, StubResponse},
+    server::start_pair,
+};
 
 mod chief_of_staff;
 mod projects;
@@ -91,7 +94,10 @@ async fn paired_with_interval(
     health_ms: u64,
     journey: impl AsyncFnOnce(&Browser, &Browser, &mut Server) -> Result<()>,
 ) -> Result<()> {
+    let registry =
+        HttpStub::start(|_| StubResponse::status_json(200, &json!({"version":"2.0.0"}))).await?;
     let config = ServerConfig::new()
+        .env("NPM_CONFIG_REGISTRY", registry.origin())
         .real_clock()
         .option("machines", json!({"healthIntervalMs": health_ms}))
         .option(
