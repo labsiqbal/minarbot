@@ -37,7 +37,7 @@
   .leptos-workspace[data-phone-page] .sidebar .bs-avatar { width: 40px; height: 40px; font-size: 16px; }
   .leptos-workspace[data-phone-page] .sidebar-agent > .agent-actions { width: 44px; height: 44px; }
   .leptos-workspace[data-phone-page] :is(.machine-group__header, .project-navigation__header, .project-navigation__name, .project-navigation__room, .project-navigation__new, .sidebar__section-head) { min-height: 44px; }
-  .leptos-workspace[data-phone-page] .project-navigation__header [aria-haspopup="menu"] { min-width: 44px; min-height: 44px; }
+  .leptos-workspace[data-phone-page] :is(.project-navigation, .project-section__actions) [aria-haspopup="menu"] { min-width: 44px; min-height: 44px; }
   .leptos-workspace[data-phone-page] :is(.k-page, .k-section, .k-card, .k-row, .k-row__main, .k-page-head, .k-page-head__text, .device-switcher) { min-width: 0; max-width: 100%; }
   .leptos-workspace[data-phone-page] .k-page-head { flex-wrap: wrap; gap: 12px; }
   .leptos-workspace[data-phone-page] .k-page-head__actions { flex-wrap: wrap; max-width: 100%; }

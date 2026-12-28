@@ -20,28 +20,9 @@ pub(super) fn vulpine_brand_crest() -> impl IntoView {
 pub(super) fn device_switcher(
     selected_device: RwSignal<DeviceFilter>,
     machines: RwSignal<Option<Result<Machines, String>>>,
-    route_path: impl Fn() -> String + Copy + Send + Sync + 'static,
     add_machine_href: impl Fn() -> String + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
-    let select_device = move |next: DeviceFilter| {
-        let path = route_path();
-        let current = machine_from_path(&path);
-        // Never leave the composer pointing at a different machine from
-        // the one the owner just selected.
-        let nav_target = match &next {
-            DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
-                Some(format!("/machines/{id}/agents"))
-            }
-            DeviceFilter::All | DeviceFilter::ThisDevice if current.is_some() => {
-                Some("/agents".to_owned())
-            }
-            _ => None,
-        };
-        selected_device.set(next);
-        if let Some(target) = nav_target {
-            crate::router::open(&target);
-        }
-    };
+    let select_device = move |next| switch_device(Some(selected_device), next);
     view! {
         <div class="sidebar__devices" role="group" aria-label="Devices">
             {move || {

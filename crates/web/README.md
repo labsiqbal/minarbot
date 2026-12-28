@@ -79,12 +79,13 @@ property and keeps its stylesheet width.
 ## Phone layout
 
 Below 768 px (`router::PHONE`, the same width as `assets/ui/phone.css`) the
-shell shows one page at a time with bottom tabs: Agents, Automations and
-Settings. `/` is the agent list (`RouteKind::AgentList`) instead of the default
-chat, a chat or project is a page of its own with a back button
-(`Router::up`), `/settings` is the section list and each section has a back
+shell shows one page at a time with tabs for Projects, Agents, Automations and
+Settings. The Projects tab at `/` (`RouteKind::ProjectList`) shows the sidebar.
+Picking a device filters the list. The Agents tab opens on that device, and
+returning to Projects keeps the selection. A chat or project has a back button
+(`Router::up`). The list at `/settings` opens sections that each have a back
 button. Menus and dialogs open as bottom sheets and the conversation panel as a
-full-screen sheet. Wider screens keep the desktop layout; every phone rule sits
+full-screen sheet. Wider screens keep the desktop layout. Every phone rule sits
 in the media query.
 
 A host app drives the router with two cancelable window events, both

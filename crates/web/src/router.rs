@@ -11,12 +11,12 @@ use wasm_bindgen::{JsCast, JsValue};
 /// their own URLs (chat, automation) carry no payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RouteKind {
-    /// `/`: the agent list on a phone, or the default chat.
+    /// `/`: Projects on a phone, or the default chat.
     Root,
     /// `/welcome`: first run, without the sidebar.
     Setup,
-    /// `/` on a phone: the agent list, with no chat beside it.
-    AgentList,
+    /// The phone's Projects tab is rendered by the workspace sidebar.
+    ProjectList,
     AgentsBoard(Option<String>),
     Conversation,
     Inbox(String),
@@ -332,7 +332,7 @@ impl Router {
     pub(crate) fn kind_of(self, url: &str) -> Option<RouteKind> {
         RouteKind::parse(url).map(|kind| match kind {
             RouteKind::Root if self.setup.get() => RouteKind::Setup,
-            RouteKind::Root if self.phone.get() => RouteKind::AgentList,
+            RouteKind::Root if self.phone.get() => RouteKind::ProjectList,
             RouteKind::Root => RouteKind::Conversation,
             kind => kind,
         })

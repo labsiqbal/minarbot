@@ -84,11 +84,12 @@ pub(crate) fn WorkspaceShell(
     let selected_device = RwSignal::new(initial_device);
     provide_context(SelectedDevice(selected_device));
     remote_guide::provide(selected_device, machines.read_only());
-    let phone_projects = RwSignal::new(false);
-    provide_context(PhoneProjects(phone_projects));
-
     Effect::new(move |_| {
         let path = route_path.get();
+        // Returning to Projects has no machine in the URL. Keep its filter.
+        if is_project_list(&path) {
+            return;
+        }
         if let Some(machine_id) = machine_from_path(&path) {
             if selected_device.get_untracked() != DeviceFilter::Remote(machine_id.clone()) {
                 selected_device.set(DeviceFilter::Remote(machine_id));
@@ -117,11 +118,8 @@ pub(crate) fn WorkspaceShell(
         }) {
             return PhonePage::Tab;
         }
-        if phone_projects.get() {
-            return PhonePage::List;
-        }
         match router.and_then(|router| router.page().and_then(|url| router.kind_of(&url))) {
-            Some(crate::router::RouteKind::AgentList) => PhonePage::List,
+            Some(crate::router::RouteKind::ProjectList) => PhonePage::List,
             Some(crate::router::RouteKind::AgentsBoard(_)) => PhonePage::Tab,
             Some(
                 crate::router::RouteKind::Conversation
@@ -402,7 +400,6 @@ pub(crate) fn WorkspaceShell(
         let path = route_path.get();
         if previous.as_ref().is_some_and(|previous| previous != &path) {
             narrow_open.set(false);
-            phone_projects.set(false);
         }
         path
     });
@@ -427,7 +424,6 @@ pub(crate) fn WorkspaceShell(
             <button type="button" class="sidebar__automation-item" aria-label=label title=label aria-current=move || (route_path() == path).then_some("page")
                 on:click=move |_| {
                     narrow_open.set(false);
-                    phone_projects.set(false);
                     crate::router::open(path);
                 }><span class="appearance-icon" inner_html=icon></span>{if label == "Automation calendar" { "Calendar" } else { label }}</button>
         }
@@ -622,16 +618,14 @@ pub(crate) fn WorkspaceShell(
                         <button type="button" class="k-icon-btn" aria-label="Collapse sidebar" on:click=move |_| toggle_sidebar()><span class="appearance-icon" inner_html=icons.panel></span></button>
                     </div>
                 </div>
-                {device_switcher(selected_device, machines, route_path, add_machine_href)}
+                {device_switcher(selected_device, machines, add_machine_href)}
                 <div class="sidebar__tabs"><div class="k-tabs">
                     <div class="sidebar__scroll">
                         {sidebar_rows::vulp_nav_item(selected_device, directory, summaries, pending, lifecycle, route_path, move || {
                             narrow_open.set(false);
-                            phone_projects.set(false);
                         })}
                         {needs_you::list(selected_device, pending, directory, projects, remote_projects, machines, move || {
                             narrow_open.set(false);
-                            phone_projects.set(false);
                         })}
                         <details id="workspace-panel-projects" class="sidebar__section" open>
                             <summary class="sidebar__section-head">
@@ -677,7 +671,6 @@ pub(crate) fn WorkspaceShell(
                     <div class="sidebar__automation-links" id="sidebar-automation-links" hidden=move || !automation_open.get()>
                         {agents_nav_item(selected_device, machines, agent_counts, route_path, move || {
                             narrow_open.set(false);
-                            phone_projects.set(false);
                         })}
                         {automation_link("/routines", "Routines", icons.routines)}
                         {automation_link("/workflows", "Workflows", icons.workflows)}

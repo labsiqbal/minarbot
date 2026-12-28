@@ -680,7 +680,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
             <section class="k-section">
                 <div class="k-section__head"><h2 class="k-section__title">"Folders"</h2>
                     <div class="k-section__actions">
-                        {project.with_value(|project| project.codegraph_index.as_ref().map(|idx| {
+                        {project.with_value(|project| project.codegraph_index.as_ref().filter(|idx| idx.state != "noFolders").map(|idx| {
                             let (tone, label) = if idx.errors > 0 {
                                 ("is-danger", format!("CodeGraph: {} errors", idx.errors))
                             } else if idx.state == "ready" {
@@ -721,7 +721,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                     );
                     let needs_you = shell::needs_you(machine.get_value(), section.id.clone(), section.needs_you);
                     view! {
-                    <div class="k-row is-clickable" class:project-section--archived=section.archived><a class="k-row__main" href=room_href>
+                    <div class="k-row is-clickable project-section"><a class="k-row__main" href=room_href>
                         <span class="k-row__leading" inner_html=hash.get_value()></span><span class="k-row__text">
                         <span class="k-row__title">{section.name.clone()}</span>
                         {section.archived.then(|| view! { <span class="k-row__meta">"Archived"</span> })}

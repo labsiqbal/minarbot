@@ -2,7 +2,7 @@ use super::{
     card::{CardEntry, Mood},
     machine_status, DeviceFilter, Machine,
 };
-use crate::shell::machine_from_path;
+use crate::shell::switch_device;
 use leptos::prelude::*;
 
 const REMOTE_TONE_COUNT: u32 = 6;
@@ -193,29 +193,6 @@ pub(super) fn group_by_device(
         }
     }
     groups
-}
-
-/// Switches the active device using the same routing contract as the sidebar switcher.
-fn switch_device(selected_device: Option<RwSignal<DeviceFilter>>, next: DeviceFilter) {
-    let current = crate::router::get()
-        .map(crate::router::Router::page_path)
-        .or_else(|| window().location().pathname().ok())
-        .and_then(|path| machine_from_path(&path));
-    let nav_target = match &next {
-        DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
-            Some(format!("/machines/{id}/agents"))
-        }
-        DeviceFilter::All | DeviceFilter::ThisDevice if current.is_some() => {
-            Some("/agents".to_owned())
-        }
-        _ => None,
-    };
-    if let Some(sig) = selected_device {
-        sig.set(next);
-    }
-    if let Some(target) = nav_target {
-        crate::router::open(&target);
-    }
 }
 
 /// Quick in-page filter bar shown on the Agents board when paired machines exist.

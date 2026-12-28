@@ -258,7 +258,7 @@ pub(super) fn section(
             &format!("/agents/{}/conversations/{}", thread.agent, thread.id),
         );
         view! {
-            <div class="k-row is-clickable" class:project-section--archived=archived>
+            <div class="k-row is-clickable project-section">
                 <a class="k-row__main" href=thread_href>
                     <span class="k-row__text">
                         <span class="k-row__title">{thread.name.clone()}</span>
