@@ -57,9 +57,8 @@ ignore = [
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained compile-time macro, nothing of it ships" },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained compile-time macro, nothing of it ships" },
     # zvariant, zvariant_derive and zbus_names live on inside zbus 6. The
-    # server reaches the Secret Service through keyring 3 and secret-service 4
-    # on zbus 4, and the desktop and mobile apps' Tauri plugins use zbus 5;
-    # none of them has a release on zbus 6 yet. No vulnerability is known.
+    # Linux server uses keyring 4 and secret-service 5. They and the Tauri
+    # plugins depend on zbus 5 and its separate name and variant crates.
     { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6, which keyring and Tauri do not use yet" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6, which keyring and Tauri do not use yet" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6, which keyring and Tauri do not use yet" },
