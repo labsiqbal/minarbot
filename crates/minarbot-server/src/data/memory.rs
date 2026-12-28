@@ -264,6 +264,7 @@ pub(super) fn initialize(db: &Connection, canonical: bool) -> crate::db::Result<
         )? != 0
         && !fresh
     {
+        db.execute_batch(include_str!("memory-move-table.sql"))?;
         db.execute_batch(include_str!("memory-project-upgrade.sql"))?;
         if db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='memory_recall_metrics')",

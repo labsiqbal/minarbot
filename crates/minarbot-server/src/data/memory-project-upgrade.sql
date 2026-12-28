@@ -2,7 +2,6 @@
 -- pins and extraction progress. The enclosing schema transaction checks
 -- composite foreign keys once both sides have moved.
 PRAGMA defer_foreign_keys=ON;
-CREATE TEMP TABLE memory_moves(unit INTEGER PRIMARY KEY, previous TEXT NOT NULL, bank TEXT NOT NULL);
 INSERT INTO memory_moves
 SELECT u.id,u.bank,h.bank FROM memory_units u JOIN memory_history_scope h ON h.id=u.source_id
 WHERE u.origin IN ('prompt','reply') AND u.bank<>h.bank AND h.bank LIKE 'threads:%';

@@ -390,6 +390,11 @@ fn schemas() -> Result<Schemas> {
     fs::create_dir_all(&directory.0)?;
     let local = super::open(&directory.0.join("local.sqlite"), false, 0)?;
     crate::initialize_local(&local)?;
+    // Upgrade statements use this temporary table only between creation
+    // and drop. A fresh install has no existing conversations to migrate.
+    local
+        .connection
+        .execute_batch(include_str!("../data/memory-move-table.sql"))?;
     let canonical = super::open(&directory.0.join("canonical.sqlite"), true, 0)?;
     crate::initialize_canonical(&canonical)?;
     let hub = Connection::open_in_memory()?;
