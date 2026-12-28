@@ -284,6 +284,7 @@ name) and, where listed, end to end by an e2e module.
 | N35 | Codex `model/list` answers one page with the one model `fixture`, marked default. | - |
 | N36 | Claude stores a conversation under `CLAUDE_CONFIG_DIR` (else `~/.claude`) by working folder once it takes a message while signed in; `--resume` of one it never stored writes an `error_during_execution` result, "No conversation found with session ID: <id>", before answering `initialize`, and exits 1. | `harness::claude_error_result_shows_its_reason` |
 | N37 | Every message fake Codex and fake Claude write has a kind and fields the real engine writes, and each field the server reads that the engine always writes; N33 and N36 fail as the recorded engines do. Checked against `recordings/` (below). | - |
+| N38 | `BACKGROUND_TASK`: a reply that leaves a command running. After `stream-release` it ends (exit code 2 with `FAILS`): Codex completes the item it left open, Claude reports the task and starts one more reply by itself. With `ENDLESS` it is a logged descendant that never ends. | `harness::lifecycle::background::*` |
 
 | ID | `fake-gateway` | E2E |
 | --- | --- | --- |
@@ -317,8 +318,8 @@ requests) before it exits.
 Codex, Claude Code and Antigravity sessions: the launch arguments, then each
 message Minarbot sent (`in`) and the engine wrote (`out`). The server's unit
 tests (`harness::store::recorded_tests`) replay them through its engine
-parsers: a turn, a resumed turn, an image, an approved tool call and a
-missing session. Each replay asks for the recorded model, resumes the
+parsers: a turn, a resumed turn, an image, a command that outlives the
+reply, an approved tool call and a missing session. Each replay asks for the recorded model, resumes the
 recorded session, and fails when Minarbot answers one of the engine's
 requests otherwise than it did. The fakes' N37 test compares the fakes with
 them. Record them again after an engine changes its protocol, with the

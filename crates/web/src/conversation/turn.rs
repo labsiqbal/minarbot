@@ -101,12 +101,16 @@ pub(super) fn activity_label(turn: &Turn, now: f64) -> String {
         // A turn left waiting shows how long, so a stalled queue is visible.
         "queued" => {
             let waited = ((now - js_sys::Date::parse(&turn.created)) / 1000.0).max(0.0);
-            return match waited.is_finite().then_some(waited.floor() as u64) {
+            let queued = match waited.is_finite().then_some(waited.floor() as u64) {
                 Some(seconds @ 60..=3599) => format!("Queued for {}m", seconds / 60),
                 Some(seconds @ 3600..) => {
                     format!("Queued for {}h {}m", seconds / 3600, seconds % 3600 / 60)
                 }
                 _ => "Queued".into(),
+            };
+            return match turn.parallel_limit {
+                Some(limit) => format!("{queued} · Parallel chats limit ({limit}) reached"),
+                None => queued,
             };
         }
         _ => ("Working…", "Working…"),

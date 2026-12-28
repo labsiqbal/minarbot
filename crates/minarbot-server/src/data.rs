@@ -29,6 +29,7 @@ pub(crate) mod sidebar;
 pub(crate) mod sync;
 pub(crate) mod tables;
 pub(crate) mod vulp_monitor;
+mod vulp_tasks;
 pub(crate) use sync::append_device;
 mod sync_projection;
 pub(crate) mod wire;
@@ -305,7 +306,9 @@ pub fn handles(path: &str) -> bool {
             "cli-updates",
             "check" | "apply"
         ] | ["api", "agents", "board"]
-            | ["api", "vulp", "monitor"]
+            | ["api", "vulp", "monitor" | "tasks"]
+            | ["api", "vulp", "tasks", "seen"]
+            | ["api", "vulp", "tasks", _, "report"]
             | ["api", "sidebar", "summary"]
             | ["api", "conversations", "settings"]
             | ["api", "settings", "library-docs" | "decisions"]
@@ -531,6 +534,9 @@ fn route(
         ["api", "vulp", "monitor"] if get => {
             return vulp_monitor::response(state, db, q, headers);
         }
+        ["api", "vulp", "tasks", rest @ ..] => {
+            return vulp_tasks::route(state, db, rest, get, q, headers, peer.is_some(), v);
+        }
         ["api", "agents"] if get => {
             let mut value = agents::list(state, db)?;
             if let Some(items) = value["agents"].as_array_mut() {
@@ -698,6 +704,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/project-folders", any(crate::dispatch))
         .route("/api/agents/board", any(crate::dispatch))
         .route("/api/vulp/monitor", any(crate::dispatch))
+        .route("/api/vulp/tasks", any(crate::dispatch))
+        .route("/api/vulp/tasks/seen", any(crate::dispatch))
+        .route("/api/vulp/tasks/{id}/report", any(crate::dispatch))
         .route("/api/agents/{id}/edit", any(crate::dispatch))
         .route("/api/agents/{id}/folder", any(crate::dispatch))
         .route("/api/agents/{id}/folder/reset", any(crate::dispatch))

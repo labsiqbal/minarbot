@@ -1,4 +1,5 @@
 use super::{
+    needs_you,
     phone::PhonePage,
     sidebar_rows::{
         agent_counts, agents_nav_item, device_switcher, project_rows, vulpine_brand_crest,
@@ -625,6 +626,10 @@ pub(crate) fn WorkspaceShell(
                 <div class="sidebar__tabs"><div class="k-tabs">
                     <div class="sidebar__scroll">
                         {sidebar_rows::vulp_nav_item(selected_device, directory, summaries, pending, lifecycle, route_path, move || {
+                            narrow_open.set(false);
+                            phone_projects.set(false);
+                        })}
+                        {needs_you::list(selected_device, pending, directory, projects, remote_projects, machines, move || {
                             narrow_open.set(false);
                             phone_projects.set(false);
                         })}

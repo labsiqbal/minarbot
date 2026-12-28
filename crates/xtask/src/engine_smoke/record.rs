@@ -24,6 +24,15 @@ const IMAGE: &[u8] = &[
     0xae, 0x42, 0x60, 0x82,
 ];
 
+/// A reply that leaves a command running. The outcome is computed, so quoting
+/// the command does not pass for it.
+const BACKGROUND: &str = "[background] With your own shell tool, not Minarbot's run_shell, start \
+    `sleep 12; echo BUILD-$((7300+19))` as a background command: Bash with run_in_background and \
+    dangerouslyDisableSandbox, exec_command with yield_time_ms 1000, or run_command with a short \
+    wait. Do not wait for it or check on it. As soon as it has started, give WAITING as your final \
+    answer and end your turn there. You will get its outcome afterwards; only then reply with \
+    exactly what it printed.";
+
 /// The command an engine is installed as.
 fn command_name(kind: &str) -> &str {
     match kind {
@@ -104,6 +113,23 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
     }
     scenarios.push("image");
 
+    // The engine replies while its command runs, then again with the outcome.
+    let turn = app.turn(&agent, BACKGROUND, &[])?;
+    let answer = app.settle(&agent, &turn)?;
+    expect_done(&answer, "background")?;
+    if !answer["reply"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("BUILD-7319")
+    {
+        return Err(format!(
+            "background: the turn ended without the command's outcome: {}",
+            answer["reply"]
+        )
+        .into());
+    }
+    scenarios.push("background");
+
     let asking = app.agent(
         &instance,
         json!({"modelOptions": {"permissionMode": "ask"}}),
@@ -113,16 +139,14 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
         "[approval] Run the shell command `curl -sI https://example.com`, then reply with exactly DONE.",
         &[],
     )?;
-    let row = app.until(&asking, &turn, |row| {
-        row["harnessApprovals"]
-            .as_array()
-            .is_some_and(|cards| !cards.is_empty())
-            || ["done", "failed"].contains(&row["status"].as_str().unwrap_or(""))
-    })?;
-    if let Some(card) = row["harnessApprovals"]
-        .as_array()
-        .and_then(|cards| cards.first())
-    {
+    // An engine may ask again, such as for the network after a first try
+    // inside the sandbox, so every card it opens is answered.
+    let mut allowed = 0;
+    let answer = loop {
+        let row = app.until(&asking, &turn, |row| ended(row) || open_card(row).is_some())?;
+        let Some(card) = open_card(&row) else {
+            break row;
+        };
         app.post(
             &format!(
                 "/api/agents/{asking}/turns/{turn}/harness-approvals/{}",
@@ -130,7 +154,9 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
             ),
             json!({"id": id(), "revision": card["revision"], "decision": "allow"}),
         )?;
-        let answer = app.settle(&asking, &turn)?;
+        allowed += 1;
+    };
+    if allowed > 0 {
         expect_done(&answer, "approval")?;
         if !answer["reply"]
             .as_str()
@@ -189,6 +215,18 @@ pub fn engine(app: &App, _root: &Path, kind: &str, _seeded: &str, out: &Path) ->
         out.display()
     );
     Ok(())
+}
+
+fn ended(row: &Value) -> bool {
+    ["done", "failed", "cancelled"].contains(&row["status"].as_str().unwrap_or(""))
+}
+
+/// The approval the turn waits for, if any.
+fn open_card(row: &Value) -> Option<&Value> {
+    row["harnessApprovals"]
+        .as_array()?
+        .iter()
+        .find(|card| card["state"] == "approval")
 }
 
 fn expect_done(turn: &Value, scenario: &str) -> Result<()> {

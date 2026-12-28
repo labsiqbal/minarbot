@@ -4,6 +4,7 @@ use super::permission_fields::{
 use super::providers::{
     catalog_options, provider_options, recommended_model, ModelSelect, Models, ProviderInstances,
 };
+use super::validation::{thread_limit_text, valid_thread_limit, NO_THREAD_LIMIT};
 use super::*;
 use crate::connection_ui::{self as ui, query, query_request, ErrorNotice, Switch};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -98,11 +99,8 @@ fn normalize(mut value: Value) -> Result<Value, &'static str> {
         );
     }
     value["role"] = json!(value["role"].as_str().unwrap_or_default().trim());
-    if !value["threadLimit"]
-        .as_u64()
-        .is_some_and(|value| (1..=32).contains(&value))
-    {
-        return Err("Side thread count must be 1 to 32.");
+    if !valid_thread_limit(&value["threadLimit"]) {
+        return Err("Parallel chats must be 1 to 32, or 0 for no limit.");
     }
     if value.get("toolBudget").is_some_and(|value| {
         !value
@@ -477,9 +475,9 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                                       on:input=move |event| edit_field(draft, "instructions", json!(event_target_value(&event)))></textarea>
                                 </ui::Field>
                                 <ui::Field label="Parallel chats" name="agent-template-parallel">
-                                    <input id="agent-template-parallel" class="k-input" type="number" min="1" max="32" required step="1"
-                                      prop:value=move || draft.with(|draft| draft.as_ref().map(|value| value["threadLimit"].to_string()).unwrap_or_default())
-                                      on:input=move |event| edit_field(draft, "threadLimit", json!(event_target_value(&event).parse::<u64>().ok())) />
+                                    <input id="agent-template-parallel" class="k-input" type="number" min="1" max="32" step="1" placeholder="No limit"
+                                      prop:value=move || draft.with(|draft| draft.as_ref().map(|value| thread_limit_text(value["threadLimit"].as_u64().unwrap_or_default())).unwrap_or_default())
+                                      on:input=move |event| edit_field(draft, "threadLimit", typed_limit(&event_target_value(&event))) />
                                 </ui::Field>
                                 <Row title=text("Sandboxed environment") trailing=content(move || view! {
                                     <Switch label="Sandboxed environment"
@@ -512,6 +510,16 @@ pub(super) fn import(lifecycle: Lifecycle) -> impl IntoView {
                 </Show>
             </div>
         </Dialog>
+    }
+}
+
+/// The `threadLimit` for the typed text: empty is no limit. A number out of
+/// range stays, so the field keeps showing it and the browser points it out.
+fn typed_limit(text: &str) -> Value {
+    if text.is_empty() {
+        json!(NO_THREAD_LIMIT)
+    } else {
+        json!(text.parse::<u64>().ok())
     }
 }
 
@@ -646,6 +654,14 @@ mod tests {
         }
         assert!(valid_import(&command));
         assert!(import_body(&command).get("modelOptions").is_none());
+        assert_eq!(typed_limit(""), json!(0));
+        assert_eq!(typed_limit("33"), json!(33));
+        assert_eq!(typed_limit("1.5"), Value::Null);
+        for (limit, valid) in [(json!(0), true), (json!(33), false), (Value::Null, false)] {
+            let mut file = template.clone();
+            file["threadLimit"] = limit;
+            assert_eq!(normalize(file).is_ok(), valid);
+        }
         for mode in ["ask", "auto_edits", "bypass"] {
             command["permissionMode"] = json!(mode);
             assert!(valid_import(&command));

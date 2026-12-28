@@ -401,8 +401,8 @@ fn parse_creation(v: &Value) -> Result<Value> {
         }
         command["toolBudget"] = v["toolBudget"].clone();
     }
-    if !integer(&v["threadLimit"], 1, 32) {
-        return Err(invalid("Side thread count must be 1 to 32."));
+    if crate::turns::parallel::invalid_limit(&v["threadLimit"]) {
+        return Err(invalid(crate::turns::parallel::INVALID_LIMIT));
     }
     command["threadLimit"] = v["threadLimit"].clone();
     let backup = string(v, "backupModel");

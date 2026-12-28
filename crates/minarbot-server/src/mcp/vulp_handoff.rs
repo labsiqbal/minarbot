@@ -32,6 +32,7 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             created INTEGER NOT NULL,
             reported INTEGER NOT NULL DEFAULT 0,
             wake_on_complete INTEGER NOT NULL DEFAULT 0,
+            seen TEXT NOT NULL DEFAULT '',
             UNIQUE(turn, request)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS vulp_followups(
@@ -50,6 +51,19 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     if !cols.iter().any(|c| c["name"] == "wake_on_complete") {
         db.execute(
             "ALTER TABLE vulp_handoffs ADD COLUMN wake_on_complete INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !cols.iter().any(|c| c["name"] == "seen") {
+        db.execute(
+            "ALTER TABLE vulp_handoffs ADD COLUMN seen TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+        // The result the owner opened, as the Tasks tab names it. Work that
+        // ended before the tab existed is not news.
+        db.execute(
+            "UPDATE vulp_handoffs SET seen=coalesce((SELECT t.status||':'||coalesce(CASE WHEN t.status='interrupted' THEN NULL ELSE t.attention_finished_at END,unixepoch(t.stopped_at),0)
+                FROM turns t WHERE t.id=vulp_handoffs.target_turn AND t.status IN('done','failed','interrupted')),'')",
             [],
         )?;
     }

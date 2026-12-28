@@ -4,6 +4,8 @@
 
 use super::*;
 
+mod background;
+
 per_runtime!(
     crash_fails_once_preserves_unfinished_text_and_never_replays,
     engine_exit_during_approval_fails_the_turn_and_expires_the_card,
@@ -332,6 +334,7 @@ async fn stalling(names: &[&str]) -> Result<(TestRoot, Server, Vec<String>)> {
     let agents = names.iter().map(|_| new_id()).collect::<Vec<_>>();
     let mut config = ServerConfig::new()
         .option("turnIdleTimeoutMs", 2000)
+        .concurrency(4)
         .executable("codex", &codex);
     for (name, agent) in names.iter().zip(&agents) {
         config = config.workspace(agent, root.dir(name)?, true);

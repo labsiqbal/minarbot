@@ -103,7 +103,7 @@ fn date_text(at: i64) -> String {
     format(at, "en-US", &[])
 }
 
-fn relative(at: i64) -> String {
+pub(crate) fn relative(at: i64) -> String {
     use js_sys::{Array, Intl, Object, Reflect};
     let delta = (at as f64 - js_sys::Date::now()) / 1000.0;
     let absolute = delta.abs();

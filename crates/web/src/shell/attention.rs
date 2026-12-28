@@ -15,6 +15,20 @@ pub(super) struct Notice {
     kind: Option<String>,
     request: Option<String>,
     status: Option<String>,
+    /// The section's or conversation's name.
+    #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default, rename = "projectName")]
+    pub(super) project_name: Option<String>,
+}
+
+pub(super) fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "question" => "Question",
+        "app" => "App approval",
+        "computer" => "Computer",
+        _ => "Approval",
+    }
 }
 
 impl Notice {
@@ -39,6 +53,23 @@ impl Notice {
     fn key(&self) -> String {
         self.card()
             .unwrap_or_else(|| format!("finished:{}", self.turn))
+    }
+
+    /// The section, thread or, for an agent's main chat, the agent.
+    pub(super) fn conversation(&self) -> &str {
+        self.channel
+            .as_deref()
+            .or(self.thread.as_deref())
+            .unwrap_or(&self.agent)
+    }
+
+    pub(super) fn kind_label(&self) -> &'static str {
+        kind_label(self.kind.as_deref().unwrap_or_default())
+    }
+
+    /// The conversation opened at the request, for a new tab or window.
+    pub(super) fn focused_href(&self) -> String {
+        format!("{}?focus={}", self.href(), self.focus)
     }
 
     pub fn href(&self) -> String {
@@ -69,6 +100,10 @@ impl Notice {
             }
         }
         crate::router::open(&self.href());
+        // A conversation already on screen stays mounted, so it is told.
+        if let Ok(event) = web_sys::Event::new("minarbot:focus-request") {
+            let _ = window().dispatch_event(&event);
+        }
     }
 }
 

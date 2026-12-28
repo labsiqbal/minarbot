@@ -20,6 +20,7 @@ mod swarm_overview_preview;
 mod swarm_rich_text;
 mod swarm_workers;
 mod vulp_monitor;
+mod vulp_tasks;
 
 use super::*;
 
@@ -270,12 +271,14 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         .with_value(|config| (config.agent.clone(), config.thread.clone()));
     let is_vulp = agent.as_ref().is_some_and(|agent| agent.builtin);
     let local = chat.machine().is_none();
+    let tasks = (is_vulp && local).then(|| vulp_tasks::Tasks::new(chat));
     let tabs = [
         (
             "chats",
             if channel { "Members" } else { "Chats" },
             if channel { icons.members } else { icons.chats },
         ),
+        ("tasks", "Tasks", vulp_tasks::TASKS_ICON.to_owned()),
         ("swarm", "Swarm", swarm_data::SWARM_ICON.to_owned()),
         ("files", "Files", icons.files),
         ("browser", "Browser", icons.globe.clone()),
@@ -414,7 +417,11 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                 <div class="right-panel__header">
                     <div class="k-tabs__list" role="tablist" aria-label="Conversation panel" aria-orientation="horizontal"
                         on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
-                        {tabs.into_iter().filter(|(tab, _, _)| local || !matches!(*tab, "computer" | "monitor")).map(|(tab, label, icon)| view! {
+                        {tabs.into_iter().filter(|(tab, _, _)| match *tab {
+                            "tasks" => tasks.is_some(),
+                            "computer" | "monitor" => local,
+                            _ => true,
+                        }).map(|(tab, label, icon)| view! {
                             <button type="button" role="tab" class="k-tabs__tab" title=label
                                 data-state=move || if selected_tab() == tab { "active" } else { "inactive" }
                                 aria-selected=move || (selected_tab() == tab).to_string() tabindex=move || if selected_tab() == tab { 0 } else { -1 }
@@ -429,6 +436,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                                 on:click=move |_| chat.select_tab(tab)>
                                 <span class="appearance-icon" inner_html=icon></span>
                                 <span class="right-panel__tab-label">{label}</span>
+                                {tasks.filter(|_| tab == "tasks").map(vulp_tasks::tab_badge)}
                                 {(tab == "swarm").then_some(move || {
                                     swarm_meta.with(|(_, badge)| *badge).map(|(count, tone)| view! {
                                         <span class=format!("k-badge right-panel__tab-badge {tone}")>{count.to_string()}</span>
@@ -479,6 +487,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                             "diff" => changes::panel(chat, git).into_any(),
                             "preview" => context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())
                                 .map_or_else(|| files::loading("Loading preview...").into_any(), |context| files::artifacts(chat, context).into_any()),
+                            "tasks" => tasks.map(vulp_tasks::panel).into_any(),
                             "monitor" if is_vulp && local => {
                                 vulp_monitor::panel(chat, computer_popup, profile).into_any()
                             }

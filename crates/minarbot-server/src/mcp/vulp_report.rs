@@ -153,7 +153,7 @@ fn truncate_line_markdown(line: &str, budget: usize) -> String {
     trimmed
 }
 
-fn excerpt(raw: &str) -> String {
+pub(crate) fn excerpt(raw: &str) -> String {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = Vec::new();
     let mut blank_run = 0usize;

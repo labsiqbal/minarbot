@@ -399,6 +399,8 @@ fn claude_stream_aligns_thinking_offset_and_preserves_stop_hook_replies() -> cra
         claude_tools: HashMap::new(),
         rule_blocked: HashMap::new(),
         steering: super::steer::Steering::default(),
+        background: super::background::Background::default(),
+        early: Vec::new(),
         tool_calls: 0,
         compacted: false,
     };

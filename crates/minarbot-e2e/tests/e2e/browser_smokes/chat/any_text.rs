@@ -112,7 +112,7 @@ const OBSERVE_KEYS: &str = "(() => { window.__keyTimes = new Map(); \
         .observe({ type: 'event', durationThreshold: 16, buffered: false }); return true; })()";
 
 /// Resolves after the next frame has painted.
-const NEXT_PAINT: &str =
+pub(super) const NEXT_PAINT: &str =
     "new Promise(done => requestAnimationFrame(() => setTimeout(() => done(true), 0)))";
 
 /// Types `count` letters into the focused composer, each after the last one painted, and

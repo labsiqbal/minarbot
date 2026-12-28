@@ -464,7 +464,45 @@ struct Plan {
     /// or they cannot be read now. The first `PREVIEWED`, and the count.
     left: Vec<Left>,
     left_count: usize,
+    /// The other work this restore may undo; see [`others`].
+    others: Vec<Value>,
     digest: String,
+}
+
+/// The conversations, as `{agent,conversation}`, whose other turns worked in
+/// the checkpoint's folder (or one inside or around it) after it was saved:
+/// later turns, and turns that were still running then. Files changed by them
+/// go back to the checkpoint too, so the preview names them, and the digest
+/// covers their turns, returned second: work that starts after the preview needs a new one.
+fn others(state: &AppState, checkpoint: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
+    let created = checkpoint["created"].as_i64().unwrap_or_default();
+    let found = db(state, |db| {
+        rows(
+            db,
+            "SELECT c.turn,c.directory,a.name AS agent,coalesce(ch.name,th.name,'direct chat') AS conversation
+             FROM workspace_checkpoints c JOIN turns t ON t.id=c.turn JOIN agents a ON a.id=t.agent
+             LEFT JOIN channels ch ON ch.id=t.channel LEFT JOIN threads th ON th.id=t.thread
+             WHERE c.turn<>?1 AND (c.created>=?2 OR t.status IN('queued','running') OR EXISTS(
+                 SELECT 1 FROM provider_calls p WHERE p.turn=c.turn AND p.purpose='completion'
+                 AND p.phase NOT LIKE 'memory_%' AND p.finished>=?3))
+             ORDER BY c.created DESC,c.rowid DESC",
+            rusqlite::params![text(checkpoint, "turn"), created, crate::data::iso(db, created)?],
+        )
+    })?;
+    let folder = Path::new(text(checkpoint, "directory"));
+    let (mut others, mut turns) = (Vec::new(), Vec::new());
+    for row in found {
+        let directory = Path::new(text(&row, "directory"));
+        if !directory.starts_with(folder) && !folder.starts_with(directory) {
+            continue;
+        }
+        turns.push(row["turn"].clone());
+        let other = json!({"agent":row["agent"],"conversation":row["conversation"]});
+        if !others.contains(&other) {
+            others.push(other);
+        }
+    }
+    Ok((others, turns))
 }
 
 async fn plan(state: &AppState, repo: &Repo, agent: &str, turn: &str) -> Result<Plan> {
@@ -526,7 +564,9 @@ async fn plan(state: &AppState, repo: &Repo, agent: &str, turn: &str) -> Result<
             })
         })
         .collect();
+    let (others, other_turns) = others(state, &saved)?;
     let digest = hash(&json!([
+        other_turns,
         repo.directory,
         repo.head,
         saved["hash"],
@@ -551,6 +591,7 @@ async fn plan(state: &AppState, repo: &Repo, agent: &str, turn: &str) -> Result<
         files,
         left,
         left_count,
+        others,
         digest,
     })
 }
@@ -565,7 +606,7 @@ pub async fn preview(state: &AppState, binding: &WorkspaceConfig, turn: &str) ->
         .map(|file| json!({"path":shown(&file.path, 200),"reason":label(file.reason)}))
         .collect();
     Ok(
-        json!({"turn":turn,"files":plan.files,"digest":plan.digest,"leftOut":left,"leftOutCount":plan.left_count}),
+        json!({"turn":turn,"files":plan.files,"digest":plan.digest,"leftOut":left,"leftOutCount":plan.left_count,"others":plan.others}),
     )
 }
 

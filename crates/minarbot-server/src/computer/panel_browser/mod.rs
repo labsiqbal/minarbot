@@ -23,8 +23,9 @@ use std::{
 };
 use tokio::sync::watch;
 
-/// Agent browsers running at once. Each is a Chrome process.
-const MAX_BROWSERS: usize = 4;
+/// Agent browsers running at once, one per agent. Each is a Chrome process
+/// that takes some hundred megabytes, so the number stays bounded.
+const MAX_BROWSERS: usize = 16;
 /// An unwatched browser stops after this long without an agent action.
 const IDLE_MS: i64 = 10 * 60 * 1000;
 

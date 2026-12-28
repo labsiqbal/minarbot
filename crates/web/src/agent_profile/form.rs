@@ -4,7 +4,8 @@ use super::permission_fields::{
 };
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{
-    blocked_switch_row, model_section, number, switch_row, ModelSectionProps, SwarmState,
+    blocked_switch_row, model_section, number, switch_row, thread_limit_field, typed_thread_limit,
+    ModelSectionProps, SwarmState,
 };
 use super::validation::*;
 use super::*;
@@ -143,13 +144,12 @@ pub(super) fn agent_form(
         profile.goal_judge_model.unwrap_or_default(),
     ));
     let memory = RwSignal::new(initial("memoryModel", profile.memory_model));
-    let threads = RwSignal::new(
+    let threads = RwSignal::new(thread_limit_text(
         saved["threadLimit"]
             .as_u64()
             .or(profile.thread_limit)
-            .unwrap_or(DEFAULT_THREAD_LIMIT)
-            .to_string(),
-    );
+            .unwrap_or(NO_THREAD_LIMIT),
+    ));
     let budget = RwSignal::new(
         saved["toolBudget"]
             .as_u64()
@@ -360,10 +360,10 @@ pub(super) fn agent_form(
                     let mut agent = command.clone();
                     if let Some(agent) = agent.as_object_mut() {
                         agent.remove("environmentId");
-                        // ponytail: Older peers use these same defaults. Send only
-                        // changed limits until all supported peers accept both fields.
+                        // Send only changed limits: older peers refuse these
+                        // fields, or a Parallel chats of 0 (no limit).
                         for (key, default) in [
-                            ("threadLimit", DEFAULT_THREAD_LIMIT),
+                            ("threadLimit", NO_THREAD_LIMIT),
                             ("toolBudget", DEFAULT_TOOL_BUDGET),
                         ] {
                             if agent.get(key).and_then(Value::as_u64) == Some(default) {
@@ -412,7 +412,7 @@ pub(super) fn agent_form(
             brief = "Help the user complete their tasks.".into();
         }
         let (thread_limit, tool_budget) = (
-            threads.get_untracked().parse::<u64>().ok(),
+            typed_thread_limit("threadLimit", &threads.get_untracked()),
             budget.get_untracked().parse::<u64>().ok(),
         );
         let model_value = model.get_untracked().trim().to_owned();
@@ -432,8 +432,12 @@ pub(super) fn agent_form(
             .flatten()
         {
             Some(err)
-        } else if !thread_limit.is_some_and(|value| (1..=32).contains(&value)) {
-            Some(("threadLimit", "advanced", "Use 1–32 parallel chats."))
+        } else if thread_limit.is_none() {
+            Some((
+                "threadLimit",
+                "advanced",
+                "Use 1–32 parallel chats, or leave it empty for no limit.",
+            ))
         } else if !tool_budget.is_some_and(|value| (10..=200).contains(&value)) {
             Some(("toolBudget", "advanced", "Use a tool step limit of 10–200."))
         } else {
@@ -597,7 +601,7 @@ pub(super) fn agent_form(
     });
     let limits = move || {
         view! {
-            {number("threadLimit", "Parallel chats", threads, 1, 32, locked, clear_error)}
+            {thread_limit_field("threadLimit", threads, locked, clear_error)}
             {number("toolBudget", "Tool step limit", budget, 10, 200, locked, clear_error)}
             <Show when=move || !remote.get()>
                 <div class="k-stack">

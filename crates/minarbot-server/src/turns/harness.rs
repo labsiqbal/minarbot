@@ -91,7 +91,19 @@ pub fn instructions(
         .replace(
             "Minarbot neither loads nor shows them there.",
             "Minarbot does not show them there, and other agents do not get them. Skills and MCP servers your CLI already has may also be available: use them when they fit, but show things in the conversation with Minarbot's tools.",
-        ),
+        ) + &background_work(state, runtime),
+    )
+}
+
+/// What becomes of a command, monitor or subagent the engine leaves running
+/// when it replies, for the engines whose turns wait for it.
+fn background_work(state: &AppState, runtime: &str) -> String {
+    if !matches!(runtime, "codex" | "claude" | "antigravity") {
+        return String::new();
+    }
+    format!(
+        "\n\nBackground work: your turn stays open while a command, monitor or subagent you left running works, and you continue when it ends; then report its result. Stop work that never ends before your last reply, and use dev_server for servers. After {} without activity, or at the turn's overall limit, the turn fails as interrupted and its processes are stopped. Asking the owner or waiting for a teammate can stop them too. Nothing wakes you after the turn ends, so timers and scheduled wakeups do not work.",
+        crate::data::providers::format_timeout(state.config.data.turn_idle_timeout())
     )
 }
 pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Value>> {

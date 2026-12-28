@@ -140,7 +140,7 @@ struct SearchUnit {
     source: Value,
 }
 
-fn strip_markdown_snippet(text: &str) -> String {
+pub(super) fn strip_markdown_snippet(text: &str) -> String {
     let mut cleaned = Vec::new();
     for raw_line in text.lines() {
         let mut line = raw_line.trim();

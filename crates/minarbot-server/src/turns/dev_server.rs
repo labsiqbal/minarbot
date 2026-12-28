@@ -7,8 +7,10 @@ use std::{
 };
 use tokio::{net::TcpStream, process::Child};
 
-const MAX_PER_AGENT: usize = 4;
-const MAX_GLOBAL: usize = 16;
+/// Dev servers outlive their turn, so forgotten ones pile up. The caps leave
+/// room for an agent serving a preview in each of many conversations.
+const MAX_PER_AGENT: usize = 16;
+const MAX_GLOBAL: usize = 64;
 const LOG_CAP_BYTES: usize = 65_536;
 
 struct ManagedServer {

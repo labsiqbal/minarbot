@@ -188,9 +188,26 @@ fn navigable_thread(db: &Connection, id: &str) -> Result<bool> {
     Ok(conversations::thread_automation(db, id)?.is_none())
 }
 
+/// Adds to each waiting section or thread who asks, for what and where, the
+/// longest waiting first. A paired machine's list has no other source for it.
+pub(super) fn name_requests(db: &Connection, column: &str, rows: &mut [Value]) -> Result<()> {
+    let query = format!("SELECT agent,focus,kind FROM conversation_attention WHERE {column}=? ORDER BY seq,kind,request");
+    for row in rows.iter_mut().filter(|row| row["needs_you"] == 1) {
+        row["requests"] = json!(all(db, &query, [string(row, "id")])?);
+    }
+    Ok(())
+}
+
 pub(crate) fn attention(db: &Connection) -> Result<Value> {
-    let pending = all(db,
-        "SELECT agent,thread,channel,turn,focus,kind,request FROM conversation_attention ORDER BY seq,kind,request", [])?;
+    // Each request names its section or conversation and its project, so the
+    // client lists it without reading every conversation. A project that is
+    // archived or deleted no longer asks for anything.
+    let pending = all(db, "SELECT a.agent,a.thread,a.channel,a.turn,a.focus,a.kind,a.request,coalesce(s.name,c.name,th.name) AS title,p.name AS projectName
+        FROM conversation_attention a LEFT JOIN channels c ON c.id=a.channel LEFT JOIN local_project_sections s ON s.channel=a.channel
+        LEFT JOIN threads th ON a.channel IS NULL AND th.id=a.thread LEFT JOIN local_project_threads pt ON a.channel IS NULL AND pt.thread=a.thread
+        LEFT JOIN local_projects p ON p.id=coalesce(s.project,pt.project)
+        WHERE coalesce(p.archived,0)=0 AND coalesce(p.deleted,0)=0
+        ORDER BY a.seq,a.kind,a.request", [])?;
     // ponytail: short reconnect window. Use a durable cursor if offline delivery is needed.
     let finished = all(db, "SELECT coalesce(th.agent,t.agent) AS agent,t.thread,t.channel,t.id AS turn,coalesce(r.root,t.id) AS focus,t.status
         FROM turns t LEFT JOIN threads th ON th.id=t.thread LEFT JOIN channels c ON c.id=t.channel
@@ -262,6 +279,93 @@ mod tests {
         db.execute_batch("UPDATE harness_approvals SET state='decided'; UPDATE turns SET status='done' WHERE id='approve';")?;
         assert_eq!(counts()?, [json!(0), json!(0)]);
         assert_eq!(snapshot()?["finished"][0]["turn"], "approve");
+        Ok(())
+    }
+
+    #[test]
+    fn requests_name_their_project_and_count_each_conversation_once() -> crate::db::Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("minarbot-sidebar-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory)?;
+        let database = crate::db::open(&directory.join("app.sqlite"), false, 0)?;
+        let db = &database.connection;
+        crate::files::init(db)?;
+        crate::data::initialize(&database)?;
+        crate::turns::initialize(db).map_err(|e| e.message)?;
+        crate::connectors::initialize(db).map_err(|e| e.message)?;
+        crate::computer::initialize(db)?;
+        crate::data::attention::initialize(db)?;
+        db.execute_batch(
+            "INSERT INTO agents(id,name,model,instructions) VALUES ('a','Agent A','model','');
+             INSERT INTO local_projects(id,name,description,created,updated,channel) VALUES
+                  ('p1','Minarbot','',0,0,'room'),('p2','Shelved','',0,0,'other');
+             INSERT INTO channels(id,name,instructions,lead,project) VALUES
+                  ('room','Fix jitter','','a','p1'),('other','general','','a','p2');
+             INSERT INTO local_project_sections(project,channel,name,position) VALUES
+                  ('p1','room','Fix jitter',0),('p2','other','general',0);
+             INSERT INTO threads(id,agent,name) VALUES ('waits','a','Release notes'),('side','a','Side chat');
+             INSERT INTO local_project_threads VALUES ('waits','p1','');
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100)
+                  INSERT INTO threads(id,agent,name) SELECT 'later-'||i,'a','Later' FROM n;
+             INSERT INTO local_project_threads SELECT id,'p1','' FROM threads WHERE id LIKE 'later-%';
+             INSERT INTO turns(id,agent,thread,channel,text,status,created,paused) VALUES
+                  ('t1','a',NULL,'room','Ask','queued','2026-01-01',1),
+                  ('t2','a','waits',NULL,'Ask','queued','2026-01-01',1),
+                  ('t3','a',NULL,'other','Ask','queued','2026-01-01',1),
+                  ('t4','a','side',NULL,'Ask','queued','2026-01-01',1);
+             INSERT INTO questions(id,turn,call_id,call,prompt,choices,after_output,after_action)
+                  SELECT 'q-'||id,id,'call-1','{}','Question','[]',0,0 FROM turns;
+             INSERT INTO questions(id,turn,call_id,call,prompt,choices,after_output,after_action)
+                  VALUES ('q-again','t1','call-2','{}','Question','[]',0,0);",
+        )?;
+        let listed = || {
+            attention(db).map_err(|e| e.message).map(|snapshot| {
+                let rows = snapshot["pending"].as_array().cloned().unwrap_or_default();
+                rows.iter()
+                    .map(|row| json!([row["projectName"], row["title"], row["request"]]))
+                    .collect::<Vec<_>>()
+            })
+        };
+        // The project's own rows, which the sidebar adds up.
+        let waiting = || {
+            projects::read(db, "p1").map_err(|e| e.message).map(|p| {
+                ["sections", "threads"].map(|kind| {
+                    let rows = p[kind].as_array().cloned().unwrap_or_default();
+                    rows.iter().filter(|row| row["needs_you"] == 1).count()
+                })
+            })
+        };
+        let first = json!(["Minarbot", "Fix jitter", "q-again"]);
+        let second = json!(["Minarbot", "Fix jitter", "q-t1"]);
+        let thread = json!(["Minarbot", "Release notes", "q-t2"]);
+        let shelved = json!(["Shelved", "general", "q-t3"]);
+        let direct = json!([null, "Side chat", "q-t4"]);
+        assert_eq!(
+            listed()?,
+            [first, second, thread.clone(), shelved, direct.clone()]
+        );
+        // "Release notes" is older than the hundred conversations a project lists.
+        assert_eq!(waiting()?, [1, 1]);
+        // It joins the newest hundred and takes no other conversation's place.
+        let project = projects::read(db, "p1").map_err(|e| e.message)?;
+        assert_eq!(project["threads"].as_array().map(Vec::len), Some(101));
+        let question = |turn| json!({"agent": "a", "focus": turn, "kind": "question"});
+        assert_eq!(
+            project["sections"][0]["requests"],
+            json!([question("t1"), question("t1")])
+        );
+        assert_eq!(project["threads"][100]["requests"], json!([question("t2")]));
+        assert_eq!(project["threads"][0].get("requests"), None);
+        db.execute_batch(
+            "UPDATE local_projects SET archived=1 WHERE id='p2';
+             UPDATE questions SET answer='Blue' WHERE turn='t1';",
+        )?;
+        assert_eq!(listed()?, [thread, direct.clone()]);
+        assert_eq!(waiting()?, [0, 1]);
+        db.execute_batch("UPDATE questions SET answer='Blue' WHERE turn='t2'")?;
+        assert_eq!(listed()?, [direct]);
+        assert_eq!(waiting()?, [0, 0]);
+        std::fs::remove_dir_all(&directory)?;
         Ok(())
     }
 

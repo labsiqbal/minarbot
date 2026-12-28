@@ -184,7 +184,7 @@ pub fn reorder(db: &Connection, path: &str, kind: &str, owner: &str, v: &Value) 
         .as_i64()
         .unwrap_or(0)
         .max(b["position"].as_i64().unwrap_or(0));
-    if exists(db,"SELECT 1 FROM turns t JOIN queue_edits e ON e.turn=t.id WHERE e.state='held' AND t.agent=? AND t.thread IS ? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) BETWEEN ? AND ?",params![a["agent"].as_str(),a["thread"].as_str(),low,high])? {return Err(error(409,"Finish editing the message before moving the queue past it."));}
+    if exists(db,"SELECT 1 FROM turns t JOIN queue_edits e ON e.turn=t.id WHERE e.state='held' AND t.agent=? AND t.thread IS ? AND t.channel IS ? AND coalesce((SELECT position FROM queue_positions WHERE turn=t.id),seq) BETWEEN ? AND ?",params![a["agent"].as_str(),a["thread"].as_str(),a["channel"].as_str(),low,high])? {return Err(error(409,"Finish editing the message before moving the queue past it."));}
     for (row, position) in [(a, &b["position"]), (b, &a["position"])] {
         db.execute("INSERT INTO queue_positions VALUES (?,?) ON CONFLICT(turn) DO UPDATE SET position=excluded.position",params![row["id"].as_str(),position.as_i64()])?;
         db.execute(

@@ -195,7 +195,7 @@ pub(super) fn editor(chat: Chat, row: RwSignal<Turn>) -> impl IntoView {
             json!({"id": id, "editor": editor, "revision": revision, "action": "cancel"})
                 .to_string()
         });
-        post_keepalive(&endpoint.get_value(), &raw);
+        post_keepalive(&endpoint.get_value(), &raw, |_| {});
         lease.try_set(None);
     };
     Effect::new(move |_| {

@@ -244,8 +244,8 @@ async fn validates_the_remote_payload_and_forwards_peer_validation_errors() -> R
     for (field, value, error) in [
         (
             "threadLimit",
-            0,
-            "Concurrent conversation count must be 1 to 32.",
+            33,
+            "Parallel chats must be 1 to 32, or 0 for no limit.",
         ),
         ("toolBudget", 201, "Tool steps per task must be 10 to 200."),
     ] {

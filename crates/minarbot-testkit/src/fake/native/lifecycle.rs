@@ -6,6 +6,7 @@
 //! | `LONG_TASK <n>` | `n` finished shell items, then the default answer | `n` assistant messages of a text block and a `Bash` call with its result, then the default answer |
 //! | `EXIT_DURING_APPROVAL` | command approval, then exit 0 after 500 ms | `PreToolUse` hook for `Bash`, then exit 0 |
 //! | `CHATTER` | `thread/status/changed` every 50 ms, never finishing | `system` status every 50 ms |
+//! | `BACKGROUND_TASK` | see [`background`] | same |
 //! | `HOLD_DETACHED` | two logged descendants, one of them stubborn, in its own process group and orphaned; then wait | same |
 //!
 //! Codex keeps a rollout file per thread in its home; fake Codex records each
@@ -22,9 +23,20 @@
 //! and a `--resume` of a conversation without one fails before `initialize`
 //! is answered, with Claude Code's `error_during_execution` result.
 
+mod background;
+
 use super::{cwd, later, log, spawn_idle_child, uuid, Mode, Shared, LOG};
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
+
+/// Codex may notify about a command before acknowledging turn/start.
+pub(super) fn start_codex(peer: &Shared, id: &Value, text: &str) {
+    if text.contains("BACKGROUND_TASK EARLY_START") {
+        background::start_command(peer);
+    }
+    peer.send(json!({"id": id, "result": {"turn": {"id": "fake-turn", "status": "inProgress"}}}));
+    peer.notify("turn/started", turn("inProgress"));
+}
 
 /// Scripts a turn that runs long or ends badly. Returns whether `text` asked
 /// for one.
@@ -58,6 +70,10 @@ pub(super) fn run(peer: &Shared, text: &str) -> bool {
             }
         }
         peer.finish(true);
+        return true;
+    }
+    if text.contains("BACKGROUND_TASK") {
+        background::run(peer, text);
         return true;
     }
     if text.contains("EXIT_DURING_APPROVAL") {
@@ -256,6 +272,17 @@ pub(super) fn resume_refused(method: Option<&str>, params: &Value) -> Option<Val
             "session {id} is archived. Run `codex unarchive {id}` to unarchive it first."
         )})),
         Some(_) => None,
+    }
+}
+
+/// What Codex finishes when it edits a file. An `unchecked` edit comes after
+/// the turn's command, which then is no check of it.
+pub(super) fn edit_items(unchecked: bool) -> Vec<Value> {
+    let edit = json!({"id": "edit", "type": "fileChange", "status": "completed"});
+    if unchecked {
+        vec![shell_item(false, true), edit]
+    } else {
+        vec![edit]
     }
 }
 

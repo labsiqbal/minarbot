@@ -29,6 +29,7 @@ pub(crate) mod notices;
 pub mod options;
 #[cfg(test)]
 mod panic_tests;
+pub(crate) mod parallel;
 pub(crate) mod profile;
 pub(crate) mod provider;
 mod questions;
@@ -298,6 +299,9 @@ fn maintain(state: &AppState) -> Result<()> {
     Ok(())
 }
 
+/// How many turns run at once across all agents: no limit unless the server's
+/// configuration sets `concurrency`. Work is bounded by what the owner starts
+/// (one turn per conversation) and by each agent's Parallel chats limit.
 fn capacity(state: &AppState) -> usize {
     state
         .config
@@ -305,7 +309,7 @@ fn capacity(state: &AppState) -> usize {
         .concurrency
         .as_ref()
         .and_then(Value::as_u64)
-        .unwrap_or(4) as usize
+        .map_or(usize::MAX, |places| places as usize)
 }
 
 fn schedule(state: &AppState, reader: &Connection) -> Result<()> {
@@ -395,7 +399,7 @@ fn data_version(db: &Connection) -> Result<i64> {
 /// Queued turns that may start, in queue order. Held edits are few, so the
 /// check for one ahead of a turn starts from them, not from the turn's
 /// conversation or its agent's history.
-pub(super) const QUEUED: &str = "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e CROSS JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)";
+pub(super) const QUEUED: &str = "SELECT t.id,t.agent,t.thread,t.channel,a.thread_limit FROM turns t JOIN agents a ON a.id=t.agent WHERE t.status='queued' AND t.paused=0 AND t.waiting_for IS NULL AND NOT EXISTS(SELECT 1 FROM turn_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.turn=t.id AND q.answer IS NULL) AND NOT EXISTS(SELECT 1 FROM remote_agent_calls WHERE delivery=t.id) AND NOT EXISTS(SELECT 1 FROM agent_requests r WHERE r.turn=t.id AND r.expects_reply=1 AND r.settled=0 AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.request=r.id)) AND NOT EXISTS(SELECT 1 FROM delegation_waits w WHERE w.turn=t.id AND w.status='waiting') AND NOT EXISTS(SELECT 1 FROM delegation_tasks d WHERE d.creator_turn=t.id AND d.wait=1 AND d.wake_delivered=0) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=t.id) AND t.dispatch_mode<>'steer' AND coalesce(t.routing,'')<>'released' AND NOT EXISTS(SELECT 1 FROM agent_visibility v WHERE v.agent=t.agent AND v.hidden=1) AND NOT EXISTS(SELECT 1 FROM queue_edits e CROSS JOIN turns h ON h.id=e.turn WHERE e.state='held' AND e.expires_at>unixepoch('subsec')*1000 AND h.agent=t.agent AND h.thread IS t.thread AND h.channel IS t.channel AND coalesce((SELECT position FROM queue_positions WHERE turn=h.id),h.seq)<=coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)) ORDER BY coalesce((SELECT position FROM queue_positions WHERE turn=t.id),t.seq)";
 
 fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<String>> {
     let mut reserved = reserved.to_vec();
@@ -415,23 +419,17 @@ fn select(db: &Connection, reserved: &[String], capacity: usize) -> Result<Vec<S
         }
         let agent = string(&row, "agent");
         let unavailable = json!(reserved).to_string();
-        if exists(
-            db,
-            "SELECT 1 FROM turns WHERE agent=? AND thread IS ? AND(status='running' OR id IN(SELECT value FROM json_each(?)))",
-            params![agent, row["thread"].as_str(), unavailable],
-        )? {
+        let (thread, channel) = (row["thread"].as_str(), row["channel"].as_str());
+        if parallel::busy(db, agent, thread, channel, &unavailable)? {
             continue;
         }
-        if !row["thread"].is_null() {
-            // Subagents work for a conversation already counted here, so
-            // they leave the agent's other conversations free to run.
-            let count:i64 = db.query_row("SELECT count(*) FROM turns WHERE agent=? AND thread IS NOT NULL AND(status='running' OR id IN(SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM swarm_workers sw WHERE sw.worker_turn=turns.id)", params![agent,unavailable], |r|r.get(0))?;
-            if count >= row["thread_limit"].as_i64().unwrap_or(2) {
-                continue;
-            }
+        let limit = row["thread_limit"].as_i64().unwrap_or(parallel::NO_LIMIT);
+        if thread.or(channel).is_some() && parallel::full(db, agent, limit, &unavailable)? {
+            continue;
         }
-        // The last free place goes only to an agent with nothing running, so
-        // one agent's turns, stuck or not, never hold every place.
+        // With a configured `concurrency`, the last free place goes only to
+        // an agent with nothing running, so one agent's turns, stuck or not,
+        // never hold every place.
         if capacity - reserved.len() == 1
             && exists(
                 db,
@@ -504,7 +502,7 @@ fn handoff_possible(db: &Connection, id: &str, active: &HashMap<String, Active>)
         WHERE t.id=? AND t.status='queued' AND t.paused=0
         AND NOT EXISTS(
             SELECT 1 FROM json_each(?) slot JOIN turns running ON running.id=slot.value
-            WHERE (running.agent=t.agent AND running.thread IS t.thread)
+            WHERE (running.agent=t.agent AND running.thread IS t.thread AND running.channel IS t.channel)
                OR (t.routing='room' AND running.channel=t.channel AND running.status='running'
                    AND running.dispatch_mode<>'steer'
                    AND (EXISTS(SELECT 1 FROM room_turns WHERE turn=running.id)

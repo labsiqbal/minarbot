@@ -298,10 +298,9 @@ impl Peer {
         match self.mode {
             Mode::Codex => {
                 if checked || deliverable {
-                    self.notify(
-                        "item/completed",
-                        json!({"item": {"id": "edit", "type": "fileChange", "status": "completed"}}),
-                    );
+                    for item in lifecycle::edit_items(deliverable) {
+                        self.notify("item/completed", json!({"item": item}));
+                    }
                 }
                 if !deliverable {
                     let item = lifecycle::shell_item(checked, allowed);
@@ -830,15 +829,9 @@ fn codex_message(peer: &Shared, value: &Value) -> Result<()> {
                     "excludeSlashTmp must be true",
                 )?;
             }
-            peer.send(
-                json!({"id": id, "result": {"turn": {"id": "fake-turn", "status": "inProgress"}}}),
-            );
-            peer.notify("turn/started", lifecycle::turn("inProgress"));
-            let text = params["input"][0]["text"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            run(peer, text);
+            let text = params["input"][0]["text"].as_str().unwrap_or_default();
+            lifecycle::start_codex(peer, id, text);
+            run(peer, text.to_owned());
         }
         _ => {}
     }

@@ -30,7 +30,7 @@ A saved workflow runs with **Workflow input**. The run graph has **Retry failed 
 
 Open the **Projects** sidebar tab and choose **New project**. Add folders: **Create a new folder** makes one under the projects root, named after the project; **Use an existing folder** takes an absolute path. The first folder is the default for sections. Add agents as members with **Read and write** access to edit files in the project folders, or **Read only**.
 
-A project starts with a **general** section. A section is a group chat with every member; add more with **New section**. Section settings hold its name, purpose, members and a **Lead** who replies when everyone stays quiet. The composer's member picker addresses one member or **Everyone**. **New conversation** starts a side conversation with one member, optionally in one folder. Agents in a project save files in its folders, and the Overview shows each folder's source control.
+A project starts with a **general** section. A section is a group chat with every member; add more with **New section**. Section settings hold its name, purpose, members and a **Lead** who replies when everyone stays quiet. The composer's member picker addresses one member or **Everyone**. **New conversation** starts a side conversation with one member, optionally in one folder. An agent works in several sections and conversations side by side, one reply at a time in each; **Parallel chats** in its profile sets a limit. Replies side by side in one folder share its files, so the last save of a file wins; give them separate worktrees when they change the same files. Agents in a project save files in its folders, and the Overview shows each folder's source control.
 
 Project tabs:
 

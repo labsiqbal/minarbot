@@ -269,6 +269,14 @@ async fn recorded_turns(kind: &str) -> Result<()> {
         format!("{kind} image reply: {reply}")
     })?;
 
+    let (reply, steps) = answered(kind, "background", "[background] Build.").await?;
+    ensure(reply.contains("BUILD-7319"), || {
+        format!("{kind} background reply: {reply}")
+    })?;
+    ensure(steps >= 1, || {
+        format!("{kind} background: no finished command step")
+    })?;
+
     let (reply, steps) = answered(kind, "approval", "[approval] Run curl.").await?;
     ensure(reply.contains("DONE"), || {
         format!("{kind} approval reply: {reply}")

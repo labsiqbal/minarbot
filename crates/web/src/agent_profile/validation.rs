@@ -51,7 +51,35 @@ pub(super) fn value_label(value: &str) -> String {
     }
 }
 
-pub(super) const DEFAULT_THREAD_LIMIT: u64 = 2;
+/// No Parallel chats limit, shown as an empty field.
+pub(super) const NO_THREAD_LIMIT: u64 = 0;
+pub(super) const MAX_THREAD_LIMIT: u64 = 32;
+
+/// What the Parallel chats field shows for a saved limit.
+pub(super) fn thread_limit_text(limit: u64) -> String {
+    if limit == NO_THREAD_LIMIT {
+        String::new()
+    } else {
+        limit.to_string()
+    }
+}
+
+/// The limit the Parallel chats field asks for; empty is no limit.
+pub(super) fn thread_limit(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(NO_THREAD_LIMIT);
+    }
+    text.parse()
+        .ok()
+        .filter(|limit| (1..=MAX_THREAD_LIMIT).contains(limit))
+}
+
+pub(super) fn valid_thread_limit(value: &Value) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|limit| limit <= MAX_THREAD_LIMIT)
+}
 pub(super) const DEFAULT_TOOL_BUDGET: u64 = 90;
 pub(super) const DEFAULT_SWARM_MAX_PARALLEL: u64 = 6;
 pub(super) const MIN_SWARM_MAX_PARALLEL: u64 = 1;
@@ -188,9 +216,7 @@ fn valid_base_with(value: &Value, require_instructions: bool) -> bool {
         && value
             .get("isolationMode")
             .is_none_or(|mode| matches!(mode.as_str(), Some("personal" | "sandboxed")))
-        && value["threadLimit"]
-            .as_u64()
-            .is_some_and(|value| (1..=32).contains(&value))
+        && valid_thread_limit(&value["threadLimit"])
         && value.get("toolBudget").is_none_or(|value| {
             value
                 .as_u64()
@@ -322,6 +348,33 @@ mod tests {
         value["isolationMode"] = json!("personal");
         value["memoryModel"] = json!("");
         value
+    }
+
+    #[test]
+    fn parallel_chats_are_a_number_or_empty_for_no_limit() {
+        for (text, limit) in [
+            ("", Some(0)),
+            (" ", Some(0)),
+            ("1", Some(1)),
+            ("32", Some(32)),
+        ] {
+            assert_eq!(thread_limit(text), limit, "{text:?}");
+        }
+        for text in ["0", "33", "-1", "1.5", "many"] {
+            assert_eq!(thread_limit(text), None, "{text:?}");
+        }
+        assert_eq!(thread_limit_text(0), "");
+        assert_eq!(thread_limit_text(5), "5");
+        for (limit, valid) in [
+            (json!(0), true),
+            (json!(32), true),
+            (json!(33), false),
+            (Value::Null, false),
+        ] {
+            let mut create = base_create_payload();
+            create["threadLimit"] = limit;
+            assert_eq!(valid_creation(&create), valid, "{create}");
+        }
     }
 
     #[test]

@@ -9,7 +9,9 @@ use crate::mcp::validate::valid;
 use crate::turns::{harness, messaging};
 use axum::{extract::Request, http::Method, response::Response};
 use serde_json::{json, Value};
-static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(48);
+/// Tool requests from agents at once. A waiting tool holds its place for
+/// minutes, so this leaves room for many turns side by side.
+static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(512);
 
 fn tools() -> Value {
     json!([

@@ -9,6 +9,10 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+/// MCP sessions open at once. Each lasts one tool call and may start a local
+/// process, so this only stops a runaway loop; it is far above what agents
+/// working side by side need.
+const MAX_SESSIONS: usize = 64;
 static LIMIT: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
 fn failed() -> Failure {
     error(502, "MCP request failed.")
@@ -27,13 +31,13 @@ pub struct Session {
 impl Session {
     pub async fn open(url: &str, token: &str) -> Result<Self> {
         let permit = LIMIT
-            .get_or_init(|| Arc::new(Semaphore::new(4)))
+            .get_or_init(|| Arc::new(Semaphore::new(MAX_SESSIONS)))
             .clone()
             .try_acquire_owned()
             .map_err(|_| {
                 error(
                     429,
-                    "Four MCP connections are in use. Try again after they finish.",
+                    "Too many MCP connections are in use. Try again after they finish.",
                 )
             })?;
         let stdio = if super::stdio_client::is_stdio_url(url) {

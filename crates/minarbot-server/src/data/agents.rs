@@ -205,9 +205,7 @@ fn provider_instance_kind(db: &Connection, id: &str) -> Result<Option<(String, b
     .map(|row| (string(&row, "kind").to_owned(), row["enabled"] == 1)))
 }
 fn bounds(v: &Value) -> Result<()> {
-    if v.get("threadLimit").is_some_and(|v| !integer(v, 1, 32)) {
-        return Err(error(400, "Concurrent conversation count must be 1 to 32."));
-    }
+    crate::turns::parallel::check_limit(v.get("threadLimit"))?;
     if v.get("toolBudget").is_some_and(|v| !integer(v, 10, 200)) {
         return Err(error(400, "Tool steps per task must be 10 to 200."));
     }
@@ -309,7 +307,7 @@ pub fn create(
     }
     let image = avatar.get(input)?;
     super::agent_folders::ensure_managed(state, id)?;
-    db.execute("INSERT INTO agents(id,name,role,model,instructions,thread_limit,tool_budget,provider_instance,model_options) VALUES(?,?,?,?,?,?,?,?,?)",rusqlite::params![id,name,role,model,instructions,v["threadLimit"].as_i64().unwrap_or(2),v["toolBudget"].as_i64().unwrap_or(90),provider_instance.as_deref().unwrap_or(""),model_options.as_deref().unwrap_or("{}")])?;
+    db.execute("INSERT INTO agents(id,name,role,model,instructions,thread_limit,tool_budget,provider_instance,model_options) VALUES(?,?,?,?,?,?,?,?,?)",rusqlite::params![id,name,role,model,instructions,v["threadLimit"].as_i64().unwrap_or(crate::turns::parallel::NO_LIMIT),v["toolBudget"].as_i64().unwrap_or(90),provider_instance.as_deref().unwrap_or(""),model_options.as_deref().unwrap_or("{}")])?;
     if let Some(mode) = isolation_mode {
         isolation::save(db, id, mode)?;
     }

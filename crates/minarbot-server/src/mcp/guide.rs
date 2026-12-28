@@ -62,7 +62,7 @@ const PROJECT_WRITES: &[&str] = &["create_project", "add_project_member"];
 pub fn initialize(db: &Connection) -> Result<()> {
     transaction(db, || {
         db.execute(
-            "INSERT OR IGNORE INTO agents(id,name,role,model,instructions,provider_instance,model_options,web_access) VALUES(?,?,?,'',?,'','{}',1)",
+            "INSERT OR IGNORE INTO agents(id,name,role,model,instructions,provider_instance,model_options,web_access,thread_limit) VALUES(?,?,?,'',?,'','{}',1,0)",
             [ID, NAME, ROLE, PROFILE],
         )?;
         db.execute(

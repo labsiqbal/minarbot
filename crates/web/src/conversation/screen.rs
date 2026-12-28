@@ -67,6 +67,18 @@ pub fn shell(config: ConversationConfig) -> impl IntoView {
         );
     });
     read_aloud::playback();
+    let focus_request = window_event_listener(
+        leptos::ev::Custom::<web_sys::Event>::new("minarbot:focus-request"),
+        // After the route settles: a conversation being left is gone by then.
+        move |_| {
+            request_animation_frame(move || {
+                if !chat.focus.is_disposed() {
+                    chat.focus_requested();
+                }
+            });
+        },
+    );
+    on_cleanup(move || focus_request.remove());
     if config.agent.as_ref().is_some_and(|agent| !agent.hidden) {
         let create = move || {
             chat.new_thread.set(true);

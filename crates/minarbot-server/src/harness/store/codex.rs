@@ -213,7 +213,7 @@ pub(super) async fn prompt(
         workspace,
         binding.write,
     );
-    let result=rpc(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":sandbox_policy})).await?;
+    let result=super::rpc::rpc_keeping(process,&mut stream.seq,"turn/start",json!({"threadId":stream.session,"additionalContext":context,"input":input,"cwd":workspace,"approvalPolicy":if judging{"never"}else{"on-request"},"sandboxPolicy":sandbox_policy}),&mut stream.early).await?;
     let Some(id) = result["turn"]["id"].as_str() else {
         return Err(process::stopped());
     };
@@ -239,6 +239,10 @@ pub(super) async fn event(
         super::steer::codex_response(ctx, stream, value)?;
         return Ok(Flow::Next);
     }
+    // Subagents write to threads of their own.
+    stream
+        .background
+        .codex(method, p, &stream.session, &ctx.secrets);
     if p["threadId"]
         .as_str()
         .is_some_and(|id| id != stream.session)
@@ -296,7 +300,14 @@ pub(super) async fn event(
         if p["turn"]["status"] != "completed" {
             return Err(process::stopped());
         }
-        return Ok(Flow::Done);
+        // The turn takes no more messages; they wait for the next one.
+        stream.steering.codex_turn.clear();
+        if stream.background.replied(ctx)? || stream.background.settled() {
+            return Ok(Flow::Done);
+        }
+        if stream.steering.pending() {
+            stream.steering.late = Some(std::time::Instant::now());
+        }
     }
     if method == "error" && p["willRetry"] != true {
         let message = p["error"]["message"].as_str().unwrap_or("");

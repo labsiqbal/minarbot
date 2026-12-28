@@ -14,16 +14,22 @@ pub(crate) mod agents_board;
 mod attention;
 #[cfg(feature = "workspace")]
 mod minarbots;
+mod needs_you;
 mod phone;
 mod remote_guide;
 mod remote_projects;
+#[cfg(feature = "workspace")]
+mod request_pulse;
 mod sidebar_rows;
 mod switcher;
 mod workspace;
 
+pub(crate) use needs_you::watch as needs_you;
 pub(crate) use phone::phone_tabs;
 #[cfg(feature = "workspace")]
 pub(crate) use phone::track_editing;
+#[cfg(feature = "workspace")]
+pub(crate) use request_pulse::follow_requests;
 // Hosted Hub links the shell module without the workspace app.
 #[cfg_attr(feature = "hub", allow(unused_imports))]
 pub(crate) use workspace::WorkspaceShell;

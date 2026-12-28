@@ -4,6 +4,7 @@
 mod acp;
 mod acp_home;
 pub(crate) mod approval;
+mod background;
 mod background_home;
 mod claude;
 mod codex;

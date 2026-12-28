@@ -123,6 +123,7 @@ impl Chat {
             Some("browser") => "browser",
             Some("monitor") if is_vulp && config.machine.is_none() => "monitor",
             Some("computer") if !is_vulp && config.machine.is_none() => "computer",
+            Some("tasks") if is_vulp && config.machine.is_none() => "tasks",
             Some("chats") => "chats",
             _ if is_vulp && config.machine.is_none() => "monitor",
             _ => "chats",
@@ -486,6 +487,18 @@ impl Chat {
                 let _ = storage.set_item(&self.key("right-panel"), &format!("\"{tab}\""));
             }
         }
+    }
+
+    /// Moves to the request a notification or the "Needs you" list opened
+    /// while this conversation was already on screen.
+    pub(super) fn focus_requested(self) {
+        let key = |name| self.config.with_value(|config| storage_key(config, name));
+        let (focus, card) = (key("focus"), key("focus-card"));
+        let Some(id) = saved(&focus) else { return };
+        self.focus_card.set_value(saved(&card).unwrap_or_default());
+        let _ = remove(&focus);
+        let _ = remove(&card);
+        self.focus_turn(&id);
     }
 
     pub(super) fn focus_turn(self, id: &str) {
