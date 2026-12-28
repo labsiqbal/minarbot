@@ -607,11 +607,11 @@ pub(super) fn turn_view(
                     </div>
                     {move || row.with(|turn| {
                         let subject = turn.approval_subject();
-                        let user_card = matches!(subject, Some("form" | "surface"));
+                        let user_card = matches!(subject, Some("form" | "surface"))
+                            || (subject.is_none() && turn.waiting_for_answer());
                         // The activity heading already announces the pending card.
                         let label = if turn.active() && user_card { "" }
                             else if turn.active() && subject.is_some() { "Waiting for approval" }
-                            else if turn.active() && turn.waiting_for_answer() { "Waiting for your answer" }
                             else if turn.active() && turn.waiting_for.is_some() { "Waiting for delegation" }
                             else if turn.active() && turn.paused != 0 { "Paused" }
                             else if turn.routing.as_deref() == Some("pending") && turn.status == "running" { "Selecting recipient" }
@@ -626,7 +626,7 @@ pub(super) fn turn_view(
                             (_, false) => label.into(),
                         };
                         (!label.is_empty() || turn.activity.fallback_model.is_some()).then(|| view! {
-                            <div class="turn-meta agent-meta"><span class="turn-status" class:is-attention=user_card || turn.waiting_for_answer() || turn.paused != 0
+                            <div class="turn-meta agent-meta"><span class="turn-status" class:is-attention=user_card || turn.paused != 0
                                 class:is-working=subject.is_some() && !user_card><i aria-hidden="true"></i>{text}</span></div>
                         })
                     })}

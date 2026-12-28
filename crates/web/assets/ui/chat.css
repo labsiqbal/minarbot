@@ -73,10 +73,20 @@
 :is(.chat, .right-panel) :is(.markdown, .md) .markdown-code { max-width: 100%; border: 1px solid var(--color-border-secondary); border-radius: .5rem; background: var(--color-code-bg); overflow: hidden; }
 :is(.chat, .right-panel) :is(.markdown, .md) .markdown-code pre { margin: 0; border: 0; border-radius: 0; }
 :is(.chat, .right-panel) .markdown-code__actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-border-secondary) 70%, transparent); color: var(--color-text-secondary); font-size: 12px; }
-:is(.chat, .right-panel) .markdown-code__actions > span { font-family: var(--font-mono-stack); font-size: 11px; text-transform: lowercase; }
+:is(.chat, .right-panel) .markdown-code__actions > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono-stack); font-size: 12px; text-transform: lowercase; }
 :is(.chat, .right-panel) .markdown-code__actions .k-icon-btn { width: 24px; height: 24px; }
-:is(.chat, .right-panel) .markdown-code__copy { height: 22px; min-height: 22px; padding: 0 8px; font-size: 11px; line-height: 1; color: var(--color-text-secondary); }
-:is(.chat, .right-panel) .markdown-code__copy[data-copied="true"] { color: var(--color-brand); font-weight: 500; }
+:is(.chat, .right-panel) .markdown-code__copy {
+  min-inline-size: 64px; min-block-size: 28px; padding: 0 8px; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-code-fg); font-size: 12px;
+}
+:is(.chat, .right-panel) .markdown-code__copy:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-code-fg) 9%, transparent);
+  color: var(--color-code-fg);
+}
+:is(.chat, .right-panel) .markdown-code__copy:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
+@media (pointer: coarse) {
+  :is(.chat, .right-panel) .markdown-code__copy { min-block-size: 44px; }
+}
 :is(.chat, .right-panel) :is(.markdown, .md) .markdown-table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
 :is(.chat, .right-panel) :is(.markdown, .md) table { width: 100%; border-collapse: collapse; overflow-wrap: normal; word-break: normal; font-size: .875rem; line-height: 1.55; }
 :is(.chat, .right-panel) :is(.markdown, .md) :is(th, td) { max-width: 24rem; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--color-border-secondary) 75%, transparent); padding: .55rem .8rem; text-align: start; vertical-align: top; overflow-wrap: break-word; }

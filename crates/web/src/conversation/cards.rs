@@ -56,14 +56,14 @@ pub(super) fn input(chat: Chat, row: RwSignal<Turn>, path: String, card: Value) 
     };
     view! {
         <div class="turn-request" id=card_id tabindex="-1">
-            <div class="k-card component-reply"><section class="component-node" class:is-surface=surface>{body}</section></div>
+            <div class="bs-root k-card component-reply"><section class="component-node" class:is-surface=surface>{body}</section></div>
         </div>
     }
 }
 
 pub(super) fn component(chat: Chat, value: Value) -> impl IntoView {
     if value["surface"].is_object() {
-        return view! { <div class="k-card component-reply"><section class="component-node is-surface">
+        return view! { <div class="bs-root k-card component-reply"><section class="component-node is-surface">
             {crate::surface::view(&value["surface"], None, Signal::stored(false))}
         </section></div> }
         .into_any();
@@ -72,7 +72,7 @@ pub(super) fn component(chat: Chat, value: Value) -> impl IntoView {
         return view! { <span /> }.into_any();
     };
     view! {
-        <div class="k-card component-reply">
+        <div class="bs-root k-card component-reply">
             {reply.tree.children.into_iter().map(|node| {
                 let title = node.title.clone();
                 let data = reply.data.get(&node.data).cloned().unwrap_or_default();
