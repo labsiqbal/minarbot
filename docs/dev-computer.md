@@ -11,14 +11,35 @@ on. It is off by default; the ordinary Computer does not change.
    needs rootless Podman or Docker. Minarbot builds the image on this machine
    the first time and after an update, which takes several minutes and several
    GB of disk.
-2. In the project's **Environment**, add `GITHUB_TOKEN` (or `GH_TOKEN`,
-   `GITLAB_TOKEN`) and turn on **Expose environment to the agent computer**.
-   Use a fine-grained token that covers only the project's repositories.
-3. Give the agent **Can edit** in the project. Read only members can fetch and
-   cannot push.
-4. Protect `main` on the Git host, for example with a
-   [GitHub ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets).
-   Minarbot does not limit which branches a push may change.
+2. Give contributors **Can edit** in the project. Choose **Read only** for
+   reviewers. A Dev Computer has its own files. Clone the repository there
+   before asking the agent to work on a branch.
+3. Set up the Git host below. Keep branch protection on the host as well.
+
+### GitHub
+
+1. Create one fine-grained token for the intended repository. Give it the
+   minimum access needed for Contents, Pull requests and any check runs the
+   team needs to read. Store it in the project's **Environment** as
+   `GITHUB_TOKEN` or `GH_TOKEN`. Use only one name. Leave **Expose environment
+   to the agent computer** off for GitHub.
+2. Open **Development** on the project's machine. Enter `owner/repository`,
+   the base branch and the branch prefixes for work. For example, with base
+   `main` and prefixes `feature/, fix/`, a contributor can push `fix/login`.
+3. Turn on **GitHub access** and choose **Read** or **Push and open drafts**
+   for each agent that needs access. Leave other members off. Save to enable
+   the project sandbox. Removing or replacing the token turns access off.
+
+Only editors with a push grant can push a work branch or open a draft for
+its exact commit. The broker refuses pushes to other repositories or branches,
+tags and deletions. Public repositories can still be read anonymously.
+
+### GitLab
+
+For GitLab.com, add a project-scoped `GITLAB_TOKEN` and turn on **Expose
+environment to the agent computer**. Review other environment variables before
+sharing them with desktop apps. Only project editors can push. Set branch
+permissions on GitLab. The GitHub settings apply only to GitHub.
 
 ## What keeps it separate
 
