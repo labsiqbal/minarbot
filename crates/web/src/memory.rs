@@ -110,6 +110,8 @@ fn memory_panel(
     close: Callback<()>,
     dialog_open: Option<RwSignal<bool>>,
 ) -> crate::lazy_view::ChunkView {
+    let project = path.contains("/api/projects/");
+    let thread = path.contains("/api/threads/");
     let path = StoredValue::new(path);
     let tab = RwSignal::new("notes");
     if let Some(open) = dialog_open {
@@ -137,6 +139,15 @@ fn memory_panel(
             );
         }
     };
+    if project {
+        return Ok(view! {
+            <div class="k-stack">
+                <p class="k-field__hint">"All project members can read these notes across sections and side conversations. Pin a decision to include it in every reply. Keep credentials in Environment."</p>
+                {notes::panel(path.get_value(),archived,stored,Signal::derive(||true),heading,None)}
+                {confirmation}
+            </div>
+        }.into_any());
+    }
     if dialog_open.is_none() {
         Effect::new(move |_| {
             if heading.get().is_some() {
@@ -159,10 +170,10 @@ fn memory_panel(
             <header class="k-page-head">
                 <div class="k-page-head__text">
                     <h1 node_ref=heading tabindex="-1">"Minarbot Memory"</h1>
-                    <p>{if channel { "Shared section memory" } else { "Private agent memory" }}</p>
+                    <p>{if channel { "Shared section memory" } else if thread { "Notes for this conversation only" } else { "Private agent memory" }}</p>
                 </div>
             </header>
-            {archived.then(|| view! { <kit::Alert>"Section archived. Restore the section to change memory."</kit::Alert> })}
+            {archived.then(|| view! { <kit::Alert>"Restore this conversation to change memory."</kit::Alert> })}
             <div class="k-tabs">
                 <div class="k-tabs__list" role="tablist" aria-label="Memory views" aria-orientation="horizontal"
                     on:keydown=move |event| {

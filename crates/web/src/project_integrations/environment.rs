@@ -273,7 +273,7 @@ pub(crate) fn panel(
                 }).collect_view()}</div> }.into_any(),
             }}</div>
             <Section title="Agent computer">
-                <p class="k-muted">"Minarbot keeps GITHUB_TOKEN, GH_TOKEN and GITLAB_TOKEN out of agent processes. With this setting on, Dev Computer can use them for Git without seeing the values."</p>
+                <p class="k-field__hint">"Minarbot keeps GITHUB_TOKEN, GH_TOKEN and GITLAB_TOKEN out of agent processes. With this setting on, Dev Computer can use them for Git without seeing the values."</p>
                 {move || match editor.data.data.get() {
                     Some(data) => view! { <div class="k-card"><Row title="Expose environment to the agent computer" trailing=Box::new(move || view! {
                         <Switch label="Expose environment to the agent computer" checked=data.expose_computer disabled=locked

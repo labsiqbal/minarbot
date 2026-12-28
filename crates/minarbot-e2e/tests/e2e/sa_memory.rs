@@ -13,6 +13,8 @@ use std::sync::{
     Arc,
 };
 
+mod project;
+
 fn command(text: &str, essential: bool) -> Value {
     json!({"id": new_id(), "entry": new_id(), "revision": 0, "text": text,
         "essential": essential, "remove": false})

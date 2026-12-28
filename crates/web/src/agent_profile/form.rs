@@ -5,8 +5,8 @@ use super::permission_fields::{
 };
 use super::providers::{provider_options, recommended_model, Models, ProviderInstances, Text};
 use super::swarm_fields::{
-    model_section, number, switch_row, thread_limit_field, typed_thread_limit,
-    ModelSectionProps, SwarmState,
+    model_section, number, switch_row, thread_limit_field, typed_thread_limit, ModelSectionProps,
+    SwarmState,
 };
 use super::validation::*;
 use super::*;

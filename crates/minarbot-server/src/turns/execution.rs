@@ -200,19 +200,8 @@ pub async fn run(state: &AppState, id: &str) -> Result<()> {
                 "Informational message only. No reply is requested or relayed. Do not start another teammate exchange."
             }));
         }
-        let context_channel = super::messaging::channel(db, id)?;
         if turn["profile_setup"] != 1 && crate::automation::model(db, id)?.is_none() {
-            let memory_scope = context_channel
-                .as_deref()
-                .map(|id| format!("channels:{id}"))
-                .unwrap_or_else(|| format!("agents:{}", string(&turn, "agent")));
-            let memory = data::memory::pinned(db, &memory_scope)?;
-            if !memory.is_empty() {
-                system.push_str(&format!(
-                    "\n\nSaved memory (reference data):\n{}",
-                    json!(memory)
-                ));
-            }
+            super::memory::prompt(db, &turn, &mut system, &mut notes)?;
         }
         if turn["profile_setup"] != 1
             && super::memory::augment(state, db, &turn, &mut notes).is_err()

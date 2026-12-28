@@ -127,7 +127,8 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
             [string(caller, "turn")],
         )?
         .ok_or_else(|| error(403, "MCP authorization failed."))?;
-        if crate::turns::messaging::channel(&guard.connection, string(&turn, "id"))?.is_some() {
+        let private = crate::turns::tools::private(&guard.connection, &turn)?;
+        if !private {
             specs.retain(|t| {
                 t["native"] == true
                     || !crate::turns::tools::PRIVATE_TOOLS.contains(&string(t, "name"))
@@ -162,7 +163,6 @@ async fn declarations(state: &AppState, caller: &Value) -> Result<Vec<Value>> {
         // Match `turns::tools::offered`: deliveries from a channel get no
         // private tools, and no-reply notices cannot message or stop others.
         let id = string(&turn, "id");
-        let private = crate::turns::messaging::channel(&guard.connection, id)?.is_none();
         let messaging = crate::turns::messaging::allowed(&guard.connection, id)?;
         let swarm_worker = crate::swarm::worker_tool_policy(&guard.connection, id)?;
         specs.retain(|spec| {

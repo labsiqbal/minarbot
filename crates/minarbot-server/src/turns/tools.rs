@@ -1,23 +1,13 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(crate) fn project_context(db: &Connection, turn: &Value) -> Result<Option<Value>> {
-    if turn["thread"].is_string() {
-        one(
-            db,
-            "SELECT project,folder FROM local_project_threads WHERE thread=?",
-            [string(turn, "thread")],
-        )
-    } else if turn["channel"].is_string() {
-        one(
-            db,
-            "SELECT project FROM channels WHERE id=? AND project IS NOT NULL",
-            [string(turn, "channel")],
-        )
-    } else {
-        Ok(None)
-    }
+pub(crate) use crate::data::project_scope::binding as project_context;
+
+pub(crate) fn private(db: &Connection, turn: &Value) -> Result<bool> {
+    Ok(project_context(db, turn)?.is_none()
+        && super::messaging::channel(db, string(turn, "id"))?.is_none())
 }
+
 /// Resolves the effective workspace binding for `turn`.
 /// Swarm subagent workers always receive their parent-bounded workspace (or
 /// detached worktree) with the enforced read-only ceiling before project or
@@ -105,7 +95,8 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
     }
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
-    let private = super::messaging::channel(db, string(turn, "id"))?.is_none();
+    let private = private(db, turn)?;
+    let project = project_context(db, turn)?.is_some();
     let binding = workspace(state, db, turn)?;
     let bound = binding.is_some();
     // A dev server listens on this machine's network, which a Sandboxed
@@ -124,6 +115,7 @@ pub fn offered(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Va
         "web_fetch" => web_access.offered(string(&t["function"], "name")),
         "html_render" => crate::files::rich_html::available(state, turn),
         "html_preview" => crate::files::rich_html::preview_available(state, turn),
+        "remember_project" => project && state.auth.is_none(),
         "read_provider_settings" => private,
         "generate_image" => state.config.media.image_provider.is_some(),
         "list_agents" | "send_message" | "delegate_task" | "task_status" | "wait_task"
@@ -473,7 +465,7 @@ pub(super) fn dispatch(
             super::history::read(db, turn, name, args)
         }
         "read_provider_settings" => {
-            if !turn["channel"].is_null() {
+            if !private(db, turn)? {
                 return Err(error(
                     403,
                     "Provider settings are only available in the agent's private conversation.",
@@ -491,6 +483,7 @@ pub(super) fn dispatch(
                 json!({"revision":a["revision"],"providerInstance":instance,"model":a["model"],"configured":!instance.is_empty()}),
             )
         }
+        "remember_project" => super::memory::share(state, db, turn, args),
         "search_memory" | "remember_memory" | "remember" | "select_memory" => {
             super::memory::run(db, turn, name, args)
         }

@@ -18,6 +18,7 @@ pub(crate) mod logins;
 pub(crate) mod memory;
 pub mod options;
 mod panel;
+pub(crate) mod project_scope;
 pub(crate) mod projects;
 pub(crate) mod provider_instances;
 mod provider_sign_in;
@@ -321,6 +322,7 @@ pub fn handles(path: &str) -> bool {
                 _,
                 "edit" | "archive" | "restore" | "delete" | "thread" | "sections"
             ]
+            | ["api", "projects" | "threads", _, "memory"]
             | ["api", "projects", _, "environment"]
             | ["api", "projects", _, "environment", "remove" | "settings"]
             | ["api", "projects", _, "sections", _, "edit"]
@@ -346,7 +348,7 @@ pub fn handles(path: &str) -> bool {
             | ["api", "agents" | "channels", _, "history", "search"]
             | [
                 "api",
-                "agents" | "channels",
+                "agents" | "channels" | "projects" | "threads",
                 _,
                 "memory",
                 "knowledge" | "questions"
@@ -585,10 +587,23 @@ fn route(
         ["api", "agents", id, "avatar", "image"] if get => {
             return agents::avatar_image(state, db, id, headers)
         }
-        ["api", kind, id, "memory"] if ["agents", "channels"].contains(kind) => {
+        ["api", kind @ ("agents" | "channels" | "projects" | "threads"), id, "memory"] => {
+            if matches!(*kind, "projects" | "threads")
+                && (state.auth.is_some()
+                    || headers.contains_key("authorization")
+                    || headers.contains_key("origin") && !origin(state, headers))
+            {
+                return Err(error(
+                    403,
+                    "Project memory requires the local owner in Minarbot.",
+                ));
+            }
+            if post && *kind == "projects" {
+                memory::project::validate(state, db, id, string(v, "text"))?;
+            }
             memory::route(db, kind, id, v, q, get)?
         }
-        ["api", kind @ ("agents" | "channels"), id, "memory", view @ ("knowledge" | "questions")] =>
+        ["api", kind @ ("agents" | "channels" | "projects" | "threads"), id, "memory", view @ ("knowledge" | "questions")] =>
         {
             if state.auth.is_some()
                 || headers.contains_key("authorization")

@@ -316,28 +316,19 @@ pub(crate) fn turn_project(
     agent: &str,
     computer: bool,
 ) -> Result<Option<String>> {
-    let scope=one(db,"SELECT coalesce(p.project,c.project) AS project FROM turns t LEFT JOIN local_project_threads p ON p.thread=t.thread LEFT JOIN channels c ON c.id=t.channel WHERE t.id=?",[turn])?;
-    let Some(project) = scope.as_ref().and_then(|r| r["project"].as_str()) else {
+    let Some(project) = project_scope::project(db, turn, agent)? else {
         return Ok(None);
     };
     if computer
         && !exists(
             db,
             "SELECT 1 FROM project_environment_settings WHERE project=? AND expose_computer=1",
-            [project],
+            [&project],
         )?
     {
         return Ok(None);
     }
-    check_project(db, project)?;
-    if !exists(
-        db,
-        "SELECT 1 FROM local_project_members WHERE project=? AND agent=?",
-        [project, agent],
-    )? {
-        return Err(error(403, "Agent is not an active project member."));
-    }
-    Ok(Some(project.to_owned()))
+    Ok(Some(project))
 }
 
 pub fn decrypt(state: &AppState, row: &Value, project: &str) -> Result<String> {

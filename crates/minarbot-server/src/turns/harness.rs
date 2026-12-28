@@ -111,6 +111,8 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
         return Ok(Vec::new());
     }
     let writable = tools::workspace(state, db, turn)?.is_some_and(|b| b.write) && cfg!(unix);
+    let private = tools::private(db, turn)?;
+    let project = tools::project_context(db, turn)?.is_some() && state.auth.is_none();
     let mut specs: Vec<Value> =
         serde_json::from_str(include_str!("tool-specs.json")).map_err(|_| Failure::storage())?;
     specs.retain(|t| {
@@ -138,7 +140,8 @@ pub fn specs(state: &AppState, db: &Connection, turn: &Value) -> Result<Vec<Valu
         ]
         .contains(&string(&t["function"], "name"))
             || (writable && string(&t["function"], "name") == "dev_server")
-            || (turn["channel"].is_null() && string(&t["function"], "name") == "edit_profile")
+            || (private && string(&t["function"], "name") == "edit_profile")
+            || (project && string(&t["function"], "name") == "remember_project")
             || (crate::files::rich_html::available(state, turn)
                 && string(&t["function"], "name") == "html_render")
             || (crate::files::rich_html::preview_available(state, turn)

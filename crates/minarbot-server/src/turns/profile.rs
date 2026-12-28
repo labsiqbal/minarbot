@@ -19,7 +19,7 @@ pub fn execute(
     args: &Value,
     avatar: &mut data::avatar::Prepared,
 ) -> Result<Value> {
-    if !turn["channel"].is_null() {
+    if !super::tools::private(db, turn)? {
         return Err(error(
             403,
             "Profile and site tools require a private conversation.",

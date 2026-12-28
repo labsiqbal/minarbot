@@ -53,6 +53,16 @@ async fn parallel_chats_are_unlimited_when_empty_and_a_waiting_section_names_the
         page.wait_text("Parallel chats limit (1) reached").await?;
         capture_themes(page, &artifacts, "parallel-queued").await?;
 
+        page.goto(&app.url(&format!("/projects/{id}"))).await?;
+        page.click("tab","Memory").await?;
+        page.fill("textbox","Memory contents","Build the web client before reviewing a change.").await?;
+        page.click("checkbox","Pin to context").await?;
+        page.click("button","Save note").await?;
+        page.wait_text("Note saved.").await?;
+        page.reload().await?;
+        page.wait_text("Owner · Pinned").await?;
+        page.find("button","Edit note").await?;
+        capture_themes(page,&artifacts,"project-memory").await?;
         page.goto(&app.url("/agents")).await?;
         page.click("button", "New agent").await?;
         page.find("dialog", "New agent").await?;
@@ -87,6 +97,11 @@ async fn parallel_chats_are_unlimited_when_empty_and_a_waiting_section_names_the
             .and_then(|rows| rows.iter().find(|row| row["name"] == "Free Agent"))
             .ok_or("agent was not created")?;
         ensure!(created["thread_limit"] == 0, "limit: {created}");
+        page.phone(390,844).await?;
+        page.goto(&app.url(&format!("/projects/{id}?projectTab=memory"))).await?;
+        page.wait_text("Owner · Pinned").await?;
+        fits(page,"shared project notes on a phone").await?;
+        capture_themes(page,&artifacts,"project-memory-phone").await?;
         Ok(())
     })
     .await

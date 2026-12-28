@@ -26,7 +26,11 @@ Adapt each starter's instructions to the user's work. Ask for their goal and des
 
 ## Memory
 
-The **Minarbot Memory** dialog holds an agent's private memory, or a project section's shared memory. Tabs:
+Open **Memory** on the project to share decisions, constraints, results and handoffs with every section and side conversation. A pinned note goes into every reply. Other updates appear when each agent next works in a conversation. The agent can find them again later. If a turn fails, the next attempt receives the updates again.
+
+Agents can save a project note with its source when you ask them to share a decision or handoff. A new status replaces that agent's previous status in the same conversation. Keep credentials in **Environment**.
+
+The **Minarbot Memory** dialog in a chat holds the agent's private notes in direct chats, or the current conversation's notes inside a project. Each section or side conversation keeps its own learned history. Forks stay in the same project. The dialog includes these tabs.
 
 - **Notes**: **New note**, **Pin to context**, **Allow agent to manage context selection**, and Forget.
 - **Learned**: facts the agent learned, each with Pin, Edit, Forget and Sources. Learning follows **Learn from conversations**.

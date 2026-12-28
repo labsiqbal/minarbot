@@ -163,6 +163,8 @@ pub(crate) fn avatar_on(machine: Option<&str>, agent: shell::Agent) -> impl Into
 
 const TABS: &[(&str, &str)] = &[
     ("overview", "Overview"),
+    #[cfg(feature = "workspace")]
+    ("memory", "Memory"),
     ("calendar", "Calendar"),
     ("apps", "Connected apps"),
     ("environment", "Environment"),
@@ -510,6 +512,8 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                                 locked: Signal::derive(locked),
                                 catalog: apps_catalog,
                             })).into_any(),
+                            #[cfg(feature = "workspace")]
+                            "memory" => crate::memory::panel(crate::machine_scope::api(&format!("/api/projects/{}/memory",project_id())), false, archived, Callback::new(move |()|select_tab("overview"))).into_any(),
                             "environment" => crate::project_integrations::environment::panel(project_id(), archived, environment_data).into_any(),
                             "mcp" => crate::mcp_connections::scoped_panel(Some(project_id()), Some(members()), Some(mcp_first_page)).into_any(),
                             "skills" => crate::skills_extras::project_skills_panel(project_id()).into_any(),
@@ -689,7 +693,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
                 <div class="k-section__head"><h2 class="k-section__title">"Sections"</h2>
                     <button type="button" class="k-btn k-btn--sm k-btn--secondary" disabled=locked on:click=move |_| show("sections")>
                         <crate::connection_ui::Icon name="plus" />"New section"</button></div>
-                <p class="k-field__hint">"Shared rooms where project agents collaborate together. Each section keeps its own memory separate from direct agent DMs."</p>
+                <p class="k-field__hint">"Use sections for separate discussions. Save decisions in project memory so every section can catch up."</p>
                 <div class="k-card">{project.with_value(|project| project.sections.iter().map(|section| {
                     let room_href = crate::machine_scope::page_on(
                         machine.get_value().as_deref(),
