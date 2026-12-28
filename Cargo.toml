@@ -29,6 +29,10 @@ opt-level = 1
 incremental = true
 codegen-units = 256
 
+# Keep optimized dependencies and spend less time relinking a changed server.
+[profile.preview.package.minarbot-server]
+opt-level = 0
+
 # Debug builds decode pictures for the model too; unoptimized, a phone photo
 # takes seconds.
 [profile.dev.package.image]
@@ -41,4 +45,15 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.sha2]
+opt-level = 2
+
+# These tools process the whole Wasm client after each change, even when
+# Cargo only rebuilt one view. Compile them once with optimizations.
+[profile.dev.package.wasm_split_cli_support]
+opt-level = 2
+
+[profile.dev.package.wasmparser]
+opt-level = 2
+
+[profile.dev.package.wasm-encoder]
 opt-level = 2

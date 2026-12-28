@@ -83,6 +83,15 @@ base64url MCP token, so scripted partial text that a test matches exactly
 ends in a character outside that alphabet (`.` or a space). `crates/minarbot-e2e/tests/e2e/main.rs` is the only test binary, with
 one module per area.
 
+## Local preview
+
+Run `cargo xtask preview --local --port 4417` for a separate preview without setting up Tailscale. Use an unused port. The first run builds both the server and the web client. Run subsequent commands from the same checkout and pass the same port.
+
+- Add `--web-only` for interface changes. It keeps the server binary built in this checkout.
+- Add `--server-only` for server changes. It keeps the existing web client in `app/dist`.
+- Run the full preview after changing a shared API. Add `--stop` to stop the preview.
+- For browser smokes alone, use `cargo xtask leptos --dev`. Cargo checks both web groups. With unchanged Wasm and start scripts, the packager verifies the existing module files, then rebuilds styles, configuration and documents. Missing or changed modules cause a fresh package. Optimized builds never use this preview cache.
+
 ## Keeping CI and releases quick
 
 A change that adds a test, a crate, a top-level folder, a CI job or a release

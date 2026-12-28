@@ -65,6 +65,11 @@ codegen-units = 256
 incremental = true
 panic = "abort"
 
+# Rebuild the edited application without running LLVM optimizations over
+# every view. Dependencies stay optimized across edits.
+[profile.wasm-dev.package.minarbot-web]
+opt-level = 0
+
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"

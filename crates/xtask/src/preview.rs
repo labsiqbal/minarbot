@@ -13,7 +13,8 @@ use crate::leptos;
 use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 4327;
-const USAGE: &str = "cargo xtask preview [--port <port>] [--stop]";
+const USAGE: &str =
+    "cargo xtask preview [--port <port>] [--local] [--web-only | --server-only | --stop]";
 const NAME: &str = "minarbot-preview";
 
 struct Paths {
@@ -47,8 +48,17 @@ impl Paths {
 }
 
 pub fn command(root: &Path, args: &[String]) -> Result<()> {
-    let options = options(args, &["--stop"], &["--port"])
-        .map_err(|error| format!("{error}. Usage: {USAGE}"))?;
+    let options = options(
+        args,
+        &["--stop", "--web-only", "--server-only", "--local"],
+        &["--port"],
+    )
+    .map_err(|error| format!("{error}. Usage: {USAGE}"))?;
+    let web_only = options.contains_key("--web-only");
+    let server_only = options.contains_key("--server-only");
+    if web_only && server_only || (web_only || server_only) && options.contains_key("--stop") {
+        return Err(USAGE.into());
+    }
     let port = match options.get("--port") {
         Some(value) => value
             .parse::<u16>()
@@ -67,8 +77,12 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         );
         return Ok(());
     }
-    build(root)?;
-    let tailnet = tailnet_origin(port);
+    build(root, web_only, server_only)?;
+    let tailnet = if options.contains_key("--local") {
+        None
+    } else {
+        tailnet_origin(port)
+    };
     install(root, &paths, port, tailnet.as_deref())?;
     wait_ready(port, &paths.name)?;
     println!(
@@ -84,15 +98,34 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn build(root: &Path) -> Result<()> {
+fn build(root: &Path, web_only: bool, server_only: bool) -> Result<()> {
     // Previews favour build speed: the dev web client and an incremental,
     // lightly optimized server. Releases build both fully optimized.
-    leptos::build_dev(root)?;
+    if web_only && !root.join("target/preview/minarbot-server").is_file() {
+        return Err("Run a full preview in this checkout first to build its server.".into());
+    }
+    if server_only {
+        leptos::require_build(&root.join("app"))?;
+        println!("Reusing the web client in app/dist.");
+    } else {
+        leptos::build_dev(root)?;
+    }
+    if web_only {
+        println!("Reusing the server in target/preview.");
+        return Ok(());
+    }
     // Pin the target directory: staging reads root/target/preview.
     run(Command::new("cargo")
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("target"))
-        .args(["build", "--profile", "preview", "-p", "minarbot-server"]))
+        .args([
+            "build",
+            "--locked",
+            "--profile",
+            "preview",
+            "-p",
+            "minarbot-server",
+        ]))
 }
 
 fn install(root: &Path, paths: &Paths, port: u16, tailnet: Option<&str>) -> Result<()> {
@@ -208,6 +241,21 @@ mod tests {
 
     fn paths() -> Paths {
         Paths::new(Path::new("/home/me"), DEFAULT_PORT)
+    }
+
+    #[test]
+    fn partial_previews_require_a_matching_existing_build() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        assert!(build(root.path(), true, false).is_err());
+        assert!(build(root.path(), false, true).is_err());
+        for flags in [
+            ["--web-only", "--server-only"],
+            ["--web-only", "--stop"],
+            ["--server-only", "--stop"],
+        ] {
+            assert!(command(root.path(), &flags.map(str::to_owned)).is_err());
+        }
+        Ok(())
     }
 
     #[test]
