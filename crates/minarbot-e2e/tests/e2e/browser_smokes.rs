@@ -332,8 +332,9 @@ async fn agent_profile_lists_the_provider_models_in_a_dropdown() -> Result<()> {
 #[tokio::test]
 async fn setup_shows_a_failed_agent_creation_and_its_retry() -> Result<()> {
     let root = TestRoot::new()?;
+    let model = catalog_model().await?;
     let app = start(&root).await?;
-    minarbot_testkit::providers::fake_instance(&app, "working-provider", Fake::Claude).await?;
+    seed_instance(&app, &root, &model).await?;
     browser::smoke("setup-retry", async |page: &Browser| {
         page.goto(&app.url("/")).await?;
         page.find("heading", "Set up Minarbot").await?;
@@ -369,9 +370,8 @@ async fn setup_shows_a_failed_agent_creation_and_its_retry() -> Result<()> {
             ],
             "problems: {failed:?}"
         );
-        page.select("Provider instance", "working-provider").await?;
-        let models = wait_models(page).await?;
-        page.select("Model", models.first().ok_or("provider model missing")?).await?;
+        page.select("Provider instance", "Smoke Codex").await?;
+        page.select("Model", MODELS[1]).await?;
         page.click("button", "Create agent").await?;
         page.find("heading", "Set up a project").await?;
         Ok(())

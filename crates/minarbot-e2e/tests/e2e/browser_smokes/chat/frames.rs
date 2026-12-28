@@ -221,6 +221,26 @@ addEventListener('message', event => {
 })();
 </script>"#;
 
+/// The accessibility tree can expose a new dialog while Chrome still routes
+/// clicks to the iframe beneath it. Wait for a paint and check which request
+/// is on top before sending a single click.
+async fn answer_approval(page: &Browser, dialog: Element, note: &str, action: &str) -> Result<()> {
+    let button = page.find_in("button", action, Some(dialog)).await?;
+    let shown = page
+        .on(
+            dialog,
+            "function() { return new Promise(resolve => requestAnimationFrame(() => \
+               requestAnimationFrame(() => resolve(this.matches(':modal') && \
+                 this.querySelector('.mcp-app-approval').textContent)))); }",
+        )
+        .await?;
+    ensure!(
+        shown == serde_json::to_string_pretty(&json!({"note": note}))?,
+        "unexpected request before {action}: {shown}"
+    );
+    page.click_element(button).await
+}
+
 #[tokio::test]
 async fn mcp_app_runs_a_tool_only_after_approval() -> Result<()> {
     let ui = "ui://board/app.html";
@@ -292,15 +312,12 @@ async fn mcp_app_runs_a_tool_only_after_approval() -> Result<()> {
         let shown = page
             .evaluate(
                 "(() => { const frame = document.querySelector('iframe.mcp-app-frame'); \
-                 return [frame.className, frame.title, frame.getAttribute('sandbox'), frame.height, \
-                 document.querySelector('.mcp-app-approval').textContent]; })()",
+                 return [frame.className, frame.title, frame.getAttribute('sandbox'), frame.height]; })()",
             )
             .await?;
         ensure!(
-            shown
-                == json!(["html-reply mcp-app-frame", "Board", "allow-scripts allow-forms",
-                    "333", "{\n  \"note\": \"first\"\n}"]),
-            "app frame and approval: {shown}"
+            shown == json!(["html-reply mcp-app-frame", "Board", "allow-scripts allow-forms", "333"]),
+            "app frame: {shown}"
         );
         // A request from the page itself is not from the app.
         page.evaluate(
@@ -319,15 +336,13 @@ async fn mcp_app_runs_a_tool_only_after_approval() -> Result<()> {
             "a request from the page attached context"
         );
         ensure!(external.effects() == 1, "ran before approval");
-        page.click_element(page.find_in("button", "Run tool", Some(dialog)).await?)
-            .await?;
+        answer_approval(page, dialog, "first", "Run tool").await?;
         until("the approved call", || async {
             Ok((external.effects() == 2).then_some(()))
         })
         .await?;
         let dialog = page.find("alertdialog", title).await?;
-        page.click_element(page.find_in("button", "Cancel", Some(dialog)).await?)
-            .await?;
+        answer_approval(page, dialog, "second", "Cancel").await?;
         page.wait_text("Reply context attached").await?;
         page.gone("alertdialog", title).await?;
         ensure!(external.effects() == 2, "the declined call ran");
