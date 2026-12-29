@@ -524,6 +524,13 @@ async fn only_my_machine_can_answer_and_the_entry_lives_on_the_agent_host() -> R
     answer["username"] = json!(USER);
     answer["password"] = json!(PASSWORD);
     call(&client, &endpoint, Some(answer.clone()), 404).await?;
+    call(
+        &client,
+        &format!("{prefix}/vault/respond"),
+        Some(json!({})),
+        404,
+    )
+    .await?;
     call(&client, &format!("{prefix}/vault"), None, 404).await?;
     ensure!(
         host.get("/api/vault").await? == json!([]),
@@ -550,13 +557,6 @@ async fn only_my_machine_can_answer_and_the_entry_lives_on_the_agent_host() -> R
         call(&client, &format!("{prefix}/vault"), None, 200).await? == json!([]),
         "unexpected vault metadata before saving"
     );
-    call(
-        &client,
-        &format!("{prefix}/vault/respond"),
-        Some(json!({})),
-        404,
-    )
-    .await?;
     call(
         &host,
         "/api/machines/agent-access",
