@@ -516,6 +516,10 @@ async fn coordination_durable_delegation_transfer_cancellation_rejection_and_rec
             .and_then(|m| m["content"].as_str())
             == Some("saved-child")
     });
+    let mut limited = alpha.clone();
+    limited["id"] = json!(new_id());
+    limited["threadLimit"] = json!(1);
+    app.post(&format!("/api/agents/{a}/edit"), limited).await?;
     let saved = new_id();
     app.post(
         &path,
@@ -527,7 +531,18 @@ async fn coordination_durable_delegation_transfer_cancellation_rejection_and_rec
     })
     .await?;
     gate.clear_hold();
-    let alpha_path = format!("/api/agents/{a}/turns");
+    // This thread takes the one place Alpha has for conversations. A
+    // direct chat would not: it stays outside the limit.
+    let side = app
+        .post(
+            &format!("/api/agents/{a}/threads"),
+            json!({"id": new_id(), "name": "Side work"}),
+        )
+        .await?;
+    let alpha_path = format!(
+        "/api/threads/{}/turns",
+        side["id"].as_str().ok_or("side thread")?
+    );
     let blocked = new_id();
     app.post(&alpha_path, json!({"id": blocked, "text": "block-parent"}))
         .await?;
@@ -545,7 +560,7 @@ async fn coordination_durable_delegation_transfer_cancellation_rejection_and_rec
     // Finishing the child does not release its parent in the same commit: the
     // scheduler clears `waiting_for` on its next pass, so on a loaded host the
     // parent still names the finished child for a second or more. Alpha's
-    // blocked turn then keeps the released parent queued.
+    // blocked thread then keeps the released parent queued until the restart.
     app.wait_row(&path, &saved, |row| {
         row["status"] == "queued" && row["waiting_for"].is_null()
     })
