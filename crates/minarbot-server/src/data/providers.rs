@@ -3,7 +3,6 @@ use serde::{de::IgnoredAny, Deserialize};
 use std::time::Duration;
 
 const DEFAULT_TURN_IDLE_TIMEOUT_MS: u64 = 10 * 60 * 1000;
-const DEFAULT_TURN_MAX_MS: u64 = 60 * 60 * 1000;
 const MIN_TURN_TIMEOUT_MS: u64 = 1;
 const MAX_TURN_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -13,8 +12,6 @@ pub struct Options {
     pub default_model: Option<String>,
     pub timeout: Option<u64>,
     pub turn_idle_timeout_ms: Option<u64>,
-    #[serde(skip)]
-    pub turn_max_ms: Option<u64>,
     pub concurrency: Option<Value>,
     pub project_root: Option<String>,
     /// Settings of the single provider account older releases read. Models
@@ -126,10 +123,6 @@ impl Options {
         )
     }
 
-    pub fn turn_max_timeout(&self) -> Duration {
-        Duration::from_millis(self.turn_max_ms.unwrap_or(DEFAULT_TURN_MAX_MS))
-    }
-
     pub fn environment() -> crate::db::Result<Self> {
         Ok(Self {
             default_model: std::env::var("MINARBOT_MODEL").ok(),
@@ -139,7 +132,6 @@ impl Options {
             concurrency: None,
             project_root: std::env::var("MINARBOT_PROJECT_ROOT").ok(),
             turn_idle_timeout_ms: timeout_environment("MINARBOT_TURN_IDLE_TIMEOUT_MS")?,
-            turn_max_ms: timeout_environment("MINARBOT_TURN_MAX_MS")?,
             ..Self::default()
         })
     }

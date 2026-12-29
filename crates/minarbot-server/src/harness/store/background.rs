@@ -8,8 +8,8 @@
 //! continues, so Minarbot waits for it and prompts Codex with the outcome. Antigravity keeps its
 //! prompt open until the work is done and needs nothing here.
 //!
-//! The turn's idle and overall limits keep running meanwhile. Work that never
-//! ends, or a stop at a limit, fails the turn as interrupted.
+//! The turn's idle limit keeps running meanwhile. Work that goes quiet until
+//! that limit fails the turn as interrupted.
 
 use super::execute::TurnContext;
 use crate::data::{exists, string};

@@ -102,7 +102,7 @@ fn background_work(state: &AppState, runtime: &str) -> String {
         return String::new();
     }
     format!(
-        "\n\nBackground work: your turn stays open while a command, monitor or subagent you left running works, and you continue when it ends; then report its result. Stop work that never ends before your last reply, and use dev_server for servers. After {} without activity, or at the turn's overall limit, the turn fails as interrupted and its processes are stopped. Asking the owner or waiting for a teammate can stop them too. Nothing wakes you after the turn ends, so timers and scheduled wakeups do not work.",
+        "\n\nBackground work: your turn stays open while a command, monitor or subagent you left running works, and you continue when it ends; then report its result. Stop work that never ends before your last reply, and use dev_server for servers. After {} without activity the turn fails as interrupted and its processes are stopped. Asking the owner or waiting for a teammate can stop them too. Nothing wakes you after the turn ends, so timers and scheduled wakeups do not work.",
         crate::data::providers::format_timeout(state.config.data.turn_idle_timeout())
     )
 }
