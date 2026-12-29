@@ -1,6 +1,6 @@
 /* Phone layout (below 768 px): bottom tabs, one page at a time, sheets for
    menus and dialogs. Every rule sits in this query, so wider screens are untouched. */
-.phone-tabs, .phone-segments, .phone-back, .app-settings__top { display: none; }
+.phone-tabs, .phone-segments, .phone-devices, .phone-back, .app-settings__top { display: none; }
 
 @media (max-width: 767px) {
   :root { --phone-tabs-height: 56px; --phone-sheet-radius: 16px; }
@@ -83,6 +83,11 @@
   }
   /* Calendar and Workflows stay mounted, stacked under the segments. */
   .phone-segments ~ :is(.automation-calendar-route, .automation-workflows-route) { top: 56px; height: auto; }
+  /* One row under the segments: which machines the page shows. */
+  .phone-devices { display: block; flex: none; min-width: 0; height: 52px; padding: 4px 16px; }
+  .phone-devices .sidebar__devices-bar { flex-wrap: nowrap; margin: 0; overflow-x: auto; scrollbar-width: none; }
+  .phone-devices .device-pill { flex: none; padding-inline: 12px; }
+  .phone-devices ~ :is(.automation-calendar-route, .automation-workflows-route) { top: 108px; }
   .phone-segments__item[aria-current="page"] { background: var(--color-bg-pane); color: var(--color-ink); box-shadow: var(--shadow-pill); }
   .leptos-workspace[data-phone-page] .leptos-workspace__outlet .page { min-width: 0; max-width: 100%; overflow-x: hidden; padding: 20px 16px max(24px, calc(16px + env(safe-area-inset-bottom))); }
   .leptos-workspace[data-phone-page="detail"] .leptos-workspace__outlet .page { padding-top: 64px; }

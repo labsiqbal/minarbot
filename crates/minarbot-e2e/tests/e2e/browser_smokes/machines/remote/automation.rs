@@ -92,6 +92,16 @@ async fn automations_of_another_machine_open_and_change_from_this_one() -> Resul
         page.find("button", "New routine").await?;
         fits(page, "routines of another machine on a phone").await?;
         capture(page, "remote-routines-phone").await?;
+        for (tab, name) in [
+            ("Workflows", "remote-workflows-phone"),
+            ("Calendar", "remote-calendar-phone"),
+        ] {
+            page.click("link", tab).await?;
+            let devices = page.find("group", "Devices").await?;
+            page.find_in("button", "Workshop", Some(devices)).await?;
+            fits(page, name).await?;
+            capture(page, name).await?;
+        }
         Ok(())
     })
     .await

@@ -730,6 +730,9 @@ pub(crate) fn WorkspaceShell(
                             <a class="phone-segments__item" href=path aria-current=move || (route_path() == path).then_some("page")>{label}</a>
                         }).collect_view()}
                     </nav>
+                    <Show when=move || machines.with(|data| data.as_ref().and_then(|data| data.as_ref().ok()).is_some_and(|data| !data.machines.is_empty()))>
+                        <div class="phone-devices">{device_switcher(selected_device, machines, add_machine_href)}</div>
+                    </Show>
                 </Show>
                 {children()}
             </div>
