@@ -198,7 +198,7 @@ impl Runtime {
         Err(error(
             503,
             format!(
-                "{} could not build the Dev Computer image. Check the internet connection and free disk space, then try again.",
+                "{} could not build the Computer image with development tools. Check the internet connection and free disk space, then try again.",
                 self.label()
             ),
         ))

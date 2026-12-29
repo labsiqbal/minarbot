@@ -1,4 +1,4 @@
-//! The `computer_shell*` tools: commands inside the agent's Dev Computer.
+//! The `computer_shell*` tools: commands inside a Computer in development mode.
 
 use super::super::{
     control,
@@ -34,19 +34,19 @@ pub(crate) fn tools() -> Vec<Value> {
     vec![
         tool(
             START,
-            "Run a bash command inside your own Dev Computer, a Linux container separate from the owner's machine. Returns the output and exit code, or a job to follow with computer_shell_status when it takes longer. Your home /home/desktop stays between sessions; clone repositories into ~/repos. Git, Rust, Node.js, Python, a C/C++ toolchain and CMake are installed. There is no root: add tools with rustup, cargo, npm -g, pipx or `micromamba install -y -n base -c conda-forge <package>`. The network allows public HTTP and HTTPS only. Git over HTTPS to github.com and gitlab.com uses this project's token by itself: never put a token in a command, file or URL. Push to a work branch.",
+            "Run a bash command inside your own Computer, a Linux container separate from the owner's machine. Returns the output and exit code, or a job to follow with computer_shell_status when it takes longer. Your home /home/desktop stays between sessions; clone repositories into ~/repos. Git, Rust, Node.js, Python, a C/C++ toolchain and CMake are installed. There is no root: add tools with rustup, cargo, npm -g, pipx or `micromamba install -y -n base -c conda-forge <package>`. The network allows public HTTP and HTTPS only. Git over HTTPS to github.com and gitlab.com uses this project's token by itself: never put a token in a command, file or URL. Push to a work branch.",
             json!({"command":{"type":"string","minLength":1,"maxLength":16000},"cwd":{"type":"string","maxLength":2048,"description":"Working directory; relative to your home, which is the default."},"waitSeconds":wait,"timeoutSeconds":{"type":"integer","minimum":1,"maximum":7200,"description":"The command is ended after this long. Default 1800."}}),
             json!(["command"]),
         ),
         tool(
             STATUS,
-            "Read the state and latest output of a Dev Computer command, waiting for it to finish.",
+            "Read the state and latest output of a Computer command, waiting for it to finish.",
             json!({"job":job,"waitSeconds":wait}),
             json!(["job"]),
         ),
         tool(
             STOP,
-            "Stop a running Dev Computer command.",
+            "Stop a running Computer command.",
             json!({"job":job}),
             json!(["job"]),
         ),
@@ -123,8 +123,11 @@ pub(crate) async fn run(s: &AppState, turn: &Value, call: &Value, args: &Value) 
     }
     let wait = number(args, "waitSeconds", 30, (0, MAX_WAIT))?;
     database(s, |db| {
-        if !super::enabled(db, agent)? {
-            return Err(error(403, "Dev Computer is off for this agent."));
+        if super::project(s, db, id, agent)?.is_none() {
+            return Err(error(
+                403,
+                "Computer runs commands only for a task in a project with a repository.",
+            ));
         }
         if crate::swarm::is_worker_read_only(db, id)? {
             return Err(error(403, "Read-only swarm workers cannot run commands."));
@@ -219,16 +222,17 @@ fn find(s: &AppState, agent: &str, turn: &str, job: &str) -> Result<(Arc<Desktop
             "This command is not known. The Computer may have restarted since it ran.",
         )
     };
-    let project = database(s, |db| {
-        crate::data::environment::turn_project(db, turn, agent, false)
-    })?;
-    let bound = s.computer.dev.binding(agent).unwrap_or_default().project;
+    let project = database(s, |db| super::project(s, db, turn, agent))?;
+    let bound = s.computer.dev.binding(agent).map(|session| session.project);
     let desktop = s.computer.get(agent)?.ok_or_else(missing)?;
     let number = job
         .split_once('-')
         .map(|(_, number)| number)
         .filter(|number| {
-            bound == project && number.parse::<u64>().is_ok() && handle(&desktop, number) == job
+            project.is_some()
+                && bound == project
+                && number.parse::<u64>().is_ok()
+                && handle(&desktop, number) == job
         })
         .ok_or_else(missing)?
         .to_owned();

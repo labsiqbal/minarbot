@@ -1,16 +1,13 @@
-//! The Dev Computer rows of an agent's Computer settings.
+//! What an agent's Computer keeps from the projects it develops.
 
 use super::*;
-use crate::connection_ui::{query, ErrorNotice, Switch};
-
-const PROTECT_MAIN: &str = "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets";
+use crate::connection_ui::{query, ErrorNotice};
 
 fn valid(value: &Value) -> bool {
     revision(&value["revision"], 0)
-        && (fields(value, &["id", "revision", "enabled"]) && value["enabled"].is_boolean()
-            || fields(value, &["id", "revision", "deleteStorage", "confirmed"])
-                && value["deleteStorage"] == true
-                && value["confirmed"] == true)
+        && fields(value, &["id", "revision", "deleteStorage", "confirmed"])
+        && value["deleteStorage"] == true
+        && value["confirmed"] == true
 }
 
 fn size(bytes: u64) -> String {
@@ -25,7 +22,7 @@ fn size(bytes: u64) -> String {
 /// `changed` reloads the Computer settings, which share the revision.
 pub(super) fn rows(agent: String, changed: Callback<()>) -> impl IntoView {
     let key = resources::machine_key(
-        format!("minarbot-dev-computer:{agent}"),
+        format!("minarbot-computer-storage:{agent}"),
         crate::machine_scope::current().as_deref(),
     );
     let journal = Journal::new(key, 512, valid);
@@ -70,39 +67,33 @@ pub(super) fn rows(agent: String, changed: Callback<()>) -> impl IntoView {
             })
     });
     view! {
-        {move || status.data.with(|data| data.as_ref().map(|value| {
-            let enabled = value["enabled"] == true;
-            let image = match value["image"]["state"].as_str() {
-                Some("preparing") => Some("Preparing image, this takes several minutes".to_owned()),
+        {move || status.data.with(|data| data.as_ref().and_then(|value| {
+            let tools = match value["image"]["state"].as_str() {
+                Some("preparing") => Some("Preparing, this takes several minutes".to_owned()),
                 Some("failed") => value["image"]["message"].as_str().map(str::to_owned),
                 _ => None,
-            }.filter(|_| enabled);
+            };
             let used = value["storage"]["bytes"].as_u64().unwrap_or_default();
             let storage = format!("{}{}", if value["storage"]["complete"] == false { "Over " } else { "" }, size(used));
             let free = value["storage"]["freeBytes"].as_u64().map(|free| format!("{} free", size(free)));
-            view! {
+            (tools.is_some() || used > 0).then(|| view! {
                 <Card>
-                    <Row title=text("Dev Computer") meta=content(move || view! {
-                        <Show when=move || journal.busy.get()><span class="k-progress" role="status"><span class="k-spinner" aria-hidden="true"></span>"Saving..."</span></Show>
-                        {image.map(|image| view! { <span role="status">{image}</span> })}
-                        <span>"Shell, build tools and Git. Each project keeps its own files and browser profile. "</span>
-                        <a class="k-link" href=PROTECT_MAIN target="_blank" rel="noopener noreferrer">"Protect main on GitHub"</a>
-                    }) trailing=content(move || view! {
-                        <Switch label="Dev Computer" checked=Signal::derive(move || journal.pending.with(|value| value.as_ref().and_then(|value| value["enabled"].as_bool()).unwrap_or(enabled)))
-                          disabled=locked change=Callback::new(move |enabled| apply(json!({"enabled":enabled}))) />
-                    }) />
-                    {(enabled || used > 0).then(|| view! {
-                        <Row title=text("Dev Computer storage") meta=content(move || view! {
+                    {tools.map(|tools| view! {
+                        <Row title=text("Development tools") meta=content(move || view! { <span role="status">{tools}</span> }) />
+                    })}
+                    {(used > 0).then(|| view! {
+                        <Row title=text("Computer storage") meta=content(move || view! {
+                            <Show when=move || journal.busy.get()><span class="k-progress" role="status"><span class="k-spinner" aria-hidden="true"></span>"Deleting..."</span></Show>
                             <span>{storage}</span>{free.map(|free| view! { <span>{free}</span> })}
                         }) trailing=content(move || view! {
-                            <Button label="Delete" aria="Delete Dev Computer storage" size="sm" variant="danger" disabled=Signal::derive(move || locked.get() || used == 0)
-                              click=Callback::new(move |()| ask(Some(confirm), "Delete Dev Computer storage?",
+                            <Button label="Delete" aria="Delete Computer storage" size="sm" variant="danger" disabled=locked
+                              click=Callback::new(move |()| ask(Some(confirm), "Delete Computer storage?",
                                 "This stops the Computer and deletes this agent’s repositories, installed tools and browser profiles across all projects. You’ll lose any work you haven’t pushed.",
                                 "Delete storage", true, move || apply(json!({"deleteStorage":true,"confirmed":true})))) />
                         }) />
                     })}
                 </Card>
-            }
+            })
         }))}
         <ErrorNotice error=status.error.into() retry=status.reload />
         <Recovery journal confirm title="Couldn't confirm the change" retry=Callback::new(move |()| send(Value::Null)) refresh=status.reload />

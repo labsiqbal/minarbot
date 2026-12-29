@@ -491,13 +491,8 @@ fn enrich_agents(
         let comp = state.computer.status(id, now_ms)?;
         let comp_state = string(&comp, "state");
         let comp_avail = comp["available"] == true;
-        let comp_enabled = has_comp
-            && one(
-                db,
-                "SELECT enabled FROM agent_computers WHERE agent=?",
-                [id],
-            )?
-            .is_some_and(|r| r["enabled"] == 1);
+        let comp_enabled =
+            has_comp && crate::computer::control::permission(state, db, id)?["enabled"] == 1;
         let ctrl_mode = if has_ctrl {
             one(db, "SELECT mode FROM computer_control WHERE agent=?", [id])?
                 .map(|r| string(&r, "mode").to_owned())

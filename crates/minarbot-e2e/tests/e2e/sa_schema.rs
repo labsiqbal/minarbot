@@ -298,6 +298,9 @@ fn expected(mode: Mode) -> Result<(Value, Value)> {
         db.execute_batch(include_str!(
             "../../../minarbot-server/src/data/development/schema.sql"
         ))?;
+        db.execute_batch(
+            "ALTER TABLE project_development ADD COLUMN roles INTEGER NOT NULL DEFAULT 0;",
+        )?;
         // Last, as a start makes them: triggers on the tables above.
         db.execute_batch(turn_changes::TURN_CHANGE_TABLES)?;
         // Every table a trigger is on exists once a server has started: a

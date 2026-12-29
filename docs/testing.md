@@ -380,7 +380,7 @@ Each says why in `#[ignore = "..."]` and runs with the command below:
 | --- | --- | --- |
 | `minarbot-memory` `model_benchmark` | Downloads the pinned models and measures release-build inference | The command in [crates/minarbot-memory/README.md](../crates/minarbot-memory/README.md#checks) |
 | `minarbot-server` `container_desktop_proxy_profile_and_idle` | A container runtime and the Computer image | `scripts/test-computer-image.sh` |
-| `minarbot-server` `dev_computer_develops_and_stays_isolated` | A container runtime, the Dev Computer image, `git` and `openssl` | `scripts/test-computer-image.sh` |
+| `minarbot-server` `dev_computer_develops_and_stays_isolated` | A container runtime, the Computer image with development tools, `git` and `openssl` | `scripts/test-computer-image.sh` |
 | `minarbot-server` `chrome_fills_only_the_original_focused_field` | Installed Google Chrome | `cargo test -p minarbot-server chrome_fills_only_the_original_focused_field -- --ignored` |
 | `minarbot-server` `browser_computer` | Chrome, XFCE, Xvnc, unprivileged `bwrap` and the testkit gateway | `cargo build -p minarbot-testkit && cargo test -p minarbot-server --test browser_computer -- --ignored` |
 | `minarbot-e2e` `private_inputs::site` | Linux, Chrome, XFCE, Xvnc, unprivileged `bwrap`, `certutil`, OpenSSL 3, `stdbuf` and the UI smoke prerequisites | `cargo test -p minarbot-e2e --test e2e private_inputs::site:: -- --ignored --test-threads=1` |

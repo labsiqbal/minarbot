@@ -2,7 +2,7 @@
 mod access_fields;
 mod avatar;
 #[cfg(not(feature = "hub"))]
-mod dev_computer;
+mod computer_storage;
 #[cfg(not(feature = "hub"))]
 mod fallback_fields;
 #[cfg(not(feature = "hub"))]

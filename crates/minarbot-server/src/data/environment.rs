@@ -273,8 +273,8 @@ pub fn computer_values(
     turn: &str,
     agent: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
-    // Programs can persist their environment in the Dev Computer's home.
-    if crate::computer::dev::enabled(db, agent)? {
+    // Programs can persist their environment in a home that stays.
+    if crate::computer::dev::project(state, db, turn, agent)?.is_some() {
         return Ok(Default::default());
     }
     turn_values(state, db, turn, agent, true)

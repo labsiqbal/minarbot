@@ -45,8 +45,7 @@ fn state(scratch: &Scratch, backend: Backend) -> TestResult<AppState> {
         &state,
         &format!(
             "INSERT INTO agents(id,name,model,instructions) VALUES('{SECOND}','Other','','');
-             INSERT INTO agent_computers VALUES('{SECOND}',1,1);
-             INSERT INTO computer_dev VALUES('{FIRST}'),('{SECOND}');"
+             INSERT INTO agent_computers VALUES('{SECOND}',1,1);"
         ),
     )?;
     for (project, name, turn, token) in [
@@ -81,8 +80,7 @@ fn state(scratch: &Scratch, backend: Backend) -> TestResult<AppState> {
             &format!(
                 "INSERT INTO project_environment VALUES('{project}','GITHUB_TOKEN','{sealed}',1);
                  INSERT INTO project_environment_redactions VALUES('{project}','GITHUB_TOKEN','{sealed}');
-                 INSERT INTO project_development VALUES('{project}',lower('team/{name}'),'main',1,1,'topic/,fix/',1);
-                 INSERT INTO project_developers VALUES('{project}','{FIRST}','write');"
+                 INSERT INTO project_development VALUES('{project}',lower('team/{name}'),'main',1,1,'topic/,fix/',1,1);"
             ),
         )?;
     }
@@ -293,7 +291,7 @@ fn a_token_serves_only_a_running_task_of_its_own_project() -> TestResult<()> {
     assert_eq!(token(BETA)?.as_deref(), Some(BETA_TOKEN));
     // A GitHub token never goes to another host.
     assert_eq!(check(ask(FIRST, ALPHA, gitlab, false))?, None);
-    // Another agent, though it has a Dev Computer too, gets nothing.
+    // Another agent, though it has a Computer too, gets nothing.
     assert!(ask(SECOND, ALPHA, github, false).is_err());
 
     sql(
@@ -323,50 +321,212 @@ fn a_token_serves_only_a_running_task_of_its_own_project() -> TestResult<()> {
     Ok(())
 }
 
+const CHAT_TURN: &str = "c0000000-0000-4000-8000-000000000002";
+
+/// A running task of the first agent outside any project.
+fn chat(state: &AppState) -> TestResult<()> {
+    sql(
+        state,
+        &format!(
+            "INSERT INTO threads(id,agent,name) VALUES('t-chat','{FIRST}','Chat');
+             INSERT INTO turns(id,agent,text,status,created,thread) VALUES('{CHAT_TURN}','{FIRST}','','running','','t-chat');"
+        ),
+    )
+}
+
+fn finish(state: &AppState, turn: &str) -> TestResult<()> {
+    sql(
+        state,
+        &format!("UPDATE turns SET status='done' WHERE id='{turn}'"),
+    )
+}
+
 #[tokio::test]
-async fn the_owner_switches_it_and_deletes_its_storage() -> TestResult<()> {
+async fn the_task_decides_the_mode_and_the_two_never_mix() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let state = state(&scratch, fake(&scratch)?)?;
+    chat(&state)?;
+    let shot = call("computer_screenshot", &json!({}));
+    let vault = call("computer_list_vault", &json!({}));
+    let status = |result: Result<()>| result.err().map(|error| error.status);
+    let develops = || {
+        check(state.computer.get(FIRST))?
+            .map(|desktop| desktop.develops())
+            .ok_or_else(|| "Computer is off".into())
+    };
+    let running = |developing: bool| -> TestResult<()> {
+        let now: TestResult<bool> = develops();
+        assert_eq!(now?, developing);
+        Ok(())
+    };
+
+    // A chat uses the ordinary Computer, with the Vault and without a shell.
+    check(prepare(&state, FIRST, CHAT_TURN, &vault).await)?;
+    check(state.computer.start(FIRST, 0).await)?;
+    running(false)?;
+    let args = fs::read_to_string(scratch.0.join("container-args"))?;
+    assert!(args.contains("/home:/home/desktop:Z") && !args.contains("--memory"));
+    let command = json!({"command":"true"});
+    let shell = shell::run(
+        &state,
+        &json!({"id":CHAT_TURN,"agent":FIRST}),
+        &call("computer_shell", &command),
+        &command,
+    )
+    .await;
+    assert_eq!(status(shell.map(drop)), Some(403));
+
+    // A project task waits for it, and never closes a page the owner is asked
+    // to finish or has taken over.
+    assert_eq!(
+        status(prepare(&state, FIRST, ALPHA_TURN, &shot).await),
+        Some(409)
+    );
+    sql(
+        &state,
+        &format!(
+            "UPDATE turns SET status='queued',paused=1 WHERE id='{CHAT_TURN}';
+             INSERT INTO computer_waits VALUES('{CHAT_TURN}','{FIRST}','call','Sign in','waiting',1);"
+        ),
+    )?;
+    assert_eq!(
+        status(prepare(&state, FIRST, ALPHA_TURN, &shot).await),
+        Some(409)
+    );
+    sql(
+        &state,
+        &format!(
+            "UPDATE computer_waits SET state='returned';
+             INSERT INTO computer_control VALUES('{FIRST}','user','owner','',1)
+             ON CONFLICT(agent) DO UPDATE SET mode='user';"
+        ),
+    )?;
+    assert_eq!(
+        status(prepare(&state, FIRST, ALPHA_TURN, &shot).await),
+        Some(409)
+    );
+    running(false)?;
+    sql(&state, "UPDATE computer_control SET mode='agent'")?;
+    finish(&state, CHAT_TURN)?;
+    check(prepare(&state, FIRST, ALPHA_TURN, &shot).await)?;
+    running(true)?;
+
+    // Back in a chat, the project's session is gone before the Vault is used.
+    finish(&state, ALPHA_TURN)?;
+    sql(
+        &state,
+        &format!("UPDATE turns SET status='running',paused=0 WHERE id='{CHAT_TURN}'"),
+    )?;
+    check(prepare(&state, FIRST, CHAT_TURN, &vault).await)?;
+    assert!(check(state.computer.get(FIRST))?.is_none());
+
+    // The owner opens the ordinary Computer, whatever ran before it stopped.
+    finish(&state, CHAT_TURN)?;
+    check(prepare(&state, FIRST, BETA_TURN, &shot).await)?;
+    running(true)?;
+    check(state.computer.stop(FIRST).await)?;
+    check(state.computer.start(FIRST, 0).await)?;
+    running(false)?;
+    state.computer.close().await;
+    Ok(())
+}
+
+#[test]
+fn a_project_with_a_repository_brings_computer_and_its_development_mode() -> TestResult<()> {
+    let scratch = Scratch::new()?;
+    let state = state(&scratch, fake(&scratch)?)?;
+    let enabled = || -> TestResult<bool> {
+        let guard = state.database.lock().map_err(|_| "database lock")?;
+        Ok(check(control::permission(&state, &guard.connection, SECOND))?["enabled"] == 1)
+    };
+    let mode = |turn: &str| -> TestResult<bool> {
+        let guard = state.database.lock().map_err(|_| "database lock")?;
+        Ok(check(project(&state, &guard.connection, turn, FIRST))?.is_some())
+    };
+    // The owner never decided about the second agent.
+    sql(
+        &state,
+        &format!("DELETE FROM agent_computers WHERE agent='{SECOND}'"),
+    )?;
+    assert!(!enabled()?);
+    sql(
+        &state,
+        &format!("INSERT INTO local_project_members VALUES('{ALPHA}','{SECOND}',0)"),
+    )?;
+    assert!(enabled()?);
+    // Their decision wins over the project's.
+    sql(
+        &state,
+        &format!("INSERT INTO agent_computers VALUES('{SECOND}',0,1)"),
+    )?;
+    assert!(!enabled()?);
+    sql(&state, "DELETE FROM agent_computers")?;
+
+    // Without a repository there is nothing to develop, unless the project
+    // shares a GitLab login or the agent developed before projects decided.
+    assert!(mode(ALPHA_TURN)?);
+    sql(&state, "UPDATE project_development SET repo='',github=0")?;
+    assert!(!mode(ALPHA_TURN)? && !enabled()?);
+    sql(
+        &state,
+        &format!("INSERT INTO project_environment VALUES('{ALPHA}','GITLAB_TOKEN','',1)"),
+    )?;
+    assert!(mode(ALPHA_TURN)? && !mode(BETA_TURN)?);
+    sql(
+        &state,
+        "UPDATE project_environment_settings SET expose_computer=0",
+    )?;
+    assert!(!mode(ALPHA_TURN)?);
+    chat(&state)?;
+    sql(
+        &state,
+        &format!("INSERT INTO computer_dev VALUES('{FIRST}')"),
+    )?;
+    assert!(mode(ALPHA_TURN)? && mode(BETA_TURN)? && !mode(CHAT_TURN)?);
+
+    // Only a container can develop. Others keep the ordinary Computer.
+    state.computer.setup.set_backend(Backend::Host);
+    assert!(!mode(ALPHA_TURN)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_deletes_its_storage() -> TestResult<()> {
     let scratch = Scratch::new()?;
     let state = state(&scratch, fake(&scratch)?)?;
     let id = || uuid::Uuid::new_v4().to_string();
     let revision = |state: &AppState| -> TestResult<Value> {
         let guard = state.database.lock().map_err(|_| "database lock")?;
-        Ok(check(control::permission(&guard.connection, FIRST))?["revision"].clone())
+        Ok(check(control::permission(state, &guard.connection, FIRST))?["revision"].clone())
     };
     let set = |body: Value| {
         let state = &state;
         async move { configure(state, FIRST, &body).await }
     };
-    check(state.computer.start(FIRST, 0).await)?;
-    let home = state.computer.root.join(FIRST).join("dev");
+    let shot = call("computer_screenshot", &json!({}));
+    check(prepare(&state, FIRST, ALPHA_TURN, &shot).await)?;
+    let agent = state.computer.root.join(FIRST);
+    let home = agent.join("projects").join(ALPHA).join("dev");
     fs::write(home.join("kept"), "kept")?;
+    fs::create_dir_all(agent.join("home"))?;
 
-    let stale = set(json!({"id":id(),"revision":99,"enabled":false})).await;
+    let stale = set(json!({"id":id(),"revision":99,"deleteStorage":true,"confirmed":true})).await;
     assert_eq!(stale.err().map(|error| error.status), Some(409));
     let unconfirmed =
         set(json!({"id":id(),"revision":revision(&state)?,"deleteStorage":true})).await;
     assert_eq!(unconfirmed.err().map(|error| error.status), Some(400));
+    assert!(home.join("kept").exists());
 
-    check(set(json!({"id":id(),"revision":revision(&state)?,"enabled":false})).await)?;
-    assert!(check(state.computer.get(FIRST))?.is_none());
-    assert!(
-        home.join("kept").exists(),
-        "switching off keeps the storage"
-    );
-    check(state.computer.start(FIRST, 0).await)?;
-    let args = fs::read_to_string(scratch.0.join("container-args"))?;
-    assert!(args.contains("/home:/home/desktop:Z") && !args.contains("--memory"));
-
-    check(set(json!({"id":id(),"revision":revision(&state)?,"enabled":true})).await)?;
     let delete =
         json!({"id":id(),"revision":revision(&state)?,"deleteStorage":true,"confirmed":true});
     check(set(delete.clone()).await)?;
-    assert!(!home.exists());
+    assert!(check(state.computer.get(FIRST))?.is_none());
+    assert!(!home.exists() && agent.join("home").exists());
     // A retried request is answered, not repeated.
-    fs::create_dir(&home)?;
+    fs::create_dir_all(&home)?;
     check(set(delete).await)?;
     assert!(home.exists());
     let status = check(read(&state, FIRST).await)?;
-    assert_eq!(status["enabled"], true);
     assert_eq!(status["image"]["state"], "ready");
     state.computer.close().await;
     Ok(())

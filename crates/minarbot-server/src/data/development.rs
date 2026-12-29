@@ -1,4 +1,5 @@
-//! Project-local development tools. Only the owner changes grants. Every
+//! Project-local development tools. A member's role decides its GitHub access;
+//! only the owner turns that on for a project or limits one member. Every
 //! operation derives the project from the saved task, including after a retry.
 use super::*;
 use rusqlite::params;
@@ -6,8 +7,16 @@ use std::collections::HashSet;
 
 pub(crate) mod github;
 
-pub(crate) fn initialize(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(include_str!("development/schema.sql"))
+pub(crate) fn initialize(db: &Connection) -> crate::db::Result<()> {
+    db.execute_batch(include_str!("development/schema.sql"))?;
+    schema::column(
+        db,
+        "project_development",
+        "roles",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    db.execute_batch(include_str!("development/roles.sql"))?;
+    Ok(())
 }
 
 pub(crate) fn route(
@@ -17,18 +26,16 @@ pub(crate) fn route(
     headers: &HeaderMap,
     get: bool,
     body: &Value,
-    forwarded: bool,
+    peer: Option<&crate::computer::Forwarded>,
 ) -> Result<Value> {
+    const OWNER: &str = "Only the owner can manage project development.";
     if state.auth.is_some()
-        || forwarded
         || headers.contains_key("authorization")
         || headers.contains_key("origin") && !origin(state, headers)
     {
-        return Err(error(
-            403,
-            "Only the local owner can manage project development.",
-        ));
+        return Err(error(403, OWNER));
     }
+    crate::computer::require_owner_review(peer, db, state.config.now(), OWNER)?;
     if !uuid(project)
         || !exists(
             db,
@@ -81,7 +88,7 @@ fn settings(state: &AppState, db: &Connection, project: &str) -> Result<Value> {
     .unwrap_or_else(|| json!({"repo":"","base":"main","prefixes":"agents/","revision":0}));
     let people = all(
         db,
-        "SELECT m.agent,a.name,m.write,coalesce(d.git,'off') AS git
+        "SELECT m.agent,a.name,m.write,coalesce(d.git,'role') AS git
         FROM local_project_members m JOIN agents a ON a.id=m.agent
         LEFT JOIN project_developers d ON d.project=m.project AND d.agent=m.agent
         WHERE m.project=? ORDER BY m.rowid",
@@ -137,19 +144,11 @@ fn save(state: &AppState, db: &Connection, project: &str, v: &Value) -> Result<(
         let git = string(member, "git");
         if !closed(member, &["agent", "git"])
             || !seen.insert(agent)
-            || !matches!(git, "off" | "read" | "write")
+            || !matches!(git, "role" | "read" | "off")
         {
             return Err(error(400, "Invalid project development access."));
         }
-        if !project_scope::member(db, project, agent)? && git == "write" {
-            return Err(error(
-                403,
-                "Only members with Can edit can push or open pull requests.",
-            ));
-        }
-    }
-    if github && !members.iter().any(|m| m["git"] != "off") {
-        return Err(error(400, "Choose at least one member for GitHub access."));
+        project_scope::member(db, project, agent)?;
     }
     let current = one(
         db,
@@ -185,42 +184,28 @@ fn save(state: &AppState, db: &Connection, project: &str, v: &Value) -> Result<(
         ));
     }
     db.execute(
-        "INSERT INTO project_development(project,repo,base,github,sandbox,prefixes,revision)
-        VALUES(?,?,?,?,?,?,1) ON CONFLICT(project) DO UPDATE SET repo=excluded.repo,
+        "INSERT INTO project_development(project,repo,base,github,sandbox,prefixes,revision,roles)
+        VALUES(?,?,?,?,?,?,1,1) ON CONFLICT(project) DO UPDATE SET repo=excluded.repo,
         base=excluded.base,github=excluded.github,sandbox=excluded.sandbox,
         prefixes=excluded.prefixes,revision=project_development.revision+1",
         params![project, repo, base, github, sandbox, prefixes],
     )?;
-    db.execute("DELETE FROM project_developers WHERE project=?", [project])?;
     for member in members {
-        db.execute(
-            "INSERT INTO project_developers(project,agent,git) VALUES(?,?,?)",
-            params![
-                project,
-                string(member, "agent"),
-                if github { string(member, "git") } else { "off" }
-            ],
-        )?;
+        let (agent, limit) = (string(member, "agent"), string(member, "git"));
+        if limit == "role" {
+            db.execute(
+                "DELETE FROM project_developers WHERE project=? AND agent=?",
+                [project, agent],
+            )?;
+        } else {
+            db.execute(
+                "INSERT INTO project_developers(project,agent,git) VALUES(?,?,?)
+                ON CONFLICT(project,agent) DO UPDATE SET git=excluded.git",
+                [project, agent, limit],
+            )?;
+        }
     }
-    revoke(db, project)?;
-    Ok(())
-}
-
-/// Membership updates replace the whole roster. Drop stale access after the
-/// replacement, so rejoining a project never restores a former grant.
-pub(crate) fn revoke(db: &Connection, project: &str) -> Result<()> {
-    db.execute(
-        "DELETE FROM project_developers WHERE project=?1 AND agent NOT IN
-        (SELECT agent FROM local_project_members WHERE project=?1)",
-        [project],
-    )?;
-    db.execute(
-        "UPDATE project_developers SET git='read'
-        WHERE project=?1 AND git='write' AND agent NOT IN
-        (SELECT agent FROM local_project_members WHERE project=?1 AND write=1)",
-        [project],
-    )?;
-    Ok(())
+    crate::computer::dev::warm(state, db)
 }
 
 #[derive(Clone)]
@@ -237,22 +222,22 @@ pub(crate) fn access(db: &Connection, project: &str, agent: &str) -> Result<Opti
     let Some(row) = one(
         db,
         "SELECT p.*, d.git, m.write FROM project_development p
-        JOIN project_developers d ON d.project=p.project
-        JOIN local_project_members m ON m.project=d.project AND m.agent=d.agent
+        JOIN local_project_members m ON m.project=p.project
         JOIN local_projects l ON l.id=p.project AND l.archived=0 AND l.deleted=0
-        WHERE p.project=? AND d.agent=?",
+        LEFT JOIN project_developers d ON d.project=m.project AND d.agent=m.agent
+        WHERE p.project=? AND m.agent=?",
         [project, agent],
     )?
     else {
         return Ok(None);
     };
-    let read = row["github"] == 1 && matches!(string(&row, "git"), "read" | "write");
+    let read = row["github"] == 1 && row["git"] != "off";
     Ok(Some(Access {
         project: project.into(),
         repo: string(&row, "repo").into(),
         base: string(&row, "base").into(),
         read,
-        write: read && row["git"] == "write" && row["write"] == 1,
+        write: read && row["git"].is_null() && row["write"] == 1,
         prefixes: string(&row, "prefixes").into(),
     }))
 }
@@ -343,3 +328,6 @@ pub(crate) async fn run(state: &AppState, turn: &Value, name: &str, args: &Value
     };
     github::request(&grant, &token, name, args).await
 }
+
+#[cfg(test)]
+mod tests;

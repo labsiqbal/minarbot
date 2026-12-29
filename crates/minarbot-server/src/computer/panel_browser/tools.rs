@@ -6,7 +6,7 @@ use super::super::{
     actions, browser_actions::Action, browser_actions::Request, browser_preview::find_browser,
     control, desktop_supervisor::cdp::Error, dev, error, vault, Result,
 };
-use crate::{data::exists, files::text as string, web::Failure, AppState};
+use crate::{files::text as string, web::Failure, AppState};
 use base64::Engine as _;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -18,12 +18,7 @@ const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 const WHERE: &str = "browser";
 
 fn computer(state: &AppState, db: &Connection, agent: &str) -> Result<bool> {
-    Ok(state.computer.enabled()
-        && exists(
-            db,
-            "SELECT 1 FROM agent_computers WHERE agent=? AND enabled=1",
-            [agent],
-        )?)
+    Ok(state.computer.enabled() && control::permission(state, db, agent)?["enabled"] == 1)
 }
 
 /// The agent may browse in the Browser panel: it has Web access, this host
@@ -73,7 +68,7 @@ pub(crate) fn extend_specs(
     } else {
         Vec::new()
     };
-    if computer && dev::enabled(db, agent)? {
+    if computer && dev::project(state, db, string(turn, "id"), agent)?.is_some() {
         offered.retain(|spec| !dev::withheld(string(&spec["function"], "name")));
         offered.extend(dev::shell::tools());
     }

@@ -55,7 +55,7 @@
 1314 crates/minarbot-server/src/automation/project/tests/workflows.rs
 809 crates/minarbot-server/src/automation/project/workflows.rs
 860 crates/minarbot-server/src/automation/scripts.rs
-1168 crates/minarbot-server/src/computer/desktop.rs
+1114 crates/minarbot-server/src/computer/desktop.rs
 1126 crates/minarbot-server/src/computer/desktop/tests.rs
 1080 crates/minarbot-server/src/computer/desktop_supervisor/browser.rs
 1521 crates/minarbot-server/src/computer/devices.rs

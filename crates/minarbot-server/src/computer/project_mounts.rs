@@ -44,9 +44,7 @@ fn slug(raw: &str) -> String {
 
 /// Resolves bound project folders for `agent` across active (non-deleted, non-archived) projects.
 pub(crate) fn for_agent(db: &Connection, agent: &str) -> Result<Vec<ProjectMount>> {
-    // A Dev Computer works in its own clones, never in the owner's folders.
-    if super::dev::enabled(db, agent)?
-        || !crate::data::table(db, "local_project_members")?
+    if !crate::data::table(db, "local_project_members")?
         || !crate::data::table(db, "local_project_folders")?
         || !crate::data::table(db, "local_projects")?
     {

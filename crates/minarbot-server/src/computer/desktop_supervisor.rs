@@ -33,7 +33,7 @@ pub(super) const PROXY: &str = "/run/minarbot/proxy.sock";
 pub(super) const BROWSER_CLASS: &str = "^(google-chrome(-stable)?|chromium(-browser)?)$";
 const CONTAINER_PROXY: &str = "/run/minarbot-proxy/proxy.sock";
 const HOME: &str = "/home/desktop";
-/// Set by the Dev Computer image.
+/// Set by the image with development tools.
 const DEV: &str = "MINARBOT_DEV_COMPUTER";
 const PROXY_URL: &str = "http://127.0.0.1:3128";
 const MAX_OUTPUT: u64 = 1024 * 1024;
@@ -127,7 +127,7 @@ struct Supervisor {
     programs: Vec<Program>,
     connection: Option<cdp::Connection>,
     browser: Option<browser::Browser>,
-    /// The shell of a Dev Computer; nothing starts it in an ordinary one.
+    /// The shell of the development mode; nothing starts it in the ordinary one.
     jobs: Option<jobs::Jobs>,
 }
 

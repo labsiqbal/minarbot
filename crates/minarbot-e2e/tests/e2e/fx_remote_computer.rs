@@ -48,6 +48,17 @@ async fn owner_paired_machine_sees_and_controls_a_computer_until_the_pairing_end
     let on_workshop = first_machine(&workshop).await?;
     let machine = on_studio["id"].as_str().ok_or("machine id")?.to_owned();
     let forward = |path: &str| format!("/api/machines/{machine}/forward/{path}");
+    let project = workshop
+        .post(
+            "/api/projects",
+            json!({"id": new_id(), "name": "App", "confirmWrite": true,
+                "members": [{"agent": agent, "write": true}]}),
+        )
+        .await?;
+    let development = format!(
+        "projects/{}/development",
+        project["id"].as_str().ok_or("project")?
+    );
     let computer = format!("agents/{agent}/computer");
     call(
         &workshop,
@@ -68,6 +79,7 @@ async fn owner_paired_machine_sees_and_controls_a_computer_until_the_pairing_end
         computer.clone(),
         format!("{computer}/screenshot"),
         format!("{computer}/dev"),
+        development.clone(),
         "vulp/monitor".into(),
         "vulp/tasks".into(),
         "browser-preview/agents".into(),
@@ -115,6 +127,21 @@ async fn owner_paired_machine_sees_and_controls_a_computer_until_the_pairing_end
     )
     .await?;
 
+    let saved = call(
+        &studio,
+        &forward(&development),
+        Some(
+            json!({"id": new_id(), "revision": 0, "repo": "team/app", "base": "main",
+            "github": false, "sandbox": false, "prefixes": "agents/",
+            "members": [{"agent": agent, "git": "read"}]}),
+        ),
+        200,
+    )
+    .await?;
+    ensure!(
+        saved["repo"] == "team/app" && saved["members"][0]["git"] == "read",
+        "development settings: {saved}"
+    );
     call(&studio, &forward("vulp/monitor"), None, 200).await?;
     call(&studio, &forward("vulp/tasks"), None, 200).await?;
     call(

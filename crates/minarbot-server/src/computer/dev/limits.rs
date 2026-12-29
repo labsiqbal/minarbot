@@ -1,4 +1,4 @@
-//! What one Dev Computer may take from the host. The ordinary Computer has no
+//! What one Computer in development mode may take from the host. The ordinary Computer has no
 //! limits; a build would otherwise be able to starve everything else here.
 
 use tokio::process::Command;

@@ -523,7 +523,7 @@ fn route(
     }
     let value = match p {
         ["api", "projects", project, "development"] if (get || post) && q.is_empty() => {
-            development::route(state, db, project, headers, get, v, peer.is_some())?
+            development::route(state, db, project, headers, get, v, peer)?
         }
         ["api", "projects", project, "environment", ..] => environment::route(
             state,

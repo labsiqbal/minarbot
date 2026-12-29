@@ -1,4 +1,4 @@
-//! Shell commands inside a Dev Computer. Each runs in its own process group,
+//! Shell commands inside a Computer in development mode. Each runs in its own process group,
 //! may outlast the request that started it, and keeps a bounded output.
 
 use super::Result;
@@ -140,7 +140,7 @@ impl Jobs {
             stop: Notify::new(),
         });
         let reading = job.clone();
-        let mut read = crate::supervisor::spawn("Dev Computer command", async move {
+        let mut read = crate::supervisor::spawn("Computer command", async move {
             let mut chunk = [0; 8192];
             while let Ok(size @ 1..) = output.read(&mut chunk).await {
                 reading.output.lock().push(&chunk[..size]);
@@ -148,7 +148,7 @@ impl Jobs {
         });
         let running = job.clone();
         let limit = Duration::from_secs(start.seconds);
-        crate::supervisor::spawn("Dev Computer command", async move {
+        crate::supervisor::spawn("Computer command", async move {
             let ended = tokio::select! {
                 status = child.wait() => {
                     use std::os::unix::process::ExitStatusExt;

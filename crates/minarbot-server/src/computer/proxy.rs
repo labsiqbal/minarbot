@@ -75,7 +75,7 @@ pub type Loopback = Arc<dyn Fn(u16) -> bool + Send + Sync>;
 pub struct Policy {
     pub fixture: Option<TestTarget>,
     pub loopback: Option<Loopback>,
-    /// A Dev Computer's Git broker. Its downloads may also take long.
+    /// The Git broker of a Computer in development mode. Its downloads may also take long.
     pub git: Option<super::dev::git::Broker>,
 }
 impl Policy {

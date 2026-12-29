@@ -282,7 +282,9 @@ pub async fn desktops(desktop: AppState) {
         if !crate::updates::pending(&desktop) {
             if restore && desktop.computer.enabled() {
                 restore = false;
-                dev::warm(&desktop);
+                if let Ok(guard) = desktop.database.lock() {
+                    let _ = dev::warm(&desktop, &guard.connection);
+                }
                 control::restore_always_on(&desktop).await;
             }
             dev::shell::stop_cancelled(&desktop).await;
