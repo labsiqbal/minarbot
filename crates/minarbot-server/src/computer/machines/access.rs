@@ -7,7 +7,7 @@
 use super::{
     credentials::{authorize, crypt},
     fields, hash, request_id,
-    requests::{connection, peer_client, RemoteRequest},
+    requests::{connection, peer_client, Reach, RemoteRequest},
     row, tx, visible, with_db,
 };
 use crate::computer::{error, Result};
@@ -32,7 +32,7 @@ use std::{
 /// The peer token scope that lets a paired machine use agents here.
 pub(super) const AGENT_ACCESS_SCOPE: &str = "agents:operate";
 /// Marks a request forwarded by a paired machine for agent access.
-const FORWARD_HEADER: &str = "x-minarbot-agent-access";
+pub(super) const FORWARD_HEADER: &str = "x-minarbot-agent-access";
 /// Sent with roster reads by machines that understand `agentAccess` and
 /// `hidden`; older machines reject unknown roster fields.
 pub(super) const ROSTER_HEADER: &str = "x-minarbot-roster";
@@ -93,6 +93,12 @@ impl Forwarded {
             id: text(&r, "environment_id").to_owned(),
             name: text(&r, "name").to_owned(),
         }))
+    }
+
+    /// Whether this Minarbot still has the owner pairing it opened a view
+    /// through. What it lets the other machine do here plays no part.
+    pub(crate) fn opened(&self, db: &Connection) -> Result<bool> {
+        Ok(super::owner::paired(db, &self.0)? && self.peer_machine(db)?.is_some())
     }
 
     /// A stream can outlive the grant that opened it. Check again under the
@@ -329,7 +335,15 @@ pub(crate) fn roster_change(method: &Method, path: &str) -> bool {
 
 /// Recently checked routes to paired machines, so each forwarded request does
 /// not repeat the identity check.
-type Routes = Mutex<HashMap<String, (String, reqwest::Client, Instant)>>;
+type Routes = Mutex<HashMap<String, (Route, Instant)>>;
+
+#[derive(Clone)]
+struct Route {
+    base: String,
+    client: reqwest::Client,
+    reach: Reach,
+}
+
 fn routes() -> &'static Routes {
     static ROUTES: OnceLock<Routes> = OnceLock::new();
     ROUTES.get_or_init(Default::default)
@@ -371,9 +385,9 @@ pub(in crate::computer) async fn forward(
             "Agent access requires the local owner in Minarbot.",
         ));
     }
-    // The paired machine checks each body; changes must come from this
-    // Minarbot's own pages.
-    if !matches!(method, Method::GET | Method::HEAD)
+    // The paired machine checks each body; changes and sockets must come from
+    // this Minarbot's own pages.
+    if (!matches!(method, Method::GET | Method::HEAD) || super::sockets::requested(&request))
         && !crate::allowed(s, crate::text_header(request.headers(), "origin"))
     {
         return Err(error(403, "Request must originate from Minarbot."));
@@ -403,9 +417,13 @@ pub(in crate::computer) async fn forward(
         .lock()
         .get(&machine)
         .cloned()
-        .filter(|(_, _, checked)| checked.elapsed() < ROUTE_TTL);
-    let (base, client) = match cached {
-        Some((base, client, _)) => (base, client),
+        .filter(|(_, checked)| checked.elapsed() < ROUTE_TTL);
+    let Route {
+        base,
+        client,
+        reach,
+    } = match cached {
+        Some((route, _)) => route,
         None => {
             let route = connection(
                 s,
@@ -416,14 +434,15 @@ pub(in crate::computer) async fn forward(
             )
             .await
             .map_err(|_| error(503, "Paired machine is offline."))?;
-            {
-                let mut routes = routes().lock();
-                routes.insert(
-                    machine.clone(),
-                    (route.origin.clone(), route.client.clone(), Instant::now()),
-                );
-            }
-            (route.origin, route.client)
+            let route = Route {
+                base: route.origin,
+                client: route.client,
+                reach: route.reach,
+            };
+            routes()
+                .lock()
+                .insert(machine.clone(), (route.clone(), Instant::now()));
+            route
         }
     };
     let query = request
@@ -431,6 +450,19 @@ pub(in crate::computer) async fn forward(
         .query()
         .map(|query| format!("?{query}"))
         .unwrap_or_default();
+    if super::sockets::requested(&request) {
+        let target = super::sockets::Target {
+            client: reach.socket_client()?,
+            url: format!("{base}{path}{query}"),
+            token,
+            grant: Forwarded(text(&paired, "local_token_id").to_owned()),
+        };
+        let relayed = super::sockets::relay(s, request, target).await?;
+        return relayed.ok_or_else(|| {
+            routes().lock().remove(&machine);
+            error(503, "Paired machine is offline.")
+        });
+    }
     let method_name = method.clone();
     let mut outbound = client
         .request(method, format!("{base}{path}{query}"))
@@ -462,6 +494,7 @@ pub(in crate::computer) async fn forward(
     // health check.
     if response.status().is_success()
         && path != "/api/secret-requests/respond"
+        && !path.contains("/computer/")
         && (roster_change(&method_name, path) || settings && method_name == Method::POST)
     {
         let _ = super::health::check_machine(s, &paired, &client, RemoteRequest::Standard).await;

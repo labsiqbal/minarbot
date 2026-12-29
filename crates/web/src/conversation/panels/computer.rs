@@ -73,6 +73,14 @@ pub(super) fn valid_computer_command(raw: &str) -> bool {
     })
 }
 
+/// The storage key of an unconfirmed request, kept apart for each machine.
+fn machine_key(key: String) -> String {
+    match crate::machine_scope::current() {
+        Some(machine) => format!("{key}:{machine}"),
+        None => key,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ComputerControl {
     path: StoredValue<String>,
@@ -85,9 +93,10 @@ pub(super) struct ComputerControl {
 
 impl ComputerControl {
     pub(super) fn new(agent: &str) -> Self {
-        let key = format!("minarbot-computer-control:{agent}");
+        let key = machine_key(format!("minarbot-computer-control:{agent}"));
+        let path = crate::machine_scope::api(&format!("/api/agents/{agent}/computer"));
         let control = Self {
-            path: StoredValue::new(format!("/api/agents/{agent}/computer")),
+            path: StoredValue::new(path),
             pending: RwSignal::new(saved(&key)),
             key: StoredValue::new(key),
             status: RwSignal::new(None),
@@ -266,7 +275,7 @@ fn computer_panel_inner(
         busy,
         ..
     } = controls;
-    let settings_key = StoredValue::new(format!("minarbot-computer:{agent}"));
+    let settings_key = StoredValue::new(machine_key(format!("minarbot-computer:{agent}")));
     let settings_pending = RwSignal::new(saved(&settings_key.get_value()));
     let clipboard = RwSignal::new(String::new());
     let connection = RwSignal::new(String::new());
@@ -343,7 +352,7 @@ fn computer_panel_inner(
         }
         vnc::VncScreen::mount(
             node,
-            agent.clone(),
+            path.get_value(),
             revision,
             user,
             move |update| match update {
@@ -611,7 +620,8 @@ fn computer_panel_inner(
                             } else if !running() && !starting && status.with(|value| value.as_ref().is_some_and(|value| value.available)) {
                                 view! { <button type="button" class="k-btn k-btn--sm k-btn--primary" disabled=locked on:click=move |_| command("start", false)>"Turn on computer"</button> }.into_any()
                             } else if unavailable {
-                                let settings_href = crate::settings::section_url("/settings/computer", &crate::router::current());
+                                let machine = crate::machine_scope::current();
+                                let settings_href = crate::settings::target_url("/settings/computer", &crate::router::current(), machine.as_deref().unwrap_or_default());
                                 view! { <a class="k-btn k-btn--sm k-btn--primary" href=settings_href>"Open Computer settings"</a> }.into_any()
                             } else { ().into_any() }}
                         }

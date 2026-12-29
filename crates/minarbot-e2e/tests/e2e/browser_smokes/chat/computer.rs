@@ -5,7 +5,7 @@ use super::*;
 use minarbot_testkit::{
     desktop::DesktopFixture,
     image,
-    model::ScriptedModel,
+    model::{Reply, ScriptedModel},
     stub::{Stub, StubReply},
     vnc::VncServer,
 };
@@ -357,6 +357,63 @@ async fn computer_popup_opens_in_app_and_browser_panel_supports_multiple_tabs() 
         })
         .await?;
         Ok(())
+    })
+    .await
+}
+
+/// The agent asks for the owner, who takes control on the card in the chat
+/// and hands the computer back.
+#[tokio::test]
+async fn a_computer_request_is_answered_on_its_card_in_the_chat() -> Result<()> {
+    let model = ScriptedModel::start().await?;
+    model.respond(|request| {
+        let answered = request.messages().iter().any(|m| m["role"] == "tool");
+        if answered {
+            Reply::text("Signed in, thanks.")
+        } else {
+            let reason = json!({"reason": "Sign in to the shop"});
+            Reply::tool_call("ask-owner", "computer_request_user", reason)
+        }
+    });
+    let fixture = DesktopFixture::start(image::png(1280, 800, [255, 255, 255, 255])?).await?;
+    let app = TestRoot::new()?
+        .start(
+            ServerConfig::new()
+                .option("dist", browser::client_dist()?.to_string_lossy())
+                .model(&model)
+                .computer_bridge(fixture.bridge())
+                .option("desktop", fixture.options(json!({}))),
+        )
+        .await?;
+    let agent = new_id();
+    app.post(
+        "/api/agents",
+        json!({"id": agent, "name": "Shop Agent", "model": "fixture", "instructions": "Help."}),
+    )
+    .await?;
+    app.post(
+        &format!("/api/agents/{agent}/computer"),
+        json!({"id": new_id(), "revision": 0, "enabled": true}),
+    )
+    .await?;
+    browser::smoke("computer-request", async |page: &Browser| {
+        page.goto(&app.url(&format!("/agents/{agent}"))).await?;
+        page.fill("textbox", "Message Shop Agent", "Order the parts")
+            .await?;
+        page.key("Enter").await?;
+        page.wait_text("Shop Agent needs you to take over: Sign in to the shop")
+            .await?;
+        if let Some(dir) = std::env::var_os("MINARBOT_SMOKE_ARTIFACTS") {
+            let path = std::path::PathBuf::from(dir).join("computer-request.png");
+            page.screenshot(&path).await?;
+        }
+        page.click("button", "Take control").await?;
+        let dialog = page.find("dialog", "Take control?").await?;
+        let take = page.find_in("button", "Take control", Some(dialog)).await?;
+        page.click_element(take).await?;
+        page.click("button", "Hand back to agent").await?;
+        page.wait_text("Signed in, thanks.").await?;
+        page.wait_no_text("needs you to take over").await
     })
     .await
 }

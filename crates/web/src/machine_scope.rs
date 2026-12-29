@@ -129,6 +129,25 @@ pub fn page_on(machine: Option<&str>, path: &str) -> String {
     }
 }
 
+/// [`page_on`] for any page of `machine`, its Settings included. Pairing and
+/// Hub settings stay on this device.
+pub fn link_on(machine: Option<&str>, path: &str) -> String {
+    match machine {
+        Some(machine)
+            if path.starts_with("/settings/")
+                && !matches!(path, "/settings/machines" | "/settings/hub") =>
+        {
+            crate::settings::target_url(path, &crate::router::current(), machine)
+        }
+        _ => page_on(machine, path),
+    }
+}
+
+/// [`link_on`] for the current view.
+pub fn link(path: &str) -> String {
+    link_on(current().as_deref(), path)
+}
+
 /// Chief of Staff handles always resolve locally. A remote link must keep
 /// both IDs even when the two machines use the same built-in agent ID.
 pub fn agent_on(machine: Option<&str>, id: &str, name: &str) -> String {

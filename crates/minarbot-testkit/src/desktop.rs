@@ -6,10 +6,12 @@
 //! screenshot, every other `desktop-<operation>` is a native command
 //! (recorded with its arguments), `desktop-stop` stops it and
 //! `desktop-status` reports whether it exited. A test can make commands fail
-//! or hold them until released.
+//! or hold them until released. Pairing with another machine works as it does
+//! without the bridge.
 
 use crate::{
     bridge::{Bridge, BridgeError, OperationFuture},
+    machine_bridge::peer_http_request,
     Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -115,6 +117,11 @@ impl DesktopFixture {
                         with(&mut |state| stopped = state.stopped.contains(&id));
                         Ok(json!(stopped))
                     }
+                    // Null leaves the clock and peer tokens to the server.
+                    "clock" | "issue" | "revoke" | "verify" => Ok(Value::Null),
+                    "peer-http" => peer_http_request(&args)
+                        .await
+                        .map_err(|error| BridgeError::new(503, error.to_string())),
                     other => {
                         let operation = other.strip_prefix("desktop-").unwrap_or(other).to_owned();
                         let mut gate = None;

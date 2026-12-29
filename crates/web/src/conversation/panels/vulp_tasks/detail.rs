@@ -71,7 +71,8 @@ pub(super) fn detail(tasks: Tasks, id: String) -> impl IntoView {
 }
 
 fn step_view(tasks: Tasks, card: Memo<Card>, id: String, latest: bool) -> impl IntoView {
-    let endpoint = format!("/api/vulp/tasks/{id}/report");
+    let chat = tasks.chat;
+    let endpoint = chat.api(&format!("/api/vulp/tasks/{id}/report"));
     let step = Memo::new(move |previous: Option<&Step>| {
         card.with(|card| card.steps.iter().find(|step| step.id == id).cloned())
             .or_else(|| previous.cloned())
@@ -110,7 +111,10 @@ fn step_view(tasks: Tasks, card: Memo<Card>, id: String, latest: bool) -> impl I
                 match report.get() {
                     None => files::loading("Loading report...").into_any(),
                     Some(Err(error)) => files::retry(error, refresh).into_any(),
-                    Some(Ok(report)) => report_view(report, &base).into_any(),
+                    Some(Ok(mut report)) => {
+                        report.base = chat.api(&report.base);
+                        report_view(report, &base).into_any()
+                    }
                 }
             }}
         </details>

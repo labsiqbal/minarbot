@@ -364,7 +364,10 @@ async fn handle_computer(state: &AppState, request: Request) -> Result<Response>
     if operation == "vnc" {
         return vnc::upgrade(state.clone(), request, agent.into()).await;
     }
-    if request.uri().query().is_some() {
+    // Monitor numbers its previews so the browser fetches each one anew.
+    let numbered = operation == "screenshot"
+        && matches!(crate::files::query(&request).as_slice(), [(name, _)] if name == "v");
+    if request.uri().query().is_some() && !numbered {
         return Err(error(400, "Computer routes do not accept parameters."));
     }
     crate::files::origin(state, &request)?;
@@ -380,6 +383,7 @@ async fn handle_computer(state: &AppState, request: Request) -> Result<Response>
         let mut response = (
             [
                 (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
                 (
                     axum::http::HeaderName::from_static("cross-origin-resource-policy"),
                     "same-origin",

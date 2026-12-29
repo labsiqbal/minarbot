@@ -653,7 +653,7 @@ pub(crate) async fn local(state: &AppState, request: Request) -> Result<Response
         return Ok(crate::json_response(200, response));
     }
     if path == "/api/vault/respond" {
-        super::control::respond_secret(state, &body).await?;
+        super::control::respond_secret(state, peer.as_ref(), &body).await?;
         return Ok(crate::json_response(200, json!({"ok":true})));
     }
     match path.as_str() {

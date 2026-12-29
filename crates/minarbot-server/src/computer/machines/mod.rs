@@ -25,6 +25,7 @@ mod peer_agents;
 mod requests;
 mod roster;
 mod routes;
+mod sockets;
 mod ssh_routes;
 mod updates;
 

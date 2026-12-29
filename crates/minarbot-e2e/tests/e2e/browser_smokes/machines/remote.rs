@@ -7,6 +7,7 @@ use minarbot_testkit::{
 
 mod automation;
 mod chief_of_staff;
+mod computer;
 mod projects;
 mod settings;
 
@@ -86,13 +87,14 @@ async fn paired(
     journey: impl AsyncFnOnce(&Browser, &Browser, &mut Server) -> Result<()>,
 ) -> Result<()> {
     // No periodic health check should be needed to propagate a change.
-    paired_with_interval(name, owned, 120_000, journey).await
+    paired_with(name, owned, 120_000, |host| host, journey).await
 }
 
-async fn paired_with_interval(
+async fn paired_with(
     name: &str,
     owned: bool,
     health_ms: u64,
+    host: impl FnOnce(ServerConfig) -> ServerConfig,
     journey: impl AsyncFnOnce(&Browser, &Browser, &mut Server) -> Result<()>,
 ) -> Result<()> {
     let registry =
@@ -106,8 +108,8 @@ async fn paired_with_interval(
             browser::client_dist()?.to_string_lossy().into_owned(),
         )
         .executable("claude", fakes::path(Fake::Claude)?);
-    let (app, mut host) =
-        start_pair(&TestRoot::new()?, config.clone(), &TestRoot::new()?, config).await?;
+    let host = host(config.clone());
+    let (app, mut host) = start_pair(&TestRoot::new()?, config, &TestRoot::new()?, host).await?;
     browser::smoke(name, async |page: &Browser| {
         browser::smoke(&format!("{name}-host"), async |other: &Browser| {
             setup(page, &app, "Studio", "Orion").await?;

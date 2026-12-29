@@ -125,7 +125,9 @@ pub(super) async fn load(
     let machine = match &route {
         Route::Agent(machine, ..) | Route::Channel(machine, _) => machine.clone(),
         Route::Default => None,
-    };
+    }
+    // Another machine's page can link back to a chat on this one.
+    .filter(|machine| !machine.eq_ignore_ascii_case(&installation));
     if let Some(machine_id) = &machine {
         let paired: PairedMachines = get("/api/machines").await?;
         let has_access = paired

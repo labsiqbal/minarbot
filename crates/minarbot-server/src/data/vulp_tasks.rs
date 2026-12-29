@@ -14,7 +14,6 @@ const MAX_LIMIT: usize = 1000;
 /// Enough of a reply to cut an excerpt from.
 const MAX_RESULTS: usize = 100;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn route(
     state: &AppState,
     db: &Connection,
@@ -22,11 +21,9 @@ pub(super) fn route(
     get: bool,
     q: &[(String, String)],
     headers: &HeaderMap,
-    forwarded: bool,
     v: &Value,
 ) -> Result<Response> {
-    // These cards answer for this machine's owner, in this machine's chat.
-    if forwarded || headers.contains_key("origin") && !origin(state, headers) {
+    if headers.contains_key("origin") && !origin(state, headers) {
         return Err(error(403, "Origin is not allowed."));
     }
     let value = match p {

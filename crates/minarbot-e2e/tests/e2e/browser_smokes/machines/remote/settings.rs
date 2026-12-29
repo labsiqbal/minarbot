@@ -126,52 +126,58 @@ async fn settings_edits_only_the_selected_machine_even_after_reload() -> Result<
 
 #[tokio::test(flavor = "multi_thread")]
 async fn phone_keeps_target_then_blocks_settings_on_revocation_and_disconnect() -> Result<()> {
-    paired_with_interval("owner-phone", true, 2000, async |page, other, host| {
-        page.select("Settings for", "Workshop").await?;
-        page.click("button", "General").await?;
-        value(page, "combobox", "Time zone", "").await?;
-        page.phone(375, 812).await?;
-        page.click("button", "Settings").await?;
-        selected(page, "Workshop").await?;
-        fits(page, "remote settings list").await?;
-        capture(page, "settings-phone").await?;
-        page.click("button", "Providers").await?;
-        page.find("textbox", "Display name").await?;
-        fits(page, "remote provider settings").await?;
-        page.click("link", "Settings").await?;
-        selected(page, "Workshop").await?;
-        page.click("button", "Machines").await?;
-        value(page, "textbox", "Name", "Workshop").await?;
-        fits(page, "machine settings on phone").await?;
-        capture(page, "settings-machine-phone").await?;
-        other.click("button", "Open Studio").await?;
-        other.click("switch", "Agent access").await?;
-        page.wait_text("Agent access is off on this machine")
+    paired_with(
+        "owner-phone",
+        true,
+        2000,
+        |host| host,
+        async |page, other, host| {
+            page.select("Settings for", "Workshop").await?;
+            page.click("button", "General").await?;
+            value(page, "combobox", "Time zone", "").await?;
+            page.phone(375, 812).await?;
+            page.click("button", "Settings").await?;
+            selected(page, "Workshop").await?;
+            fits(page, "remote settings list").await?;
+            capture(page, "settings-phone").await?;
+            page.click("button", "Providers").await?;
+            page.find("textbox", "Display name").await?;
+            fits(page, "remote provider settings").await?;
+            page.click("link", "Settings").await?;
+            selected(page, "Workshop").await?;
+            page.click("button", "Machines").await?;
+            value(page, "textbox", "Name", "Workshop").await?;
+            fits(page, "machine settings on phone").await?;
+            capture(page, "settings-machine-phone").await?;
+            other.click("button", "Open Studio").await?;
+            other.click("switch", "Agent access").await?;
+            page.wait_text("Agent access is off on this machine")
+                .await?;
+            page.gone("textbox", "Name").await?;
+            other.click("switch", "Agent access").await?;
+            value(page, "textbox", "Name", "Workshop").await?;
+            page.wait_text("Logical cores").await?;
+            page.expect_clean("before disconnecting Workshop")?;
+            other.goto("about:blank").await?;
+            host.shutdown().await?;
+            page.wait_text("This machine is offline").await?;
+            page.gone("textbox", "Name").await?;
+            page.click("button", "Switch to this device").await?;
+            page.find("heading", "Notifications").await?;
+            page.call("Emulation.clearDeviceMetricsOverride", json!({}))
+                .await?;
+            page.call(
+                "Emulation.setTouchEmulationEnabled",
+                json!({"enabled":false}),
+            )
             .await?;
-        page.gone("textbox", "Name").await?;
-        other.click("switch", "Agent access").await?;
-        value(page, "textbox", "Name", "Workshop").await?;
-        page.wait_text("Logical cores").await?;
-        page.expect_clean("before disconnecting Workshop")?;
-        other.goto("about:blank").await?;
-        host.shutdown().await?;
-        page.wait_text("This machine is offline").await?;
-        page.gone("textbox", "Name").await?;
-        page.click("button", "Switch to this device").await?;
-        page.find("heading", "Notifications").await?;
-        page.call("Emulation.clearDeviceMetricsOverride", json!({}))
-            .await?;
-        page.call(
-            "Emulation.setTouchEmulationEnabled",
-            json!({"enabled":false}),
-        )
-        .await?;
-        page.find("button", "Close settings").await?;
-        page.key("Escape").await?;
-        page.gone("heading", "Notifications").await?;
-        page.find("textbox", "Message Orion").await?;
-        page.find("dialog", "Conversation panel").await?;
-        Ok(())
-    })
+            page.find("button", "Close settings").await?;
+            page.key("Escape").await?;
+            page.gone("heading", "Notifications").await?;
+            page.find("textbox", "Message Orion").await?;
+            page.find("dialog", "Conversation panel").await?;
+            Ok(())
+        },
+    )
     .await
 }

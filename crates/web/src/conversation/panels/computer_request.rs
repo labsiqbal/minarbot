@@ -35,6 +35,7 @@ pub(super) fn secure_request(
         restore_drawer();
     });
     let data = StoredValue::new((agent, wait.turn, wait.call_id));
+    let endpoint = StoredValue::new(crate::machine_scope::api("/api/vault/respond"));
     let icon = use_context::<Icons>().unwrap_or_default().close;
     let origin = wait.secret_origin.unwrap_or_default();
     let clear = move || {
@@ -69,7 +70,7 @@ pub(super) fn secure_request(
         busy.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
-            let response = post::<Value>("/api/vault/respond", &raw).await;
+            let response = post::<Value>(&endpoint.get_value(), &raw).await;
             if busy.is_disposed() {
                 return;
             }
@@ -143,10 +144,19 @@ pub(in crate::conversation) fn computer_request(
     if !protocol::id(&agent) || !protocol::id(&wait.turn) {
         return ().into_any();
     }
-    if chat.machine().is_some() {
+    let review = remote_review::access(chat);
+    let blocked = Memo::new(move |_| review.with(remote_review::ReviewAccess::blocked));
+    (move || {
+        if !blocked.get() {
+            let request = (agent.clone(), name.clone(), wait.clone());
+            return crate::lazy_view::load("Computer request", move || {
+                let (agent, name, wait) = request.clone();
+                request_chunk(agent, name, wait)
+            })
+            .into_any();
+        }
         let label = wait.label(&name, false);
-        let review = remote_review::access(chat);
-        return view! {
+        view! {
             <div class="bs-root computer-request"><div class="k-card">
                 <p><strong>{label}</strong></p>
                 <p class="k-field__hint">
@@ -154,13 +164,23 @@ pub(in crate::conversation) fn computer_request(
                 </p>
             </div></div>
         }
-        .into_any();
-    }
+        .into_any()
+    })
+    .into_any()
+}
+
+// Few chats ever show this card, so its controls load with the first one.
+#[leptos::wasm_split::wasm_split(computer_request, wasm_split_path = leptos::wasm_split, fallible)]
+fn request_chunk(agent: String, name: String, wait: ComputerWait) -> crate::lazy_view::ChunkView {
+    Ok(answer(agent, &name, wait).into_any())
+}
+
+fn answer(agent: String, name: &str, wait: ComputerWait) -> impl IntoView {
     let controls = ComputerControl::new(&agent);
     let take = NodeRef::<leptos::html::Dialog>::new();
     let reset = NodeRef::<leptos::html::Dialog>::new();
     let turn = wait.turn.clone();
-    let label = wait.label(&name, false);
+    let label = wait.label(name, false);
     let secret = wait.secret_entry.is_some();
     view! {
         <div class="bs-root computer-request"><div class="k-card">
@@ -200,5 +220,5 @@ pub(in crate::conversation) fn computer_request(
         </dialog>
         <p class="message-error" role="alert" hidden=move || controls.error.with(String::is_empty)>{controls.error}</p>
         </div>
-    }.into_any()
+    }
 }

@@ -100,17 +100,44 @@ async fn remote_request(
     remote_with_client(s, origin, path, token, body, mode, &client).await
 }
 
-pub(super) fn peer_client() -> Result<reqwest::Client> {
+fn peer_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| Failure::storage())
+}
+
+pub(super) fn peer_client() -> Result<reqwest::Client> {
+    peer_builder().build().map_err(|_| Failure::storage())
+}
+
+/// How a working route reaches the machine.
+#[derive(Clone)]
+pub(super) enum Reach {
+    Address,
+    Lan(String, std::net::SocketAddr),
+    Ssh(std::path::PathBuf),
+}
+
+impl Reach {
+    /// A client for WebSockets, which start from HTTP/1.1 only.
+    pub(super) fn socket_client(&self) -> Result<reqwest::Client> {
+        let builder = match self {
+            Self::Address => peer_builder(),
+            Self::Lan(host, address) => peer_builder().resolve(host, *address),
+            Self::Ssh(socket) => peer_builder().unix_socket(socket.clone()),
+        };
+        builder
+            .http1_only()
+            .tcp_keepalive(Duration::from_secs(30))
+            .build()
+            .map_err(|_| Failure::storage())
+    }
 }
 
 pub(super) struct PeerRoute {
     pub(super) client: reqwest::Client,
+    pub(super) reach: Reach,
     pub(super) origin: String,
     pub(super) peer: Value,
 }
@@ -144,6 +171,7 @@ pub(super) async fn connection(
         }
         return Ok(PeerRoute {
             client: client.clone(),
+            reach: Reach::Address,
             origin: origin.into(),
             peer,
         });
@@ -165,18 +193,24 @@ pub(super) async fn connection(
             (lan_origin.host_str(), lan_origin.port_or_known_default())
         {
             for ip in route.lan.iter().take(2) {
+                let address = std::net::SocketAddr::new(*ip, port);
                 let lan = reqwest::Client::builder()
                     .no_proxy()
                     .redirect(reqwest::redirect::Policy::none())
-                    .resolve(host, std::net::SocketAddr::new(*ip, port))
+                    .resolve(host, address)
                     .build()
                     .map_err(|_| Failure::storage())?;
-                candidates.push(("LAN", lan_origin.origin().ascii_serialization(), lan));
+                candidates.push((
+                    "LAN",
+                    lan_origin.origin().ascii_serialization(),
+                    lan,
+                    Reach::Lan(host.to_owned(), address),
+                ));
             }
         }
     }
     if let Some(origin) = route.tailscale.as_ref() {
-        candidates.push(("Tailscale", origin.clone(), client.clone()));
+        candidates.push(("Tailscale", origin.clone(), client.clone(), Reach::Address));
     }
     if advertised.scheme() == "https"
         && route.tailscale.as_deref() != Some(route.advertised.as_str())
@@ -189,13 +223,19 @@ pub(super) async fn connection(
         } else {
             "HTTPS"
         };
-        candidates.push((kind, route.advertised.clone(), client.clone()));
+        candidates.push((
+            kind,
+            route.advertised.clone(),
+            client.clone(),
+            Reach::Address,
+        ));
     }
     if let Ok(socket) = socket {
         candidates.push((
             "SSH",
             format!("http://127.0.0.1:{}", route.port),
-            ssh_client(socket)?,
+            ssh_client(socket.clone())?,
+            Reach::Ssh(socket),
         ));
     }
     let token = row(s, machine)
@@ -203,7 +243,7 @@ pub(super) async fn connection(
         .map(|r| crypt(s, text(&r, "token"), origin, false))
         .transpose()?;
     let token = token.as_deref();
-    for (kind, origin, client) in candidates {
+    for (kind, origin, client, reach) in candidates {
         if kind != "SSH" && token.is_none() {
             continue;
         }
@@ -243,6 +283,7 @@ pub(super) async fn connection(
         }
         let peer_route = PeerRoute {
             client,
+            reach,
             origin,
             peer,
         };

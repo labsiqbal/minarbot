@@ -72,6 +72,20 @@ struct Request {
     url: String,
 }
 
+impl Listing {
+    /// The list with its addresses on the chat's machine.
+    fn on(mut self, chat: Chat) -> Self {
+        for card in &mut self.cards {
+            card.url = card.url.take().map(|url| chat.page(&url));
+            for request in &mut card.requests {
+                request.base = chat.api(&request.base);
+                request.url = chat.page(&request.url);
+            }
+        }
+        self
+    }
+}
+
 impl Step {
     fn active(&self) -> bool {
         matches!(
@@ -139,7 +153,7 @@ fn card_of(target: Option<web_sys::EventTarget>) -> Option<String> {
 }
 
 impl Tasks {
-    pub(super) fn new(chat: Chat) -> Self {
+    pub(super) fn new(chat: Chat, owned: Memo<bool>) -> Self {
         let tasks = Self {
             chat,
             listing: RwSignal::new(None),
@@ -164,7 +178,7 @@ impl Tasks {
         let data = RwSignal::new(None::<Result<Listing, String>>);
         files::watch(
             move || {
-                if !chat.details.get() {
+                if !chat.details.get() || !owned.get() {
                     return String::new();
                 }
                 let limit = tasks.limit.get().to_string();
@@ -172,7 +186,7 @@ impl Tasks {
                 if let Some(thread) = &thread {
                     pairs.push(("thread", thread.as_str()));
                 }
-                files::url("/api/vulp/tasks", &pairs)
+                files::url(&chat.api("/api/vulp/tasks"), &pairs)
             },
             tasks.refresh,
             data,
@@ -181,7 +195,7 @@ impl Tasks {
         Effect::new(move |_| match data.get() {
             Some(Ok(listing)) => {
                 tasks.error.set(None);
-                tasks.show(listing);
+                tasks.show(listing.on(chat));
             }
             Some(Err(error)) => tasks.error.set(Some(error)),
             None => {}
@@ -273,7 +287,7 @@ impl Tasks {
             self.saving
                 .update_value(|saving| saving.extend(keys.iter().cloned()));
             post_keepalive(
-                "/api/vulp/tasks/seen",
+                &self.chat.api("/api/vulp/tasks/seen"),
                 &serde_json::json!({"id": id, "results": items}).to_string(),
                 move |saved| {
                     self.saving.try_update_value(|saving| {

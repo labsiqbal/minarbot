@@ -24,8 +24,14 @@ fn size(bytes: u64) -> String {
 
 /// `changed` reloads the Computer settings, which share the revision.
 pub(super) fn rows(agent: String, changed: Callback<()>) -> impl IntoView {
-    let journal = Journal::new(format!("minarbot-dev-computer:{agent}"), 512, valid);
-    let endpoint = StoredValue::new(format!("/api/agents/{agent}/computer/dev"));
+    let key = resources::machine_key(
+        format!("minarbot-dev-computer:{agent}"),
+        crate::machine_scope::current().as_deref(),
+    );
+    let journal = Journal::new(key, 512, valid);
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/agents/{agent}/computer/dev"
+    )));
     let status = query::<Value>(move || endpoint.get_value());
     let confirm = use_context::<Confirm>().unwrap_or_else(|| RwSignal::new(None));
     let locked = Signal::derive(move || journal.locked() || status.data.with(Option::is_none));

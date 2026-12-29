@@ -113,10 +113,25 @@ fn valid_computer(value: &Value) -> bool {
             || fields(value, &["id", "revision", "alwaysOn"]) && value["alwaysOn"].is_boolean())
 }
 
+/// The storage key of an unconfirmed change, kept apart for each machine.
+pub(super) fn machine_key(key: String, machine: Option<&str>) -> String {
+    match machine {
+        Some(machine) => format!("{key}:{machine}"),
+        None => key,
+    }
+}
+
 pub(super) fn computer(agent: String) -> impl IntoView {
-    let journal = Journal::new(format!("minarbot-computer:{agent}"), 512, valid_computer);
+    let machine = crate::machine_scope::current();
+    let journal = Journal::new(
+        machine_key(format!("minarbot-computer:{agent}"), machine.as_deref()),
+        512,
+        valid_computer,
+    );
     let dev_agent = StoredValue::new(agent.clone());
-    let endpoint = StoredValue::new(format!("/api/agents/{agent}/computer"));
+    let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
+        "/api/agents/{agent}/computer"
+    )));
     let status = query::<Value>(move || endpoint.get_value());
     let confirm = use_context::<Confirm>().unwrap_or_else(|| RwSignal::new(None));
     let locked = Signal::derive(move || journal.locked() || status.data.with(Option::is_none));
@@ -140,13 +155,14 @@ pub(super) fn computer(agent: String) -> impl IntoView {
     };
     status.poll(15000, move || !journal.busy.get_untracked());
     let location = window().location();
-    let setup_link = crate::settings::section_url(
+    let setup_link = crate::settings::target_url(
         "/settings/computer",
         &format!(
             "{}{}",
             location.pathname().unwrap_or_default(),
             location.search().unwrap_or_default()
         ),
+        machine.as_deref().unwrap_or_default(),
     );
     let setup_link = StoredValue::new(setup_link);
     let ready = Memo::new(move |_| {

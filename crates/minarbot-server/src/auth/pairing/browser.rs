@@ -9,6 +9,16 @@ const DEVICE_COOKIE: &str = "__Host-minarbot-device";
 pub(crate) struct BrowserAccess {
     pub(super) local: bool,
     pub(super) hash: Option<String>,
+    pub(super) machine: Option<Machine>,
+}
+
+/// The pairing with another of the owner's machines that carries a socket.
+#[derive(Clone)]
+pub(super) enum Machine {
+    /// It forwarded its browser's request here.
+    From(crate::computer::Forwarded),
+    /// This machine's browser opened the socket there.
+    To(crate::computer::Forwarded),
 }
 
 /// The one device token `request` sends under cookie `name`.
@@ -38,7 +48,11 @@ impl BrowserAccess {
         let hash = device_token(request, DEVICE_COOKIE)
             .as_deref()
             .map(db::digest);
-        Self { local, hash }
+        Self {
+            local,
+            hash,
+            machine: None,
+        }
     }
 
     /// Whether the browser sent a device cookie, admitted or not.
@@ -59,17 +73,40 @@ impl BrowserAccess {
     }
 
     pub(super) fn admitted(&self, db: &Connection, now: i64, seen: bool) -> Result<bool> {
+        match &self.machine {
+            Some(Machine::From(machine)) => return Ok(machine.owner_machine(db, now)?.is_some()),
+            Some(Machine::To(machine)) => return machine.opened(db),
+            None => {}
+        }
         Ok(self.local || !store::required(db)? || self.device(db, now, seen)?.is_some())
     }
 
     /// The access of the browser that sent `request`, which the gate records
-    /// for a browser that is not the local owner.
+    /// for a browser that is not the local owner. A paired machine's browser
+    /// has the access of the pairing.
     pub(crate) fn of(request: &Request) -> Option<Self> {
-        request.extensions().get::<Self>().cloned()
+        let extensions = request.extensions();
+        extensions.get::<Self>().cloned().or_else(|| {
+            let machine = extensions.get::<crate::computer::Forwarded>().cloned();
+            machine.map(|machine| Self::on(Machine::From(machine)))
+        })
+    }
+
+    /// The access that ends with the pairing to the machine that shows a view.
+    pub(crate) fn to(machine: crate::computer::Forwarded) -> Self {
+        Self::on(Machine::To(machine))
+    }
+
+    fn on(machine: Machine) -> Self {
+        Self {
+            local: false,
+            hash: None,
+            machine: Some(machine),
+        }
     }
 
     /// Runs `connection` until it ends or `access` is denied, so revoking a
-    /// device also ends the sockets it still has open.
+    /// device or a machine also ends the sockets it still has open.
     pub(crate) async fn hold<F: std::future::Future<Output = ()>>(
         access: Option<Self>,
         state: AppState,
@@ -86,6 +123,7 @@ impl BrowserAccess {
 
     pub(crate) async fn wait_until_denied(&self, state: &AppState) {
         let mut changes = state.events.subscribe();
+        let mut machines = state.events.machines();
         let mut clock = tokio::time::interval(Duration::from_secs(15));
         loop {
             let admitted = state.database.lock().ok().is_some_and(|db| {
@@ -101,6 +139,7 @@ impl BrowserAccess {
                         if event == "browser-pairing" { break; }
                     }
                 } => {},
+                _ = machines.changed() => {},
                 _ = clock.tick() => {},
             }
         }

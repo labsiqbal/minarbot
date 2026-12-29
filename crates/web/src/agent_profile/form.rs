@@ -613,6 +613,7 @@ pub(super) fn agent_form(
                 if editing { lifecycle.refresh(&id.get_value(), true); }
             }) />
     };
+    let owned = crate::machine_scope::owned(lifecycle.machine());
     let advanced_section = editing.then(|| view! {
         <div class="k-tabs__panel" role="tabpanel" id="agent-panel-advanced" aria-labelledby="agent-tab-advanced" hidden=move || tab.get() != "advanced">
             {limits()}
@@ -620,7 +621,7 @@ pub(super) fn agent_form(
                 {switch_row("Web access", web.into(), locked, Callback::new(move |value| web.set(value)))}
             </Card>
             <Show when=move || tab.get() == "advanced">
-                {move || (!builtin && lifecycle.machine().is_none()).then(|| resources::computer(id.get_value()))}
+                {move || (!builtin && owned.get()).then(|| resources::computer(id.get_value()))}
                 {move || resources::folder(id.get_value())}
             </Show>
             <div class="details-list agent-profile__resources">
