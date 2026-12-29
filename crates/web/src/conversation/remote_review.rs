@@ -73,19 +73,6 @@ impl ReviewAccess {
         }
     }
 
-    pub(super) fn machine_name(&self) -> Option<&str> {
-        match self {
-            Self::RemoteOwner { name, .. }
-            | Self::Blocked(
-                BlockReason::SharedOnly { name }
-                | BlockReason::AccessOff { name }
-                | BlockReason::Unauthorized { name }
-                | BlockReason::Offline { name },
-            ) => Some(name.as_str()),
-            _ => None,
-        }
-    }
-
     pub(super) fn can_review_guide_change(&self, tool: &str) -> bool {
         match self {
             Self::Local => true,
@@ -151,14 +138,13 @@ impl ReviewAccess {
         }
     }
 
+    pub(super) fn blocked(&self) -> bool {
+        matches!(self, Self::Blocked(_))
+    }
+
+    /// Why the owner cannot take over a Computer from here.
     pub(super) fn computer_request_hint(&self) -> Option<String> {
-        if self.is_local() {
-            return None;
-        }
-        let target = self.machine_name().unwrap_or("the agent’s machine");
-        Some(format!(
-            "Computer desktop control runs on {target} only. Open Minarbot on {target} to take control or answer this Computer request."
-        ))
+        self.private_input_target().err()
     }
 }
 
@@ -219,10 +205,8 @@ mod tests {
             .ok_or("expected add_guide_machine hint")?;
         assert!(add_hint.contains("Workshop"));
         assert_eq!(owner.private_input_target().as_deref(), Ok("Workshop"));
-        let comp_hint = owner
-            .computer_request_hint()
-            .ok_or("expected remote computer hint")?;
-        assert!(comp_hint.contains("Workshop"));
+        assert!(!owner.blocked());
+        assert_eq!(owner.computer_request_hint(), None);
 
         let shared_list = [machine(false, true, "online")?];
         let shared = ReviewAccess::resolve(Some("m1"), Some(Ok(&shared_list)));
@@ -232,6 +216,10 @@ mod tests {
             .ok_or("expected shared hint")?;
         assert!(shared_hint.contains("Workshop"));
         assert!(shared_hint.contains("owner code"));
+        assert!(shared.blocked());
+        assert!(shared
+            .computer_request_hint()
+            .is_some_and(|hint| hint.contains("owner code")));
         let shared_priv = shared
             .private_input_target()
             .err()

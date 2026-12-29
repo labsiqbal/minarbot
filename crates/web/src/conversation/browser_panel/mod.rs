@@ -5,6 +5,8 @@ mod send_to_agent;
 use super::{panels::ComputerStatus, *};
 use std::{cell::RefCell, rc::Rc};
 
+const BROWSERS: &str = "/api/browser-preview";
+
 fn is_ipv4_loopback(host: &str) -> bool {
     let mut parts = host.split('.');
     let (Some(a), Some(b), Some(c), Some(d), None) = (
@@ -561,8 +563,11 @@ impl BrowserTabs {
     }
 }
 
+/// `owned`: the chat's machine is the owner's, so its own browser opens the
+/// pages. Otherwise this device's does.
 pub(super) fn panel(
     chat: Chat,
+    owned: bool,
     computer: Memo<Option<String>>,
     status: RwSignal<Option<Result<ComputerStatus, String>>>,
 ) -> impl IntoView {
@@ -570,7 +575,12 @@ pub(super) fn panel(
     let url_input = NodeRef::<leptos::html::Input>::new();
     let icons = use_context::<Icons>().unwrap_or_default();
     let watching = RwSignal::new(None::<String>);
-    let agent_tabs = agent_view::poll(watching);
+    let api = StoredValue::new(if owned {
+        chat.api(BROWSERS)
+    } else {
+        BROWSERS.to_owned()
+    });
+    let agent_tabs = agent_view::poll(api, watching);
     let agent_icon = icons.computer.clone();
 
     view! {
@@ -725,10 +735,10 @@ pub(super) fn panel(
             </div>
             {move || tabs.notice.get().map(|msg| view! { <p class="k-field__hint" role="status">{msg}</p> })}
             {move || tabs.error.get().map(|msg| view! { <p class="right-panel__browser-notice" role="alert">{msg}</p> })}
-            {live::viewport(chat, tabs, computer, status)}
+            {live::viewport(api, chat, tabs, computer, status)}
             </div>
             <div class="right-panel__browser-view" hidden=move || watching.with(Option::is_none)>
-                {agent_view::stage(agent_tabs, watching)}
+                {agent_view::stage(api, agent_tabs, watching)}
             </div>
         </div>
     }

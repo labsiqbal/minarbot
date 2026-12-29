@@ -62,15 +62,6 @@ const LOCAL: &[(&str, &[&str])] = &[
             "/api/settings/library-docs",
         ],
     ),
-    (
-        "Not carried over the paired link yet: https://github.com/labsiqbal/minarbot/issues/306",
-        &[
-            "/api/agents/{id}/computer",
-            "/api/browser-preview",
-            "/api/vault/respond",
-            "/api/vulp",
-        ],
-    ),
 ];
 
 fn listed(route: &str) -> bool {

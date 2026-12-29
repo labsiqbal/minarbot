@@ -167,7 +167,7 @@ pub(super) async fn accept(s: &AppState, v: &Value, header: Option<&str>) -> Res
 pub(super) fn review_route(method: &Method, parts: &[&str]) -> bool {
     let write = method == Method::POST;
     match parts {
-        ["api", "secret-requests", "respond"] => write,
+        ["api", "secret-requests" | "vault", "respond"] => write,
         ["api", "guide", "changes", id] => write && crate::data::uuid(id),
         _ => false,
     }
@@ -266,8 +266,8 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         ["api", "settings", "decisions", "check"] => write,
         ["api", "email", "settings"] => read || write,
         // Voice, browser device pairing, Computer setup, Shared data, Backup,
-        // External access, and Vault (keep machine pairing, backup restore, and
-        // interactive vault/respond local).
+        // External access, and Vault (keep machine pairing and backup restore
+        // local).
         ["api", "voice"] => read || write,
         ["api", "voice", "download" | "models"] => write,
         ["api", "device-pairing"] => read || write,
@@ -284,7 +284,27 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         ["api", "vault", "delete"] => write,
         ["api", "projects", id, "development"] => (read || write) && !id.is_empty(),
         ["api", "agents", id, "email", ..] => (read || write) && !id.is_empty(),
-        _ => automation(read, write, parts.as_slice()),
+        _ => automation(read, write, parts.as_slice()) || computer(read, write, parts.as_slice()),
+    }
+}
+
+/// Agents' Computers and browsers, their live views included, and the Chief
+/// of Staff's Tasks and Monitor.
+fn computer(read: bool, write: bool, parts: &[&str]) -> bool {
+    match parts {
+        ["api", "agents", id, "computer"] | ["api", "agents", id, "computer", "dev"] => {
+            (read || write) && !id.is_empty()
+        }
+        ["api", "agents", id, "computer", "screenshot" | "vnc"] => read && !id.is_empty(),
+        ["api", "agents", id, "computer", "start" | "stop" | "control" | "input" | "open-url" | "vnc-ticket"] => {
+            write && !id.is_empty()
+        }
+        ["api", "browser-preview", "agents" | "ws"] => read,
+        ["api", "browser-preview", "agents", id, "ws"] => read && !id.is_empty(),
+        ["api", "vulp", "monitor" | "tasks"] => read,
+        ["api", "vulp", "tasks", "seen"] => write,
+        ["api", "vulp", "tasks", id, "report"] => read && !id.is_empty(),
+        _ => false,
     }
 }
 
@@ -337,6 +357,7 @@ mod tests {
             "/api/provider-instances/cli-updates/check",
             "/api/provider-instances/cli-updates/apply",
             "/api/secret-requests/respond",
+            "/api/vault/respond",
             "/api/guide/changes/11111111-1111-4111-8111-111111111111",
             "/api/agents/11111111-1111-4111-8111-111111111111/delete",
             "/api/connected-apps/key",
@@ -458,7 +479,6 @@ mod tests {
             "/api/machines",
             "/api/pairing-codes",
             "/api/machines/id/forward/environment",
-            "/api/vault/respond",
             "/api/install/tokens",
             "/api/backup/restore",
             "/api/provider-instances/../delete",

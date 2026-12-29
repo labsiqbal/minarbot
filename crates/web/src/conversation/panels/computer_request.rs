@@ -35,6 +35,7 @@ pub(super) fn secure_request(
         restore_drawer();
     });
     let data = StoredValue::new((agent, wait.turn, wait.call_id));
+    let endpoint = StoredValue::new(crate::machine_scope::api("/api/vault/respond"));
     let icon = use_context::<Icons>().unwrap_or_default().close;
     let origin = wait.secret_origin.unwrap_or_default();
     let clear = move || {
@@ -69,7 +70,7 @@ pub(super) fn secure_request(
         busy.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
-            let response = post::<Value>("/api/vault/respond", &raw).await;
+            let response = post::<Value>(&endpoint.get_value(), &raw).await;
             if busy.is_disposed() {
                 return;
             }
@@ -143,10 +144,14 @@ pub(in crate::conversation) fn computer_request(
     if !protocol::id(&agent) || !protocol::id(&wait.turn) {
         return ().into_any();
     }
-    if chat.machine().is_some() {
+    let review = remote_review::access(chat);
+    let blocked = Memo::new(move |_| review.with(remote_review::ReviewAccess::blocked));
+    (move || {
+        if !blocked.get() {
+            return answer(agent.clone(), &name, wait.clone()).into_any();
+        }
         let label = wait.label(&name, false);
-        let review = remote_review::access(chat);
-        return view! {
+        view! {
             <div class="bs-root computer-request"><div class="k-card">
                 <p><strong>{label}</strong></p>
                 <p class="k-field__hint">
@@ -154,13 +159,17 @@ pub(in crate::conversation) fn computer_request(
                 </p>
             </div></div>
         }
-        .into_any();
-    }
+        .into_any()
+    })
+    .into_any()
+}
+
+fn answer(agent: String, name: &str, wait: ComputerWait) -> impl IntoView {
     let controls = ComputerControl::new(&agent);
     let take = NodeRef::<leptos::html::Dialog>::new();
     let reset = NodeRef::<leptos::html::Dialog>::new();
     let turn = wait.turn.clone();
-    let label = wait.label(&name, false);
+    let label = wait.label(name, false);
     let secret = wait.secret_entry.is_some();
     view! {
         <div class="bs-root computer-request"><div class="k-card">
@@ -200,5 +209,5 @@ pub(in crate::conversation) fn computer_request(
         </dialog>
         <p class="message-error" role="alert" hidden=move || controls.error.with(String::is_empty)>{controls.error}</p>
         </div>
-    }.into_any()
+    }
 }

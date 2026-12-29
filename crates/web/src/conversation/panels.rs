@@ -141,6 +141,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
             .then(|| config.members.first().map(|member| member.id.clone()))
             .flatten()
     }));
+    let owned = crate::machine_scope::owned(chat.machine());
     let computer = Memo::new(move |_| {
         chat.result
             .with(|result| result.as_ref().and_then(|target| target.agent.clone()))
@@ -153,7 +154,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                 })
             })
             .or_else(|| section_computer_member.get())
-            .filter(|id| protocol::id(id) && chat.machine().is_none())
+            .filter(|id| protocol::id(id) && owned.get())
     });
     let status = RwSignal::new(None::<Result<ComputerStatus, String>>);
     files::watch(
@@ -198,7 +199,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
     );
     files::watch(
         move || match computer.get().filter(|_| chat.details.get()) {
-            Some(agent) => format!("/api/agents/{agent}/computer"),
+            Some(agent) => chat.api(&format!("/api/agents/{agent}/computer")),
             None => String::new(),
         },
         refresh,
@@ -213,11 +214,17 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         })
     };
     let current_tab = Memo::new(move |_| {
-        chat.result.with(|target| {
+        let tab = chat.result.with(|target| {
             target
                 .as_ref()
                 .map_or_else(|| chat.tab.get(), results::ResultTarget::tab)
-        })
+        });
+        // Only the owner's machines show their Computers and Tasks.
+        if owned.get() || !matches!(tab, "computer" | "monitor" | "tasks") {
+            tab
+        } else {
+            "chats"
+        }
     });
     files::watch(
         move || {
@@ -270,8 +277,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
         .config
         .with_value(|config| (config.agent.clone(), config.thread.clone()));
     let is_vulp = agent.as_ref().is_some_and(|agent| agent.builtin);
-    let local = chat.machine().is_none();
-    let tasks = (is_vulp && local).then(|| vulp_tasks::Tasks::new(chat));
+    let tasks = is_vulp.then(|| vulp_tasks::Tasks::new(chat, owned));
     let tabs = [
         (
             "chats",
@@ -419,7 +425,6 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                         on:keydown=move |event| crate::settings::move_focus(&event, "[role=tablist]", true)>
                         {tabs.into_iter().filter(|(tab, _, _)| match *tab {
                             "tasks" => tasks.is_some(),
-                            "computer" | "monitor" => local,
                             _ => true,
                         }).map(|(tab, label, icon)| view! {
                             <button type="button" role="tab" class="k-tabs__tab" title=label
@@ -427,6 +432,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                                 aria-selected=move || (selected_tab() == tab).to_string() tabindex=move || if selected_tab() == tab { 0 } else { -1 }
                                 hidden=move || {
                                     (tab == "computer" && !available() && current_tab.get() != "computer")
+                                        || (matches!(tab, "monitor" | "tasks") && !owned.get())
                                         || (tab == "run" && chat.run.with(String::is_empty))
                                         || (tab == "swarm"
                                             && !swarm_opened.get()
@@ -467,7 +473,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                         <div class="right-panel__browser-host"
                             style:display=move || if browser_active.get() { "" } else { "none" }
                             hidden=move || !browser_active.get()>
-                            {browser_panel::panel(chat, computer, status)}
+                            {move || browser_panel::panel(chat, owned.get(), computer, status)}
                         </div>
                     </Show>
                     {move || {
@@ -488,7 +494,7 @@ pub(super) fn right_panel_impl(chat: Chat) -> impl IntoView {
                             "preview" => context.with(|value| value.as_ref().and_then(|result| result.as_ref().ok()).cloned())
                                 .map_or_else(|| files::loading("Loading preview...").into_any(), |context| files::artifacts(chat, context).into_any()),
                             "tasks" => tasks.map(vulp_tasks::panel).into_any(),
-                            "monitor" if is_vulp && local => {
+                            "monitor" if is_vulp => {
                                 vulp_monitor::panel(chat, computer_popup, profile).into_any()
                             }
                             "computer" => {

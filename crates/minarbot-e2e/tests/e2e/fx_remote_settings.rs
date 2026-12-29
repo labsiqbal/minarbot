@@ -376,7 +376,6 @@ async fn owner_paired_machine_manages_integrations_and_shared_peer_is_refused() 
         404,
     )
     .await?;
-    call(&peer, &fwd("vault/respond"), Some(json!({})), 404).await?;
     call(&peer, &fwd("backup/restore"), Some(json!({})), 404).await?;
     Ok(())
 }

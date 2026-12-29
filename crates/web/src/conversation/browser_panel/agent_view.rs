@@ -8,7 +8,6 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{KeyboardEvent, MessageEvent, MouseEvent, WebSocket, WheelEvent};
 
-const LIST: &str = "/api/browser-preview/agents";
 const POLL: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,11 +49,15 @@ fn parse(list: &Value) -> Vec<AgentTab> {
 
 /// The agents' open Browser panel tabs, refreshed while the panel is open.
 /// Watching stops when the agent's browser closes.
-pub(super) fn poll(watching: RwSignal<Option<String>>) -> RwSignal<Vec<AgentTab>> {
+pub(super) fn poll(
+    api: StoredValue<String>,
+    watching: RwSignal<Option<String>>,
+) -> RwSignal<Vec<AgentTab>> {
     let list = RwSignal::new(Vec::<AgentTab>::new());
     let refresh = move || {
+        let path = format!("{}/agents", api.get_value());
         leptos::task::spawn_local(async move {
-            let Ok(reply) = crate::api::read::<Value>(LIST).await else {
+            let Ok(reply) = crate::api::read::<Value>(&path).await else {
                 return;
             };
             let tabs = parse(&reply);
@@ -124,6 +127,7 @@ pub(super) fn tabs(
 
 /// The watched agent's page, or nothing while the owner uses their own tabs.
 pub(super) fn stage(
+    api: StoredValue<String>,
     list: RwSignal<Vec<AgentTab>>,
     watching: RwSignal<Option<String>>,
 ) -> impl IntoView {
@@ -133,7 +137,7 @@ pub(super) fn stage(
                 let agent = agent.clone();
                 move |_| list.with(|tabs| tabs.iter().find(|tab| tab.agent == agent).cloned())
             });
-            viewer(agent, tab)
+            viewer(&api.get_value(), agent, tab)
         })
     }
 }
@@ -152,9 +156,14 @@ impl Socket {
     }
 }
 
-fn connect(agent: &str, frame: RwSignal<Option<String>>, closed: RwSignal<bool>) -> Option<Socket> {
+fn connect(
+    api: &str,
+    agent: &str,
+    frame: RwSignal<Option<String>>,
+    closed: RwSignal<bool>,
+) -> Option<Socket> {
     let location = window().location();
-    let path = format!("{LIST}/{}/ws", js_sys::encode_uri_component(agent));
+    let path = format!("{api}/agents/{}/ws", js_sys::encode_uri_component(agent));
     let url = web_sys::Url::new_with_base(&path, &location.href().ok()?).ok()?;
     let secure = location.protocol().is_ok_and(|p| p == "https:");
     url.set_protocol(if secure { "wss:" } else { "ws:" });
@@ -195,11 +204,11 @@ fn connect(agent: &str, frame: RwSignal<Option<String>>, closed: RwSignal<bool>)
     })
 }
 
-fn viewer(agent: String, tab: Memo<Option<AgentTab>>) -> impl IntoView {
+fn viewer(api: &str, agent: String, tab: Memo<Option<AgentTab>>) -> impl IntoView {
     let frame = RwSignal::new(None::<String>);
     let closed = RwSignal::new(false);
     let stage_ref = NodeRef::<leptos::html::Div>::new();
-    let socket = StoredValue::new_local(connect(&agent, frame, closed));
+    let socket = StoredValue::new_local(connect(api, &agent, frame, closed));
     on_cleanup(move || {
         let _ = socket.try_with_value(|socket| {
             if let Some(socket) = socket {

@@ -201,11 +201,11 @@ impl Drop for VncScreen {
 }
 
 impl VncScreen {
-    /// Connect `target` to `agent`'s desktop, watching or (with `control`)
+    /// Connect `target` to the desktop at the API path `computer`, watching or (with `control`)
     /// in control at control `revision`. `report` receives every update.
     pub(super) fn mount(
         target: HtmlElement,
-        agent: String,
+        computer: String,
         revision: u64,
         control: bool,
         report: impl Fn(Update) + 'static,
@@ -241,7 +241,7 @@ impl VncScreen {
         inner.status("Connecting to computer…");
         let weak = Rc::downgrade(&inner);
         leptos::task::spawn_local(async move {
-            let failure = connect(&weak, &agent, revision).await;
+            let failure = connect(&weak, &computer, revision).await;
             if let (Err(status), Some(inner)) = (failure, weak.upgrade()) {
                 if !inner.disposed.get() {
                     inner.fail(status);
@@ -378,7 +378,7 @@ impl Inner {
 
 /// Request a ticket, then open the relay. `Err` carries the status to fail
 /// with; a dispose on the way stops quietly.
-async fn connect(weak: &Weak<Inner>, agent: &str, revision: u64) -> Result<(), &'static str> {
+async fn connect(weak: &Weak<Inner>, computer: &str, revision: u64) -> Result<(), &'static str> {
     let failed = "Screen connection failed.";
     let module = JsFuture::from(import_module(NOVNC))
         .await
@@ -391,7 +391,7 @@ async fn connect(weak: &Weak<Inner>, agent: &str, revision: u64) -> Result<(), &
     let control = inner.control;
     drop(inner);
     let body = json!({"mode": if control { "control" } else { "watch" }, "revision": revision});
-    let request = Request::post(&format!("/api/agents/{agent}/computer/vnc-ticket"))
+    let request = Request::post(&format!("{computer}/vnc-ticket"))
         .header("Content-Type", "application/json")
         .body(body.to_string())
         .map_err(|_| failed)?;
@@ -409,8 +409,7 @@ async fn connect(weak: &Weak<Inner>, agent: &str, revision: u64) -> Result<(), &
     };
     let location = window().location();
     let href = location.href().map_err(|_| failed)?;
-    let url = web_sys::Url::new_with_base(&format!("/api/agents/{agent}/computer/vnc"), &href)
-        .map_err(|_| failed)?;
+    let url = web_sys::Url::new_with_base(&format!("{computer}/vnc"), &href).map_err(|_| failed)?;
     let secure = location
         .protocol()
         .is_ok_and(|protocol| protocol == "https:");

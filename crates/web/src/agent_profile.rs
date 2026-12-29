@@ -1,6 +1,7 @@
 #[cfg(not(feature = "hub"))]
 mod access_fields;
 mod avatar;
+#[cfg(not(feature = "hub"))]
 mod dev_computer;
 #[cfg(not(feature = "hub"))]
 mod fallback_fields;

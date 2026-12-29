@@ -141,6 +141,9 @@ impl Hub {
     pub fn ended(&self, turn: &str) {
         self.live.end(turn);
     }
+    pub(crate) fn machines(&self) -> watch::Receiver<()> {
+        self.machines.subscribe()
+    }
     pub fn machines_changed(&self) {
         self.machines.send_replace(());
     }

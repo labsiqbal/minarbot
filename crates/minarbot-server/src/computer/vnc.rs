@@ -135,10 +135,7 @@ fn socket(_: &std::path::Path) -> Result<File> {
     Err(error(503, crate::platform::COMPUTER_UNAVAILABLE))
 }
 pub async fn upgrade(s: AppState, request: Request, agent: String) -> Result<Response> {
-    let pairing = request
-        .extensions()
-        .get::<crate::auth::pairing::BrowserAccess>()
-        .cloned();
+    let pairing = crate::auth::pairing::BrowserAccess::of(&request);
     let q = crate::files::query(&request);
     let token = crate::files::parameter(&q, "ticket").ok_or_else(|| error(403, "Forbidden"))?;
     let origin = crate::text_header(request.headers(), "origin")

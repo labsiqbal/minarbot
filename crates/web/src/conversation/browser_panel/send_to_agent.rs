@@ -185,7 +185,7 @@ pub(in crate::conversation) fn result_preview(
             return;
         };
         let path = comp_url.get_value();
-        let endpoint = format!("/api/agents/{agent}/computer/open-url");
+        let endpoint = chat.api(&format!("/api/agents/{agent}/computer/open-url"));
         opened.set(None);
         leptos::task::spawn_local(async move {
             let result = post::<Value>(&endpoint, &json!({"url":path}).to_string()).await;

@@ -18,6 +18,7 @@ mod fx_dispatch;
 mod fx_mcp;
 mod fx_parallel_sections;
 mod fx_queues;
+mod fx_remote_computer;
 mod fx_remote_settings;
 mod fx_scripts;
 mod fx_stream;

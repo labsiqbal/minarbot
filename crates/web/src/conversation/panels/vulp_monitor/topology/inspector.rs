@@ -140,7 +140,7 @@ pub(super) fn render_inspector(
                     </div>
                     <p class="swarm-feed__text">{desc}</p>
                     <div class="vulp-mon-actions">
-                        <a class="swarm-ov-action-btn" href="/settings/providers">"Providers"</a>
+                        <a class="swarm-ov-action-btn" href=crate::machine_scope::link("/settings/providers")>"Providers"</a>
                         <a class="swarm-ov-action-btn" href="/settings/machines">"Machines"</a>
                     </div>
                 </div>
@@ -177,7 +177,7 @@ fn render_vulp_inspector(snap: &MonitorSnapshot, profile: Callback<()>) -> impl 
                 <button type="button" class="swarm-ov-action-btn" on:click=move |_| profile.run(())>
                     "Edit Profile"
                 </button>
-                <a class="swarm-ov-action-btn" href="/settings/decisions">"Decision Model"</a>
+                <a class="swarm-ov-action-btn" href=crate::machine_scope::link("/settings/decisions")>"Decision Model"</a>
             </div>
         </div>
     }

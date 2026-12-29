@@ -541,7 +541,7 @@ fn route(
             return vulp_monitor::response(state, db, q, headers);
         }
         ["api", "vulp", "tasks", rest @ ..] => {
-            return vulp_tasks::route(state, db, rest, get, q, headers, peer.is_some(), v);
+            return vulp_tasks::route(state, db, rest, get, q, headers, v);
         }
         ["api", "agents"] if get => {
             let mut value = agents::list(state, db)?;

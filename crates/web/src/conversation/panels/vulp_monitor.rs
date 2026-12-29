@@ -184,6 +184,39 @@ pub(super) struct MonitorFailedTurn {
     pub(super) created: String,
 }
 
+impl MonitorSnapshot {
+    /// The snapshot with its links and pictures on `machine`.
+    fn on(mut self, machine: Option<&str>) -> Self {
+        let health = &mut self.health;
+        let links = self
+            .projects
+            .iter_mut()
+            .map(|row| &mut row.href)
+            .chain(self.agents.iter_mut().map(|row| &mut row.href))
+            .chain(self.desktops.iter_mut().map(|row| &mut row.href))
+            .chain(
+                self.enabled_desktop_agents
+                    .iter_mut()
+                    .map(|row| &mut row.href),
+            )
+            .chain(self.swarms.iter_mut().map(|row| &mut row.href))
+            .chain(health.failed_turns.iter_mut().map(|row| &mut row.href))
+            .chain(
+                health
+                    .prerequisites
+                    .iter_mut()
+                    .filter_map(|row| row.href.as_mut()),
+            );
+        for href in links {
+            *href = crate::machine_scope::link_on(machine, href);
+        }
+        for desktop in &mut self.desktops {
+            desktop.screenshot_url = crate::machine_scope::api_on(machine, &desktop.screenshot_url);
+        }
+        self
+    }
+}
+
 fn format_idle_remaining(ms: Option<u64>, always_on: bool) -> String {
     if always_on {
         return "always on".into();
@@ -240,8 +273,11 @@ fn body(chat: Chat, computer_popup: ComputerPopup, profile: Callback<()>) -> imp
         }
         reading.set(true);
         let url = chat.api("/api/vulp/monitor");
+        let machine = chat.machine();
         leptos::task::spawn_local(async move {
-            let result = crate::api::read::<MonitorSnapshot>(&url).await;
+            let result = crate::api::read::<MonitorSnapshot>(&url)
+                .await
+                .map(|snapshot| snapshot.on(machine.as_deref()));
             let is_err = result.is_err();
             if data.try_set(Some(result)).is_some() {
                 tick.update(|n| *n = n.wrapping_add(1));
@@ -493,7 +529,7 @@ fn render_monitor(
                         _ => "swarm-inline-tag vulp-mon-led-link",
                     };
                     view! {
-                        <a class=cls href="/settings/providers" title=p.detail.clone()>
+                        <a class=cls href=crate::machine_scope::link("/settings/providers") title=p.detail.clone()>
                             <span class="vulp-mon-led__dot"></span>
                             <span>{format!("{} · {}", p.name, p.detail)}</span>
                         </a>

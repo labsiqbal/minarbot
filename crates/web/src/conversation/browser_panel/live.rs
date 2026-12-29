@@ -75,6 +75,7 @@ pub(super) struct LiveBrowser {
 
 impl LiveBrowser {
     pub(super) fn connect(
+        api: &str,
         chat: Chat,
         tabs: BrowserTabs,
         remember_login: bool,
@@ -99,11 +100,11 @@ impl LiveBrowser {
             let loc = window().location();
             let href = loc.href().ok()?;
             let path = if remember_login {
-                "/api/browser-preview/ws?remember=1"
+                format!("{api}/ws?remember=1")
             } else {
-                "/api/browser-preview/ws"
+                format!("{api}/ws")
             };
-            let ws_url = web_sys::Url::new_with_base(path, &href).ok()?;
+            let ws_url = web_sys::Url::new_with_base(&path, &href).ok()?;
             let secure = loc.protocol().is_ok_and(|p| p == "https:");
             ws_url.set_protocol(if secure { "wss:" } else { "ws:" });
             WebSocket::new(&ws_url.href()).ok()
@@ -400,6 +401,7 @@ impl LiveBrowser {
 }
 
 pub(super) fn viewport(
+    api: StoredValue<String>,
     chat: Chat,
     tabs: BrowserTabs,
     computer: Memo<Option<String>>,
@@ -413,6 +415,7 @@ pub(super) fn viewport(
     tabs.set_live_mounted(true);
     let initial_remember = tabs.remember_login.get_untracked();
     let client = StoredValue::new_local(LiveBrowser::connect(
+        &api.get_value(),
         chat,
         tabs,
         initial_remember,
@@ -433,7 +436,15 @@ pub(super) fn viewport(
         tabs.error.set(None);
         client.update_value(|prev| {
             prev.close();
-            *prev = LiveBrowser::connect(chat, tabs, remember, stage_ref, frame_src, unavailable);
+            *prev = LiveBrowser::connect(
+                &api.get_value(),
+                chat,
+                tabs,
+                remember,
+                stage_ref,
+                frame_src,
+                unavailable,
+            );
         });
     });
 

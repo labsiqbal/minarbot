@@ -121,11 +121,11 @@ impl Chat {
             Some("diff") => "diff",
             Some("preview") => "preview",
             Some("browser") => "browser",
-            Some("monitor") if is_vulp && config.machine.is_none() => "monitor",
-            Some("computer") if !is_vulp && config.machine.is_none() => "computer",
-            Some("tasks") if is_vulp && config.machine.is_none() => "tasks",
+            Some("monitor") if is_vulp => "monitor",
+            Some("computer") if !is_vulp => "computer",
+            Some("tasks") if is_vulp => "tasks",
             Some("chats") => "chats",
-            _ if is_vulp && config.machine.is_none() => "monitor",
+            _ if is_vulp => "monitor",
             _ => "chats",
         };
         let workspace_connected = RwSignal::new(
