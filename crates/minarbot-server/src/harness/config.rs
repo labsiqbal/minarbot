@@ -109,51 +109,30 @@ pub(crate) fn prepare_homes(database: &Path) -> crate::db::Result<File> {
 pub(super) struct TurnClock {
     deadlines: watch::Sender<Deadlines>,
     idle: Duration,
-    max: Duration,
 }
 
 #[derive(Clone, Copy)]
 struct Deadlines {
     idle: ClockInstant,
-    max: ClockInstant,
     waiting_since: Option<ClockInstant>,
     waiters: usize,
 }
 
-impl Deadlines {
-    fn next(self) -> ClockInstant {
-        self.idle.min(self.max)
-    }
-}
-
 impl TurnClock {
-    fn new(idle: Duration, max: Duration, checkpoint: Option<(u64, u64)>) -> Self {
-        let now = ClockInstant::now();
-        let (active, idle_left) = checkpoint
-            .map(|(active, idle_left)| {
-                (
-                    Duration::from_millis(active),
-                    Duration::from_millis(idle_left),
-                )
-            })
-            .unwrap_or((Duration::ZERO, idle));
+    fn new(idle: Duration, idle_left_ms: Option<u64>) -> Self {
+        let left = idle_left_ms.map_or(idle, |left| idle.min(Duration::from_millis(left)));
         let (deadlines, _) = watch::channel(Deadlines {
-            idle: now + idle.min(idle_left),
-            max: now + max.saturating_sub(active),
+            idle: ClockInstant::now() + left,
             waiting_since: None,
             waiters: 0,
         });
-        Self {
-            deadlines,
-            idle,
-            max,
-        }
+        Self { deadlines, idle }
     }
 
     pub(crate) fn activity(&self) {
         self.deadlines.send_if_modified(|d| {
             let now = ClockInstant::now();
-            if d.waiting_since.is_some() || now >= d.next() {
+            if d.waiting_since.is_some() || now >= d.idle {
                 return false;
             }
             d.idle = now + self.idle;
@@ -169,7 +148,7 @@ impl TurnClock {
     fn pause(&self) -> super::Result<CardWait> {
         let paused = self.deadlines.send_if_modified(|d| {
             let now = ClockInstant::now();
-            if d.waiting_since.is_none() && now >= d.next() {
+            if d.waiting_since.is_none() && now >= d.idle {
                 return false;
             }
             d.waiters += 1;
@@ -177,7 +156,7 @@ impl TurnClock {
             true
         });
         if !paused {
-            return Err(self.failure(*self.deadlines.borrow()));
+            return Err(self.failure());
         }
         Ok(CardWait {
             clock: Some(self.clone()),
@@ -189,9 +168,7 @@ impl TurnClock {
             d.waiters -= 1;
             if d.waiters == 0 {
                 if let Some(started) = d.waiting_since.take() {
-                    let elapsed = started.elapsed();
-                    d.idle += elapsed;
-                    d.max += elapsed;
+                    d.idle += started.elapsed();
                 }
             }
         });
@@ -203,26 +180,24 @@ impl TurnClock {
             let d = *deadlines.borrow_and_update();
             if d.waiting_since.is_some() {
                 let _ = deadlines.changed().await;
-            } else if ClockInstant::now() >= d.next() {
-                return self.failure(d);
+            } else if ClockInstant::now() >= d.idle {
+                return self.failure();
             } else {
                 tokio::select! {
                     _ = deadlines.changed() => {},
-                    _ = tokio::time::sleep_until(d.next()) => {},
+                    _ = tokio::time::sleep_until(d.idle) => {},
                 }
             }
         }
     }
 
-    fn failure(&self, d: Deadlines) -> Failure {
-        let limit = if d.max <= d.idle {
-            format!("Reached the {} limit.", format_timeout(self.max))
-        } else {
-            format!("No activity for {}.", format_timeout(self.idle))
-        };
+    fn failure(&self) -> Failure {
         super::error(
             502,
-            format!("{limit} Check workspace changes before retrying. This turn was not replayed."),
+            format!(
+                "No activity for {}. Check workspace changes before retrying. This turn was not replayed.",
+                format_timeout(self.idle)
+            ),
         )
     }
 }
@@ -240,17 +215,13 @@ impl<'a> ActiveClock<'a> {
             let db = state.database.lock().map_err(|_| Failure::storage())?;
             db.connection
                 .query_row(
-                    "SELECT active_ms,idle_remaining_ms FROM harness_card_time WHERE turn=?",
+                    "SELECT idle_remaining_ms FROM harness_card_time WHERE turn=?",
                     [turn],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?
         };
-        let clock = TurnClock::new(
-            state.config.data.turn_idle_timeout(),
-            state.config.data.turn_max_timeout(),
-            checkpoint,
-        );
+        let clock = TurnClock::new(state.config.data.turn_idle_timeout(), checkpoint);
         config.clocks.lock().insert(turn.into(), clock.clone());
         Ok(Self {
             config,
@@ -279,7 +250,7 @@ impl CardWait {
         clock.map(|clock| clock.pause()).transpose()
     }
 
-    // Question and Computer cards release the process. Save both budgets for the next launch.
+    // Question and Computer cards release the process. Save the idle budget for the next launch.
     pub(crate) fn checkpoint(
         state: &AppState,
         db: &rusqlite::Connection,
@@ -289,14 +260,11 @@ impl CardWait {
         if let Some(clock) = wait.as_ref().and_then(|wait| wait.clock.as_ref()) {
             let d = *clock.deadlines.borrow();
             let now = d.waiting_since.ok_or_else(Failure::storage)?;
-            let active_ms = clock
-                .max
-                .saturating_sub(d.max.saturating_duration_since(now))
-                .as_millis() as u64;
             let idle_remaining_ms = d.idle.saturating_duration_since(now).as_millis() as u64;
+            // Turns have no overall limit; releases that had one still read `active_ms` after a rollback.
             db.execute(
-                "INSERT INTO harness_card_time(turn,active_ms,idle_remaining_ms) VALUES(?,?,?) ON CONFLICT(turn) DO UPDATE SET active_ms=excluded.active_ms,idle_remaining_ms=excluded.idle_remaining_ms",
-                rusqlite::params![turn, active_ms, idle_remaining_ms],
+                "INSERT INTO harness_card_time(turn,active_ms,idle_remaining_ms) VALUES(?,0,?) ON CONFLICT(turn) DO UPDATE SET active_ms=0,idle_remaining_ms=excluded.idle_remaining_ms",
+                rusqlite::params![turn, idle_remaining_ms],
             )?;
         }
         Ok(wait)
@@ -392,12 +360,11 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn harness_events_every_30_seconds_complete_after_three_minutes(
-    ) -> crate::harness::Result<()> {
-        let clock = TurnClock::new(Duration::from_secs(40), Duration::from_secs(3600), None);
+    async fn an_active_turn_has_no_overall_limit() -> crate::harness::Result<()> {
+        let clock = TurnClock::new(Duration::from_secs(40), None);
         let start = ClockInstant::now();
         let runtime = async {
-            for _ in 0..6 {
+            for _ in 0..24 * 120 {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 clock.activity();
             }
@@ -406,13 +373,13 @@ mod tests {
             failure = clock.expired() => return Err(failure),
             () = runtime => {}
         }
-        assert_eq!(start.elapsed(), Duration::from_secs(180));
+        assert_eq!(start.elapsed(), Duration::from_secs(24 * 3600));
         Ok(())
     }
 
     #[tokio::test(start_paused = true)]
     async fn silent_harness_hits_idle_deadline() -> crate::harness::Result<()> {
-        let clock = TurnClock::new(Duration::from_secs(600), Duration::from_secs(3600), None);
+        let clock = TurnClock::new(Duration::from_secs(600), None);
         let start = ClockInstant::now();
         let failure = clock.expired().await;
         assert_eq!(start.elapsed(), Duration::from_secs(600));
@@ -421,8 +388,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn approval_wait_preserves_idle_and_wall_time() -> crate::harness::Result<()> {
-        let clock = TurnClock::new(Duration::from_secs(40), Duration::from_secs(60), None);
+    async fn approval_wait_preserves_idle_time() -> crate::harness::Result<()> {
+        let clock = TurnClock::new(Duration::from_secs(40), None);
         let start = ClockInstant::now();
         let runtime = async {
             tokio::time::sleep(Duration::from_secs(20)).await;
@@ -430,19 +397,17 @@ mod tests {
             let approval = clock.pause()?;
             tokio::time::sleep(Duration::from_secs(120)).await;
             drop(approval);
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            clock.activity();
             std::future::pending::<crate::harness::Result<()>>().await
         };
         let failure = tokio::select! {
             failure = clock.expired() => failure,
             result = runtime => {
                 result?;
-                panic!("runtime should hit its wall limit");
+                panic!("runtime should hit its idle limit");
             }
         };
         assert_eq!(start.elapsed(), Duration::from_secs(180));
-        assert!(failure.message.starts_with("Reached the 1 min limit."));
+        assert!(failure.message.starts_with("No activity for 40 s"));
         Ok(())
     }
 }
