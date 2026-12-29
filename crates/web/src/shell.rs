@@ -59,14 +59,19 @@ fn is_project_list(path: &str) -> bool {
         .is_some_and(|r| r.kind_of(path) == Some(crate::router::RouteKind::ProjectList))
 }
 
-/// In the phone's Projects list, switching devices only filters the list.
+fn is_automation(path: &str) -> bool {
+    crate::router::RouteKind::parse(path) == Some(crate::router::RouteKind::Automation)
+}
+
+/// In automations and the phone's Projects list, switching devices only
+/// filters the page.
 /// Elsewhere, leave any open composer before showing a different machine.
 fn switch_device(selected: Option<RwSignal<DeviceFilter>>, next: DeviceFilter) {
     let router = crate::router::get();
     let path = router.map_or_else(crate::router::current, crate::router::Router::page_path);
     let current = machine_from_path(&path);
     let target = match &next {
-        _ if is_project_list(&path) => None,
+        _ if is_project_list(&path) || is_automation(&path) => None,
         DeviceFilter::Remote(id) if current.as_ref() != Some(id) => {
             Some(format!("/machines/{id}/agents"))
         }

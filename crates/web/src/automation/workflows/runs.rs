@@ -5,7 +5,8 @@ pub(in crate::automation) fn run_details(
     actions: Option<(RwSignal<Value>, Journal, kit::Confirm)>,
 ) -> impl IntoView {
     let id = StoredValue::new(id);
-    let query = ui::query::<Value>(move || id.with_value(|id| format!("/api/workflow-runs/{id}")));
+    let machine = StoredValue::new(machine_scope::current());
+    let query = fetch(move || id.with_value(|id| format!("/api/workflow-runs/{id}")));
     query.poll(1200, || true);
     let loaded = move || query.data.with(Option::is_some);
     let snapshot = Signal::derive(move || query.data.get().unwrap_or_default());
@@ -122,14 +123,14 @@ pub(in crate::automation) fn run_details(
                                         active.set(Some(StepConversation { agent:agent.clone(), thread:thread.clone(), title, description, sequence }));
                                     }>{name}</button> }.into_any();
                             }
-                            let url = conversation(&agent, &thread);
+                            let url = conversation(machine.get_value().as_deref(), &agent, &thread);
                             let link = NodeRef::<leptos::html::A>::new();
                             if return_to_step && return_state()["step"] == sequence {
                                 link.on_load(|link| { let _=link.focus(); });
                             }
                             view! { <a node_ref=link class="k-btn k-btn--sm k-btn--secondary" href=url on:click=move |_| {
                                 if let Some((workflow,_,_))=actions {
-                                    let target=workflow.with_untracked(|row| json!({"workflow":row["id"],"run":id.get_value(),"step":sequence}));
+                                    let target=workflow.with_untracked(|row| json!({"workflow":row["id"],"run":id.get_value(),"step":sequence,"machine":machine.get_value()}));
                                     if let Ok(history)=window().history() {
                                         let _=history.replace_state_with_url(&JsValue::from_str(&target.to_string()),"",None);
                                     }
@@ -221,7 +222,7 @@ fn run_actions(
 fn WaitConnection(path: String) -> impl IntoView {
     let shown = RwSignal::new(false);
     let path = StoredValue::new(path);
-    let query = ui::query::<Value>(move || {
+    let query = fetch(move || {
         if shown.get_untracked() {
             path.get_value()
         } else {

@@ -466,6 +466,13 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
     };
     #[cfg(not(feature = "workspace"))]
     let calendar_panel = ();
+    let owned = crate::machine_scope::owned(machine.get_value());
+    let routine_url = project.with_value(|row| format!("/routines?project={}&new=1", row.id));
+    let new_routine = view! {
+        <Show when=move || cfg!(feature = "workspace") && !archived && owned.get()>
+            <a class="k-btn k-btn--md k-btn--secondary" href=routine_url.clone()><ui::Icon name="plus" />"New routine"</a>
+        </Show>
+    };
     let mcp_first_page = StoredValue::new(None);
     let apps_catalog = StoredValue::new(None);
     let environment_data = StoredValue::new(None);
@@ -497,6 +504,7 @@ fn overview(project: Project, displayed: live::Displayed) -> impl IntoView {
             <header class="k-page-head">
                 {workspace::heading_text(project.with_value(|project| project.name.clone()), project.with_value(|project| project.description.clone()))}
                 <div class="k-page-head__actions">
+                    {new_routine}
                     <Menu label="Project menu" disabled=move || commands.journal.locked() items=items />
                 </div>
             </header>

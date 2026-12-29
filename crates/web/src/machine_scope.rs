@@ -104,6 +104,22 @@ fn is_scoped_page(path: &str) -> bool {
         || path.starts_with("/rooms/")
 }
 
+/// Whether `machine` is this device or another of the owner's machines, whose
+/// automations and settings open here too.
+pub fn owned(machine: Option<String>) -> Memo<bool> {
+    let machines = use_context::<ReadSignal<Option<Result<crate::shell::Machines, String>>>>();
+    Memo::new(move |_| {
+        let Some(id) = &machine else { return true };
+        machines.is_some_and(|machines| {
+            machines.with(|list| {
+                let list = list.as_ref().and_then(|list| list.as_ref().ok());
+                let mut machines = list.iter().flat_map(|list| &list.machines);
+                machines.any(|machine| machine.id == *id && machine.same_owner)
+            })
+        })
+    })
+}
+
 /// The page `path` (`/agents`, `/agents/...`, `/projects/...`, `/rooms/...`)
 /// on `machine`.
 pub fn page_on(machine: Option<&str>, path: &str) -> String {

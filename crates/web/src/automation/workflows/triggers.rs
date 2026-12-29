@@ -9,8 +9,7 @@ pub(super) fn WorkflowSchedule(
     select_run: Callback<String>,
     version: RwSignal<u64>,
 ) -> impl IntoView {
-    let query =
-        ui::query::<Value>(move || id.with_value(|id| format!("/api/workflows/{id}/schedule")));
+    let query = fetch(move || id.with_value(|id| format!("/api/workflows/{id}/schedule")));
     let conflict = Signal::derive(move || {
         journal
             .conflict
@@ -132,11 +131,8 @@ pub(super) fn WorkflowWebhook(
     select_run: Callback<String>,
     version: RwSignal<u64>,
 ) -> impl IntoView {
-    let hook =
-        ui::query::<Value>(move || id.with_value(|id| format!("/api/workflows/{id}/webhook")));
-    let events = ui::query::<Value>(move || {
-        id.with_value(|id| format!("/api/workflows/{id}/webhook-events"))
-    });
+    let hook = fetch(move || id.with_value(|id| format!("/api/workflows/{id}/webhook")));
+    let events = fetch(move || id.with_value(|id| format!("/api/workflows/{id}/webhook-events")));
     let secret = RwSignal::new(String::new());
     Effect::watch(
         move || version.get(),

@@ -431,6 +431,16 @@ async fn phone_switching_devices_keeps_projects_and_returns_from_agents() -> Res
         page.find("heading", "Routines").await?;
         assert_no_crash(page, "Lab -> Automations tab").await?;
 
+        // The device chosen for the agents stays chosen, and is shown, there.
+        let devices = page.find("group", "Devices").await?;
+        page.find_in("button", "Lab", Some(devices)).await?;
+        tap(
+            page,
+            page.find_in("button", "This device", Some(devices)).await?,
+        )
+        .await?;
+        page.find("heading", "Routines").await?;
+
         tap_tab(page, "Agents").await?;
         page.find("heading", "Agents on This device").await?;
         tap_tab(page, "Projects").await?;

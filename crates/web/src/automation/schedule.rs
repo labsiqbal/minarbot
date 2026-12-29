@@ -105,6 +105,9 @@ pub(super) fn ScheduleFields(
     #[prop(optional)] interval_anchor: Signal<Option<i64>>,
     active: Signal<bool>,
     locked: Signal<bool>,
+    /// The machine that runs the schedule; its General zone is the default.
+    #[prop(default = Signal::stored(machine_scope::current()))]
+    machine: Signal<Option<String>>,
     output: RwSignal<Option<Value>>,
     #[prop(optional)] invalid: Option<RwSignal<bool>>,
 ) -> impl IntoView {
@@ -180,15 +183,26 @@ pub(super) fn ScheduleFields(
     let general = RwSignal::new(None::<crate::time_zone::Settings>);
     let preview = RwSignal::new(None::<Result<Value, String>>);
     let version = RwSignal::new(0_u64);
-    spawn_local(async move {
-        match api::read::<crate::time_zone::Settings>(crate::time_zone::PATH).await {
-            Ok(value) => {
-                general.try_set(Some(value));
+    let machine = Memo::new(move |_| machine.get());
+    Effect::new(move |_| {
+        let asked = machine.get();
+        general.set(None);
+        zone_error.set(String::new());
+        spawn_local(async move {
+            let path = machine_scope::api_on(asked.as_deref(), crate::time_zone::PATH);
+            let answer = api::read::<crate::time_zone::Settings>(&path).await;
+            if machine.try_get_untracked() != Some(asked) {
+                return;
             }
-            Err(error) => {
-                zone_error.try_set(error);
+            match answer {
+                Ok(value) => {
+                    general.try_set(Some(value));
+                }
+                Err(error) => {
+                    zone_error.try_set(error);
+                }
             }
-        }
+        });
     });
     Effect::new(move |previous: Option<Option<TimeoutHandle>>| {
         if let Some(Some(previous)) = previous {
@@ -262,6 +276,7 @@ pub(super) fn ScheduleFields(
             query.insert(0, ("zone", zone.as_str()));
         }
         let path = url("/api/routine-schedule", &query);
+        let path = machine_scope::api_on(machine.get().as_deref(), &path);
         set_timeout_with_handle(move || spawn_local(async move {
             let result = api::read::<Value>(&path).await;
             if version.try_get_untracked() != Some(current) { return; }

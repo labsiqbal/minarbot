@@ -352,14 +352,18 @@ pub fn chats(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
     chats::render(chat, edit_profile)
 }
 
-pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {
+pub(crate) fn workflow_step(
+    machine: Option<String>,
+    agent: String,
+    thread: String,
+) -> impl IntoView {
     provide_context(EmbeddedStep);
     let config = RwSignal::new(None);
     let error = RwSignal::new(String::new());
     let directory_cache = RwSignal::new(None);
     let thread_cache = RwSignal::new(None);
     let load_step = Callback::new(move |()| {
-        let route = Route::Agent(None, agent.clone(), Some(thread.clone()));
+        let route = Route::Agent(machine.clone(), agent.clone(), Some(thread.clone()));
         error.set(String::new());
         leptos::task::spawn_local(async move {
             match load(route, directory_cache, thread_cache).await {

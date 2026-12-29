@@ -10,7 +10,7 @@ pub(super) fn Versions(
     version: RwSignal<u64>,
 ) -> impl IntoView {
     let cursors = RwSignal::new(Vec::<i64>::new());
-    let query = ui::query::<Value>(move || {
+    let query = fetch(move || {
         id.with_value(
             |id| match cursors.with_untracked(|cursors| cursors.last().copied()) {
                 Some(before) => format!("/api/workflows/{id}/versions?before={before}"),

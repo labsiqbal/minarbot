@@ -68,6 +68,11 @@ pub(super) fn manage(agent: &str) -> String {
     format!("/routines?agent={agent}")
 }
 
+/// The routine form, for a new routine of `agent`.
+pub(super) fn create(agent: &str) -> String {
+    format!("{}&new=1", manage(agent))
+}
+
 pub(super) fn workflow_url(agent: &str) -> String {
     let from = window().location().pathname().unwrap_or_default();
     format!(
@@ -78,7 +83,11 @@ pub(super) fn workflow_url(agent: &str) -> String {
 
 pub(super) fn upcoming(agent: String) -> impl IntoView {
     let href = StoredValue::new(manage(&agent));
-    let list = ui::query::<Vec<Value>>(move || format!("/api/agents/{agent}/routines"));
+    let machine = crate::machine_scope::current();
+    let list = ui::query::<Vec<Value>>(move || {
+        let path = format!("/api/agents/{agent}/routines");
+        crate::machine_scope::api_on(machine.as_deref(), &path)
+    });
     list.poll(15_000, || true);
     let upcoming = Memo::new(move |_| {
         list.data.with(|rows| {

@@ -1,5 +1,6 @@
 mod calendar;
 mod calendar_inspect;
+mod fleet;
 mod graph;
 mod routine_flow;
 mod routines;
@@ -7,7 +8,11 @@ mod schedule;
 mod workflows;
 
 use crate::{
-    api, connection_ui as ui, select::Select, system::kit, workspace, workspace_route::valid_id,
+    api, connection_ui as ui, machine_scope,
+    select::Select,
+    system::kit,
+    workspace,
+    workspace_route::{valid_id, VULP_AGENT_ID},
 };
 use leptos::{prelude::*, task::spawn_local};
 use serde_json::{json, Value};
@@ -34,7 +39,8 @@ pub(crate) fn agent_library(
     back: String,
     library: Option<js_sys::Promise>,
 ) -> impl IntoView {
-    workflows::agent_library(owner, back, library)
+    let machine = crate::shell::machine_from_path(&back);
+    view! { <fleet::On machine>{workflows::agent_library(owner, back, library)}</fleet::On> }
 }
 
 #[leptos::wasm_split::wasm_split(routines, wasm_split_path = leptos::wasm_split, fallible)]
@@ -83,12 +89,23 @@ fn options(values: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn directory() -> Vec<(String, String)> {
-    ui::local_agents()
+/// The agents of `machine` that can own automations.
+fn agents_of(machine: Option<&str>) -> Vec<(String, String)> {
+    machine_scope::agents_on(machine, true)
         .into_iter()
-        .filter(|agent| !agent.hidden)
-        .map(|agent| (agent.id, agent.name))
+        .filter(|(id, _)| id != VULP_AGENT_ID)
         .collect()
+}
+
+/// The agents of the current view's machine.
+fn directory() -> Vec<(String, String)> {
+    agents_of(machine_scope::current().as_deref())
+}
+
+/// Reads `path` on the current view's machine.
+fn fetch(path: impl Fn() -> String + Send + Sync + 'static) -> ui::Query<Value> {
+    let machine = machine_scope::current();
+    ui::query(move || machine_scope::api_on(machine.as_deref(), &path()))
 }
 
 fn url(path: &str, pairs: &[(&str, &str)]) -> String {
@@ -100,8 +117,8 @@ fn url(path: &str, pairs: &[(&str, &str)]) -> String {
     format!("{path}?{query}")
 }
 
-fn conversation(agent: &str, thread: &str) -> String {
-    format!("/agents/{agent}/conversations/{thread}")
+fn conversation(machine: Option<&str>, agent: &str, thread: &str) -> String {
+    machine_scope::page_on(machine, &format!("/agents/{agent}/conversations/{thread}"))
 }
 
 fn route_page(children: impl IntoView) -> impl IntoView {
@@ -212,6 +229,8 @@ fn storage() -> Result<web_sys::Storage, String> {
 
 #[derive(Clone)]
 struct Request {
+    /// The machine that owns it, when not the journal's.
+    machine: Option<String>,
     path: String,
     body: Value,
     record: Value,
@@ -221,24 +240,58 @@ impl Request {
     fn new(path: String, mut body: Value, record: impl FnOnce(&Value) -> Value) -> Self {
         body["id"] = json!(ui::uuid());
         Self {
+            machine: None,
             path,
             record: record(&body),
             body,
         }
     }
 
+    fn on(self, machine: Option<String>) -> Self {
+        Self { machine, ..self }
+    }
+
     fn restore(path: String, body: Value, record: Value) -> Result<Self, String> {
         if !body["id"].as_str().is_some_and(valid_id) {
             return Err("Saved request could not be read.".into());
         }
-        Ok(Self { path, body, record })
+        Ok(Self {
+            machine: None,
+            path,
+            body,
+            record,
+        })
     }
+}
+
+const MACHINE: &str = "@machine";
+const RECORD: &str = "@record";
+
+/// What the browser keeps of an unconfirmed request.
+fn pack(request: &Request) -> String {
+    match &request.machine {
+        Some(machine) => json!({MACHINE: machine, RECORD: request.record}).to_string(),
+        None => request.record.to_string(),
+    }
+}
+
+fn unpack(key: &str, mut saved: Value, decode: Decode) -> Result<Request, String> {
+    if saved.get(RECORD).is_none() {
+        return decode(key, saved);
+    }
+    let machine = saved[MACHINE]
+        .as_str()
+        .filter(|machine| valid_id(machine))
+        .map(str::to_owned)
+        .ok_or("Saved request could not be read.")?;
+    Ok(decode(key, saved[RECORD].take())?.on(Some(machine)))
 }
 
 type Decode = fn(&str, Value) -> Result<Request, String>;
 
 #[derive(Clone, Copy)]
 struct Journal {
+    machine: StoredValue<Option<String>>,
     key: StoredValue<String>,
     pending: RwSignal<Result<Option<Request>, String>>,
     error: RwSignal<String>,
@@ -257,9 +310,10 @@ impl Journal {
             };
             let record =
                 serde_json::from_str(&raw).map_err(|_| "Saved request could not be read.")?;
-            decode(&key, record).map(Some)
+            unpack(&key, record, decode).map(Some)
         });
         Self {
+            machine: StoredValue::new(machine_scope::current()),
             key: StoredValue::new(key),
             pending: RwSignal::new(pending),
             error: RwSignal::new(String::new()),
@@ -272,7 +326,10 @@ impl Journal {
         self.busy.get() || self.pending.with(|pending| !matches!(pending, Ok(None)))
     }
 
-    fn submit(self, request: Request, done: Callback<Value>) {
+    fn submit(self, mut request: Request, done: Callback<Value>) {
+        if request.machine.is_none() {
+            request.machine = self.machine.get_value();
+        }
         if !request.body["id"].as_str().is_some_and(valid_id) {
             self.error
                 .set("Command could not be created. Reload Minarbot and try again.".into());
@@ -288,7 +345,7 @@ impl Journal {
             return;
         }
         let key = self.key.get_value();
-        let raw = request.record.to_string();
+        let raw = pack(&request);
         let saved = storage().and_then(|storage| {
             storage
                 .set_item(&key, &raw)
@@ -307,7 +364,8 @@ impl Journal {
         self.error.set(String::new());
         self.conflict.set(None);
         spawn_local(async move {
-            let result = api::post_status::<Value>(&request.path, &request.body).await;
+            let url = machine_scope::api_on(request.machine.as_deref(), &request.path);
+            let result = api::post_status::<Value>(&url, &request.body).await;
             let settled = result
                 .as_ref()
                 .err()
@@ -416,7 +474,7 @@ thread_local! {
 
 /// Fetches an agent's workflow library while its chat menu opens, so the
 /// scoped Workflows page can start from it.
-pub(crate) fn prefetch_library(owner: &str) {
+pub(crate) fn prefetch_library(machine: Option<&str>, owner: &str) {
     let fresh = LIBRARY.with_borrow(|slot| {
         slot.as_ref()
             .is_some_and(|(agent, _, at)| agent == owner && js_sys::Date::now() - at < 3000.0)
@@ -427,8 +485,8 @@ pub(crate) fn prefetch_library(owner: &str) {
         init.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(
             crate::net::READ.start + crate::net::READ.idle,
         )));
-        let request =
-            window().fetch_with_str_and_init(&format!("/api/agents/{owner}/workflows"), &init);
+        let url = machine_scope::api_on(machine, &format!("/api/agents/{owner}/workflows"));
+        let request = window().fetch_with_str_and_init(&url, &init);
         LIBRARY.with_borrow_mut(|slot| {
             *slot = Some((owner.to_owned(), request, js_sys::Date::now()));
         });

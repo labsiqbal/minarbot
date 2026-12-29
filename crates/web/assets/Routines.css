@@ -15,6 +15,7 @@
 .routine-owner { display: flex; align-items: center; gap: 8px; }
 .routine-owner .avatar { flex-shrink: 0; }
 .routine-owner > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.routine-device { display: block; }
 .routine-run { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
 .routine-run time { color: var(--color-text-secondary); font-size: 12px; }
 .routine-instructions { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text-secondary); line-height: 1.6; }

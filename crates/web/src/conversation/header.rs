@@ -104,20 +104,16 @@ pub(super) fn header(
         })
         .flatten();
     let profile_agent = config.agent.as_ref().map(|agent| agent.id.clone());
-    // Routines, workflows and templates of a paired machine's agent stay on
-    // that machine; its menu offers the profile only.
     let local = config.machine.is_none();
-    let workflow_owner = StoredValue::new(
-        profile_agent
-            .clone()
-            .filter(|_| !embedded && local && !builtin),
-    );
+    let machine = StoredValue::new(config.machine.clone());
+    let automations = crate::machine_scope::owned(config.machine.clone());
+    let workflow_owner = StoredValue::new(profile_agent.clone().filter(|_| !embedded && !builtin));
     let preload_workflows = move |include_library| {
         workflow_owner.with_value(|owner| {
-            if let Some(owner) = owner {
+            if let Some(owner) = owner.as_ref().filter(|_| automations.get_untracked()) {
                 crate::app::preload_scoped_workflows();
                 if include_library {
-                    crate::automation::prefetch_library(owner);
+                    crate::automation::prefetch_library(machine.get_value().as_deref(), owner);
                 }
             }
         });
@@ -253,15 +249,18 @@ pub(super) fn header(
                                 if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
                                 if let Some(lifecycle) = lifecycle { lifecycle.edit(chat.machine(), target.get_value()); }
                             }><crate::connection_ui::Icon name="edit" />"Edit profile"</button> })}
-                            {local.then(|| (!builtin).then(|| view! {
+                            <Show when=move || !builtin && automations.get()>
+                            <a class="k-menu__item" href=target.with_value(|agent| routines::create(agent))><crate::connection_ui::Icon name="plus" />"New routine"</a>
                             <a class="k-menu__item" href=target.with_value(|agent| routines::manage(agent))><crate::connection_ui::Icon name="schedule" />"Routines"</a>
                             <a class="k-menu__item" href=target.with_value(|agent| routines::workflow_url(agent))><crate::connection_ui::Icon name="workflow" />"Workflows"</a>
+                            </Show>
+                            {(local && !builtin).then(|| view! {
                             <button type="button" class="k-menu__item" on:click=move |_| {
                                 if let Some(menu) = menu.get_untracked() { menu.set_open(false); }
                                 if let Some(trigger) = trigger.get_untracked() { let _ = trigger.focus(); }
                                 if let Some(lifecycle) = lifecycle { lifecycle.open(crate::agent_profile::DialogTarget::Export(target.get_value())); }
                             }><crate::connection_ui::Icon name="download" />"Export template"</button>
-                            }))}
+                            })}
                         }
                     })}
                 </nav>

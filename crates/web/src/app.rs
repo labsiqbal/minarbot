@@ -259,11 +259,15 @@ pub(crate) fn preload_scoped_workflows() {
 }
 
 /// The conversation of one workflow run step, inline in the run.
-pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {
+pub(crate) fn workflow_step(
+    machine: Option<String>,
+    agent: String,
+    thread: String,
+) -> impl IntoView {
     lazy_view::load("step conversation", move || {
-        let (agent, thread) = (agent.clone(), thread.clone());
+        let (machine, agent, thread) = (machine.clone(), agent.clone(), thread.clone());
         async move {
-            workflow_step_chunk(agent, thread)
+            workflow_step_chunk(machine, agent, thread)
                 .await
                 .map_err(|_| JsValue::from_str("Step conversation could not load"))
         }
@@ -271,7 +275,11 @@ pub(crate) fn workflow_step(agent: String, thread: String) -> impl IntoView {
 }
 
 #[leptos::wasm_split::wasm_split(app_workflow_step, wasm_split_path = leptos::wasm_split, fallible)]
-fn workflow_step_chunk(agent: String, thread: String) -> lazy_view::ChunkView {
+fn workflow_step_chunk(
+    machine: Option<String>,
+    agent: String,
+    thread: String,
+) -> lazy_view::ChunkView {
     provide_conversation_icons().ok();
-    Ok(crate::conversation::workflow_step(agent, thread).into_any())
+    Ok(crate::conversation::workflow_step(machine, agent, thread).into_any())
 }
