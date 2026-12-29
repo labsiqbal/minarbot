@@ -63,7 +63,13 @@ fn member_row(member: Member, github: RwSignal<bool>) -> impl IntoView {
     let read_only = member.write != 1;
     let role = if read_only { "Read only" } else { "Can edit" };
     let repo_label = format!("GitHub access for {}", member.name);
-    let selected = member.git;
+    let limit = member.git;
+    // A limit on a member that only reads allows what its role does.
+    let role_value = if read_only && limit == "read" {
+        "read"
+    } else {
+        "role"
+    };
     view! {
         <div class="development-member">
             <span class="k-row__text">
@@ -74,11 +80,13 @@ fn member_row(member: Member, github: RwSignal<bool>) -> impl IntoView {
                 <span class="k-field__label">"GitHub"</span>
                 <select class="k-input" name=format!("git-{}",member.agent) aria-label=repo_label
                     disabled=move || !github.get()>
-                    <option value="off" selected=selected=="off">"Off"</option>
-                    <option value="read" selected=selected=="read">"Read"</option>
+                    <option value=role_value selected=limit==role_value>
+                        {if read_only {"Read"} else {"Push and open drafts"}}
+                    </option>
                     {(!read_only).then(||view!{
-                        <option value="write" selected=selected=="write">"Push and open drafts"</option>
+                        <option value="read" selected=limit=="read">"Read"</option>
                     })}
+                    <option value="off" selected=limit=="off">"Off"</option>
                 </select>
             </label>
         </div>
@@ -88,14 +96,19 @@ fn member_row(member: Member, github: RwSignal<bool>) -> impl IntoView {
 fn editor(settings: Settings, ui: Editor) -> impl IntoView {
     let enabled = RwSignal::new(settings.github);
     let sandbox = RwSignal::new(settings.sandbox);
-    let ids: Vec<_> = settings.members.iter().map(|m| m.agent.clone()).collect();
+    let limits: Vec<_> = settings
+        .members
+        .iter()
+        .map(|m| (m.agent.clone(), m.git.clone()))
+        .collect();
     let submit = move |event: web_sys::SubmitEvent| {
         let Some(data) = form(&event) else { return };
-        let members: Vec<_> = ids
+        let members: Vec<_> = limits
             .iter()
-            .map(|id| {
+            .map(|(id, saved)| {
+                // With GitHub off the choices cannot change, so they stay.
                 let git = field(&data, &format!("git-{id}"));
-                json!({"agent":id,"git":if git.is_empty() {"off"}else{&git}})
+                json!({"agent":id,"git":if git.is_empty() {saved}else{&git}})
             })
             .collect();
         ui.submit(
@@ -130,7 +143,8 @@ fn editor(settings: Settings, ui: Editor) -> impl IntoView {
                         }.into_any())/>
                 </div>
                 <div class="development-fields">
-                    <Field label="GitHub repository" name="repo">
+                    <Field label="GitHub repository" name="repo"
+                        hint="Members work on it in their Computer.">
                         <input id="repo" name="repo" class="k-input" value=settings.repo
                             placeholder="owner/repository" autocapitalize="off" autocomplete="off" spellcheck="false"
                             required=enabled />

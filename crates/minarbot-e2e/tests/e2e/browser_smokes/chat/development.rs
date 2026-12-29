@@ -55,11 +55,16 @@ async fn development_access_is_scoped_and_usable_on_mobile() -> Result<()> {
         let lock=page.find("switch","Project sandbox").await?;
         ensure!(page.on(lock,"function(){return this.disabled && this.getAttribute('aria-checked')==='true'}").await?==true,
             "GitHub should require the project sandbox");
-        page.select("GitHub access for Writer","Push and open drafts").await?;
-        page.select("GitHub access for Reviewer","Read").await?;
+        // Each role already says what the member may do.
+        for (name,access) in [("Writer","Push and open drafts"),("Reviewer","Read")] {
+            let select=page.find("combobox",&format!("GitHub access for {name}")).await?;
+            ensure!(page.on(select,"function(){return this.selectedOptions[0].textContent}").await?==access,
+                "{name} should start with {access}");
+        }
         let reader=page.find("combobox","GitHub access for Reviewer").await?;
-        ensure!(page.on(reader,"function(){return !this.querySelector('option[value=write]')}").await?==true,
+        ensure!(page.on(reader,"function(){return [...this.options].every(o=>!o.textContent.includes('Push'))}").await?==true,
             "read-only member can push");
+        page.select("GitHub access for Writer","Read").await?;
         fits(page,"Development settings").await?;
         let selected=page.find("tab","Development").await?;
         ensure!(page.on(selected,r#"function(){
@@ -78,7 +83,7 @@ async fn development_access_is_scoped_and_usable_on_mobile() -> Result<()> {
         page.wait_text("Development settings saved.").await?;
         let settings=app.get(&api).await?;
         ensure!(settings["github"]==true && settings["sandbox"]==true
-            && settings["members"][0]["git"]=="write" && settings["members"][1]["git"]=="read",
+            && settings["members"][0]["git"]=="read" && settings["members"][1]["git"]=="role",
             "unexpected member access: {settings}");
         Ok(())
     }).await

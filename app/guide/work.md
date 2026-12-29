@@ -38,15 +38,16 @@ Open **Memory** to share a decision, constraint, finding, result or status with 
 
 ## Development
 
-Open **Development** on the machine that owns the project. Turn on **Project sandbox** to give each member a private engine home and limit file access to its workspace and installed tools. Host shell stays off for these tasks. A member keeps its usual profile in other projects and private chats.
+Open **Development** in the project. Turn on **Project sandbox** to give each member a private engine home and limit file access to its workspace and installed tools. Host shell stays off for these tasks. A member keeps its usual profile in other projects and private chats.
 
 ### GitHub
 
 1. Create a fine-grained token for this repository alone. For a reviewer, grant read access to Contents and Pull requests. Allow writes to both for a contributor. Reading checks also needs access to check runs.
 2. Save the token as `GITHUB_TOKEN` in **Environment**. Leave **Expose environment to the agent computer** off for GitHub. The server handles the credential. Removing or replacing it turns access off.
 3. In **Development**, enter the repository as `owner/repository`, the base branch and the branch prefixes members may push to. Separate prefixes with commas and end each one with a slash. For example, `feature/, fix/` allows `fix/login`. The base branch must be outside those prefixes.
-4. Turn on **GitHub access**, choose the least access each member needs and save. This also turns on the project sandbox. Only editors can push or open draft pull requests.
-5. For Git operations, enable **Dev Computer** in the agent profile. Use a branch with an allowed prefix. The GitHub connection rejects pushes to other branches, tags and deletions.
+4. Turn on **GitHub access** and save. This also turns on the project sandbox. Access follows each member's role: **Can edit** pushes work branches and opens draft pull requests, **Read only** reads. Lower it for one member under **Member access**.
+
+Members of a project with a repository develop in their Computer, which then has Git, a shell and build tools. It needs Computer set up with a container runtime, and turns on by itself unless the owner turned Computer off for that agent. The GitHub connection rejects pushes to branches without an allowed prefix, tags and deletions.
 
 Ask the contributor to push a branch, open a draft with the exact commit SHA, and share the number and SHA in project memory. Ask the reviewer to check that SHA and record findings there. The project tools leave merge and publication to the owner.
 

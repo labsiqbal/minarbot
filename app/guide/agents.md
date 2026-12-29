@@ -16,7 +16,7 @@ The profile has three tabs:
 
 **Shell uses this machine** gives the agent access to host commands under its permission mode. Host tools can use the owner's account logins. Leave it off for project work. A sandboxed engine uses a private home and has access to its assigned workspace. Project isolation applies even when a member normally works in Personal mode.
 
-**Dev Computer** adds a separate desktop with Git, a shell and build tools. The agent keeps a different home and browser profile in each project. Returning to a project restores its files. Finish active desktop work before switching projects. Deleting Dev Computer storage removes those saved files across the agent's projects.
+**Computer** is one desktop per agent, and the task decides what it offers. In a project with a repository it has Git, a shell and build tools, with a separate home and browser profile for each project and without the Vault or the shared browser profile. In any other work it is an ordinary desktop with them. Returning to a project restores its files. The agent does one kind of work at a time, so finish active desktop work before switching. Deleting **Computer storage** removes the saved files across the agent's projects.
 
 ## Templates
 

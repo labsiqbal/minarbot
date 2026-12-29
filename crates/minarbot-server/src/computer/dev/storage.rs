@@ -1,4 +1,4 @@
-//! A Dev Computer's persistent storage: its home and browser profile.
+//! What development keeps for an agent: a home and browser profile per project.
 
 use super::super::{error, Result};
 use crate::web::Failure;
@@ -12,7 +12,8 @@ use std::{
 };
 
 /// Folder names below `agent-desktops/<agent>`. The ordinary Computer's
-/// `home` and `chrome` stay as they are while the Dev Computer is on.
+/// `home` and `chrome` stay apart from them. Before each project had its own
+/// folder, `dev` and `dev-chrome` were directly below the agent's.
 pub(super) const PROJECTS: &str = "projects";
 pub(crate) const HOME: &str = "dev";
 pub(crate) const PROFILE: &str = "dev-chrome";
@@ -68,7 +69,7 @@ pub(crate) fn assert_space(agent: &Path) -> Result<()> {
     if free(agent).is_some_and(|free| free < RESERVE) {
         return Err(error(
             507,
-            "The disk is almost full. Ask the owner to free space or delete this Dev Computer's storage.",
+            "The disk is almost full. Ask the owner to free space or delete this agent's Computer storage.",
         ));
     }
     Ok(())

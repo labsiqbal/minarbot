@@ -34,6 +34,7 @@ use tokio::{
 };
 
 mod profile;
+mod secure;
 mod storage;
 
 pub fn directory(path: &Path) -> Result<()> {
@@ -83,7 +84,7 @@ pub struct Desktop {
     /// releases it at once: other `Arc` holders (a reservation, a request in
     /// flight) can outlive the stop by a moment.
     profile_lock: crate::sync::Mutex<Option<fs::File>>,
-    /// A Dev Computer's own proxy, closed when it stops.
+    /// A development session's own proxy, closed when it stops.
     dev: Mutex<Option<super::dev::Session>>,
     fixture: Option<Fixture>,
     helper: AsyncMutex<Helper>,
@@ -419,7 +420,7 @@ impl Manager {
             self.set_shared_profile(&id?, true)
                 .map_err(|error| error.message)?;
         }
-        self.dev.load(db)
+        Ok(())
     }
     pub fn set_shared_profile(&self, agent: &str, shared: bool) -> Result<()> {
         let mut agents = self.shared_profiles.lock();
@@ -482,16 +483,14 @@ impl Manager {
             if d.env_hash == want {
                 return Ok(d);
             }
-            self.stop(agent).await?;
+            self.end(agent, false).await?;
         }
         let backend = match (backend, &dev) {
             (Backend::Container { runtime, .. }, Some(_)) => Backend::Container {
                 runtime,
                 image: self.dev.image.tag()?,
             },
-            (Backend::Host, Some(_)) => {
-                return Err(error(409, "Dev Computer needs rootless Podman or Docker."))
-            }
+            (Backend::Host, Some(_)) => return Err(super::dev::image::no_runtime()),
             (backend, None) => backend,
         };
         let (dir, profile, profile_lock) = self.storage(agent, dev.as_ref())?;
@@ -504,14 +503,7 @@ impl Manager {
         };
         let home = super::dev::home(dev.is_some());
         let session = dev
-            .map(|dev| {
-                super::dev::Session::open(
-                    &self.lease_dir,
-                    dev,
-                    self.dev.client()?,
-                    self.proxy_target.clone(),
-                )
-            })
+            .map(|dev| super::dev::Session::open(&self.lease_dir, dev, self.proxy_target.clone()))
             .transpose()?;
         let proxy = match &session {
             Some(session) => session.socket(),
@@ -686,6 +678,10 @@ impl Manager {
         Ok(d)
     }
     pub async fn stop(&self, agent: &str) -> Result<()> {
+        self.end(agent, true).await
+    }
+    /// `release` also forgets what the Computer was used for.
+    async fn end(&self, agent: &str, release: bool) -> Result<()> {
         self.viewers.revoke(agent)?;
         let Some(d) = self.get(agent)? else {
             return Ok(());
@@ -744,6 +740,10 @@ impl Manager {
         d.profile_lock.lock().take();
         d.dev.lock().take();
         self.release(agent)?;
+        // Before the entry goes: a start that follows chooses its own mode.
+        if release {
+            self.dev.release(agent);
+        }
         self.desktops.lock().remove(agent);
         Ok(())
     }
@@ -834,60 +834,6 @@ impl Manager {
         Ok(self
             .get(agent)?
             .is_some_and(|d| d.sensitive.load(Ordering::SeqCst)))
-    }
-    pub async fn secure_target(&self, agent: &str, origin: &str, target: &str) -> Result<String> {
-        let d = self
-            .get(agent)?
-            .ok_or_else(|| error(409, "Open the page and focus its field first."))?;
-        let _gate = d.gate.lock().await;
-        let reply = Self::request(&d, "secret-target", &[origin.into(), target.into()]).await;
-        if reply.ok().as_deref() != Some(&[1]) {
-            return Err(error(409, "Focus an editable field on the requested site."));
-        }
-        Ok(d.id.clone())
-    }
-    pub async fn secure_fill(
-        &self,
-        agent: &str,
-        origin: &str,
-        target: Option<(&str, &str)>,
-        reference: Option<&str>,
-        value: String,
-    ) -> Result<bool> {
-        let Some(d) = self.get(agent)? else {
-            return Ok(false);
-        };
-        let _gate = d.gate.lock().await;
-        if target.is_some_and(|(desktop, _)| d.id != desktop) {
-            return Ok(false);
-        }
-        let token = target.map_or("", |(_, token)| token);
-        let already_hidden = d.sensitive.swap(true, Ordering::SeqCst);
-        let mut args = vec![origin.into(), token.into(), value];
-        if let Some(reference) = reference {
-            args.extend([
-                reference.into(),
-                d.browser_epoch.load(Ordering::SeqCst).to_string(),
-            ]);
-        }
-        let reply = Self::request(&d, "secret-fill", &args).await.map_err(|_| {
-            error(
-                503,
-                "Secure fill outcome is uncertain. Check Computer before trying again.",
-            )
-        })?;
-        d.activity.store(crate::config::now(), Ordering::SeqCst);
-        match reply.as_slice() {
-            [1] => Ok(true),
-            [0] => {
-                d.sensitive.store(already_hidden, Ordering::SeqCst);
-                Ok(false)
-            }
-            _ => Err(error(
-                503,
-                "Secure fill outcome is uncertain. Check Computer before trying again.",
-            )),
-        }
     }
     pub async fn screenshot(&self, agent: &str, jpeg: bool) -> Result<Vec<u8>> {
         let d = self
@@ -1116,7 +1062,7 @@ impl Manager {
                         .is_some_and(|child| child.try_wait().ok().flatten().is_some())
                 })
             };
-            let dev = d.dev.lock().is_some();
+            let dev = d.develops();
             if exited
                 || d.stopped.load(Ordering::SeqCst)
                 || (!d.starting.load(Ordering::SeqCst)

@@ -1,4 +1,4 @@
-//! Git over HTTPS for a Dev Computer. The Computer's Git talks plain HTTP to
+//! Git over HTTPS for a Computer in development mode. The Computer's Git talks plain HTTP to
 //! this broker over its own proxy socket; the broker adds the project's token
 //! on the way to the Git host. The token never enters the Computer, so nothing
 //! running there can read it or keep it for another project.

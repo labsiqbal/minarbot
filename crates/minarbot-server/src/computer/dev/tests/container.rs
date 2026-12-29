@@ -241,7 +241,7 @@ async fn develops(state: &AppState, remote: &Remote) -> TestResult<()> {
     passes(
         state,
         turn,
-        "cd ~/repos/alpha && git switch -c topic/work && echo '// from the Dev Computer' >> src/lib.rs && cargo build 2>&1 && git commit -qam 'Agent change' && git push -u origin topic/work 2>&1",
+        "cd ~/repos/alpha && git switch -c topic/work && echo '// from the Computer' >> src/lib.rs && cargo build 2>&1 && git commit -qam 'Agent change' && git push -u origin topic/work 2>&1",
     )
     .await?;
     let bare = remote.root.join("team/alpha.git");
@@ -249,7 +249,7 @@ async fn develops(state: &AppState, remote: &Remote) -> TestResult<()> {
         git(&bare, &["log", "-1", "--format=%s", "topic/work"])?,
         "Agent change"
     );
-    assert!(git(&bare, &["show", "topic/work:src/lib.rs"])?.contains("from the Dev Computer"));
+    assert!(git(&bare, &["show", "topic/work:src/lib.rs"])?.contains("from the Computer"));
     let refused = fails(
         state,
         turn,

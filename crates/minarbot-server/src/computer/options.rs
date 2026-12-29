@@ -19,7 +19,7 @@ pub struct DesktopOptions {
     pub idle_ms: Option<i64>,
     pub lease_dir: Option<PathBuf>,
     pub geometry: Option<String>,
-    /// Memory and processors one Dev Computer may use.
+    /// Memory and processors one Computer in development mode may use.
     pub dev_memory_mb: Option<u64>,
     pub dev_cpus: Option<usize>,
     pub test_only_proxy_target: Option<super::proxy::TestTarget>,
@@ -93,7 +93,9 @@ impl Options {
             .is_some_and(|mb| !(1024..=1_048_576).contains(&mb))
             || d.dev_cpus.is_some_and(|cpus| !(1..=512).contains(&cpus))
         {
-            return Err("Dev Computer limits: memory 1024..1048576 MB; processors 1..512.".into());
+            return Err(
+                "Computer development limits: memory 1024..1048576 MB; processors 1..512.".into(),
+            );
         }
         dimensions(d.geometry.as_deref().unwrap_or("1280x800"))?;
         if d.test_runtime && self.test_computer_bridge.is_none() {

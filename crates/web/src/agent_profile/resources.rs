@@ -128,7 +128,7 @@ pub(super) fn computer(agent: String) -> impl IntoView {
         512,
         valid_computer,
     );
-    let dev_agent = StoredValue::new(agent.clone());
+    let storage_agent = StoredValue::new(agent.clone());
     let endpoint = StoredValue::new(crate::machine_scope::api(&format!(
         "/api/agents/{agent}/computer"
     )));
@@ -179,7 +179,6 @@ pub(super) fn computer(agent: String) -> impl IntoView {
                 let available = value["available"] == true;
                 let always_on = value["alwaysOn"] == true;
                 let shared = value["sharedProfile"] == true;
-                let dev = value["dev"] == true;
                 let limit = value["alwaysOnLimitReached"] == true && !always_on;
                 let off = value["state"] == "off";
                 let setup = match value["setup"]["state"].as_str() {
@@ -207,7 +206,7 @@ pub(super) fn computer(agent: String) -> impl IntoView {
                                   disabled=move || locked.get() || !enabled || limit change=Callback::new(move |always_on| apply(json!({"alwaysOn":always_on}))) />
                                 </span>
                             }) />
-                            {(enabled && !dev).then(|| view! {
+                            {enabled.then(|| view! {
                                 <Row title=text("Shared browser profile") meta=content(move || (!off).then_some("Stop Computer to switch profiles"))
                                   trailing=content(move || view! { <Switch label="Shared browser profile" checked=shared disabled=move || locked.get() || !off
                                     change=Callback::new(move |shared| apply(json!({"enabled":true,"sharedProfile":shared}))) /> }) />
@@ -216,7 +215,7 @@ pub(super) fn computer(agent: String) -> impl IntoView {
                     </Card>
                 }
             }))}
-            <Show when=move || ready.get()>{move || dev_computer::rows(dev_agent.get_value(), status.reload)}</Show>
+            <Show when=move || ready.get()>{move || computer_storage::rows(storage_agent.get_value(), status.reload)}</Show>
             <Show when=move || status.data.with(Option::is_none)><ui::Loading label="Loading computer status..." count=1 /></Show>
             <ErrorNotice error=status.error.into() retry=status.reload />
             <Recovery journal confirm title="Couldn't confirm the change" retry=Callback::new(move |()| apply(Value::Null)) refresh=status.reload />

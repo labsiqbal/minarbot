@@ -67,8 +67,8 @@ impl Workspace {
     fn settings(&self, repo: &str) -> Value {
         json!({"id":new_id(),"revision":0,"repo":repo,"base":"main",
             "github":false,"sandbox":false,"prefixes":"topic/, fix/",
-            "members":[{"agent":self.writer,"git":"write"},
-                {"agent":self.reviewer,"git":"read"}]})
+            "members":[{"agent":self.writer,"git":"role"},
+                {"agent":self.reviewer,"git":"role"}]})
     }
     async fn talk(&self, agent: &str, text: &str) -> Result<Vec<ModelRequest>> {
         let path = format!("/api/channels/{}/turns", self.section);
@@ -139,7 +139,7 @@ async fn grants_are_local_and_never_use_unrelated_tokens() -> Result<()> {
     }
     let mut invalid = setting.clone();
     invalid["members"][1]["git"] = json!("write");
-    app.post_expect(&api, invalid, 403).await?;
+    app.post_expect(&api, invalid, 400).await?;
     let enabled = app.post(&api, setting.clone()).await?;
     let retried = app.post(&api, setting).await?;
     ensure!(
@@ -167,6 +167,25 @@ async fn grants_are_local_and_never_use_unrelated_tokens() -> Result<()> {
     ensure!(
         w.iter().chain(&r).all(|r| !r.system().contains(token)),
         "secret in project prompt"
+    );
+    // The owner can allow one member less than its role does.
+    let mut limited = space.settings("team/demo");
+    limited["revision"] = json!(1);
+    limited["github"] = json!(true);
+    limited["members"][0]["git"] = json!("read");
+    limited["members"][1]["git"] = json!("off");
+    let saved = app.post(&api, limited).await?;
+    ensure!(
+        saved["members"][0]["git"] == "read" && saved["members"][1]["git"] == "off",
+        "limits: {saved}"
+    );
+    let w = space.talk(&space.writer, "list tools").await?;
+    let r = space.talk(&space.reviewer, "list tools").await?;
+    ensure!(
+        w.iter().any(|r| offers(r, "github_read_pr"))
+            && w.iter().all(|r| !offers(r, "github_open_pr"))
+            && r.iter().all(|r| !offers(r, "github_read_pr")),
+        "limits ignored"
     );
     let other = app
         .post(

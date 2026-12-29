@@ -17,13 +17,18 @@ fn db<T>(s: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T>
 fn tx<T>(s: &AppState, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     db(s, |db| super::transaction(db, work))
 }
-pub(super) fn permission(c: &Connection, agent: &str) -> Result<Value> {
-    Ok(one(
+/// The owner's choice for this agent. Until they make one, a project with a
+/// repository turns Computer on for its members.
+pub(crate) fn permission(s: &AppState, c: &Connection, agent: &str) -> Result<Value> {
+    if let Some(chosen) = one(
         c,
         "SELECT enabled,revision,EXISTS(SELECT 1 FROM computer_shared_profiles WHERE agent=agent_computers.agent) shared_profile FROM agent_computers WHERE agent=?",
         [agent],
-    )?
-    .unwrap_or(json!({"enabled":0,"revision":0})))
+    )? {
+        return Ok(chosen);
+    }
+    let automatic = super::dev::automatic(s, c, agent)?;
+    Ok(json!({"enabled":i64::from(automatic),"revision":0}))
 }
 fn pinned(c: &Connection, agent: &str) -> Result<bool> {
     Ok(one(c, "SELECT 1 FROM computer_always_on WHERE agent=?", [agent])?.is_some())
@@ -84,7 +89,7 @@ pub(super) fn waits(c: &Connection, agent: &str) -> Result<Vec<Value>> {
     rows(c,"SELECT w.*,v.entry AS secret_entry,v.origin AS secret_origin FROM computer_waits w JOIN turns t ON t.id=w.turn LEFT JOIN vault_requests v ON v.turn=w.turn AND v.call_id=w.call_id WHERE w.agent=? AND w.state='waiting' AND t.status NOT IN('done','cancelled')",[agent])
 }
 pub fn enabled(s: &AppState, agent: &str) -> Result<bool> {
-    Ok(s.computer.enabled() && db(s, |c| permission(c, agent))?["enabled"] == 1)
+    Ok(s.computer.enabled() && db(s, |c| permission(s, c, agent))?["enabled"] == 1)
 }
 pub fn assert_enabled(s: &AppState, agent: &str) -> Result<()> {
     if !crate::platform::LINUX_SANDBOX {
@@ -112,7 +117,7 @@ pub fn turn_wait(c: &Connection, turn: &str) -> Result<Option<Value>> {
 }
 fn read_db(s: &AppState, c: &Connection, agent: &str) -> Result<Value> {
     let mut value = s.computer.status(agent, s.config.now())?;
-    let p = permission(c, agent)?;
+    let p = permission(s, c, agent)?;
     let always_on = pinned(c, agent)?;
     value["alwaysOn"] = json!(always_on);
     value["alwaysOnLimitReached"] =
@@ -123,7 +128,6 @@ fn read_db(s: &AppState, c: &Connection, agent: &str) -> Result<Value> {
     value["enabled"] = json!(p["enabled"] == 1);
     value["revision"] = p["revision"].clone();
     value["sharedProfile"] = json!(p["shared_profile"] == 1);
-    value["dev"] = json!(super::dev::enabled(c, agent)?);
     value["control"] = control(c, agent, s.config.now())?;
     value["requests"] = json!(waits(c, agent)?);
     Ok(value)
@@ -191,11 +195,11 @@ pub async fn configure(s: &AppState, agent: &str, v: &Value) -> Result<Value> {
                 "Hand control back or dismiss the request before disabling Computer.",
             ));
         }
-        if permission(c, agent)?["revision"] != v["revision"] {
+        if permission(s, c, agent)?["revision"] != v["revision"] {
             return Err(error(409, "Computer setting changed. Load latest status."));
         }
         if let Some(shared) = v["sharedProfile"].as_bool() {
-            if (permission(c, agent)?["shared_profile"] == 1) != shared
+            if (permission(s, c, agent)?["shared_profile"] == 1) != shared
                 && (s.computer.get(agent)?.is_some() || !waits(c, agent)?.is_empty())
             {
                 return Err(error(
@@ -249,7 +253,7 @@ async fn configure_always_on(s: &AppState, agent: &str, v: &Value) -> Result<Val
     }
     let pin = v["alwaysOn"] == true;
     db(s, |c| {
-        let permission = permission(c, agent)?;
+        let permission = permission(s, c, agent)?;
         if permission["revision"] != v["revision"] {
             return Err(error(409, "Computer setting changed. Load latest status."));
         }
@@ -274,6 +278,10 @@ async fn configure_always_on(s: &AppState, agent: &str, v: &Value) -> Result<Val
     }
     tx(s, |c| {
         if pin {
+            c.execute(
+                "INSERT OR IGNORE INTO agent_computers VALUES(?,1,0)",
+                [agent],
+            )?;
             c.execute(
                 "INSERT OR IGNORE INTO computer_always_on VALUES(?)",
                 [agent],

@@ -1,4 +1,4 @@
-//! Builds the Dev Computer image on this machine: the release's Computer image
+//! Builds the development image on this machine: the release's Computer image
 //! plus development tools and the server that is running.
 
 use super::super::{error, runtime::Runtime, setup::Backend, Result};
@@ -63,7 +63,7 @@ impl Image {
 }
 
 const PREPARING: &str =
-    "The Dev Computer image is being prepared. This takes several minutes the first time; try again later.";
+    "The Computer image with development tools is being prepared. This takes several minutes the first time; try again later.";
 
 /// Starts preparing the image unless it is ready, and waits briefly for it.
 pub(crate) async fn ensure(state: &AppState) -> Result<()> {
@@ -81,7 +81,7 @@ pub(crate) async fn ensure(state: &AppState) -> Result<()> {
 pub(crate) fn no_runtime() -> crate::web::Failure {
     error(
         409,
-        "Dev Computer needs rootless Podman or Docker on this device.",
+        "Developing in Computer needs rootless Podman or Docker on this device.",
     )
 }
 
@@ -100,19 +100,15 @@ pub(crate) fn begin(state: &AppState) -> Result<()> {
     });
     if started {
         let state = state.clone();
-        crate::supervisor::spawn("Dev Computer image", async move {
+        crate::supervisor::spawn("Computer image", async move {
             let scope = &state.computer.root;
             let result = crate::supervisor::caught(prepare(&runtime, &base, scope))
                 .await
                 .unwrap_or_else(|| Err(error(500, crate::supervisor::INTERNAL_ERROR)));
-            let ready = result.is_ok();
             state.computer.dev.image.0.send_replace(match result {
                 Ok(tag) => Phase::Ready(tag),
                 Err(failure) => Phase::Failed(failure.message),
             });
-            if ready {
-                super::super::control::restore_always_on(&state).await;
-            }
         });
     }
     Ok(())
@@ -120,7 +116,7 @@ pub(crate) fn begin(state: &AppState) -> Result<()> {
 
 async fn prepare(runtime: &Runtime, base: &str, scope: &Path) -> Result<String> {
     let input = base.to_owned();
-    let version = crate::supervisor::spawn_blocking("Dev Computer image", move || {
+    let version = crate::supervisor::spawn_blocking("Computer image", move || {
         let mut hash = Sha256::new();
         for part in [input.as_str()].into_iter().chain(FILES.map(|file| file.1)) {
             hash.update((part.len() as u64).to_le_bytes());
@@ -145,7 +141,7 @@ async fn prepare(runtime: &Runtime, base: &str, scope: &Path) -> Result<String> 
     if runtime.has_tag(&tag).await {
         return Ok(tag);
     }
-    let context = crate::supervisor::spawn_blocking("Dev Computer image", || {
+    let context = crate::supervisor::spawn_blocking("Computer image", || {
         let context = tempfile::Builder::new()
             .prefix("minarbot-dev-image-")
             .tempdir()?;
@@ -157,7 +153,12 @@ async fn prepare(runtime: &Runtime, base: &str, scope: &Path) -> Result<String> 
     })
     .await
     .map_err(|_| Failure::storage())?
-    .map_err(|_| error(503, "The Dev Computer image could not be prepared on disk."))?;
+    .map_err(|_| {
+        error(
+            503,
+            "The Computer image with development tools could not be prepared on disk.",
+        )
+    })?;
     runtime.build(&tag, base, context.path()).await?;
     runtime.prune(&repository, &tag).await;
     Ok(tag)

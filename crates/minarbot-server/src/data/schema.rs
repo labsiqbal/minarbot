@@ -1,6 +1,11 @@
 use super::*;
 use crate::db::Database;
-fn column(db: &Connection, table: &str, name: &str, definition: &str) -> crate::db::Result<()> {
+pub(super) fn column(
+    db: &Connection,
+    table: &str,
+    name: &str,
+    definition: &str,
+) -> crate::db::Result<()> {
     let mut q = db.prepare(&format!("PRAGMA table_info({table})"))?;
     let names = q
         .query_map([], |r| r.get::<_, String>(1))?

@@ -21,7 +21,7 @@ if [ ! -x "$slot" ]; then
 fi
 stage=$(mktemp -d)
 tag=localhost/minarbot-computer-test:$(basename "$stage" | tr '[:upper:]' '[:lower:]')
-dev=localhost/minarbot-dev-computer-test:$(basename "$stage" | tr '[:upper:]' '[:lower:]')
+dev=localhost/minarbot-computer-dev-test:$(basename "$stage" | tr '[:upper:]' '[:lower:]')
 trap 'runtime image rm "$dev" "$tag" >/dev/null 2>&1 || true; rm -r -- "$stage"' EXIT
 "$slot" cargo build -p minarbot-server --bin minarbot-server
 cp "${CARGO_TARGET_DIR:-target}/debug/minarbot-server" "$stage/"

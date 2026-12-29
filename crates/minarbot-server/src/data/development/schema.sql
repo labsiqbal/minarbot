@@ -1,5 +1,5 @@
 -- Local project services are off until the owner selects a repository and
--- grants individual members access. The token stays in Environment.
+-- turns GitHub on. The token stays in Environment.
 CREATE TABLE IF NOT EXISTS project_development (
     project TEXT PRIMARY KEY REFERENCES local_projects(id),
     repo TEXT NOT NULL, base TEXT NOT NULL,
@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS project_development (
     prefixes TEXT NOT NULL,
     revision INTEGER NOT NULL
 ) STRICT;
+-- A member's role decides its access: Can edit pushes work branches and opens
+-- drafts, Read only reads. A row here allows less than that, 'off' or 'read'. It
+-- stays when the member leaves, so joining again never lifts it.
 CREATE TABLE IF NOT EXISTS project_developers (
     project TEXT NOT NULL REFERENCES project_development(project) ON DELETE CASCADE,
     agent TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
