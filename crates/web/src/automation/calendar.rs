@@ -1,7 +1,11 @@
 use super::*;
+use fleet::{machine_of, no_agents, Fleet, Missing};
 use schedule::{date_label, device_zone, formatter, merge, resolve, routine_timing, wall_time};
 use std::collections::BTreeMap;
 use wasm_bindgen::{closure::Closure, JsCast};
+
+mod dialog;
+use dialog::CalendarDialog;
 
 const DAY: i64 = 86_400_000;
 const STATUSES: &[(&str, &str)] = &[
@@ -116,7 +120,16 @@ pub(crate) fn Calendar(
     #[prop(default = Signal::stored(true))] active: Signal<bool>,
 ) -> impl IntoView {
     let fixed = StoredValue::new(project);
-    let projects = ui::query::<Value>(|| "/api/projects".to_owned());
+    let fleet = if fixed.with_value(Option::is_some) {
+        Fleet::here()
+    } else {
+        Fleet::shown()
+    };
+    let projects = fleet
+        .list("projects", "next_after", |_, _| {
+            Some("/api/projects".into())
+        })
+        .query;
     let zone = RwSignal::new(device_zone());
     let today = move || parse_day(&wall_time(js_sys::Date::now() as i64, &zone.get()).0);
     let date = RwSignal::new(None::<i64>);
@@ -154,7 +167,13 @@ pub(crate) fn Calendar(
         );
         url("/api/automation-calendar", &pairs)
     });
-    let query = ui::query::<Value>(move || path.get_untracked());
+    let list = fleet.list("items", "next_after", move |place, _| {
+        // A chosen agent narrows the calendar to its machine.
+        let agent = agent.get_untracked();
+        let elsewhere = !agent.is_empty() && untrack(move || fleet.home(&agent)) != place.machine;
+        (!elsewhere).then(|| path.get_untracked())
+    });
+    let query = list.query;
     Effect::watch(
         move || active.get(),
         move |is_active, _, _| {
@@ -198,7 +217,12 @@ pub(crate) fn Calendar(
         if !active.get() {
             return;
         }
-        if let Ok(source) = web_sys::EventSource::new("/api/automation-calendar/stream") {
+        for place in fleet.places.get() {
+            let stream = "/api/automation-calendar/stream";
+            let stream = machine_scope::api_on(place.machine.as_deref(), stream);
+            let Ok(source) = web_sys::EventSource::new(&stream) else {
+                continue;
+            };
             let changed = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| query.reload.run(()));
             source.set_onmessage(Some(changed.as_ref().unchecked_ref()));
             let source = StoredValue::new_local(source);
@@ -218,7 +242,7 @@ pub(crate) fn Calendar(
             .is_some_and(|project| enabled(&project["archived"]))
     });
     let agents = Signal::derive(move || {
-        let agents = directory();
+        let agents = fleet.agents().get();
         fixed.with_value(|project| match project {
             Some(project) => agents
                 .into_iter()
@@ -242,7 +266,7 @@ pub(crate) fn Calendar(
         ("calendar-project", "Filter by project", project, Signal::derive(move || {
             let mut options = options(&[("","All projects"),("none","No project")]);
             if let Some(value) = projects.data.get() {
-                options.extend(rows(&value["projects"]).iter().map(|row| (text(&row["id"]).to_owned(), text(&row["name"]).to_owned())));
+                options.extend(routines::project_options(fleet, &value));
             }
             options
         })),
@@ -347,7 +371,7 @@ pub(crate) fn Calendar(
     let period_signal = period;
     let contents = move || {
         let Some((items, truncated)) = events.get() else {
-            return if query.error.with(String::is_empty) {
+            return if query.error.with(String::is_empty) && !fleet.places.with(Vec::is_empty) {
                 kit::skeleton(3, "Loading automation calendar...").into_any()
             } else {
                 ().into_any()
@@ -479,10 +503,10 @@ pub(crate) fn Calendar(
     };
     let download = fixed.with_value(|project| {
         project.as_ref().map(|project| {
-            url(
+            machine_scope::api(&url(
                 "/api/automation-calendar/routines.ics",
                 &[("project", text(&project["id"]))],
-            )
+            ))
         })
     });
     let actions = kit::content(move || {
@@ -519,6 +543,7 @@ pub(crate) fn Calendar(
             </div></div>
             <div class="calendar-filters">{filters}<span class="calendar-zone" title="Home device time zone">{zone}</span></div>
             <ReadError query />
+            <Missing fleet list />
             <div class="sr-only" role="status">{notice}</div>
             {contents}
             {move || selection.get().map(|selected| {
@@ -527,14 +552,15 @@ pub(crate) fn Calendar(
                 let live = Memo::new(move |_| {
                     if follow {
                         if let Some(current) = events.with(|data| data.as_ref().and_then(|(items, _)| {
-                            initial.with_value(|initial| rows(items).iter().find(|item| item["id"] == initial["id"]).cloned())
+                            initial.with_value(|initial| rows(items).iter().find(|item| item["id"] == initial["id"] && machine_of(item) == machine_of(initial)).cloned())
                         })) { return current; }
                     }
                     initial.get_value()
                 });
                 let projects = projects.data.with_untracked(|data| data.as_ref().map_or_else(Vec::new, |data| rows(&data["projects"]).to_vec()));
+                let machine = selected.item.as_ref().and_then(machine_of).or_else(machine_scope::current);
                 view! {
-                <CalendarDialog selected live=live.into() zone=zone.get_untracked() default_project=project.get_untracked()
+                <fleet::On machine><CalendarDialog selected fleet live=live.into() zone=zone.get_untracked() default_project=project.get_untracked()
                     default_agent=agent.get_untracked() agents=agents.get_untracked() projects archived
                     close=Callback::new(move |_| selection.set(None))
                     saved=Callback::new(move |ran| {
@@ -542,7 +568,7 @@ pub(crate) fn Calendar(
                         selection.set(None);
                         if ran { date.set(None); state.set(String::new()); }
                         query.reload.run(());
-                    }) /> }
+                    }) /></fleet::On> }
             })}
         </section>
     };
@@ -679,645 +705,6 @@ enum DialogMode {
     Run,
 }
 
-#[component]
-fn CalendarDialog(
-    selected: Selection,
-    live: Signal<Value>,
-    zone: String,
-    default_project: String,
-    default_agent: String,
-    agents: Vec<(String, String)>,
-    projects: Vec<Value>,
-    archived: bool,
-    close: Callback<()>,
-    saved: Callback<bool>,
-) -> impl IntoView {
-    let item = StoredValue::new(selected.item.unwrap_or_default());
-    let existing = item.with_value(|item| !item.is_null());
-    let is_workflow = item.with_value(|item| item["kind"] == "workflow");
-    let editable = !archived
-        && item.with_value(|item| {
-            !existing
-                || enabled(&item["editable"])
-                    && !projects.iter().any(|project| {
-                        project["id"] == item["project"] && enabled(&project["archived"])
-                    })
-        });
-    let from = item.with_value(|item| number(&item["at"]));
-    let slot = StoredValue::new(
-        selected
-            .slot
-            .clone()
-            .unwrap_or_else(|| wall_time(from, &zone)),
-    );
-    let mode = RwSignal::new(match (existing, selected.slot.is_some()) {
-        (true, true) => DialogMode::Move,
-        (true, false) => DialogMode::Details,
-        _ => DialogMode::Edit,
-    });
-    let kind = RwSignal::new(if is_workflow { "workflow" } else { "routine" }.to_owned());
-    let agents = StoredValue::new(agents);
-    let projects = StoredValue::new(projects);
-    let choose_project = !existing
-        && default_project.is_empty()
-        && projects.with_value(|projects| !projects.is_empty());
-    let project = RwSignal::new(default_project);
-    let available_agents = Signal::derive(move || {
-        project.with(|project| {
-            projects.with_value(|projects| {
-                agents.with_value(|agents| {
-                    let members = projects
-                        .iter()
-                        .find(|row| row["id"] == *project)
-                        .map(|row| rows(&row["members"]));
-                    agents
-                        .iter()
-                        .filter(|(id, _)| {
-                            members
-                                .is_none_or(|members| members.iter().any(|row| row["agent"] == *id))
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>()
-                })
-            })
-        })
-    });
-    let selected_agent = RwSignal::new(default_agent);
-    let owner = Signal::derive(move || {
-        available_agents.with(|agents| {
-            selected_agent.with(|selected| {
-                agents
-                    .iter()
-                    .find(|(id, _)| id == selected)
-                    .or_else(|| agents.first())
-                    .map(|(id, _)| id.clone())
-                    .unwrap_or_default()
-            })
-        })
-    });
-    let workflow = RwSignal::new(item.with_value(|item| {
-        if is_workflow {
-            text(&item["sourceId"]).to_owned()
-        } else {
-            String::new()
-        }
-    }));
-    let routine_id = StoredValue::new(item.with_value(|item| {
-        if is_workflow {
-            String::new()
-        } else {
-            text(&item["sourceId"]).to_owned()
-        }
-    }));
-    let zone = StoredValue::new(zone);
-    let slot_anchor = RwSignal::new(None::<i64>);
-    let slot_error = RwSignal::new(String::new());
-    if !existing {
-        let (day, time) = slot.get_value();
-        let zone = zone.get_value();
-        spawn_local(async move {
-            match resolve(&day, &time, &zone).await {
-                Ok(at) => {
-                    slot_anchor.try_set(Some(at));
-                }
-                Err(error) => {
-                    slot_error.try_set(error);
-                }
-            }
-        });
-    }
-    let routine = ui::query::<Value>(move || {
-        routine_id.with_value(|id| {
-            if id.is_empty() || !editable {
-                String::new()
-            } else {
-                format!("/api/routines/{id}")
-            }
-        })
-    });
-    let selected_workflow = ui::query::<Value>(move || {
-        let id = workflow.get_untracked();
-        if id.is_empty() || !editable {
-            String::new()
-        } else {
-            format!("/api/workflows/{id}")
-        }
-    });
-    let schedule = ui::query::<Value>(move || {
-        let id = workflow.get_untracked();
-        if id.is_empty() || !editable {
-            String::new()
-        } else {
-            format!("/api/workflows/{id}/schedule")
-        }
-    });
-    Effect::watch(
-        move || workflow.get(),
-        move |_, _, _| {
-            selected_workflow.data.set(None);
-            schedule.data.set(None);
-            selected_workflow.reload.run(());
-            schedule.reload.run(());
-        },
-        false,
-    );
-    let choices = RwSignal::new(None::<Vec<(String, String)>>);
-    let choices_error = RwSignal::new(String::new());
-    let choice_attempt = RwSignal::new(0_u64);
-    let retry_choices = RwSignal::new(0_u64);
-    if !existing {
-        Effect::new(move |_| {
-            let requested = kind.get() == "workflow";
-            let project = project.get();
-            retry_choices.track();
-            choice_attempt.update(|attempt| *attempt += 1);
-            let attempt = choice_attempt.get_untracked();
-            choices.set(None);
-            choices_error.set(String::new());
-            if !requested {
-                return;
-            }
-            let agents = agents.get_value();
-            spawn_local(async move {
-                let mut cursor = String::new();
-                let mut values = Vec::new();
-                loop {
-                    let mut filters = Vec::new();
-                    if !project.is_empty() {
-                        filters.push(("project", project.as_str()));
-                    }
-                    if !cursor.is_empty() {
-                        filters.push(("after", cursor.as_str()));
-                    }
-                    let result = api::read::<Value>(&url("/api/workflows", &filters)).await;
-                    if choice_attempt.try_get_untracked() != Some(attempt) {
-                        return;
-                    }
-                    match result {
-                        Ok(page) => {
-                            values.extend(
-                                rows(&page["workflows"])
-                                    .iter()
-                                    .filter(|row| agents.iter().any(|(id, _)| row["agent"] == *id))
-                                    .map(|row| {
-                                        (text(&row["id"]).to_owned(), text(&row["name"]).to_owned())
-                                    }),
-                            );
-                            cursor = text(&page["next_after"]).to_owned();
-                            if cursor.is_empty() {
-                                choices.try_set(Some(values));
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            choices_error.try_set(error);
-                            break;
-                        }
-                    }
-                }
-            });
-        });
-    }
-    let timing = RwSignal::new(None::<Value>);
-    let custom_move = RwSignal::new(false);
-    let journal = Journal::new("minarbot:calendar-command".into(), calendar_request);
-    let (confirm, confirmation) = kit::confirmation();
-    let resolving = RwSignal::new(false);
-    let reloaded = RwSignal::new(false);
-    let conflict = RwSignal::new(false);
-    let replay = Callback::new(move |request: Request| {
-        let ran = enabled(&request.record["ran"]);
-        journal.submit(request, Callback::new(move |_| saved.run(ran)));
-    });
-    let send = move |path: String, body: Value, ran: bool| {
-        let request = Request::new(
-            path.clone(),
-            body,
-            |body| json!({"path":path,"body":body,"ran":ran}),
-        );
-        journal.submit(request, Callback::new(move |_| saved.run(ran)));
-    };
-    let locked = Signal::derive(move || {
-        resolving.get()
-            || journal.locked()
-            || conflict.get()
-            || journal.conflict.with(Option::is_some)
-    });
-    let source_ready = move || {
-        if kind.get() == "routine" {
-            !existing || routine.data.with(Option::is_some)
-        } else {
-            selected_workflow.data.with(Option::is_some) && schedule.data.with(Option::is_some)
-        }
-    };
-    let reload = move || {
-        conflict.set(false);
-        journal.conflict.set(None);
-        journal.error.set(String::new());
-        reloaded.set(true);
-        routine.data.set(None);
-        schedule.data.set(None);
-        selected_workflow.data.set(None);
-        routine.reload.run(());
-        schedule.reload.run(());
-        selected_workflow.reload.run(());
-    };
-    let submit = move |event| {
-        let Some(data) = ui::form(&event) else {
-            return;
-        };
-        if locked.get_untracked() {
-            return;
-        }
-        let field = |name| ui::field(&data, name);
-        let routine_row = routine.data.get_untracked().unwrap_or_default();
-        let schedule_row = schedule.data.with_untracked(|value| {
-            value
-                .as_ref()
-                .map_or(Value::Null, |value| value["schedule"].clone())
-        });
-        let workflow_id = workflow.get_untracked();
-        let current_mode = mode.get_untracked();
-        if current_mode == DialogMode::Edit && kind.get_untracked() == "routine" {
-            let Some(timing) = timing.get_untracked() else {
-                return;
-            };
-            if custom_move.get_untracked() && timing["schedule"] == routine_row["schedule"] {
-                journal
-                    .error
-                    .set("Change the cron expression before saving.".into());
-                return;
-            }
-            let mut fields = json!({"name":field("name").trim(),"prompt":field("prompt").trim()});
-            let same_instant = existing
-                && routine_row["schedule"].is_null()
-                && routine_row["interval_ms"].is_null()
-                && timing["schedule"]["kind"] == "once"
-                && zone.with_value(|zone| {
-                    timing["zone"] == routine_row["schedule_zone"].as_str().unwrap_or(zone)
-                })
-                && wall_time(number(&routine_row["next_at"]), text(&timing["zone"]))
-                    == (
-                        text(&timing["schedule"]["date"]).to_owned(),
-                        text(&timing["schedule"]["time"]).to_owned(),
-                    );
-            if !same_instant {
-                merge(&mut fields, timing);
-            }
-            if existing {
-                let path = routine_id.with_value(|id| format!("/api/routines/{id}/edit"));
-                let body = zone.with_value(|zone| routine_schedule(&routine_row, zone, fields));
-                send(path, body, false);
-            } else {
-                fields["project"] =
-                    project.with_untracked(|id| if valid_id(id) { json!(id) } else { Value::Null });
-                fields["trigger"] = json!("schedule");
-                fields["enabled"] = json!(true);
-                send(
-                    format!("/api/agents/{}/routines", owner.get_untracked()),
-                    fields,
-                    false,
-                );
-            }
-            return;
-        }
-
-        let date = field("date");
-        let time = field("time");
-        let input = field("input");
-        let minutes = field("minutes")
-            .parse::<f64>()
-            .ok()
-            .map(|value| (value * 60.0).round() as i64);
-        let home_zone = zone.get_value();
-        let unchanged = (current_mode == DialogMode::Edit)
-            .then(|| schedule_row["next_at"].as_i64())
-            .flatten()
-            .filter(|at| wall_time(*at, &home_zone) == (date.clone(), time.clone()));
-        resolving.set(true);
-        spawn_local(async move {
-            let result = match unchanged {
-                Some(at) => Ok(at),
-                None => resolve(&date, &time, &home_zone).await,
-            };
-            if resolving.try_get_untracked().is_none() {
-                return;
-            }
-            resolving.set(false);
-            let at = match result {
-                Ok(at) => at,
-                Err(error) => {
-                    journal.error.set(error);
-                    return;
-                }
-            };
-            if current_mode == DialogMode::Move {
-                let changed = !reloaded.get_untracked()
-                    && item.with_value(|item| {
-                        !item["revision"].is_null()
-                            && item["revision"]
-                                != *if kind.get_untracked() == "routine" {
-                                    &routine_row["revision"]
-                                } else {
-                                    &schedule_row["revision"]
-                                }
-                    });
-                if changed {
-                    journal
-                        .error
-                        .set("Schedule changed. Reload before moving it.".into());
-                    conflict.set(true);
-                    return;
-                }
-                if kind.get_untracked() == "routine" {
-                    let fields = match move_routine(&routine_row, from, at, &home_zone) {
-                        Ok(fields) => fields,
-                        Err(error) => {
-                            custom_move.set(true);
-                            mode.set(DialogMode::Edit);
-                            journal.error.set(error);
-                            return;
-                        }
-                    };
-                    send(
-                        routine_id.with_value(|id| format!("/api/routines/{id}/edit")),
-                        routine_schedule(&routine_row, &home_zone, fields),
-                        false,
-                    );
-                } else {
-                    let mut body = workflow_schedule(&schedule_row);
-                    body["nextAt"] = json!(if schedule_row["interval_ms"].is_null() {
-                        at
-                    } else {
-                        (number(&schedule_row["next_at"]) + at - from).max(1)
-                    });
-                    send(
-                        format!("/api/workflows/{workflow_id}/schedule"),
-                        body,
-                        false,
-                    );
-                }
-            } else {
-                let mut body = workflow_schedule(&schedule_row);
-                body["nextAt"] = json!(at);
-                body["intervalSeconds"] = json!(minutes);
-                body["input"] = json!(input);
-                if !existing && !project.with_untracked(String::is_empty) {
-                    body["project"] =
-                        project.with_untracked(
-                            |id| if valid_id(id) { json!(id) } else { Value::Null },
-                        );
-                }
-                send(
-                    format!("/api/workflows/{workflow_id}/schedule"),
-                    body,
-                    false,
-                );
-            }
-        });
-    };
-    let toggle = move || {
-        if let Some(row) = routine.data.get_untracked() {
-            send(
-                routine_id.with_value(|id| format!("/api/routines/{id}/edit")),
-                zone.with_value(|zone| {
-                    routine_schedule(&row, zone, json!({"enabled":!enabled(&row["enabled"])}))
-                }),
-                false,
-            );
-        } else if let Some(row) = schedule
-            .data
-            .get_untracked()
-            .filter(|row| !row["schedule"].is_null())
-        {
-            let mut body = workflow_schedule(&row["schedule"]);
-            body["enabled"] = json!(!enabled(&row["schedule"]["enabled"]));
-            send(
-                format!("/api/workflows/{}/schedule", workflow.get_untracked()),
-                body,
-                false,
-            );
-        }
-    };
-    let run = move || {
-        if let Some(row) = routine.data.get_untracked() {
-            send(
-                routine_id.with_value(|id| format!("/api/routines/{id}/test")),
-                json!({"revision":row["revision"]}),
-                true,
-            );
-        } else if let Some(row) = selected_workflow.data.get_untracked() {
-            let input = schedule.data.with_untracked(|data| {
-                data.as_ref()
-                    .and_then(|data| data["schedule"]["input"].as_str().map(str::to_owned))
-                    .unwrap_or_default()
-            });
-            send(
-                format!("/api/workflows/{}/run", workflow.get_untracked()),
-                json!({"revision":row["revision"],"input":input}),
-                true,
-            );
-        }
-    };
-    let series = item.with_value(|item| enabled(&item["recurring"]));
-    let move_label = if series {
-        "Move series"
-    } else {
-        "Move occurrence"
-    };
-    let title = Signal::derive(move || match mode.get() {
-        DialogMode::Details => item.with_value(|item| text(&item["title"]).to_owned()),
-        DialogMode::Run => "Run inspector".into(),
-        DialogMode::Move => move_label.into(),
-        DialogMode::Edit => {
-            if existing {
-                "Edit schedule".into()
-            } else {
-                "Add to calendar".into()
-            }
-        }
-    });
-    let enabled_now = move || {
-        routine
-            .data
-            .with(|value| value.as_ref().map(|value| enabled(&value["enabled"])))
-            .or_else(|| {
-                schedule.data.with(|value| {
-                    value
-                        .as_ref()
-                        .map(|value| enabled(&value["schedule"]["enabled"]))
-                })
-            })
-    };
-    let has_workflow_schedule = move || {
-        schedule.data.with(|value| {
-            value
-                .as_ref()
-                .is_some_and(|value| !value["schedule"].is_null())
-        })
-    };
-    Effect::watch(
-        move || mode.get(),
-        move |next, _, _| {
-            if matches!(next, DialogMode::Run) {
-                journal.error.set(String::new());
-                slot_error.set(String::new());
-                choices_error.set(String::new());
-            }
-        },
-        false,
-    );
-    let ready = move || {
-        source_ready()
-            && (mode.get() == DialogMode::Move
-                || kind.get() == "workflow"
-                || timing.with(Option::is_some)
-                    && (existing
-                        || (slot_anchor.with(Option::is_some) && !owner.with(String::is_empty))))
-    };
-    view! {
-        <kit::Dialog id="calendar-action" title open=Signal::stored(true) on_close=move || close.run(())
-            locked=Signal::derive(move || resolving.get() || journal.busy.get())
-            description=Signal::derive(move || if mode.get()==DialogMode::Move && series { "All future occurrences in this series will move.".into() } else { String::new() })
-            footer=kit::content(move || view! {
-                <Show when=move || mode.get()==DialogMode::Details && editable && source_ready()>
-                    <Show when=move || !is_workflow || has_workflow_schedule()>
-                        <kit::Button label=Signal::derive(move || if enabled_now()==Some(true) { "Pause schedule" } else { "Enable schedule" })
-                            disabled=locked on_click=toggle />
-                    </Show>
-                    <kit::Button label=kit::text("Run now") disabled=locked on_click=run />
-                    <kit::Button label=Signal::derive(move || if is_workflow && !has_workflow_schedule() { "Set schedule" } else { "Edit schedule" })
-                        variant="primary" disabled=locked on_click=move || mode.set(DialogMode::Edit) />
-                </Show>
-                <Show when=move || mode.get() == DialogMode::Run>
-                    <kit::Button label=kit::text("Back to details") on_click=move || mode.set(DialogMode::Details) />
-                </Show>
-                <Show when=move || matches!(mode.get(),DialogMode::Edit|DialogMode::Move)>
-                    <kit::Button label=kit::text(if existing {"Back"} else {"Cancel"}) disabled=journal.busy on_click=move || {
-                        if existing { mode.set(DialogMode::Details); } else { close.run(()); }
-                    } />
-                    <button type="submit" form="calendar-action-form" class="k-btn k-btn--md k-btn--primary"
-                        disabled=move || locked.get() || !ready()>{move || if mode.get()==DialogMode::Move { move_label } else { "Save schedule" }}</button>
-                </Show>
-            })>
-            <Recovery journal done=Callback::new(|_| ()) replay confirm />
-            <ReadError query=routine label="Reload saved schedule" /><ReadError query=selected_workflow label="Reload saved schedule" />
-            <ReadError query=schedule label="Reload saved schedule" />
-            <Show when=move || kind.get()=="routine">{kit::error(slot_error)}</Show>
-            <Show when=move || !choices_error.with(String::is_empty)>
-                <kit::Alert tone="error" actions=kit::content(move || view! {
-                    <kit::Button label=kit::text("Retry") size="sm" on_click=move || retry_choices.update(|attempt| *attempt += 1) />
-                })>{choices_error}</kit::Alert>
-            </Show>
-            <Show when=move || conflict.get() || journal.conflict.with(Option::is_some)>
-                <kit::Button label=kit::text("Reload saved schedule") on_click=reload />
-            </Show>
-            {move || match mode.get() {
-                DialogMode::Details => {
-                    let item = live.get();
-                    let mut context = agents.with_value(|agents| agents.iter().find(|(id, _)| item["agent"] == *id)
-                        .map_or_else(String::new, |(_, name)| name.clone()));
-                    if item["project"].is_string() {
-                        projects.with_value(|projects| {
-                            let project = projects.iter().find(|row| row["id"] == item["project"]);
-                            if !context.is_empty() { context.push_str(" · "); }
-                            context.push_str(project.map_or("Project", |row| text(&row["name"])));
-                        });
-                    }
-                    let timing = routine.data.with(|row| row.as_ref().map(routines::trigger_label)).or_else(|| schedule.data.with(|row| {
-                        row.as_ref().and_then(|row| {
-                            if row["schedule"].is_null() {
-                                Some("No schedule configured".into())
-                            } else {
-                                row["schedule"]["interval_ms"].as_i64().map(|ms| format!("Every {} minutes", ms as f64 / 60_000.0))
-                            }
-                        })
-                    }));
-                    calendar_details(item,zone,editable,mode,locked,context,timing).into_any()
-                },
-                DialogMode::Run => {
-                    let run = live.with(|item| text(&item["run"]).to_owned());
-                    view! { <div class="calendar-run">
-                        {if is_workflow { workflows::run_details(run, None).into_any() }
-                        else { calendar_inspect::routine_run_details(run).into_any() }}
-                    </div> }.into_any()
-                },
-                DialogMode::Edit | DialogMode::Move => {
-                    let moving = mode.get()==DialogMode::Move;
-                    let routine_row = routine.data.get();
-                    let flow_schedule = schedule.data.with(|data| data.as_ref().map_or(Value::Null, |data| data["schedule"].clone()));
-                    let flow_schedule_input = flow_schedule.clone();
-                    let is_routine = kind.get()=="routine";
-                    let (day,time) = if moving || flow_schedule.is_null() {
-                        slot.get_value()
-                    } else { zone.with_value(|zone| wall_time(number(&flow_schedule["next_at"]),zone)) };
-                    let routine_row = routine_row.unwrap_or_default();
-                    let routine_prompt = routine_row.clone();
-                    let routine_interval = routine_row["interval_ms"].as_i64();
-                    let mut initial = routine_row["schedule"].clone();
-                    if initial.is_null() {
-                        initial = if let Some(ms) = routine_interval { json!({"kind":"legacy_interval","intervalMs":ms,"anchorAt":routine_row["next_at"]}) }
-                            else if existing { json!({"kind":"instant","at":routine_row["next_at"]}) }
-                            else { slot.with_value(|(date,time)| json!({"kind":"once","date":date,"time":time})) };
-                    }
-                    let at = routine_row["next_at"].as_i64().unwrap_or_else(|| slot.with_value(|(day,_)| parse_day(day)));
-                    let routine_zone = routine_row["schedule_zone"].as_str().filter(|_| routine_row["zone_follows"] != 1).map(str::to_owned).unwrap_or_default();
-                    view! {
-                        <form id="calendar-action-form" class="k-stack" on:submit=submit>
-                            {(!existing).then(|| view! {
-                                <kit::Field id="calendar-automation" label="Automation"><Select name="calendar-automation" value=kind.into()
-                                    options=Signal::stored(options(&[("routine","New routine"),("workflow","Schedule workflow")]))
-                                    disabled=locked change=Callback::new(move |value| { kind.set(value); workflow.set(String::new()); timing.set(None); }) /></kit::Field>
-                                {choose_project.then(|| view! {
-                                    <kit::Field id="calendar-dialog-project" label="Project"><Select name="calendar-dialog-project" value=project.into()
-                                        options=Signal::derive(move || projects.with_value(|projects| {
-                                            let mut options=if kind.get()=="routine" {options(&[("","No project")])}
-                                                else {options(&[("","Keep workflow project"),("none","No project")])};
-                                            options.extend(projects.iter().filter(|row| !enabled(&row["archived"]))
-                                                .map(|row| (text(&row["id"]).to_owned(),text(&row["name"]).to_owned())));
-                                            options
-                                        })) disabled=locked change=Callback::new(move |value| { project.set(value); workflow.set(String::new()); }) />
-                                    </kit::Field>
-                                })}
-                                {if is_routine {
-                                    view! { <kit::Field id="calendar-owner" label="Agent"><Select name="calendar-owner" value=owner
-                                        options=available_agents disabled=Signal::derive(move || locked.get() || available_agents.with(Vec::is_empty))
-                                        change=Callback::new(move |value| selected_agent.set(value)) /></kit::Field> }.into_any()
-                                } else {
-                                    view! { <kit::Field id="calendar-workflow" label="Workflow"><Select name="calendar-workflow" value=workflow.into()
-                                        options=Signal::derive(move || {
-                                            let mut options = options(&[("","Choose workflow")]);
-                                            options.extend(choices.get().unwrap_or_default()); options
-                                        }) disabled=locked change=Callback::new(move |value| workflow.set(value)) /></kit::Field> }.into_any()
-                                }}
-                            })}
-                            {if moving || !is_routine {
-                                view! {
-                                    <div class="k-grid-2"><kit::Field id="calendar-date" label="Date"><input id="calendar-date" name="date" type="date" class="k-input" value=day disabled=locked required /></kit::Field>
-                                    <kit::Field id="calendar-time" label="Time"><input id="calendar-time" name="time" type="time" class="k-input" value=time disabled=locked required /></kit::Field></div>
-                                    {(!moving).then(|| view! {
-                                        <kit::Field id="calendar-repeat" label="Repeat every (minutes)"><input id="calendar-repeat" name="minutes" class="k-input" type="number" min="1" max="525600" step="any"
-                                            value=flow_schedule["interval_ms"].as_i64().map(|value| (value as f64 / 60_000.0).to_string()).unwrap_or_default() disabled=locked /></kit::Field>
-                                        <kit::Field id="calendar-input" label="Scheduled input"><textarea id="calendar-input" class="k-input k-textarea" name="input" maxlength="16000" disabled=locked>{text(&flow_schedule_input["input"]).to_owned()}</textarea></kit::Field>
-                                    })}
-                                }.into_any()
-                            } else if !existing || !routine_row.is_null() {
-                                view! {
-                                    <kit::Field id="calendar-name" label="Name"><input id="calendar-name" name="name" class="k-input" maxlength="80" required disabled=locked value=text(&routine_row["name"]).to_owned() /></kit::Field>
-                                    <kit::Field id="calendar-prompt" label="Prompt"><textarea id="calendar-prompt" name="prompt" class="k-input k-textarea" maxlength="16000" required disabled=locked>{text(&routine_prompt["prompt"]).to_owned()}</textarea></kit::Field>
-                                    <schedule::ScheduleFields initial next_at=at interval_ms=routine_interval zone=routine_zone
-                                        interval_anchor=slot_anchor.into() active=Signal::stored(true) locked output=timing />
-                                }.into_any()
-                            } else { kit::skeleton(2,"Loading schedule...").into_any() }}
-                        </form>
-                    }.into_any()
-                }
-            }}
-        </kit::Dialog>
-        {confirmation}
-    }
-}
-
 fn calendar_details(
     item: Value,
     zone: StoredValue<String>,
@@ -1328,6 +715,8 @@ fn calendar_details(
     timing: Option<String>,
 ) -> impl IntoView {
     let zone = zone.get_value();
+    let machine = machine_scope::current();
+    let machine = machine.as_deref();
     let agent = text(&item["agent"]);
     let run = text(&item["run"]);
     let is_routine = item["kind"] == "routine";
@@ -1355,13 +744,14 @@ fn calendar_details(
                     <kit::Button label=kit::text(if is_routine {"Open Run inspector"} else {"Open workflow run"}) on_click=move || mode.set(DialogMode::Run) />
                 })}
                 {item["thread"].as_str().filter(|id| valid_id(id)).map(|thread| view! {
-                    <a class="k-btn k-btn--md k-btn--secondary" href=conversation(agent,thread)>"Open conversation"</a>
+                    <a class="k-btn k-btn--md k-btn--secondary" href=conversation(machine,agent,thread)>"Open conversation"</a>
                 })}
                 {item["reportTo"].as_str().zip(item["report"].as_str()).filter(|(id,turn)| {
                     (*id=="direct" || valid_id(id)) && valid_id(turn)
                 }).map(|(id,turn)| {
                     let (href,scope)=if id=="direct" {(format!("/agents/{agent}"),agent.to_owned())}
                         else {(format!("/rooms/{id}"),format!("channel:{id}"))};
+                    let href=machine_scope::page_on(machine,&href);
                     let turn=turn.to_owned();
                     view! { <a class="k-btn k-btn--md k-btn--secondary" href=href on:click=move |_| {
                         if let Ok(storage)=storage() {let _=storage.set_item(&format!("minarbot:focus:{scope}"),&turn);}

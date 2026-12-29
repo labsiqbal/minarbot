@@ -34,9 +34,10 @@ pub(super) fn Editor(
 ) -> impl IntoView {
     if use_context::<ReadSignal<Option<Result<crate::shell::Directory, String>>>>().is_none() {
         let directory = RwSignal::new(None::<Result<crate::shell::Directory, String>>);
+        let agents = machine_scope::api("/api/agents");
         provide_context(directory.read_only());
         spawn_local(async move {
-            directory.try_set(Some(api::read("/api/agents").await));
+            directory.try_set(Some(api::read(&agents).await));
         });
     }
     let new = workflow.is_null();
@@ -247,13 +248,16 @@ pub(super) fn Editor(
             }
         })
     };
+    let machine = StoredValue::new(machine_scope::current());
     let load = move || {
         let id = current.with_untracked(|workflow| text(&workflow["id"]).to_owned());
         if id.is_empty() {
             return;
         }
+        let path = format!("/api/workflows/{id}");
+        let path = machine_scope::api_on(machine.get_value().as_deref(), &path);
         spawn_local(async move {
-            match api::read::<Value>(&format!("/api/workflows/{id}")).await {
+            match api::read::<Value>(&path).await {
                 Ok(workflow) if current.try_get_untracked().is_some() => {
                     let next_name = text(&workflow["name"]).to_owned();
                     edit_graph(history, |graph| *graph = workflow["graph"].clone());
@@ -275,8 +279,8 @@ pub(super) fn Editor(
         targets
     });
     let loop_nodes = Memo::new(move |_| graph.with(graph::cycles));
-    let channels = ui::query::<Value>(|| "/api/channels".into());
-    let projects = ui::query::<Value>(|| "/api/projects".into());
+    let channels = fetch(|| "/api/channels".into());
+    let projects = fetch(|| "/api/projects".into());
     view! {
         <div class="k-page bs-root workflow-page">
             <ui::BackLink label="Workflows" click=Callback::new(move |()| leave()) />

@@ -91,9 +91,8 @@ pub(super) fn FlowEditor(
     open_run: Callback<(String, String, String)>,
 ) -> impl IntoView {
     let path = StoredValue::new(id.with_value(|id| format!("/api/routines/{id}/flow")));
-    let query = ui::query::<Value>(move || path.get_value());
-    let runs =
-        ui::query::<Value>(move || id.with_value(|id| format!("/api/routines/{id}/flow-runs")));
+    let query = fetch(move || path.get_value());
+    let runs = fetch(move || id.with_value(|id| format!("/api/routines/{id}/flow-runs")));
     runs.poll(1200, || true);
     let journal = Journal::new(
         id.with_value(|id| format!("minarbot:flow:{id}")),

@@ -38,7 +38,7 @@ const LOCAL: &[(&str, &[&str])] = &[
             "/api/scripts",
             "/api/webhooks",
             "/api/workflow-webhooks",
-            "/api/workflow-waits",
+            "/api/workflow-waits/{id}/{seq}/events",
             "/api/email/inbound",
             "/api/tasks",
         ],
@@ -117,6 +117,7 @@ fn example(route: &str) -> String {
         .map(|part| match part {
             "{action}" => "update",
             "{kind}" => "agents",
+            "{seq}" => "1",
             part if part.starts_with('{') => "11111111-1111-4111-8111-111111111111",
             part => part,
         })
@@ -165,6 +166,7 @@ fn automation_is_open_to_owner_paired_machines_only() {
         (Method::GET, "/api/workflows".to_owned()),
         (Method::POST, format!("/api/workflows/{ID}/run")),
         (Method::POST, format!("/api/workflow-runs/{ID}/approve")),
+        (Method::GET, format!("/api/workflow-waits/{ID}/1")),
         (Method::POST, format!("/api/projects/{ID}/development")),
     ] {
         assert!(settings(&method, &path), "{method} {path}");
@@ -176,6 +178,7 @@ fn automation_is_open_to_owner_paired_machines_only() {
         (Method::POST, format!("/api/routines/{ID}/unknown")),
         (Method::POST, format!("/api/workflow-webhooks/{ID}")),
         (Method::POST, format!("/api/workflow-waits/{ID}/1")),
+        (Method::POST, format!("/api/workflow-waits/{ID}/1/events")),
         (Method::POST, "/api/routines/not-a-uuid/edit".to_owned()),
     ] {
         assert!(!settings(&method, &path), "{method} {path}");

@@ -102,10 +102,15 @@ pub(crate) fn workflow_scope(url: &str) -> Option<(String, String)> {
     let back = params
         .get("from")
         .filter(|path| {
-            path == &base
-                || path
-                    .strip_prefix(&format!("{base}/conversations/"))
-                    .is_some_and(valid_id)
+            // The chat of an agent on a paired machine carries that machine.
+            let path = match crate::shell::machine_from_path(path) {
+                Some(_) => path.splitn(4, '/').nth(3).unwrap_or_default(),
+                None => path.strip_prefix('/').unwrap_or_default(),
+            };
+            path.strip_prefix(&format!("agents/{owner}"))
+                .is_some_and(|rest| {
+                    rest.is_empty() || rest.strip_prefix("/conversations/").is_some_and(valid_id)
+                })
         })
         .unwrap_or(base);
     Some((owner, back))

@@ -15,6 +15,7 @@ mod versions;
 
 pub(super) use runs::run_details;
 
+use super::fleet::{machine_of, no_agents, Fleet, Missing, Pager};
 use detail::{date_text, Detail};
 use editor::Editor;
 use graph_edit::{edit_graph, focus_node};
@@ -28,10 +29,15 @@ thread_local! {
 
 /// A run's result or step detail as Markdown; links resolve in the run.
 fn result_markdown(value: String, run: &str) -> impl IntoView {
+    result_on(machine_scope::current().as_deref(), value, run)
+}
+
+fn result_on(machine: Option<&str>, value: String, run: &str) -> impl IntoView {
     let body = if value.is_empty() {
         view! { <p class="automation-result"></p> }.into_any()
     } else {
-        let html = crate::markdown::markdown(&value, &format!("/api/workflow-runs/{run}"), None);
+        let base = machine_scope::api_on(machine, &format!("/api/workflow-runs/{run}"));
+        let html = crate::markdown::markdown(&value, &base, None);
         view! { <div class="markdown" inner_html=html></div> }.into_any()
     };
     view! { <div class="legacy automation-markdown">{body}</div> }
@@ -122,7 +128,11 @@ fn action(workflow: &Value, kind: &str, body: Value) -> Request {
 enum Screen {
     List,
     Owner,
-    Editor { owner: String, workflow: Value },
+    Editor {
+        machine: Option<String>,
+        owner: String,
+        workflow: Value,
+    },
     Detail(Value),
     Inbox,
 }
@@ -152,23 +162,21 @@ fn workflow_detail(
 pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
     let search = window().location().search().unwrap_or_default();
     if let Some((owner, back)) = crate::router::workflow_scope(&format!("/workflows{search}")) {
-        return agent_library(owner, format!("{back}?ui=leptos"), None).into_any();
+        return super::agent_library(owner, format!("{back}?ui=leptos"), None).into_any();
     }
     let screen = RwSignal::new(Screen::List);
     let restore_error = RwSignal::new(String::new());
     let deleted = RwSignal::new(false);
-    let cursors = RwSignal::new(Vec::<String>::new());
-    let query = ui::query::<Value>(move || {
+    let fleet = Fleet::shown();
+    let list = fleet.list("workflows", "next_after", move |_, after| {
         let deleted = if deleted.get_untracked() { "1" } else { "0" };
-        let cursor = cursors.with_untracked(|cursors| cursors.last().cloned());
-        match cursor {
-            Some(cursor) => url(
-                "/api/workflows",
-                &[("deleted", deleted), ("after", &cursor)],
-            ),
-            None => format!("/api/workflows?deleted={deleted}"),
-        }
+        let after = after.unwrap_or_default();
+        Some(url(
+            "/api/workflows",
+            &[("deleted", deleted), ("after", after)],
+        ))
     });
+    let query = list.query;
     query.poll(5000, move || {
         active.get_untracked() && matches!(screen.get_untracked(), Screen::List)
     });
@@ -185,14 +193,18 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                 let returning = return_state();
                 let id = text(&returning["workflow"]);
                 if valid_id(id) && valid_id(text(&returning["run"])) {
+                    let machine = returning["machine"].as_str().map(str::to_owned);
                     let path = format!("/api/workflows/{id}");
+                    let path = machine_scope::api_on(machine.as_deref(), &path);
                     spawn_local(async move {
                         let result = api::read::<Value>(&path).await;
                         if activation.try_get_untracked() != Some(version) {
                             return;
                         }
                         match result {
-                            Ok(workflow) => screen.set(Screen::Detail(workflow)),
+                            Ok(workflow) => {
+                                screen.set(Screen::Detail(fleet::on(machine.as_deref(), workflow)))
+                            }
                             Err(error) => restore_error.set(error),
                         }
                     });
@@ -215,10 +227,9 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
             } else {
                 query.invalidate();
                 confirm.set(None);
-                if deleted.get_untracked() || !cursors.with_untracked(Vec::is_empty) {
+                if deleted.get_untracked() || !untrack(move || list.first()) {
                     deleted.set(false);
-                    cursors.set(Vec::new());
-                    query.data.set(None);
+                    list.reset();
                 }
                 choose.set(String::new());
                 restore_error.set(String::new());
@@ -229,7 +240,7 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
         },
         true,
     );
-    let available = Signal::derive(directory);
+    let available = fleet.agents();
     let owner = Signal::derive(move || {
         let id = choose.get();
         available.with(|agents| {
@@ -250,29 +261,16 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
         refresh.run(());
     });
     let select = Callback::new(move |workflow: Value| screen.set(Screen::Detail(workflow)));
-    let editor = Callback::new(move |workflow: Value| {
+    let edit_on = move |machine: Option<String>, workflow: Value| {
         let owner = workflow["agent"]
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| owner.get_untracked());
-        screen.set(Screen::Editor { owner, workflow });
-    });
-    let navigation = move |older| {
-        if older {
-            if let Some(next) = query.data.with_untracked(|data| {
-                data.as_ref()
-                    .and_then(|value| value["next_after"].as_str())
-                    .map(str::to_owned)
-            }) {
-                cursors.update(|cursors| cursors.push(next));
-            }
-        } else {
-            cursors.update(|cursors| {
-                cursors.pop();
-            });
-        }
-        query.data.set(None);
-        refresh.run(());
+        screen.set(Screen::Editor {
+            machine,
+            owner,
+            workflow,
+        });
     };
     route_page(view! {
         {move || match screen.get() {
@@ -282,18 +280,17 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                     kit::MenuItem { label:if deleted.get() {"Hide deleted".into()} else {"Show deleted".into()}, danger:false,
                         action:Callback::new(move |_| {
                             deleted.update(|value| *value = !*value);
-                            cursors.set(Vec::new()); query.data.set(None); refresh.run(());
+                            list.reset();
                         }) },
                 ];
                 view! { <div class="k-page bs-root workflow-index">
                     <PageHead title="Workflows" description="Multi-step pipelines with branching, approvals, and version history." actions=kit::content(move || view! {
                         <kit::Menu name="Workflow options".into() items=menu>{kit::icon(kit::icons().more)}</kit::Menu>
-                        <Show when=move || !available.with(Vec::is_empty)>
-                            <button type="button" class="k-btn k-btn--md k-btn--primary" on:click=move |_| screen.set(Screen::Owner)>
-                                {kit::icon(kit::icons().plus)}"New workflow"</button>
-                        </Show>
+                        <button type="button" class="k-btn k-btn--md k-btn--primary" disabled=move || fleet.places.with(Vec::is_empty)
+                            on:click=move |_| screen.set(Screen::Owner)>{kit::icon(kit::icons().plus)}"New workflow"</button>
                     }) />
                     <ReadError query />
+                    <Missing fleet list />
                     {kit::error(restore_error)}
                     <div class="k-stack">
                         {move || match query.data.get() {
@@ -301,7 +298,7 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                             Some(value) => view! { <kit::Card>{rows(&value["workflows"]).iter().map(|workflow| {
                                 let action = workflow.clone();
                                 let name = text(&workflow["name"]).to_owned();
-                                let owner_name = text(&workflow["owner_name"]).to_owned();
+                                let owner_name = fleet.named(text(&workflow["owner_name"]), machine_of(workflow).as_deref());
                                 let revision = number(&workflow["revision"]);
                                 let count = rows(&workflow["graph"]["nodes"]).len();
                                 let owner = text(&workflow["agent"]).to_owned();
@@ -311,23 +308,19 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                                         meta=kit::content(move || view! { <span>{owner_name}</span>{kit::badge("neutral",format!("Version {revision}"))}<span>{format!("{count} steps")}</span> }) />
                                 }
                             }).collect_view()}</kit::Card> }.into_any(),
-                            None if !query.error.with(String::is_empty) => ().into_any(),
+                            None if !query.error.with(String::is_empty) || fleet.places.with(Vec::is_empty) => ().into_any(),
                             None => kit::skeleton(4,"Loading workflow list...").into_any(),
                         }}
-                        <div class="k-pager" hidden=move || cursors.with(Vec::is_empty) && query.data.with(|value| value.as_ref().is_none_or(|value| value["next_after"].is_null()))>
-                            <button class="k-icon-btn" type="button" aria-label="Previous workflows" disabled=move || cursors.with(Vec::is_empty)
-                                on:click=move |_| navigation(false)>{kit::icon(kit::icons().left)}</button>
-                            <button class="k-icon-btn" type="button" aria-label="Next workflows" disabled=move || query.data.with(|value| value.as_ref().is_none_or(|value| value["next_after"].is_null()))
-                                on:click=move |_| navigation(true)>{kit::icon(kit::icons().right)}</button>
-                        </div>
+                        <Pager list previous="Previous workflows" next="Next workflows" />
                     </div>
                     <kit::Dialog id="workflow-owner" title=kit::text("New workflow")
                         open=Signal::derive(move || matches!(screen.get(),Screen::Owner)) on_close=move || screen.set(Screen::List)
                         footer=kit::content(move || view! {
                             <kit::Button label=kit::text("Cancel") on_click=move || screen.set(Screen::List) />
                             <kit::Button label=kit::text("Continue") variant="primary" disabled=Signal::derive(move || owner.with(String::is_empty))
-                                on_click=move || editor.run(Value::Null) />
+                                on_click=move || edit_on(owner.with_untracked(|owner| fleet.home(owner)), Value::Null) />
                         })>
+                        <Show when=move || available.with(Vec::is_empty)>{no_agents()}</Show>
                         <kit::Field id="workflow-starting-agent" label="Starting agent"><Select name="workflow-starting-agent" value=owner
                             options=available change=Callback::new(move |id| choose.set(id)) /></kit::Field>
                     </kit::Dialog>
@@ -339,19 +332,28 @@ pub(crate) fn workflows_page(active: Signal<bool>) -> impl IntoView {
                     }).collect_view()}
                 </div> }.into_any()
             }
-            Screen::Editor { owner,workflow } => crate::lazy_view::load("workflow editor", move || {
-                workflow_editor(owner.clone(), workflow.clone(), back, select, confirm)
-            }).into_any(),
-            Screen::Detail(workflow) => crate::lazy_view::load("workflow details", move || {
-                workflow_detail(workflow.clone(), back, editor, confirm, false)
-            }).into_any(),
-            Screen::Inbox => inbox(back).into_any(),
+            Screen::Editor { machine, owner, workflow } => {
+                let saved_on = machine.clone();
+                let select = Callback::new(move |workflow| select.run(fleet::on(saved_on.as_deref(), workflow)));
+                view! { <fleet::On machine>{crate::lazy_view::load("workflow editor", move || {
+                    workflow_editor(owner.clone(), workflow.clone(), back, select, confirm)
+                })}</fleet::On> }.into_any()
+            }
+            Screen::Detail(workflow) => {
+                let machine = machine_of(&workflow);
+                let kept_on = machine.clone();
+                let editor = Callback::new(move |workflow| edit_on(kept_on.clone(), workflow));
+                view! { <fleet::On machine>{crate::lazy_view::load("workflow details", move || {
+                    workflow_detail(workflow.clone(), back, editor, confirm, false)
+                })}</fleet::On> }.into_any()
+            }
+            Screen::Inbox => inbox(fleet, back).into_any(),
         }}
         {confirmation}
     }).into_any()
 }
 
-pub(crate) fn agent_library(
+pub(super) fn agent_library(
     owner: String,
     back: String,
     library: Option<js_sys::Promise>,
@@ -366,6 +368,7 @@ pub(crate) fn agent_library(
                 let workflow = pending.record["workflow"].clone();
                 if pending.record["kind"] == "save" {
                     Screen::Editor {
+                        machine: None,
                         owner: owner.clone(),
                         workflow,
                     }
@@ -377,10 +380,12 @@ pub(crate) fn agent_library(
     });
     let screen = RwSignal::new(initial);
     let owner = StoredValue::new(owner);
+    let machine = StoredValue::new(machine_scope::current());
     let cursors = RwSignal::new(Vec::<String>::new());
     let query = ui::query_with_prefetch::<Value>(
         move || {
             let path = owner.with_value(|owner| format!("/api/agents/{owner}/workflows"));
+            let path = machine_scope::api_on(machine.get_value().as_deref(), &path);
             cursors.with_untracked(|cursors| {
                 cursors
                     .last()
@@ -417,6 +422,7 @@ pub(crate) fn agent_library(
     let open = Callback::new(move |workflow| screen.set(Screen::Detail(workflow)));
     let edit = Callback::new(move |workflow| {
         screen.set(Screen::Editor {
+            machine: None,
             owner: owner.get_value(),
             workflow,
         })
@@ -443,7 +449,7 @@ pub(crate) fn agent_library(
     let (confirm, confirmation) = kit::confirmation();
     route_page(view! {
         {move || match screen.get() {
-            Screen::Editor { owner, workflow } => {
+            Screen::Editor { owner, workflow, .. } => {
                 let select = Callback::new(move |_| library.run(()));
                 crate::lazy_view::load("workflow editor", move || {
                     workflow_editor(owner.clone(), workflow.clone(), library, select, confirm)
@@ -455,7 +461,8 @@ pub(crate) fn agent_library(
             _ => {
                 let chat = back.split('?').next().unwrap_or_default().to_owned();
                 let name = Signal::derive(move || owner.with_value(|owner| {
-                    ui::local_agents().into_iter().find(|agent| &agent.id == owner).map_or_else(|| "chat".to_owned(), |agent| agent.name)
+                    machine_scope::agents_on(machine.get_value().as_deref(), false).into_iter()
+                        .find(|(id, _)| id == owner).map_or_else(|| "chat".to_owned(), |(_, name)| name)
                 }));
                 view! { <div class="k-page bs-root workflow-page">
                     <ui::BackLink label=name to=chat />

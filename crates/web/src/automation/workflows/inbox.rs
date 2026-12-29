@@ -1,40 +1,39 @@
 use super::*;
+use std::collections::BTreeMap;
 
-pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
+pub(super) fn inbox(fleet: Fleet, back: Callback<()>) -> impl IntoView {
     use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
     const PATH: &str = "/api/workflow-notifications";
-    let cursors = RwSignal::new(Vec::<i64>::new());
-    let first_page = move || cursors.with(Vec::is_empty);
-    let query = ui::query::<Value>(move || {
-        cursors.with_untracked(|cursors| match cursors.last() {
+    let list = fleet.list("notifications", "next_before", |_, before| {
+        Some(match before {
             Some(before) => format!("{PATH}?before={before}"),
             None => PATH.into(),
         })
     });
-    let result = RwSignal::new(None::<(String, String, String)>);
+    let query = list.query;
+    let result = RwSignal::new(None::<(Option<String>, String, String, String)>);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
     let available =
         js_sys::Reflect::has(window().as_ref(), &"Notification".into()).unwrap_or(false);
     let permission = RwSignal::new(available.then(Notification::permission));
     let notifications = RwSignal::new(false);
-    let newest = ui::query::<Value>(move || {
-        if notifications.get_untracked() && !cursors.with_untracked(Vec::is_empty) {
-            PATH.into()
-        } else {
-            String::new()
-        }
-    });
+    let newest = fleet
+        .list("notifications", "next_before", move |_, _| {
+            (notifications.get_untracked() && !untrack(move || list.first())).then(|| PATH.into())
+        })
+        .query;
     let refresh = Callback::new(move |_| {
         query.reload.run(());
         newest.reload.run(());
     });
     query.poll(5000, || true);
     newest.poll(5000, || true);
-    let seen = RwSignal::new(None::<i64>);
+    // The newest result seen of each machine.
+    let seen = RwSignal::new(BTreeMap::<Option<String>, i64>::new());
     Effect::new(move |_| {
-        let data = if first_page() {
+        let data = if list.first() {
             query.data.get()
         } else {
             newest.data.get()
@@ -42,17 +41,25 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
         let Some(data) = data else {
             return;
         };
-        let items = rows(&data["notifications"]);
-        let sequence = items.first().map_or(0, |item| number(&item["seq"]));
-        let last = seen.get_untracked();
-        seen.set(Some(sequence));
-        if !notifications.get_untracked()
+        let mut arrived = false;
+        seen.update_untracked(|seen| {
+            let before = seen.clone();
+            for item in rows(&data["notifications"]) {
+                let machine = machine_of(item);
+                let sequence = number(&item["seq"]);
+                arrived |= !enabled(&item["read"])
+                    && before.get(&machine).is_some_and(|last| sequence > *last);
+                let last = seen.entry(machine).or_default();
+                *last = sequence.max(*last);
+            }
+            // The first result of a machine that had none is new as well.
+            for place in fleet.places.get_untracked() {
+                seen.entry(place.machine).or_default();
+            }
+        });
+        if !arrived
+            || !notifications.get_untracked()
             || Notification::permission() != NotificationPermission::Granted
-            || last.is_none_or(|last| {
-                !items
-                    .iter()
-                    .any(|item| number(&item["seq"]) > last && !enabled(&item["read"]))
-            })
         {
             return;
         }
@@ -105,39 +112,18 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
             notifications.try_set(value == NotificationPermission::Granted);
         });
     };
-    let next = move || {
-        query.data.with(|value| {
-            value
-                .as_ref()
-                .and_then(|value| value["next_before"].as_i64())
-        })
-    };
-    let page = move |older| {
-        if older {
-            if let Some(before) = next() {
-                cursors.update(|cursors| cursors.push(before));
-            }
-        } else {
-            cursors.update(|cursors| {
-                cursors.pop();
-            });
-        }
-        query.data.set(None);
-        refresh.run(());
-    };
-    let open = move |run: String, name: String| {
+    let open = move |machine: Option<String>, run: String, name: String| {
         if busy.get_untracked() || !valid_id(&run) {
             return;
         }
         busy.set(true);
         spawn_local(async move {
             let response = async {
-                let data = api::read::<Value>(&format!("/api/workflow-runs/{run}")).await?;
-                api::command::<Value>(
-                    &format!("/api/workflow-notifications/{run}/read"),
-                    json!({}),
-                )
-                .await?;
+                let on = |path: String| machine_scope::api_on(machine.as_deref(), &path);
+                let run_url = on(format!("/api/workflow-runs/{run}"));
+                let data = api::read::<Value>(&run_url).await?;
+                let read_url = on(format!("/api/workflow-notifications/{run}/read"));
+                api::command::<Value>(&read_url, json!({})).await?;
                 Ok::<_, String>(text(&data["last"]).to_owned())
             }
             .await;
@@ -147,7 +133,7 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
             busy.set(false);
             match response {
                 Ok(text) => {
-                    result.set(Some((run, name, text)));
+                    result.set(Some((machine, run, name, text)));
                     query.reload.run(());
                 }
                 Err(message) => error.set(message),
@@ -157,7 +143,7 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
     view! {
         <div class="k-page bs-root">
             {move || {
-                let title = result.with(|result| result.as_ref().map_or_else(|| "Workflow inbox".to_owned(), |(_,name,_)| name.clone()));
+                let title = result.with(|result| result.as_ref().map_or_else(|| "Workflow inbox".to_owned(), |(_,_,name,_)| name.clone()));
                 let reading = result.with(Option::is_some);
                 view! {
                     {if reading {
@@ -173,9 +159,10 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
                 }
             }}
             <ReadError query />
+            <Missing fleet list />
             {kit::error(error)}
             {move || match result.get() {
-                Some((run,_,text))=>result_markdown(if text.is_empty() {"Workflow completed without result text.".into()} else {text},&run).into_any(),
+                Some((machine,run,_,text))=>result_on(machine.as_deref(),if text.is_empty() {"Workflow completed without result text.".into()} else {text},&run).into_any(),
                 None=>match query.data.get() {
                     Some(page)=>{
                         let unread = number(&page["unread"]);
@@ -184,22 +171,26 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
                         } else {
                             format!("{unread} unread results")
                         };
+                        let mut items = rows(&page["notifications"]).to_vec();
+                        items.sort_by(|a, b| text(&b["created"]).cmp(text(&a["created"])));
                         view! {
                         <section class="k-section"><h2 class="k-section__title">{unread_title}</h2>
-                            {if rows(&page["notifications"]).is_empty() {kit::empty("No results on this page yet",String::new()).into_any()} else {
-                                view! { <kit::Card>{rows(&page["notifications"]).iter().map(|item| {
+                            {if items.is_empty() {kit::empty("No results on this page yet",String::new()).into_any()} else {
+                                view! { <kit::Card>{items.iter().map(|item| {
                                     let run=text(&item["run"]).to_owned();
                                     let name=text(&item["name"]).to_owned();
-                                    let title=name.clone();
+                                    let machine=machine_of(item);
+                                    let title=fleet.named(&name,machine.as_deref());
                                     let label=if enabled(&item["read"]) {"Read"} else {"Unread"};
                                     let time=date_text(&item["created"]);
-                                    view! { <ui::Row title click=Callback::new(move |_| open(run.clone(),name.clone())) disabled=Signal::derive(move || busy.get())
+                                    view! { <ui::Row title click=Callback::new(move |_| open(machine.clone(),run.clone(),name.clone())) disabled=Signal::derive(move || busy.get())
                                         meta=kit::content(move || view! { <span>{time}</span>{kit::badge("neutral",label)} }) /> }
                                 }).collect_view()}</kit::Card> }.into_any()
                             }}
                         </section>
                     }.into_any()
                     },
+                    None if fleet.places.with(Vec::is_empty)=>().into_any(),
                     None=>kit::skeleton(3,"Loading inbox...").into_any(),
                 }
             }}
@@ -210,12 +201,7 @@ pub(super) fn inbox(back: Callback<()>) -> impl IntoView {
                 })>"Browser notifications cover new results while this inbox is open."</kit::Alert>
                 <Show when=move || permission.get().is_none()><kit::Alert>"This browser does not support notifications."</kit::Alert></Show>
                 <Show when=move || permission.get()==Some(NotificationPermission::Denied)><kit::Alert>"Notifications are blocked. Change site permissions in browser settings."</kit::Alert></Show>
-                <div class="k-pager" hidden=move || first_page() && next().is_none()>
-                    <button type="button" class="k-icon-btn" aria-label="Newer results" disabled=move || first_page() || busy.get()
-                        on:click=move |_| page(false)>{kit::icon(kit::icons().left)}</button>
-                    <button type="button" class="k-icon-btn" aria-label="Older results" disabled=move || next().is_none() || busy.get()
-                        on:click=move |_| page(true)>{kit::icon(kit::icons().right)}</button>
-                </div>
+                <Pager list previous="Newer results" next="Older results" busy />
             </Show>
         </div>
     }

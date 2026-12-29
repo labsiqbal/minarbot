@@ -14,7 +14,8 @@ pub(super) fn Detail(
 ) -> impl IntoView {
     let id = StoredValue::new(text(&initial["id"]).to_owned());
     let workflow = RwSignal::new(initial);
-    let query = ui::query::<Value>(move || id.with_value(|id| format!("/api/workflows/{id}")));
+    let machine = StoredValue::new(machine_scope::current());
+    let query = fetch(move || id.with_value(|id| format!("/api/workflows/{id}")));
     let heading = NodeRef::<leptos::html::H1>::new();
     heading.on_load(|heading| {
         let _ = heading.focus();
@@ -53,7 +54,7 @@ pub(super) fn Detail(
         },
     );
     let history_cursor = RwSignal::new(Vec::<i64>::new());
-    let runs = ui::query::<Value>(move || {
+    let runs = fetch(move || {
         id.with_value(|id| {
             history_cursor.with_untracked(|cursors| match cursors.last() {
                 Some(before) => format!("/api/workflows/{id}/runs?before={before}"),
@@ -215,7 +216,7 @@ pub(super) fn Detail(
                         <PageHead title=current.title description=current.description />
                     </div>
                     <div class="workflow-step-chat">
-                        {crate::app::workflow_step(current.agent, current.thread)}
+                        {crate::app::workflow_step(machine.get_value(), current.agent, current.thread)}
                     </div>
                 </div>
             }

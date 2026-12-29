@@ -314,6 +314,9 @@ fn automation(read: bool, write: bool, parts: &[&str]) -> bool {
                     _ => false,
                 }
         }
+        ["api", "workflow-waits", id, step] => {
+            read && crate::data::uuid(id) && step.parse::<u32>().is_ok()
+        }
         ["api", "workflow-runs", id, "approve" | "cancel" | "retry"]
         | ["api", "workflow-notifications", id, "read"] => write && crate::data::uuid(id),
         _ => false,

@@ -86,8 +86,8 @@ pub(crate) fn WorkspaceShell(
     remote_guide::provide(selected_device, machines.read_only());
     Effect::new(move |_| {
         let path = route_path.get();
-        // Returning to Projects has no machine in the URL. Keep its filter.
-        if is_project_list(&path) {
+        // Projects and automations have no machine in the URL. Keep the filter.
+        if is_project_list(&path) || is_automation(&path) {
             return;
         }
         if let Some(machine_id) = machine_from_path(&path) {

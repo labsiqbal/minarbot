@@ -17,7 +17,7 @@ fn inspect_state(state: &str, run: &str) -> &'static str {
 }
 
 pub(super) fn routine_run_details(id: String) -> impl IntoView {
-    let query = ui::query::<Value>(move || format!("/api/turns/{id}/inspect"));
+    let query = fetch(move || format!("/api/turns/{id}/inspect"));
     query.poll(1200, || true);
     view! {
         <div class="right-panel__body run-inspector">

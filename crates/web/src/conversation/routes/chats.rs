@@ -133,8 +133,8 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         }
         .into_any();
     }
-    // Routines run on the machine that runs the agent and are managed there.
-    let upcoming = (!agent.builtin && chat.machine().is_none()).then(|| agent.id.clone());
+    let owned = crate::machine_scope::owned(chat.machine());
+    let upcoming = (!agent.builtin).then(|| agent.id.clone());
     let base = StoredValue::new(crate::machine_scope::agent_on(
         chat.machine().as_deref(),
         &agent.id,
@@ -511,6 +511,6 @@ pub(super) fn render(chat: Chat, edit_profile: Callback<()>) -> impl IntoView {
         </section>
         </div>
         </div>
-        {upcoming.map(|agent| view! { <div class="details__sections details-activity">{routines::upcoming(agent)}</div> })}
+        {upcoming.map(|agent| view! { <Show when=move || owned.get()><div class="details__sections details-activity">{routines::upcoming(agent.clone())}</div></Show> })}
     }.into_any()
 }
