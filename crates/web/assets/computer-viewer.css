@@ -28,6 +28,8 @@
 .computer-viewer__request { display: flex; align-items: center; gap: 12px; }
 .computer-viewer__request > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .computer-request p { margin: 0 0 10px; font-size: 13px; overflow-wrap: anywhere; }
+.computer-request .k-card { padding: 14px; }
+.computer-request .k-card > p:last-child { margin-bottom: 0; }
 .computer-window { margin: 16px auto; padding: 14px 16px 16px; border: .5px solid var(--color-border-secondary); border-radius: 18px; background: var(--color-bg-elevated); }
 .computer-viewer__canvas { width: 100%; height: 100%; }
 .computer-viewer__canvas canvas:focus-visible { outline: 2px solid var(--color-brand); outline-offset: -2px; }

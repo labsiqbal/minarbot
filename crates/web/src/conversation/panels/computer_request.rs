@@ -148,7 +148,12 @@ pub(in crate::conversation) fn computer_request(
     let blocked = Memo::new(move |_| review.with(remote_review::ReviewAccess::blocked));
     (move || {
         if !blocked.get() {
-            return answer(agent.clone(), &name, wait.clone()).into_any();
+            let request = (agent.clone(), name.clone(), wait.clone());
+            return crate::lazy_view::load("Computer request", move || {
+                let (agent, name, wait) = request.clone();
+                request_chunk(agent, name, wait)
+            })
+            .into_any();
         }
         let label = wait.label(&name, false);
         view! {
@@ -162,6 +167,12 @@ pub(in crate::conversation) fn computer_request(
         .into_any()
     })
     .into_any()
+}
+
+// Few chats ever show this card, so its controls load with the first one.
+#[leptos::wasm_split::wasm_split(computer_request, wasm_split_path = leptos::wasm_split, fallible)]
+fn request_chunk(agent: String, name: String, wait: ComputerWait) -> crate::lazy_view::ChunkView {
+    Ok(answer(agent, &name, wait).into_any())
 }
 
 fn answer(agent: String, name: &str, wait: ComputerWait) -> impl IntoView {
