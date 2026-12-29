@@ -282,6 +282,40 @@ pub(super) fn settings(method: &Method, path: &str) -> bool {
         ["api", "mcp-server", "peer-tokens", id, "revoke"] => write && crate::data::uuid(id),
         ["api", "vault"] => read || write,
         ["api", "vault", "delete"] => write,
+        ["api", "projects", id, "development"] => (read || write) && !id.is_empty(),
+        ["api", "agents", id, "email", ..] => (read || write) && !id.is_empty(),
+        _ => automation(read, write, parts.as_slice()),
+    }
+}
+
+/// Routines, Workflows and the Calendar across the machine's agents.
+fn automation(read: bool, write: bool, parts: &[&str]) -> bool {
+    match parts {
+        ["api", "automation-calendar"]
+        | ["api", "automation-calendar", "stream" | "routines.ics"]
+        | ["api", "routine-schedule"]
+        | ["api", "workflows" | "workflow-notifications"] => read,
+        ["api", "routines" | "workflows" | "workflow-runs", id] => read && crate::data::uuid(id),
+        ["api", "routines", id, action] => {
+            crate::data::uuid(id)
+                && match *action {
+                    "runs" | "flow-runs" | "webhook-events" => read,
+                    "edit" | "delete" | "test" => write,
+                    "flow" | "webhook" => read || write,
+                    _ => false,
+                }
+        }
+        ["api", "workflows", id, action] => {
+            crate::data::uuid(id)
+                && match *action {
+                    "runs" | "versions" | "webhook-events" => read,
+                    "edit" | "delete" | "restore" | "run" => write,
+                    "schedule" | "webhook" => read || write,
+                    _ => false,
+                }
+        }
+        ["api", "workflow-runs", id, "approve" | "cancel" | "retry"]
+        | ["api", "workflow-notifications", id, "read"] => write && crate::data::uuid(id),
         _ => false,
     }
 }

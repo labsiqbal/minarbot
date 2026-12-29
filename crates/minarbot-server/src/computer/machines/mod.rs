@@ -17,6 +17,8 @@ mod credentials;
 mod discover;
 mod health;
 mod installations;
+#[cfg(test)]
+mod local_routes;
 mod owner;
 mod pairing;
 mod peer_agents;
